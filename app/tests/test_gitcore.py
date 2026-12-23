@@ -6,6 +6,7 @@ import json
 import os
 import socket
 import subprocess
+import time
 import unittest
 from unittest import mock
 from urllib.parse import quote
@@ -280,6 +281,22 @@ class HostedGitTest(unittest.TestCase):
         self.assertEqual(len(self.app.events._subs[a.account]), 4)
         for s in streams + [newest]:
             s.close()
+
+    def test_a_closed_page_gives_its_stream_back_soon(self):
+        a = self.register("ann")
+        slots = self.run_.srv.stream_slots
+        with mock.patch("app.server.app.EVENT_CHECK", 0.2):
+            ev = EventReader(self.run_.port, a.cookie)
+            ev.next("status")
+            free = slots._value
+            ev.sock.shutdown(socket.SHUT_RDWR)
+            ev.close()
+            for _ in range(50):  # not at the next ping (20 s), nor the failed write after it
+                if slots._value == free + 1:
+                    break
+                time.sleep(0.1)
+        self.assertEqual(slots._value, free + 1)
+        self.assertEqual(self.app.events._subs.get(a.account) or [], [], "unsubscribed too")
 
     def test_logout_ends_the_stream(self):
         a = self.register("ann")

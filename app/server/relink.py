@@ -18,8 +18,6 @@ from urllib.parse import quote, unquote
 
 from .mdindex import RE_FENCE, RE_SCHEME
 
-MAX_FILES = 5000
-
 # An inline link or picture destination: ](dest) or ](dest "title"); dest may be <in brackets>.
 RE_DEST = re.compile(r"(\]\(\s*)(<[^>\n]*>|[^)\s]+)")
 RE_REF = re.compile(r"^( {0,3}\[[^\]]+\]:\s*)(<[^>\n]*>|\S+)")
@@ -105,27 +103,36 @@ def rewrite(text: str, old_doc: str, new_doc: str, src: str, dst: str) -> str:
     return "\n".join(out)
 
 
-def relink(tree, src: str, dst: str) -> list[str]:
-    """Rewrite links in the working copy after `src` moved to `dst`. Returns the files changed."""
+def relink(tree, src: str, dst: str, find=None) -> list[str]:
+    """Rewrite links in the working copy after `src` moved to `dst`. Returns the files changed.
+
+    `find(names, dst)`, when given, returns (files that mention one of the names, files at or under
+    dst) in one or two git calls, or None; without it every page is opened. Either way every page
+    is covered, however many (skipping some would leave links broken without a word)."""
     from .files import TRASH, FileError
 
     if src.startswith(TRASH) or dst.startswith(TRASH) or src == dst:
         return []
-    entries = [e for e in tree.tree() if not e["d"] and e["p"].lower().endswith(".md") and not e["p"].startswith(TRASH)]
-    if len(entries) > MAX_FILES:
-        return []
     names = {posixpath.basename(src), link_path(posixpath.basename(src))}
+    needles = [n.encode("utf-8") for n in names]
+    found = find(sorted(names), dst) if find else None
+    if found is None:
+        paths = [e["p"] for e in tree.tree() if not e["d"]]
+    else:  # a busy server would otherwise make thousands of file calls (each waiting its turn)
+        mention, under = found
+        paths = sorted(set(mention) | {p for p in under if p == dst or p.startswith(dst + "/")})
     changed = []
-    for e in entries:
-        new_doc = e["p"]
+    for new_doc in paths:
+        if not new_doc.lower().endswith(".md") or new_doc.startswith(TRASH):
+            continue
         old_doc = moved_back(new_doc, src, dst)
         try:
             data, _, _ = tree.read(new_doc)
         except FileError:
             continue
-        text = data.decode("utf-8", "replace")
-        if old_doc == new_doc and not any(n in text for n in names):
+        if old_doc == new_doc and not any(n in data for n in needles):
             continue  # can't point at what moved
+        text = data.decode("utf-8", "replace")
         fixed = rewrite(text, old_doc, new_doc, src, dst)
         if fixed != text:
             try:

@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from . import util
-from .gitrun import GitError
+from .gitrun import GitError, lost_push_race
 
 USERS_PATH = ".docs-editor/users.json"
 HOSTS = ("github", "gitlab", "gitea", "azure", "server")
@@ -210,7 +210,7 @@ class Mirror:
                         return True
                     continue  # main moved: start over on the new head
                 raise ProtectedBranch("upstream main is protected: the users file cannot be committed directly")
-            if "non-fast-forward" in err or "fetch first" in err or "rejected" in err:
+            if lost_push_race(err) or "rejected" in err:
                 continue  # main moved: start over on the new head
             raise UsersError("pushing the users file failed: " + err.strip()[-300:])
         raise UsersError("upstream kept changing; try again")

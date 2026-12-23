@@ -123,6 +123,18 @@ python3 -m venv .venv-test && .venv-test/bin/pip install playwright && .venv-tes
 .venv-test/bin/python -m unittest app.tests.test_browser app.tests.test_standalone
 ```
 
+### At scale
+
+[`tests/test_scale.py`](tests/test_scale.py) plays a team: every person on an address of their own behind the proxy, with a kept-alive connection and an open event stream, all at once. Editors autosave, commit, take in `main` and publish; pairs change the same line and one of them resolves the conflict; others make folders, move pages (links are rewritten) and delete; one imports hundreds of pages with pictures; readers browse, search and look at history throughout; viewers on a pull-request host read while editors publish. Afterwards it checks that every published edit is on `main`, that no draft was ever visible to anyone else (during the run and after), that there were no 5xx answers or server errors, that `git fsck` passes, and that every connection gave its slot back. It prints a latency table per request.
+
+```sh
+python3 -m unittest app.tests.test_scale                  # small: part of the suite, about a minute
+DE_SCALE=full python3 -m unittest -v app.tests.test_scale # 30 editors and 10 readers on 2,000 pages; a 6,000-page repository
+DE_SCALE=huge python3 -m unittest -v app.tests.test_scale # 60 editors, 20,000 pages
+```
+
+`DE_SCALE_REPORT=report.txt` also appends the tables to a file.
+
 ## Layout
 
 - `server/`: the Python server: `app.py` (routes and request rules), `httpserver.py` (the hardened HTTP/TLS layer), `auth.py` (login and registration), `hosts.py` (host adapters: identity, role, pull requests), `tokenstore.py`, `sessions.py`, `accounts.py` (invites, keys, secrets), `users.py` (mirror and users file), `gitrun.py` (safe git calls), `cli.py`

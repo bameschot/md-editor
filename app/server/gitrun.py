@@ -158,3 +158,15 @@ class LocalGit(Git):
         if check and p.returncode != 0:
             raise GitError(f"git {args[0]} failed", p.stderr.decode("utf-8", "replace").strip()[-2000:], p.returncode)
         return p
+
+
+def lost_push_race(err: str) -> bool:
+    """Whether a push was refused because the branch moved on the remote meanwhile (someone else
+    published first), so it is worth merging the new head in and trying again. Besides the plain
+    non-fast-forward, two pushes in the same instant leave the loser with "cannot lock ref" /
+    "incorrect old value provided" (git) or "failed to update ref" (hosts) as a remote rejection."""
+    low = err.lower()
+    if "protected" in low or "gh006" in low or "gh013" in low:
+        return False
+    return any(s in low for s in ("non-fast-forward", "fetch first", "[rejected]", "incorrect old value", "cannot lock ref",
+                                  "failed to update ref", "failed to lock"))

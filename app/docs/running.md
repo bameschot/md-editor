@@ -228,7 +228,7 @@ sudo -u docs-editor python3 -m app admin -c … invite --hours 72
 
 | What | Limit | When it's reached |
 |---|---|---|
-| Disk room per editor | `server.quota_mb` (500 MB) | Saving something larger is refused, and the editor says so; making things smaller, deleting and moving always work. The total is counted at most once a minute. |
+| Disk room per editor | `server.quota_mb` (500 MB) | Saving something larger is refused, and the editor says so; making things smaller, deleting and moving always work. The total is counted at most once a minute, in the background (saves are checked against the last count plus what was written since). |
 | Sessions per account | 20 | Logging in once more ends the session used longest ago. |
 | Live connections per account | 4 | A fifth page takes over the oldest page's connection. |
 | Logins and registrations | 10 a minute per address | Answered with "too many attempts". |

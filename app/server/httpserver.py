@@ -16,9 +16,10 @@ Python documents http.server as not production-hardened, so this layer adds (S8)
 
 import http.cookies
 import ipaddress
-import os
 import json
 import logging
+import os
+import select
 import socket
 import ssl
 import sys
@@ -57,6 +58,7 @@ class Request:
         self.body = body
         self.client = client
         self.session = None
+        self.gone = lambda: False  # whether the client hung up (set by the handler; for event streams)
         cookie = http.cookies.SimpleCookie()
         try:
             cookie.load(headers.get("Cookie", ""))
@@ -244,6 +246,25 @@ class Handler(BaseHTTPRequestHandler):
     def do_PATCH(self):
         self._handle("PATCH")
 
+    def _peer_gone(self) -> bool:
+        """Whether the client closed the connection. An event stream's client sends nothing after
+        its request, so anything readable is the end: EOF, or a TLS close_notify."""
+        sock = self.connection
+        try:
+            readable, _, _ = select.select([sock], [], [], 0)
+        except (OSError, ValueError):
+            return True
+        if not readable:
+            return False
+        if isinstance(sock, ssl.SSLSocket):
+            return True
+        try:
+            return sock.recv(1, socket.MSG_PEEK) == b""
+        except BlockingIOError:
+            return False
+        except OSError:
+            return True
+
     def _handle(self, method):
         self.connection.settimeout(self.timeout)
         self.client_ip = peer_address(self.client_address)  # behind a proxy: the real client, once known
@@ -281,6 +302,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise HTTPError(400, "incomplete body")
                 consumed = True
             req = Request("GET" if method == "HEAD" else method, path, parse_qs(parts.query, max_num_fields=50), self.headers, body, self.client_ip)
+            req.gone = self._peer_gone
             resp = app.handle(req)
         except HTTPError as e:
             resp = Response.json({"error": e.message or "error"}, e.status)

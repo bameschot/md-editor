@@ -47,6 +47,7 @@ class Quota:
         self.limit = limit_bytes
         self.dir_for = dir_for  # account -> the folder that counts
         self._used = {}  # account -> (bytes, counted at)
+        self._counting = set()  # accounts being counted again in the background
         self._lock = threading.Lock()
 
     @property
@@ -54,14 +55,28 @@ class Quota:
         return self.limit > 0
 
     def usage(self, account: str) -> int:
+        """The last count plus the writes since. Only an account's first count is made while a
+        save waits: later ones (a walk over every file, git's included) run in the background, so a
+        busy server never holds a save up behind thousands of file calls."""
         with self._lock:
             used, at = self._used.get(account, (0, None))
-            if at is not None and time.monotonic() - at < RECOUNT:
+            if at is not None:
+                if time.monotonic() - at >= RECOUNT and account not in self._counting:
+                    self._counting.add(account)
+                    threading.Thread(target=self._count, args=(account,), name="quota-count", daemon=True).start()
                 return used
-        used = folder_size(self.dir_for(account))
-        with self._lock:
-            self._used[account] = (used, time.monotonic())
-        return used
+            self._counting.add(account)
+        return self._count(account)
+
+    def _count(self, account: str) -> int:
+        try:
+            used = folder_size(self.dir_for(account))
+            with self._lock:
+                self._used[account] = (used, time.monotonic())
+            return used
+        finally:
+            with self._lock:
+                self._counting.discard(account)
 
     def check(self, account: str, old: int, new: int) -> None:
         """Raise QuotaError if replacing `old` bytes by `new` would take the account past its limit."""

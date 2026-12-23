@@ -36,7 +36,7 @@ flowchart LR
 
 The commit on `main` has your summary as its message, your description and the list of pages below it, and you as its author.
 
-If someone published in between, `main` is merged in again and publishing tries again. Anything you typed while publishing stays in a draft, for next time.
+When several people publish at the same moment, the server takes them one after the other, so each draft is merged with the newest `main` once and goes through; nobody is asked to try again. If `main` moved on the host meanwhile (someone pushed from outside the editor), it is merged in again and publishing tries again. Anything you typed while publishing stays in a draft, for next time.
 
 ## Reviews
 

@@ -2,9 +2,11 @@
 tags, search, raw files, and the S2 rule: one shared index of main, with each editor's own changes
 laid over it as drafts, never anyone else's."""
 
+import contextlib
 import json
 import os
 import unittest
+from unittest import mock
 from urllib.parse import quote
 
 from app.server import mdindex, relink
@@ -183,6 +185,27 @@ class HostedSiteTest(unittest.TestCase):
         self.repo(a).commit()
         self.assertTrue(self.nav(a)["pages"]["shared.md"]["draft"])
 
+    def test_last_changes_in_one_walk_match_one_by_one(self):
+        # The export asks for every page's last change at once (one walk over the history); it is
+        # the same answer as asking page by page.
+        w = os.path.join(self.tmp.name, "other")
+        self.publish_upstream({"a.md": b"# A\n", "b.md": b"# B\n", "old name.md": b"# Old\n", "gone.md": b"# Gone\n", "x/c.md": b"# C\n"}, "one")
+        self.publish_upstream({"b.md": b"# B2\n"}, "two")
+        test_gitcore.git("mv", "old name.md", "new name.md", cwd=w)
+        test_gitcore.git("rm", "-q", "gone.md", cwd=w)
+        self.publish_upstream({"x/c.md": b"# C2\n"}, "three")
+        self.publish_upstream({"a.md": b"# A2\n", "d.md": b"# D\n"}, "four")
+        a = self.register("ann")
+        put(a, "draft.md", b"# Draft\n")
+        for who in (a, self.register("bo")):
+            st, _, body = who.get("/api/site/export")
+            self.assertEqual(st, 200, body)
+            v = self.app.site.view(self.app.sessions.lookup(who.cookie.split("=", 1)[1]), self.app.spaces.tree(who.account))
+            one_by_one = {p: self.app.site.updated(v, p) for p in body["pages"]}
+            self.assertEqual({p: d["updated"] for p, d in body["pages"].items()}, one_by_one)
+            self.assertEqual(sorted(p for p, u in one_by_one.items() if u), ["a.md", "b.md", "d.md", "new name.md", "x/c.md"])
+            self.assertIsNone(one_by_one.get("draft.md"), "a draft has no last change on main")
+
     def test_export_has_every_page_the_reader_sees(self):
         """The static HTML export's data: the nav, each page in it with text, last change and backlinks."""
         png = b"\x89PNG\r\n\x1a\n" + b"0" * 20
@@ -250,6 +273,27 @@ class HostedSiteTest(unittest.TestCase):
         self.assertIsNotNone(info)
         # Into the trash: no relinking.
         self.assertEqual(a.post("/api/fs/move", {"from": "other.md", "to": ".trash/other.md"})[2]["relinked"], [])
+
+    def test_relinking_finds_every_page_that_links(self):
+        # The pages to fix are found with git (fast on a busy server) or, failing that, by opening
+        # every page: both find the same ones, committed or not, kept local (ignored) or not.
+        self.publish_upstream({".gitignore": b"local/\n", "README.md": b"# Home\n\n[Setup](guide/setup.md)\n",
+                               "guide/setup.md": b"# Setup\n\n[Home](../README.md)\n", "x/deep.md": b"# Deep\n\n[s](../guide/setup.md)\n",
+                               "plain.md": b"# Plain\n\nThe word setup.md, but no link.\n", "other.md": b"# Other\n"})
+        found = {}
+        for login, git_finds in (("ann", True), ("bo", False)):
+            c = self.register(login)
+            put(c, "draft.md", b"# Draft\n\n[s](guide/setup.md)\n")
+            put(c, "local/mine.md", b"# Mine\n\n[s](../guide/setup.md)\n")
+            with mock.patch.object(type(self.app), "_finder", return_value=None) if not git_finds else contextlib.nullcontext():
+                st, _, body = c.post("/api/fs/move", {"from": "guide", "to": "handbook/guide"})
+            self.assertEqual(st, 200, body)
+            found[login] = body["relinked"]
+            work = self.repo(c).work
+            self.assertEqual(read_text(work, "local/mine.md"), "# Mine\n\n[s](../handbook/guide/setup.md)\n")
+            self.assertEqual(read_text(work, "handbook/guide/setup.md"), "# Setup\n\n[Home](../../README.md)\n")
+        self.assertEqual(found["ann"], ["README.md", "draft.md", "handbook/guide/setup.md", "local/mine.md", "x/deep.md"])
+        self.assertEqual(found["bo"], found["ann"])
 
     def test_new_folders_get_a_readme(self):
         a = self.register("ann")

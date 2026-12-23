@@ -29,6 +29,7 @@ from .users import Mirror
 from .workspace import MAX_STATE, WorkspaceError, Workspaces
 
 EVENT_PING = 20  # seconds between keep-alive comments on an event stream
+EVENT_CHECK = 5  # seconds between looks at whether a stream's page is still there
 
 log = logging.getLogger("docs-editor")
 # Security events (logins, refusals, logouts, publishing), for the admin: account ids, client
@@ -512,9 +513,18 @@ class App:
                     yield sse.encode("logout", {})
                     return
                 yield sse.encode("status", first)
+                quiet = 0
                 while True:
-                    ev = sub.get(EVENT_PING)
+                    ev = sub.get(min(EVENT_CHECK, EVENT_PING))
                     if ev is None:
+                        # A closed page is noticed within seconds, not at the next failed write (two
+                        # pings later): its slot, thread and "active" mark go with it.
+                        if req.gone():
+                            return
+                        quiet += min(EVENT_CHECK, EVENT_PING)
+                        if quiet < EVENT_PING:
+                            continue
+                        quiet = 0
                         live = self.sessions.lookup(cookie)  # logged out or removed meanwhile: end the stream
                         if not live:
                             yield sse.encode("logout", {})
@@ -636,7 +646,7 @@ class App:
         d = req.json()
         self._fs(tree.move, d.get("from"), d.get("to"))
         # Links to what moved (and the moved pages' own relative links) are rewritten (same commit).
-        relinked = self._fs(relink.relink, tree, d["from"], d["to"])
+        relinked = self._fs(relink.relink, tree, d["from"], d["to"], self._finder(req.session.account))
         # A folder renamed while its README is still the generated one: the title follows the name.
         if not d["to"].startswith(TRASH) and self._fs(tree.exists, d["to"] + "/README.md"):
             readme = d["to"] + "/README.md"
@@ -644,6 +654,26 @@ class App:
             if data == f"# {mdindex.title_from_name(d['from'] + '/README.md')}\n".encode():
                 self._fs(tree.write, readme, f"# {mdindex.title_from_name(readme)}\n".encode())
         return Response.json({"ok": True, "relinked": relinked})
+
+    def _finder(self, account):
+        """For relinking: the pages that mention a name, and those under a path, from git (one
+        call each, all files in the working copy: committed or not, ignored too)."""
+        r = self.gitsvc.repo(account)
+        if not r:
+            return None
+
+        def split(out: bytes) -> list[str]:
+            return [p for p in out.decode("utf-8", "replace").split("\0") if p]
+
+        def find(names, under):
+            pats = [a for n in names for a in ("-e", n)]
+            p = r.g(["grep", "-z", "-l", "-I", "-F", "--untracked", "--no-exclude-standard", *pats], check=False)
+            q = r.g(["ls-files", "-z", "--cached", "--others", "--", under], check=False)
+            if p.returncode not in (0, 1) or q.returncode != 0:
+                return None  # relink opens every page instead
+            return split(p.stdout), split(q.stdout)
+
+        return find
 
     def api_fs_remove(self, req):
         tree = self._tree(req)

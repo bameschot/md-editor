@@ -39,7 +39,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import util
 from .files import TMP_NAME, lock_for
-from .gitrun import GitError
+from .gitrun import GitError, lost_push_race
 from .hosts import BadToken, HostError, NeedsReview, NotMergeable, PullRequest
 
 log = logging.getLogger("docs-editor")
@@ -54,6 +54,7 @@ FALLBACK_IDENTITY = ("Docs Editor", "docs-editor@localhost")
 TITLE_MAX = 120
 DESCRIPTION_MAX = 4000
 PUBLISH_TRIES = 3
+PUBLISH_WAIT = 120  # seconds a publish waits for the ones before it
 OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 MAINTAIN_EVERY = 86400  # a working copy's git housekeeping, at most once a day, while its editor is away
 PRUNE_AFTER = "14.days.ago"  # unreachable objects (old stored versions, abandoned drafts) kept this long
@@ -680,7 +681,15 @@ class UserRepo:
                 self.review = review
                 with self.lock:
                     self._save()
-            return self._publish(title, description, review)
+            # One publish at a time per server: they all go to the same main, so racing only makes
+            # the losers merge and push again (and after PUBLISH_TRIES, give up). Queued, each one
+            # merges the newest main once and gets through. Pushes from outside are still retried.
+            if not self.svc.publish_lock.acquire(timeout=PUBLISH_WAIT):
+                raise GitCoreError("many people are publishing right now: try again in a moment", 409)
+            try:
+                return self._publish(title, description, review)
+            finally:
+                self.svc.publish_lock.release()
         finally:
             self.busy.release()
             self.svc.publish_status(self)
@@ -742,7 +751,7 @@ class UserRepo:
             p = self.g(["push", "-q", "--no-verify", url, f"{squash}:refs/heads/{base}"], check=False, **auth)
             if p.returncode != 0:
                 err = p.stderr.decode("utf-8", "replace")
-                if "non-fast-forward" in err or "fetch first" in err or "[rejected]" in err and "protected" not in err.lower():
+                if lost_push_race(err):
                     return None if not last else self._raise_moved()
                 if self._auth_failed(err):
                     self._token_rejected()
@@ -903,6 +912,7 @@ class GitService:
         self.repos: dict[str, UserRepo] = {}
         self.active: dict[str, float] = {}
         self._lock = threading.Lock()
+        self.publish_lock = threading.Lock()  # see UserRepo.publish
         self._stop = threading.Event()
         self._thread = None
         self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="git")

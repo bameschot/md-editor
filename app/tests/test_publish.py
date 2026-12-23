@@ -6,10 +6,12 @@ import json
 import os
 import re
 import subprocess
+import threading
 import unittest
 from unittest import mock
 
 from app.server import config
+from app.server.gitrun import lost_push_race
 from app.server.gitcore import UserRepo
 from app.tests import test_gitcore
 from app.tests.support import Running, bare_repo_with_users, make_config, tempdir
@@ -133,6 +135,43 @@ class HostedPublishTest(unittest.TestCase):
         self.assertEqual(git("branch", "--list", "docs/*", cwd=r.work), "")
         put(a, "faq.md", b"# FAQ\n\nQ?\n")
         self.assertTrue(r.commit()["branch"].startswith("docs/ann-"))
+
+    def test_people_publishing_at_once_all_get_through(self):
+        people = [self.register(f"p{i}") for i in range(8)]
+        for i, c in enumerate(people):
+            put(c, f"page-{i}.md", f"# Page {i}\n".encode())
+            self.repo(c).commit()
+        before = self.main()
+        start, out = threading.Barrier(len(people)), {}
+
+        def go(i, c):
+            start.wait()
+            st, _, body = c.post("/api/git/publish", {"title": f"Page {i}"})
+            out[i] = (st, body.get("published"), body.get("error"))
+
+        threads = [threading.Thread(target=go, args=(i, c)) for i, c in enumerate(people)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(120)
+        self.assertEqual(out, {i: (200, True, None) for i in range(len(people))}, "each one first time, none told to try again")
+        self.assertEqual(git("--git-dir", self.cfg.hosted_repo, "rev-list", "--count", f"{before}..main"), str(len(people)))
+        for i in range(len(people)):
+            self.assertEqual(show(self.cfg.hosted_repo, "main", f"page-{i}.md"), f"# Page {i}")
+
+    def test_a_push_that_lost_a_race_is_tried_again(self):
+        # What git says when two pushes to the same branch meet (both seen in practice), and hosts.
+        for err in (" ! [rejected]        abc -> main (non-fast-forward)",
+                    " ! [rejected]        abc -> main (fetch first)",
+                    "remote: error: cannot lock ref 'refs/heads/main': is at 2e74 but expected 9f39\n"
+                    " ! [remote rejected] abc -> main (incorrect old value provided)",
+                    " ! [remote rejected] main -> main (failed to update ref)"):
+            self.assertTrue(lost_push_race(err), err)
+        for err in (" ! [remote rejected] main -> main (protected branch hook declined)",
+                    "remote: error: GH006: Protected branch update failed for refs/heads/main.",
+                    "fatal: Authentication failed for 'https://github.com/acme/docs.git/'",
+                    "fatal: unable to access 'https://github.com/': Could not resolve host: github.com"):
+            self.assertFalse(lost_push_race(err), err)
 
     def test_backup_branch_is_deleted_upstream(self):
         a = self.register("ann")

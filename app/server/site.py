@@ -342,6 +342,32 @@ class SiteService:
             return None
         return {"name": parts[0], "at": int(parts[1]), "commit": parts[2]}
 
+    def updated_many(self, v: View, paths) -> dict:
+        """updated() for many pages in one walk over the history (one git call, not one per page):
+        each page's newest commit that changed it."""
+        if v.base is None:
+            return {}
+        kind, src = v.source
+        g = self.local_git if self.cfg.mode == "local" else self.git
+        loc = {"git_dir": src} if kind == "mirror" else ({"cwd": src.root})
+        p = g.run(["log", "--format=%x01%an%x00%at%x00%H", "--name-only", "-z", "--no-renames", v.base], check=False, **loc)
+        if p.returncode != 0:
+            return {}
+        want, out = set(paths), {}
+        for chunk in p.stdout.decode("utf-8", "replace").split("\x01")[1:]:
+            fields = chunk.split("\0")
+            if len(fields) < 3:
+                continue
+            info = None
+            for path in fields[3:]:
+                path = path.lstrip("\n")
+                if path in want and path not in out:
+                    info = info or {"name": fields[0], "at": int(fields[1]), "commit": fields[2]}
+                    out[path] = info
+            if len(out) == len(want):
+                break
+        return out
+
     # ---- the static HTML export --------------------------------------------------------------
 
     def export(self, v: View) -> dict:
@@ -367,9 +393,10 @@ class SiteService:
                     back[t].add(p)
         wanted = [p for p in v.docs if self.in_nav(p)]
         texts = self._read_many(v, wanted)
+        last = self.updated_many(v, wanted)
         pages = {}
         for p in wanted:
-            pages[p] = {"text": texts[p].decode("utf-8", "replace"), "updated": self.updated(v, p),
+            pages[p] = {"text": texts[p].decode("utf-8", "replace"), "updated": last.get(p),
                         "backlinks": sorted(back[p], key=lambda x: v.docs[x].title.lower())}
         return {"nav": self.nav(v), "pages": pages, "files": sorted(v.files)}
 
