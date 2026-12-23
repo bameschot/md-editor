@@ -1,0 +1,58 @@
+# Docs editor server configuration (python3 -m app serve -c this-file.toml)
+# Relative paths are resolved from this file's folder. Check it with:
+#   python3 -m app check-config -c this-file.toml
+# Unknown settings and values of the wrong type are refused: true/false and numbers go without quotes.
+
+[server]
+# An IPv4 or IPv6 address; "::" is IPv6 and, where the system allows, IPv4 too.
+bind = "0.0.0.0"
+port = 8443
+# Host names (optionally with :port) users reach the server by. Requests for any other
+# Host header are refused, which blocks DNS rebinding. IPv6 addresses go in brackets: "[2001:db8::1]:8443".
+public_hosts = ["docs.example.com"]
+# The server speaks HTTPS itself. A renewed pair is picked up within a minute, or on SIGHUP.
+tls_cert = "certs/fullchain.pem"
+tls_key = "certs/privkey.pem"
+# Or behind a reverse proxy (nginx, Caddy) that serves HTTPS: leave tls_cert and tls_key out,
+# bind to an address only the proxy reaches, and name the proxy's addresses or networks.
+# Only they may connect, and they must send X-Forwarded-Proto: https and X-Forwarded-For.
+# proxy = true
+# trusted_proxies = ["127.0.0.1"]
+# Everything the server keeps: secrets, sessions, the mirror, working copies.
+data_dir = "data"
+# Server-hosted repos only: allow registration without an invite code. Anyone who can reach
+# the server becomes an editor, so use this on trusted networks only.
+open_registration = false
+session_idle_hours = 72
+session_max_days = 30
+# Disk room per editor, in MB: their working copy, its own git objects and their trash. Saving
+# something larger is refused once it is used up; deleting always works. 0: no limit.
+quota_mb = 500
+# Requests in progress at once (16 to 10000; open pages' event streams get as many slots again),
+# and the size of requests other than saving pages and pictures (64 KiB to 64 MiB).
+max_connections = 128
+max_body = 1048576
+
+[upstream]
+# github | gitlab | gitea | azure  (users log in with their own token for that host)
+# hosted                           (a bare repo the server keeps in data/repos/docs.git)
+kind = "github"
+url = "https://github.com/acme/docs.git"
+# API base URL, where every login's token is sent. Left out, it is on the repository's own host:
+# api.github.com for github.com, https://<host>/api/v3 for GitHub Enterprise Server, /api/v4 for
+# GitLab, /api/v1 for Gitea, dev.azure.com for Azure DevOps. Set it only when yours lives elsewhere.
+# api = "https://api.github.com"
+branch = "main"
+# While an editor has the app open, upstream is fetched this often (seconds, at least 30), and
+# their host access is checked again each time.
+fetch_interval = 120
+
+[site]
+# The repo folder holding templates for new documents. It is left out of the site's navigation.
+templates = "templates"
+
+[log]
+# debug | info | warning | error
+level = "info"
+# text | json (one object per line, for log collectors). Always to standard error.
+format = "text"

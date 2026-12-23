@@ -1,0 +1,1041 @@
+"""Browser tests of the login UI, the editor and the site, with Playwright (a test-only dependency; skipped when missing).
+
+    python -m venv .venv-test && .venv-test/bin/pip install playwright && .venv-test/bin/playwright install chromium
+    .venv-test/bin/python -m unittest app.tests.test_browser
+"""
+
+import os
+import re
+import unittest
+
+from app.tests.support import Running, make_config, tempdir
+
+try:
+    from playwright.sync_api import expect, sync_playwright
+except ImportError:  # pragma: no cover
+    sync_playwright = None
+
+HOSTILE = '"><img src=x onerror="window.__pwned=1">'
+
+
+class BrowserTest(unittest.TestCase):
+    """A browser and a running server per test; no tests of its own."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.pw = sync_playwright().start()
+        # DE_CHROMIUM points at a browser binary when Playwright's own download is not wanted.
+        exe = os.environ.get("DE_CHROMIUM")
+        cls.browser = cls.pw.chromium.launch(executable_path=exe) if exe else cls.pw.chromium.launch()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.pw.stop()
+
+    def make_config(self):
+        return make_config(self.tmp.name)
+
+    def setUp(self):
+        self.tmp = tempdir()
+        self.run_ = Running(self.make_config(), *self.running_args()).__enter__()
+        self.base = f"http://127.0.0.1:{self.run_.port}"
+        self.page = self.browser.new_page()
+        self.problems = []
+        # A logged-out page asks /api/session and gets the expected 401; anything else counts.
+        self.page.on("console", lambda m: m.type in ("error", "warning") and "status of 401" not in m.text and self.problems.append(m.text))
+        self.page.on("pageerror", lambda e: self.problems.append(str(e)))
+        self.page.add_init_script("document.addEventListener('securitypolicyviolation', e => console.error('CSP ' + e.violatedDirective))")
+
+    def running_args(self):
+        return ()
+
+    def tearDown(self):
+        self.page.close()
+        self.run_.__exit__()
+        self.tmp.cleanup()
+
+    def open_editor(self):
+        """Editors land on the site; Edit opens the editor. Wait until it has read the working copy."""
+        for _ in range(100):  # the site, or the editor already (an address with ?edit)
+            if self.page.locator(".site-home").is_visible() or self.page.locator("#wsName").is_visible():
+                break
+            self.page.wait_for_timeout(100)
+        if self.page.locator(".site-home").is_visible():
+            self.page.locator(".site-edit").click()
+        expect(self.page.locator("#wsName")).to_have_text("Documents")
+        self.page.wait_for_selector("html[data-ready]", state="attached")
+
+    def log_out(self):
+        self.page.locator("#wsBtn").click()
+        self.page.get_by_role("menuitem", name=re.compile("^Log out")).click()
+        expect(self.page.get_by_label("Access key")).to_be_visible()
+
+
+@unittest.skipUnless(sync_playwright, "playwright is not installed")
+class LoginUITest(BrowserTest):
+    def test_register_with_key_log_out_and_back_in(self):
+        p = self.page
+        p.goto(self.base + "/")
+        p.get_by_role("tab", name="Register").click()
+        p.get_by_label("Invite code").fill(self.run_.app.accounts.create_invite())
+        p.get_by_label("Account name").fill("ann")
+        p.get_by_label("Display name").fill(HOSTILE)
+        p.get_by_label("Commit email").fill("ann@example.com")
+        p.get_by_role("button", name="Register").click()
+        key = p.locator(".key").inner_text()
+        self.assertGreater(len(key), 40)
+        p.get_by_role("button", name="I have stored it").click()
+        self.open_editor()
+        self.assertIsNone(p.evaluate("window.__pwned"))
+        self.log_out()
+        p.get_by_label("Access key").fill(key)
+        p.get_by_role("button", name="Log in").click()
+        self.open_editor()
+        p.reload()
+        self.open_editor()
+        self.assertEqual(self.problems, [])
+
+    def test_wrong_key_shows_an_error(self):
+        p = self.page
+        p.goto(self.base + "/")
+        p.get_by_label("Access key").fill("x" * 43)
+        p.get_by_role("button", name="Log in").click()
+        expect(p.get_by_role("alert")).to_have_text("that login is not valid")
+        self.assertEqual([m for m in self.problems if "CSP" in m], [])
+
+    def test_own_secret_registration(self):
+        p = self.page
+        p.goto(self.base + "/")
+        p.get_by_role("tab", name="Register").click()
+        p.get_by_label("Invite code").fill(self.run_.app.accounts.create_invite())
+        p.get_by_label("Account name").fill("bo")
+        p.get_by_label("Commit email").fill("bo@example.com")
+        p.get_by_label("I choose my own secret").check()
+        p.get_by_label("Your secret").fill("correct horse battery staple")
+        p.get_by_role("button", name="Register").click()
+        self.open_editor()
+        self.assertEqual(self.problems, [])
+
+
+PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000""1f15c4890000000d49444154789c6360f8cfc0f01f0005000201ffa6a9e1""0000000049454e44ae426082")
+
+
+@unittest.skipUnless(sync_playwright, "playwright is not installed")
+class EditorUITest(BrowserTest):
+    """The ported editor on the server's working copy."""
+
+    def login_as(self, login):
+        c = self.run_.client()
+        st, _, _ = c.post("/api/register", {"invite": self.run_.app.accounts.create_invite(), "login": login, "name": login, "email": f"{login}@example.com", "method": "key"})
+        self.assertEqual(st, 200)
+        name, value = c.cookie.split("=", 1)
+        ctx = self.browser.new_context()
+        ctx.add_cookies([{"name": name, "value": value, "url": self.base}])
+        page = ctx.new_page()
+        page.on("console", lambda m: m.type in ("error", "warning") and self.problems.append(m.text))
+        page.on("pageerror", lambda e: self.problems.append(str(e)))
+        page.add_init_script("document.addEventListener('securitypolicyviolation', e => console.error('CSP ' + e.violatedDirective))")
+        page.goto(self.base + "/")
+        self.page = page
+        self.open_editor()
+        return c, ctx
+
+    def work(self, login):
+        acct = next(u.account for u in self.run_.app.mirror.users() if u.login == login)
+        return os.path.join(self.run_.app.cfg.data_dir, "users", acct, "work")
+
+    def test_documents_are_saved_to_the_users_own_copy(self):
+        _, ann = self.login_as("ann")
+        p = self.page
+        p.locator("#emptyNew").click()
+        p.locator("#editor").fill("# Setup guide\n\nHello **world**.\n\n```mermaid\nflowchart LR\n  A --> B\n```\n")
+        expect(p.locator("#preview svg.mm-svg")).to_have_count(1)
+        path = os.path.join(self.work("ann"), "setup-guide.md")
+        for _ in range(100):
+            if os.path.exists(path):
+                break
+            p.wait_for_timeout(100)
+        with open(path) as f:
+            self.assertTrue(f.read().startswith("# Setup guide"))
+        p.reload()
+        self.open_editor()
+        expect(p.locator("#docList")).to_contain_text("Setup guide")
+        # Another editor never sees it.
+        _, bo = self.login_as("bo")
+        expect(self.page.locator("#docList")).not_to_contain_text("Setup guide")
+        self.assertFalse(os.path.exists(os.path.join(self.work("bo"), "setup-guide.md")))
+        ann.close()
+        bo.close()
+        self.assertEqual(self.problems, [])
+
+    def test_own_saves_dont_relist_the_files_but_other_pages_do(self):
+        c, ctx = self.login_as("ann")
+        p = self.page
+        p.locator("#emptyNew").click()
+        p.locator("#editor").fill("# Quiet\n\nOne.\n")
+        path = os.path.join(self.work("ann"), "quiet.md")
+        for _ in range(100):
+            if os.path.exists(path):
+                break
+            p.wait_for_timeout(100)
+        lists = []
+        p.on("request", lambda r: "/api/fs/tree" in r.url and lists.append(r.url))
+        # Typing and saving for a while: no 3-second polling, and our own saves need no new listing.
+        for i in range(3):
+            p.locator("#editor").press("End")
+            p.locator("#editor").type(f" more {i}.")
+            p.wait_for_timeout(2500)
+        with open(path) as f:
+            self.assertIn("more 2.", f.read())
+        self.assertEqual(lists, [])
+        # Another page of Ann's adds a page: this one hears of it and looks again.
+        from app.tests.test_gitcore import put
+
+        c.refresh_csrf()
+        put(c, "elsewhere.md", b"# Elsewhere\n")
+        expect(p.locator("#docList")).to_contain_text("Elsewhere", timeout=10000)
+        self.assertTrue(lists)
+        ctx.close()
+        self.assertEqual(self.problems, [])
+
+    def test_pictures_come_from_the_working_copy(self):
+        c, ctx = self.login_as("ann")
+        c.refresh_csrf()
+        st, _, _ = c.request("PUT", "/api/fs/file?path=assets%2Fdot.png", PNG, headers={"Content-Type": "application/octet-stream"})
+        self.assertEqual(st, 200)
+        st, _, _ = c.request("PUT", "/api/fs/file?path=Guide%2Fpics.md", b"# Pics\n\n![dot](../assets/dot.png)\n", headers={"Content-Type": "application/octet-stream"})
+        self.assertEqual(st, 200)
+        p = self.page
+        p.reload()
+        self.open_editor()
+        expect(p.locator("#docList")).to_contain_text("Guide")
+        if not p.locator("#docList").get_by_text("Pics").is_visible():
+            p.locator("#docList").get_by_text("Guide").click()
+        p.locator("#docList").get_by_text("Pics").click()
+        img = p.locator("#preview img")
+        expect(img).to_have_attribute("src", re.compile("^blob:"))
+        self.assertEqual(img.evaluate("i => i.naturalWidth"), 1)
+        ctx.close()
+        self.assertEqual(self.problems, [])
+
+
+    def test_commit_notice_and_update(self):
+        import subprocess
+
+        _, ctx = self.login_as("ann")
+        p = self.page
+        p.locator("#emptyNew").click()
+        p.locator("#editor").fill("# Setup guide\n\nHello.\n")
+        p.locator("#gitBtn").click()
+        p.get_by_role("button", name="Commit now").click(timeout=15000)
+        expect(p.locator("#gitLabel")).to_have_text("Draft · 1 commit")
+        # Someone else publishes to main.
+        repo = self.run_.app.cfg.hosted_repo
+        w = os.path.join(self.tmp.name, "other")
+        env = {**os.environ, "GIT_AUTHOR_NAME": "Bo", "GIT_AUTHOR_EMAIL": "b@x", "GIT_COMMITTER_NAME": "Bo", "GIT_COMMITTER_EMAIL": "b@x"}
+        for args in (["clone", "-q", repo, w],):
+            subprocess.run(["git", *args], check=True, env=env)
+        with open(os.path.join(w, "intro.md"), "w") as f:
+            f.write("# Intro\n")
+        for args in (["add", "-A"], ["commit", "-q", "-m", "intro"], ["push", "-q", "origin", "HEAD:main"]):
+            subprocess.run(["git", *args], cwd=w, check=True, env=env)
+        if p.locator("#gitPop").is_hidden():
+            p.locator("#gitBtn").click()
+        p.get_by_role("button", name="Check for updates").click()
+        expect(p.locator("#gitBarMsg")).to_have_text("main changed upstream: 1 file by Bo.")
+        p.locator("#gitBar").get_by_role("button", name="Update now").click()
+        expect(p.locator("#docList")).to_contain_text("Intro")
+        expect(p.locator("#gitBar")).to_be_hidden()
+        ctx.close()
+        self.assertEqual(self.problems, [])
+
+
+SITE = {
+    "README.md": b"# Handbook\n\nStart with [setting up](guide/setup.md#install).\n",
+    "guide/README.md": b"# Guide\n",
+    "guide/setup.md": b"# Setting up\n\n## Install\n\nRun the installer. #onboarding\n",
+    "ops/deploy.md": b"# Deploying\n\n```mermaid\nflowchart LR\n  A[Merge] --> B[Build]\n```\n\nSee [[Setting up]].\n",
+}
+
+
+def publish(run, tmp, files, who="Bo"):
+    import subprocess
+
+    env = {**os.environ, "GIT_AUTHOR_NAME": who, "GIT_AUTHOR_EMAIL": "b@x", "GIT_COMMITTER_NAME": who, "GIT_COMMITTER_EMAIL": "b@x"}
+    w = os.path.join(tmp, "other")
+    if not os.path.isdir(w):
+        subprocess.run(["git", "clone", "-q", run.app.cfg.hosted_repo, w], check=True, env=env, capture_output=True)
+    elif subprocess.run(["git", "ls-remote", "--heads", "origin", "main"], cwd=w, capture_output=True, env=env).stdout:
+        subprocess.run(["git", "pull", "-q", "--rebase", "origin", "main"], cwd=w, check=True, env=env)
+    for p, data in files.items():
+        os.makedirs(os.path.dirname(os.path.join(w, p)) or w, exist_ok=True)
+        with open(os.path.join(w, p), "wb") as f:
+            f.write(data)
+    for args in (["add", "-A"], ["commit", "-q", "-m", "docs"], ["push", "-q", "origin", "HEAD:main"]):
+        subprocess.run(["git", *args], cwd=w, check=True, env=env)
+    run.app.mirror.refresh(force=True)
+
+
+@unittest.skipUnless(sync_playwright, "playwright is not installed")
+class SiteUITest(BrowserTest):
+    """Read mode: the repository as a documentation site, and switching to the editor and back."""
+
+    login_as, work = EditorUITest.login_as, EditorUITest.work
+
+    def visit(self, login):
+        """Logged in, on the site (not the editor)."""
+        c = self.run_.client()
+        st, _, _ = c.post("/api/register", {"invite": self.run_.app.accounts.create_invite(), "login": login, "name": login, "email": f"{login}@example.com", "method": "key"})
+        self.assertEqual(st, 200)
+        publish(self.run_, self.tmp.name, SITE)
+        name, value = c.cookie.split("=", 1)
+        self.page.context.add_cookies([{"name": name, "value": value, "url": self.base}])
+        return c
+
+    def test_pages_nav_links_and_diagrams(self):
+        self.visit("ann")
+        p = self.page
+        p.goto(self.base + "/")
+        expect(p.locator(".site-doc h1")).to_have_text("Handbook")
+        expect(p.locator(".site-tree")).to_contain_text("Guide")
+        expect(p.locator("#site")).not_to_contain_text("null")
+        # A relative link to a page, with a heading: the site address, scrolled to the heading.
+        p.locator(".site-doc").get_by_role("link", name="setting up").click()
+        expect(p.locator(".site-doc h1")).to_have_text("Setting up")
+        self.assertTrue(p.url.endswith("/docs/guide/setup#install"), p.url)
+        expect(p.locator(".site-crumbs")).to_contain_text("guide")
+        expect(p.locator(".site-tree [aria-current=page]")).to_have_text("Setting up")
+        expect(p.locator(".site-meta")).to_contain_text("Last changed by Bo")
+        expect(p.locator(".site-backlinks")).to_contain_text("Handbook")
+        expect(p.locator(".site-backlinks")).to_contain_text("Deploying")
+        # The tag is a link to its page.
+        p.locator(".site-doc a.tag").click()
+        expect(p.locator(".site-doc h1")).to_have_text("#onboarding")
+        expect(p.locator(".site-doc")).to_contain_text("Setting up")
+        # Diagrams render; [[wiki links]] still work.
+        p.goto(self.base + "/docs/ops/deploy")
+        expect(p.locator(".site-doc .mmd svg")).to_have_count(1)
+        p.locator(".site-doc a.wikilink").click()
+        expect(p.locator(".site-doc h1")).to_have_text("Setting up")
+        # Back and forward, and an address with nothing there.
+        p.go_back()
+        expect(p.locator(".site-doc h1")).to_have_text("Deploying")
+        p.goto(self.base + "/docs/nothing/here")
+        expect(p.locator(".site-doc h1")).to_have_text("No page at this address")
+        self.assertEqual(self.problems, [])
+
+    def test_edit_done_and_draft(self):
+        self.visit("ann")
+        p = self.page
+        p.goto(self.base + "/docs/guide/setup")
+        expect(p.locator(".site-doc h1")).to_have_text("Setting up")
+        p.keyboard.press("e")
+        expect(p.locator("#docName")).to_have_text("Setting up")
+        ed = p.locator("#editor")
+        ed.focus()
+        p.keyboard.press("ControlOrMeta+ArrowDown")
+        p.keyboard.type("\nAsk for VPN access. See [[Depl")
+        expect(p.locator(".wl-pop:not(.mc-pop)")).to_be_visible()
+        p.keyboard.press("Enter")
+        self.assertIn("See [Deploying](../ops/deploy.md)", ed.input_value(), "[[ completion writes a standard relative link")
+        p.locator("#doneBtn").click()
+        expect(p.locator(".site-draft")).to_be_visible()
+        self.assertTrue(p.url.endswith("/docs/guide/setup"), p.url)
+        expect(p.locator(".site-doc")).to_contain_text("Ask for VPN access")
+        expect(p.locator(".site-tree [aria-current=page] .draft-dot")).to_have_count(1)
+        p.locator(".site-doc").get_by_role("link", name="Deploying").click()
+        expect(p.locator(".site-doc h1")).to_have_text("Deploying")
+        p.locator(".site-search").fill("vpn")
+        p.keyboard.press("Enter")
+        expect(p.locator(".site-results li")).to_have_count(1)
+        expect(p.locator(".site-results .draft-dot")).to_have_count(1)
+        self.assertEqual(self.problems, [])
+
+
+DEPLOY = (b"# Deploying\n\nEvery merge deploys to staging.\n\n## The pipeline\n\n```mermaid\nflowchart LR\n  A[Merge] --> B[Build]\n```\n\n"
+          b"## Rolling back\n\nUse the previous tag.\n")
+
+
+@unittest.skipUnless(sync_playwright, "playwright is not installed")
+class MergeUITest(BrowserTest):
+    """Conflicts in an update are resolved in the editor; versions come from git."""
+
+    login_as, work = EditorUITest.login_as, EditorUITest.work
+
+    def test_resolve_conflicts_in_the_editor(self):
+        c, ctx = self.login_as("ann")
+        publish(self.run_, self.tmp.name, {"ops/deploy.md": DEPLOY})
+        acct = next(u.account for u in self.run_.app.mirror.users() if u.login == "ann")
+        r = self.run_.app.gitsvc.repo(acct)
+        r.update()
+        from app.tests.test_gitcore import put
+
+        c.refresh_csrf()
+
+        put(c, "ops/deploy.md", DEPLOY.replace(b"B[Build]", b"B[Build] --> T{Tests}"))
+        r.commit()
+        publish(self.run_, self.tmp.name, {"ops/deploy.md": DEPLOY.replace(b"B[Build]", b"B[Build] --> P[Production]").replace(b"previous tag.", b"previous tag, then tell the team.")})
+        p = self.page
+        p.locator("#gitBtn").click()
+        p.get_by_role("button", name="Check for updates").click()
+        p.locator("#gitBar").get_by_role("button", name="Update now").click()
+        dlg = p.locator(".merge-dlg")
+        expect(dlg).to_be_visible()
+        expect(dlg.locator(".mg-conflict .mg-ours svg")).to_have_count(1)
+        expect(dlg.locator(".mg-conflict .mg-theirs svg")).to_have_count(1)
+        expect(dlg.get_by_role("button", name="Finish update")).to_be_disabled()
+        # Not now: nothing changed, and the banner brings the view back.
+        dlg.get_by_role("button", name="Not now").click()
+        expect(dlg).to_have_count(0)
+        p.locator("#gitBar").get_by_role("button", name="Resolve").click()
+        dlg = p.locator(".merge-dlg")
+        dlg.get_by_role("button", name="Edit…").click()
+        dlg.locator("textarea").fill("```mermaid\nflowchart LR\n  A[Merge] --> B[Build] --> T{Tests} --> P[Production]\n```\n\n")
+        dlg.get_by_role("button", name="Use this").click()
+        dlg.get_by_role("button", name="Finish update").click()
+        expect(dlg).to_have_count(0)
+        expect(p.locator("#gitBar")).to_be_hidden()
+        with open(os.path.join(self.work("ann"), "ops", "deploy.md"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("T{Tests} --> P[Production]", text)
+        self.assertIn("then tell the team", text, "the part only main changed came along")
+        self.assertNotIn("<<<<<<<", text)
+        ctx.close()
+        self.assertEqual([m for m in self.problems if "status of 409" not in m], [])
+
+    def test_history_in_the_site_and_the_editor(self):
+        c, ctx = self.login_as("ann")
+        publish(self.run_, self.tmp.name, {"ops/deploy.md": DEPLOY})
+        publish(self.run_, self.tmp.name, {"ops/deploy.md": DEPLOY.replace(b"previous tag.", b"previous release tag.")})
+        acct = next(u.account for u in self.run_.app.mirror.users() if u.login == "ann")
+        self.run_.app.gitsvc.repo(acct).update()
+        p = self.page
+        p.goto(self.base + "/docs/ops/deploy")
+        p.locator(".site-meta").get_by_role("link", name="History").click()
+        expect(p.locator(".site-versions li")).to_have_count(2)
+        expect(p.locator(".site-v-doc .mmd svg")).to_have_count(1)
+        p.locator(".site-versions li").nth(1).locator("a").click()
+        expect(p.locator(".site-versions li").nth(1).locator("a")).to_have_attribute("aria-current", "true")
+        p.get_by_role("link", name="Changes since").click()
+        expect(p.locator(".site-diff .add")).to_contain_text("previous release tag")
+        expect(p.locator(".site-diff .del")).to_contain_text("previous tag.")
+        # The editor's history: the same versions, and restore.
+        p.goto(self.base + "/docs/ops/deploy")
+        expect(p.locator(".site-article h1")).to_have_text("Deploying")  # the site's keys are listened to from here on
+        p.keyboard.press("e")
+        expect(p.locator("#docName")).to_have_text("Deploying")
+        p.locator("#moreBtn").click()
+        p.get_by_role("menuitem", name="Version history").click()
+        expect(p.locator("#histList .hist-item")).to_have_count(2)
+        p.locator("#histList .hist-item").nth(1).click()
+        expect(p.locator("#histContent .diff")).to_contain_text("previous tag.")
+        p.locator("#histRestore").click()
+        expect(p.locator("#editor")).to_have_value(re.compile("Use the previous tag\\."))
+        ctx.close()
+        self.assertEqual(self.problems, [])
+
+
+@unittest.skipUnless(sync_playwright, "playwright is not installed")
+class PublishUITest(BrowserTest):
+    """Publishing a draft from the branch panel: one commit on main, conflicts resolved on the way."""
+
+    login_as, work = EditorUITest.login_as, EditorUITest.work
+
+    def test_publish_after_resolving_conflicts(self):
+        from app.tests.test_gitcore import git, put
+
+        c, ctx = self.login_as("ann")
+        app = self.run_.app
+        publish(self.run_, self.tmp.name, {"ops/deploy.md": DEPLOY})
+        acct = next(u.account for u in app.mirror.users() if u.login == "ann")
+        app.gitsvc.repo(acct).update()
+        c.refresh_csrf()
+        put(c, "ops/deploy.md", DEPLOY.replace(b"previous tag.", b"previous tag, said Ann."))
+        put(c, "ops/checklist.md", b"# Release checklist\n\n- [ ] Tag it\n")
+        app.gitsvc.repo(acct).commit()
+        publish(self.run_, self.tmp.name, {"ops/deploy.md": DEPLOY.replace(b"previous tag.", b"previous tag, said Bo.")})
+        before = git("--git-dir", app.cfg.hosted_repo, "rev-parse", "main")
+        p = self.page
+        p.goto(self.base + "/docs/ops/checklist")
+        expect(p.locator(".site-draft")).to_have_text("Draft")
+        p.keyboard.press("e")
+        p.locator("#gitBtn").click()
+        p.get_by_role("button", name="Publish…").click()
+        dlg = p.locator(".pub-dlg")
+        expect(dlg.locator(".pub-files li")).to_have_count(2)
+        expect(dlg).to_contain_text("Release checklist")
+        dlg.locator("#pubTitle").fill("Add the release checklist")
+        dlg.locator("#pubGo").click()
+        # Main changed the same lines: the resolution view first, then publishing goes on.
+        merge = p.locator(".merge-dlg")
+        expect(merge).to_be_visible()
+        merge.locator(".mg-conflict").first.get_by_role("button", name="Use yours").click()
+        merge.get_by_role("button", name="Finish update").click()
+        expect(p.locator(".toast")).to_contain_text("Published to main")
+        expect(p.locator("#gitLabel")).to_have_text("main")
+        self.assertEqual(git("--git-dir", app.cfg.hosted_repo, "log", "-1", "--format=%s|%an", "main"), "Add the release checklist|ann")
+        self.assertEqual(git("--git-dir", app.cfg.hosted_repo, "rev-list", "--count", f"{before}..main"), "1")
+        self.assertIn("said Ann", git("--git-dir", app.cfg.hosted_repo, "show", "main:ops/deploy.md"))
+        # The site has it as published now: no draft marks.
+        p.goto(self.base + "/docs/ops/checklist")
+        expect(p.locator(".site-article h1")).to_have_text("Release checklist")
+        expect(p.locator(".site-draft")).to_have_count(0)
+        expect(p.locator(".draft-dot")).to_have_count(0)
+        ctx.close()
+        self.assertEqual([m for m in self.problems if "status of 409" not in m], [])
+
+
+GUIDE = b"# Guide\n\nStep one.\n\n## Later\n\nStep two.\n"
+
+
+@unittest.skipUnless(sync_playwright, "playwright is not installed")
+class PresenceOfflineUITest(BrowserTest):
+    """Who else has a page open; saving without a connection, merged or resolved when it is back."""
+
+    login_as, work = EditorUITest.login_as, EditorUITest.work
+
+    def open_guide(self, login):
+        c, ctx = self.login_as(login)
+        p = self.page
+        p.goto(self.base + "/docs/guide?edit")
+        expect(p.locator("#docName")).to_have_text("Guide")
+        return c, ctx, p
+
+    def file(self, login):
+        with open(os.path.join(self.work(login), "guide.md"), encoding="utf-8") as f:
+            return f.read()
+
+    def test_presence(self):
+        publish(self.run_, self.tmp.name, {"guide.md": GUIDE})
+        _, actx, a = self.open_guide("ann")
+        _, bctx, b = self.open_guide("bo")
+        expect(a.locator(".tab .pres-a")).to_have_text("B")
+        expect(a.locator("#docList .pres")).to_have_attribute("title", "bo has this page open too")
+        expect(b.locator("#docSub")).to_contain_text("ann has this page open too")
+        b.locator("#doneBtn").click()   # back to reading: no longer editing it
+        expect(a.locator(".tab .pres")).to_have_count(0)
+        actx.close(); bctx.close()
+        self.assertEqual(self.problems, [])
+
+    def test_offline_edits_are_sent_when_back_and_merged(self):
+        publish(self.run_, self.tmp.name, {"guide.md": GUIDE})
+        c, ctx, p = self.open_guide("ann")
+        from app.tests.test_gitcore import put
+
+        c.refresh_csrf()
+        ctx.set_offline(True)
+        p.locator("#editor").fill(GUIDE.decode().replace("Step one.", "Step one, written offline."))
+        expect(p.locator("#netBadge")).to_have_text("Offline · 1 change waiting")
+        self.assertNotIn("offline", self.file("ann"))
+        # Meanwhile another window of Ann's saves a change to another part of the page.
+        put(c, "guide.md", GUIDE.replace(b"Step two.", b"Step two, from the other window."))
+        ctx.set_offline(False)
+        expect(p.locator("#netBadge")).to_be_hidden()
+        text = self.file("ann")
+        self.assertIn("Step one, written offline.", text)
+        self.assertIn("Step two, from the other window.", text)
+        expect(p.locator("#editor")).to_have_value(text)
+        ctx.close()
+        self.assertEqual([m for m in self.problems if "ERR_INTERNET_DISCONNECTED" not in m and "status of 409" not in m], [])
+
+    def test_an_offline_edit_after_a_rename_is_no_conflict(self):
+        publish(self.run_, self.tmp.name, {"guide.md": GUIDE})
+        c, ctx, p = self.open_guide("ann")
+        # Renamed while online (as the editor does it), then written to while offline.
+        p.evaluate("async () => { const { root } = await import('/static/editor/backend.js'); await (await root.getFileHandle('guide.md')).move('moved.md'); }")
+        ctx.set_offline(True)
+        p.evaluate("""async (text) => {
+          const { root } = await import('/static/editor/backend.js');
+          const w = await (await root.getFileHandle('moved.md')).createWritable();
+          await w.write(text); await w.close();
+        }""", GUIDE.decode().replace("Step one.", "Step one, after the rename."))
+        expect(p.locator("#netBadge")).to_contain_text("1 change waiting")
+        ctx.set_offline(False)
+        expect(p.locator("#netBadge")).to_be_hidden()
+        expect(p.locator(".merge-dlg")).to_have_count(0)
+        with open(os.path.join(self.work("ann"), "moved.md"), encoding="utf-8") as f:
+            self.assertIn("Step one, after the rename.", f.read())
+        ctx.close()
+        self.assertEqual([m for m in self.problems if "ERR_INTERNET_DISCONNECTED" not in m], [])
+
+    def set_cookie(self, ctx, value):
+        ctx.add_cookies([{"name": self.run_.app.cookie_name, "value": value, "url": self.base}])
+
+    def test_a_stale_queue_never_reaches_another_account(self):
+        """Plan (Security, Verification): a stale offline queue after a user switch."""
+        publish(self.run_, self.tmp.name, {"guide.md": GUIDE})
+        ann, ctx, p = self.open_guide("ann")
+        ctx.set_offline(True)
+        p.locator("#editor").fill(GUIDE.decode().replace("Step one.", "Step one, ANN-OFFLINE."))
+        expect(p.locator("#netBadge")).to_have_text("Offline · 1 change waiting")
+        # Bo logs in, in the same browser: the cookie is his now, Ann's page is still open.
+        bo = self.run_.client()
+        st, _, body = bo.post("/api/register", {"invite": self.run_.app.accounts.create_invite(), "login": "bo", "name": "bo", "email": "bo@example.com", "method": "key"})
+        self.assertEqual(st, 200)
+        self.set_cookie(ctx, bo.cookie.split("=", 1)[1])
+        ctx.set_offline(False)
+        # Ann's page notices the answers are Bo's, and starts over as Bo (with Bo's own, empty, queue).
+        bo_work = os.path.join(self.run_.app.cfg.data_dir, "users", body["user"]["account"], "work")
+        for _ in range(100):
+            if os.path.isdir(bo_work):
+                break
+            p.wait_for_timeout(100)
+        expect(p.locator("#wsName")).to_have_text("Documents")
+        expect(p.locator("#netBadge")).to_be_hidden()
+        p.wait_for_timeout(1500)
+        with open(os.path.join(bo_work, "guide.md"), encoding="utf-8") as f:
+            self.assertNotIn("ANN-OFFLINE", f.read())
+        self.assertNotIn("ANN-OFFLINE", self.file("ann"))
+        # Ann logs in again: her change was kept for her, and goes to her own copy.
+        self.set_cookie(ctx, ann.cookie.split("=", 1)[1])
+        p.goto(self.base + "/docs/guide?edit")
+        for _ in range(100):
+            if "ANN-OFFLINE" in self.file("ann"):
+                break
+            p.wait_for_timeout(100)
+        self.assertIn("Step one, ANN-OFFLINE.", self.file("ann"))
+        expect(p.locator("#netBadge")).to_be_hidden()
+        with open(os.path.join(bo_work, "guide.md"), encoding="utf-8") as f:
+            self.assertNotIn("ANN-OFFLINE", f.read())
+        ctx.close()
+        # The one write Ann's page tried with Bo's cookie was refused (403, wrong CSRF token): expected.
+        self.assertEqual([m for m in self.problems if "ERR_INTERNET_DISCONNECTED" not in m and "Another account" not in m and "status of 403" not in m], [])
+
+    def test_a_new_session_of_the_same_account_takes_over_the_queue(self):
+        """Logged in again elsewhere (a new session and CSRF token): the waiting change still goes."""
+        publish(self.run_, self.tmp.name, {"guide.md": GUIDE})
+        ann, ctx, p = self.open_guide("ann")
+        ctx.set_offline(True)
+        p.locator("#editor").fill(GUIDE.decode().replace("Step one.", "Step one, kept."))
+        expect(p.locator("#netBadge")).to_have_text("Offline · 1 change waiting")
+        app = self.run_.app
+        old = next(s for s in app.sessions.all() if s.role == "editor" and s.info.get("login") == "ann")
+        cookie, _ = app.sessions.create(old.account, "editor", old.info)
+        app.sessions.delete(old.id)
+        self.set_cookie(ctx, cookie)
+        ctx.set_offline(False)
+        expect(p.locator("#netBadge")).to_be_hidden()
+        self.assertIn("Step one, kept.", self.file("ann"))
+        ctx.close()
+        self.assertEqual([m for m in self.problems if "ERR_INTERNET_DISCONNECTED" not in m and "status of 403" not in m], [])
+
+    def test_offline_conflict_is_resolved_in_the_merge_view(self):
+        publish(self.run_, self.tmp.name, {"guide.md": GUIDE})
+        c, ctx, p = self.open_guide("ann")
+        from app.tests.test_gitcore import put
+
+        c.refresh_csrf()
+        ctx.set_offline(True)
+        p.locator("#editor").fill(GUIDE.decode().replace("Step one.", "Step one, offline."))
+        expect(p.locator("#netBadge")).to_have_text("Offline · 1 change waiting")
+        put(c, "guide.md", GUIDE.replace(b"Step one.", b"Step one, other window."))
+        ctx.set_offline(False)
+        dlg = p.locator(".merge-dlg")
+        expect(dlg).to_contain_text("Changes made while offline")
+        expect(p.locator("#netBadge")).to_have_text("1 change needs a decision")
+        dlg.locator(".mg-conflict").first.get_by_role("button", name="Use yours").click()
+        dlg.get_by_role("button", name="Save").click()
+        expect(dlg).to_have_count(0)
+        expect(p.locator("#netBadge")).to_be_hidden()
+        self.assertIn("Step one, offline.", self.file("ann"))
+        self.assertNotIn("other window", self.file("ann"))
+        ctx.close()
+        self.assertEqual([m for m in self.problems if "ERR_INTERNET_DISCONNECTED" not in m and "status of 409" not in m], [])
+
+
+SLIDES = b"# Kickoff\n\nWhy we are here.\n\n```mermaid\nflowchart LR\n  A[Plan] --> B[Build]\n```\n\n---\n\n# Next steps\n\nSee [the guide](guide.md).\n"
+
+
+@unittest.skipUnless(sync_playwright, "playwright is not installed")
+class FeatureUITest(BrowserTest):
+    """The port check (plan: md-editor features to port): md-editor's features, run against this
+    app, with what is per user (pins, goals, tabs, settings) kept on the server across reloads."""
+
+    login_as, work = EditorUITest.login_as, EditorUITest.work
+
+    def open(self, path, title):
+        p = self.page
+        p.goto(self.base + f"/docs/{path}?edit")
+        expect(p.locator("#docName")).to_have_text(title)
+        return p
+
+    def more(self, name):
+        self.page.locator("#moreBtn").click()
+        self.page.get_by_role("menuitem", name=re.compile("^" + re.escape(name))).click()
+
+    def command(self, name):
+        p = self.page
+        p.keyboard.press("ControlOrMeta+P")
+        p.locator("#qsInput").fill("> " + name)
+        p.locator(".qs-item").first.click()
+
+    def test_presentation_focus_viewer_and_tabs(self):
+        publish(self.run_, self.tmp.name, {"talk.md": SLIDES, "guide.md": GUIDE})
+        _, ctx = self.login_as("ann")
+        p = self.open("talk", "Kickoff")
+        # Presentation: slides at ---, arrows, Esc.
+        p.locator("#presentBtn").click()
+        show = p.locator(".present")
+        expect(show.locator(".pr-count")).to_have_text("1 / 2")
+        expect(show.locator(".pr-stage svg")).to_have_count(1)
+        p.keyboard.press("ArrowRight")
+        expect(show.locator(".pr-count")).to_have_text("2 / 2")
+        p.keyboard.press("Escape")
+        expect(show).to_have_count(0)
+        # Focus mode, and out again.
+        self.more("Focus mode")
+        expect(p.locator(".app.focus")).to_have_count(1)
+        p.keyboard.press("Escape")
+        expect(p.locator(".app.focus")).to_have_count(0)
+        # The diagram viewer.
+        p.locator("#preview .mmd [data-mm='zoom']").click()
+        expect(p.locator("#mmDialog")).to_be_visible()
+        expect(p.locator("#mmStage svg.mm-svg")).to_have_count(1)
+        p.keyboard.press("Escape")
+        # Tabs: a link opens the page; close it and reopen it.
+        p.locator("#preview a", has_text="the guide").click()
+        expect(p.locator("#docName")).to_have_text("Guide")
+        expect(p.locator("#tabList .tab")).to_have_count(2)
+        p.locator("#tabList .tab.active .tab-x").click()
+        expect(p.locator("#tabList .tab")).to_have_count(1)
+        p.locator("#tabAll").click()
+        p.get_by_role("menuitem", name=re.compile("^Reopen closed tab")).click()
+        expect(p.locator("#tabList .tab")).to_have_count(2)
+        # Find and replace, on this page only.
+        self.more("Find and replace")
+        p.locator("#findInput").fill("Step")
+        expect(p.locator("#findCount")).to_contain_text("2")
+        ctx.close()
+        self.assertEqual(self.problems, [])
+
+    def test_pins_goals_and_tabs_are_kept_per_user(self):
+        publish(self.run_, self.tmp.name, {"talk.md": SLIDES, "guide.md": GUIDE})
+        _, ctx = self.login_as("ann")
+        p = self.open("guide", "Guide")
+        self.more("Pin to top")
+        expect(p.locator("#docList .doc", has_text="Guide").locator("use[href='#i-pin-fill']").first).to_be_attached()
+        p.locator("#goalBtn").click()
+        p.locator("#promptInput").fill("500")
+        p.locator("#promptOk").click()
+        expect(p.locator("#goalLabel")).to_contain_text("500")
+        p.locator("#tabList .tab").first.dblclick()   # keep it open (a page opened from the site starts as a preview tab)
+        p.locator("#docList .doc", has_text="Kickoff").first.locator(".doc-main").dblclick()
+        p.wait_for_timeout(500)
+        expect(p.locator("#tabList .tab")).to_have_count(2)
+        p.wait_for_timeout(800)  # the settings go to the server after a short pause
+        p.reload()
+        expect(p.locator("#docName")).to_have_text("Guide")
+        expect(p.locator("#docList .doc", has_text="Guide").locator("use[href='#i-pin-fill']").first).to_be_attached()
+        expect(p.locator("#goalLabel")).to_contain_text("500")
+        expect(p.locator("#tabList .tab")).to_have_count(2)
+        # Kept on the server, not in the repository.
+        from app.tests.test_gitcore import git
+
+        self.assertEqual(git("status", "--porcelain", cwd=self.work("ann")), "", "nothing written to the repository")
+        self.assertEqual(git("branch", "--show-current", cwd=self.work("ann")), "main", "and nothing committed")
+        ctx.close()
+        self.assertEqual(self.problems, [])
+
+    def test_templates_daily_note_and_exports(self):
+        publish(self.run_, self.tmp.name, {"guide.md": GUIDE, "templates/README.md": b"# Templates\n\nPages here are offered as templates.\n",
+                                           "templates/meeting.md": b"# {{title}}\n\nHeld on {{date}}.\n\n{{cursor}}\n"})
+        _, ctx = self.login_as("ann")
+        p = self.open("guide", "Guide")
+        today = __import__("datetime").date.today().isoformat()
+        # New from template: the repo's templates folder, without its README.
+        self.more("New from template")
+        expect(p.locator(".qs-item")).to_have_count(1)
+        expect(p.locator(".qs-item")).to_contain_text("{{title}}")
+        p.locator(".qs-item").click()
+        p.locator("#promptInput").fill("Kickoff meeting")
+        p.locator("#promptOk").click()
+        expect(p.locator("#docName")).to_have_text("Kickoff meeting")
+        expect(p.locator("#editor")).to_have_value(f"# Kickoff meeting\n\nHeld on {today}.\n\n\n")
+        path = os.path.join(self.work("ann"), "kickoff-meeting.md")
+        for _ in range(100):
+            if os.path.exists(path):
+                break
+            p.wait_for_timeout(100)
+        self.assertTrue(os.path.exists(path))
+        # Today's note, in daily/.
+        self.more("Today's note")
+        expect(p.locator("#docName")).to_have_text(today)
+        note = os.path.join(self.work("ann"), "daily", f"{today}.md")
+        for _ in range(100):
+            if os.path.exists(note):
+                break
+            p.wait_for_timeout(100)
+        self.assertTrue(os.path.exists(note), os.listdir(self.work("ann")))
+        # Exports.
+        self.open("guide", "Guide")
+        with p.expect_download() as d:
+            self.more("Download .md")
+        self.assertEqual(d.value.suggested_filename, "Guide.md")
+        with open(d.value.path(), "rb") as f:
+            self.assertEqual(f.read(), GUIDE)
+        with p.expect_download() as d:
+            self.more("Export as HTML")
+        with open(d.value.path(), encoding="utf-8") as f:
+            html = f.read()
+        self.assertIn("<h2", html)
+        self.assertIn("Step two.", html)
+        ctx.close()
+        self.assertEqual(self.problems, [])
+
+    def test_references_graph_and_switcher(self):
+        publish(self.run_, self.tmp.name, {"talk.md": SLIDES, "guide.md": GUIDE})
+        _, ctx = self.login_as("ann")
+        p = self.open("talk", "Kickoff")
+        self.command("Markdown reference")
+        expect(p.locator("#refDialog")).to_be_visible()
+        p.keyboard.press("Escape")
+        self.command("Mermaid reference")
+        expect(p.locator("#refDialog")).to_be_visible()
+        p.keyboard.press("Escape")
+        self.more("Link graph")
+        expect(p.locator("#graphDialog")).to_be_visible()
+        expect(p.locator("#graphDialog svg")).to_have_count(1)
+        p.keyboard.press("Escape")
+        p.keyboard.press("ControlOrMeta+P")
+        p.locator("#qsInput").fill("guide")
+        p.keyboard.press("Enter")
+        expect(p.locator("#docName")).to_have_text("Guide")
+        ctx.close()
+        self.assertEqual(self.problems, [])
+
+
+@unittest.skipUnless(sync_playwright, "playwright is not installed")
+class QuotaUITest(BrowserTest):
+    def make_config(self):
+        return make_config(self.tmp.name, quota_mb=1)
+
+    login_as, work = EditorUITest.login_as, EditorUITest.work
+
+    def test_a_full_quota_is_said_not_queued(self):
+        publish(self.run_, self.tmp.name, {"guide.md": GUIDE})
+        _, ctx = self.login_as("ann")
+        p = self.page
+        p.goto(self.base + "/docs/guide?edit")
+        expect(p.locator("#docName")).to_have_text("Guide")
+        p.locator("#editor").fill(GUIDE.decode() + "\n" + ("Lorem ipsum dolor sit amet. " * 40000))  # ~1.1 MB
+        expect(p.locator(".toast").last).to_contain_text("MB limit")
+        expect(p.locator("#netBadge")).to_be_hidden()  # not taken for being offline
+        with open(os.path.join(self.work("ann"), "guide.md"), "rb") as f:
+            self.assertEqual(f.read(), GUIDE)
+        ctx.close()
+        self.assertEqual([m for m in self.problems if "status of 507" not in m and "Could not save" not in m], [])
+
+
+@unittest.skipUnless(sync_playwright, "playwright is not installed")
+class ViewerUITest(BrowserTest):
+    """Viewers (read access on a token host) get the site alone, from main."""
+
+    def make_config(self):
+        from app.tests.support import bare_repo_with_users
+
+        self.bare = bare_repo_with_users(self.tmp.name, files=SITE)
+        return make_config(self.tmp.name, kind="github", upstream_url=self.bare, api_url="https://api.github.test")
+
+    def running_args(self):
+        from app.tests.test_server import TokenServerTest, fake_github
+
+        return (fake_github(TokenServerTest.PEOPLE), "github.test")
+
+    def test_viewer_reads_the_site(self):
+        c = self.run_.client()
+        st, _, body = c.post("/api/login/token", {"token": "tok-vic-1"})
+        self.assertEqual((st, body["user"]["role"]), (200, "viewer"))
+        name, value = c.cookie.split("=", 1)
+        self.page.context.add_cookies([{"name": name, "value": value, "url": self.base}])
+        p = self.page
+        p.goto(self.base + "/docs/ops/deploy")
+        expect(p.locator(".site-doc h1")).to_have_text("Deploying")
+        expect(p.locator(".site-doc .mmd svg")).to_have_count(1)
+        expect(p.locator(".site-edit")).to_have_count(0)
+        expect(p.locator("#app")).to_have_count(0)
+        p.keyboard.press("e")
+        expect(p.locator(".site-doc h1")).to_have_text("Deploying")
+        expect(p.locator(".site-synced")).to_contain_text("Synced")
+        self.assertEqual(self.problems, [])
+
+    def test_viewer_logs_in_and_lands_on_the_site(self):
+        p = self.page
+        p.goto(self.base + "/")
+        p.fill("input[name=token]", "tok-vic-1")
+        p.click("button[type=submit]")
+        expect(p.locator(".site-doc h1")).to_be_visible()
+        expect(p.locator("#app")).to_have_count(0)
+        self.assertEqual(self.problems, [])
+
+
+EXPORT_SITE = {
+    **SITE,
+    "guide/setup.md": b"# Setting up\n\n![The installer](assets/shot.png)\n\n## Install\n\nRun the installer. #onboarding\n\n### On macOS\n\n"
+                      b"Open the installer from Downloads and confirm. Read [the manual](../files/manual.pdf).\n",
+    "guide/assets/shot.png": PNG,
+    "files/manual.pdf": b"%PDF-1.4 not really\n",
+    "ops/hostile.md": b"# Odd <img src=x onerror=\"window.__pwned=1\"> page\n\nThe word installer appears here too.\n",
+}
+
+
+@unittest.skipUnless(sync_playwright, "playwright is not installed")
+class HtmlExportUITest(BrowserTest):
+    """HTML exports, opened from disk with no server: the whole site as a .zip, and one page, each
+    with a search that shows the sections a hit is in and the hit itself."""
+
+    login_as, work, visit = EditorUITest.login_as, EditorUITest.work, SiteUITest.visit
+
+    def offline_page(self):
+        """A browser page with no server behind it; policy violations and errors count as problems."""
+        ctx = self.browser.new_context()
+        page = ctx.new_page()
+        page.on("console", lambda m: m.type in ("error", "warning") and self.problems.append(m.text))
+        page.on("pageerror", lambda e: self.problems.append(str(e)))
+        page.on("request", lambda r: not r.url.startswith(("file:", "data:")) and self.problems.append("request " + r.url))
+        page.add_init_script("document.addEventListener('securitypolicyviolation', e => console.error('CSP ' + e.violatedDirective + ' ' + e.blockedURI))")
+        return ctx, page
+
+    def test_the_whole_site_as_static_pages_with_search(self):
+        import zipfile
+
+        self.visit("ann")
+        publish(self.run_, self.tmp.name, EXPORT_SITE)
+        p = self.page
+        p.goto(self.base + "/")
+        expect(p.locator(".site-doc h1")).to_have_text("Handbook")
+        with p.expect_download() as d:
+            p.get_by_role("button", name="Download as HTML").click()
+        expect(p.locator(".site-side-foot [role=status]")).to_contain_text("Downloaded 5 pages and 2 files.")
+        out = os.path.join(self.tmp.name, "unzipped")
+        with zipfile.ZipFile(d.value.path()) as z:
+            names = set(z.namelist())
+            z.extractall(out)
+        top = sorted({n.split("/")[0] for n in names})
+        self.assertEqual(len(top), 1, top)
+        site = os.path.join(out, top[0])
+        for f in ("index.html", "guide/index.html", "guide/setup.html", "ops/deploy.html", "ops/hostile.html", "ops/index.html",
+                  "tags/index.html", "tags/onboarding.html", "site-files/site.css", "site-files/search.js", "site-files/search-index.js",
+                  "guide/assets/shot.png", "files/manual.pdf"):
+            self.assertIn(f"{top[0]}/{f}", names)
+        with open(os.path.join(site, "guide/assets/shot.png"), "rb") as f:
+            self.assertEqual(f.read(), PNG)
+        with open(os.path.join(site, "ops/hostile.html"), encoding="utf-8") as f:
+            self.assertNotIn("<img src=x", f.read())
+
+        ctx, q = self.offline_page()
+        q.goto("file://" + os.path.join(site, "index.html"))
+        expect(q.locator(".site-doc h1")).to_have_text("Handbook")
+        expect(q.locator(".site-tree")).to_contain_text("Guide")
+        # Links: a page with its heading; the nav marks where you are; the picture, the tag and the download.
+        q.locator(".site-doc").get_by_role("link", name="setting up").click()
+        expect(q.locator(".site-doc h1")).to_have_text("Setting up")
+        self.assertTrue(q.url.endswith("/guide/setup.html#h-install"), q.url)
+        expect(q.locator(".site-tree [aria-current=page]")).to_have_text("Setting up")
+        expect(q.locator(".site-meta")).to_contain_text("Last changed by Bo")
+        expect(q.locator(".site-backlinks")).to_contain_text("Handbook")
+        expect(q.locator(".site-backlinks")).to_contain_text("Deploying")
+        self.assertTrue(q.locator(".site-doc img").evaluate("i => i.complete && i.naturalWidth === 1"))
+        self.assertEqual(q.locator(".site-doc a", has_text="the manual").get_attribute("href"), "../files/manual.pdf")
+        q.locator(".site-doc a.tag").click()
+        expect(q.locator(".site-doc h1")).to_have_text("#onboarding")
+        q.goto("file://" + os.path.join(site, "ops/deploy.html"))
+        expect(q.locator(".site-doc .mmd svg")).to_have_count(1)
+        q.locator(".site-doc a.wikilink").click()
+        expect(q.locator(".site-doc h1")).to_have_text("Setting up")
+
+        # Search every page: each hit under its page, with the headings it is in and the words marked.
+        q.goto("file://" + os.path.join(site, "ops/deploy.html"))
+        q.keyboard.press("/")
+        q.keyboard.type("installer")
+        panel = q.locator("#mdx-panel")
+        expect(panel).to_be_visible()
+        expect(q.locator("#mdx-status")).to_have_text("3 sections on 2 pages.")
+        group = panel.locator(".mdx-group", has=q.locator(".mdx-page", has_text="Setting up"))
+        paths = group.locator(".mdx-path").evaluate_all("els => els.map(e => [...e.children].map(c => c.textContent))")
+        self.assertEqual(paths, [["Install"], ["Install", "On macOS"]])
+        expect(group.locator(".mdx-snip mark").first).to_have_text("installer")
+        expect(group.locator(".mdx-snip").nth(1)).to_contain_text("Open the installer from Downloads")
+        expect(panel.locator(".mdx-page", has_text="Odd")).to_contain_text("<img")
+        # A hit on another page opens there, with the words marked in that section.
+        group.locator("a.mdx-hit-link").nth(1).click()
+        expect(q.locator(".site-doc h1")).to_have_text("Setting up")
+        self.assertIn("/guide/setup.html?q=installer#h-on-macos", q.url)
+        expect(q.locator("mark.mdx-hit")).to_have_count(1)
+        expect(q.locator("mark.mdx-hit")).to_have_text("installer")
+        self.assertEqual(q.locator("#mdx-q").input_value(), "installer")
+        # A hit on this page: marked in place. Arrows and Enter work too.
+        q.locator("#mdx-q").fill("run the")
+        expect(q.locator("#mdx-status")).to_have_text("1 section.")
+        q.keyboard.press("ArrowDown")
+        q.keyboard.press("Enter")
+        expect(panel).to_be_hidden()
+        expect(q.locator("mark.mdx-hit")).to_have_text(["Run", "the"])
+        self.assertTrue(q.url.endswith("/guide/setup.html?q=installer#h-install"), q.url)
+        q.locator("#mdx-q").fill("nothing like this")
+        expect(q.locator("#mdx-status")).to_have_text("Nothing found for “nothing like this”.")
+        q.keyboard.press("Escape")
+        expect(panel).to_be_hidden()
+        self.assertIsNone(q.evaluate("window.__pwned"))
+        ctx.close()
+        self.assertEqual(self.problems, [])
+
+    def test_one_page_export_searches_itself(self):
+        publish(self.run_, self.tmp.name, {"guide.md": GUIDE + b"\n### Details\n\nStep three, with details.\n"})
+        _, ctx = self.login_as("ann")
+        p = self.page
+        p.goto(self.base + "/docs/guide?edit")
+        expect(p.locator("#docName")).to_have_text("Guide")
+        p.locator("#moreBtn").click()
+        with p.expect_download() as d:
+            p.get_by_role("menuitem", name=re.compile("^Export as HTML")).click()
+        path = os.path.join(self.tmp.name, "guide.html")
+        d.value.save_as(path)
+        ctx.close()
+        ctx, q = self.offline_page()
+        q.goto("file://" + path)
+        expect(q.locator("article.md h1")).to_have_text("Guide")
+        q.locator("#mdx-q").fill("step")
+        expect(q.locator("#mdx-status")).to_have_text("3 sections.")
+        paths = q.locator(".mdx-path").evaluate_all("els => els.map(e => [...e.children].map(c => c.textContent))")
+        self.assertEqual(paths, [["Guide"], ["Guide", "Later"], ["Guide", "Later", "Details"]])
+        expect(q.locator(".mdx-snip mark")).to_have_text(["Step", "Step", "Step"])
+        q.locator("a.mdx-hit-link").nth(2).click()
+        expect(q.locator("mark.mdx-hit")).to_have_text(["Step"])
+        expect(q.locator("mark.mdx-hit")).to_be_in_viewport()
+        self.assertTrue(q.url.endswith("#h-details"), q.url)
+        ctx.close()
+        self.assertEqual(self.problems, [])
+
+    def test_several_pages_in_one_file_search_by_page(self):
+        publish(self.run_, self.tmp.name, {"guide.md": GUIDE, "talk.md": SLIDES})
+        _, ctx = self.login_as("ann")
+        p = self.page
+        p.goto(self.base + "/docs/guide?edit")
+        expect(p.locator("#docName")).to_have_text("Guide")
+        p.locator("#selectBtn").click()
+        p.locator("#selAll").click()
+        p.locator("#selBar [data-sel=export]").click()
+        with p.expect_download() as d:
+            p.get_by_role("menuitem", name=re.compile("^Export HTML")).click()
+        path = os.path.join(self.tmp.name, "both.html")
+        d.value.save_as(path)
+        ctx.close()
+        ctx, q = self.offline_page()
+        q.goto("file://" + path)
+        q.locator("#mdx-q").fill("step")
+        expect(q.locator("#mdx-status")).to_have_text("3 sections.")
+        paths = q.locator(".mdx-path").evaluate_all("els => els.map(e => [...e.children].map(c => c.textContent))")
+        self.assertEqual(paths, [["Kickoff", "Next steps"], ["Guide"], ["Guide", "Later"]],
+                         "a hit in a heading ranks first; each document's title starts its trail; the contents list is not searched")
+        q.locator("#mdx-q").fill("next steps")
+        expect(q.locator("#mdx-status")).to_have_text("1 section.")
+        paths = q.locator(".mdx-path").evaluate_all("els => els.map(e => [...e.children].map(c => c.textContent))")
+        self.assertEqual(paths[0], ["Kickoff", "Next steps"])
+        q.locator("a.mdx-hit-link").first.click()
+        expect(q.locator("mark.mdx-hit")).to_have_text(["Next", "steps"])
+        ctx.close()
+        self.assertEqual(self.problems, [])
+
+if __name__ == "__main__":
+    unittest.main()

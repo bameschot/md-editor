@@ -1,0 +1,483 @@
+"""The read-mode site's data: nav, pages, search, backlinks, tags and raw files.
+
+S2/G2: one shared index is built from upstream main (the mirror), cached per commit, with each
+document's parse cached by its git blob id (so every user shares them). Viewers read main. An
+editor reads their own working copy: the files that differ from main (`git diff <main>` plus
+untracked files) are read from disk, parsed and laid over the shared index, and marked as drafts.
+Local mode does the same with the checkout, over its upstream branch.
+
+Paths from the client go through files.check_path (no `..`, `.git` or `.docs-editor/`), and
+working-copy files are read through the guarded Tree. Hidden paths, node_modules, the templates
+folder and SUMMARY.md are left out of the nav; `.docs-editor/` never appears anywhere.
+"""
+
+import hashlib
+import posixpath
+import re
+import threading
+from collections import OrderedDict
+from urllib.parse import quote
+
+from . import mdindex
+from .files import IMAGE_TYPES, FileError, check_path, ext_of, image_type
+
+PARSE_CACHE = 20000
+MAX_RESULTS = 50
+DOC_EXT = ".md"
+
+
+def blob_id(data: bytes) -> str:
+    """The git blob id of some bytes (SHA-1, as git computes it)."""
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def doc_url(path: str) -> str:
+    """`guide/setup.md` -> /docs/guide/setup, `guide/README.md` -> /docs/guide/."""
+    d, base = posixpath.split(path)
+    if base.lower() in ("readme.md", "index.md"):
+        return "/docs/" + (quote(d) + "/" if d else "")
+    return "/docs/" + quote(re.sub(r"\.md$", "", path, flags=re.I))
+
+
+class View:
+    """What one user sees: {path: entry} for documents and other files, and where they come from."""
+
+    def __init__(self, base: str | None, docs: dict, files: dict, drafts: set, source):
+        self.base = base
+        self.docs = docs  # path -> mdindex.Doc
+        self.files = files  # path -> size, for non-document files (pictures, downloads)
+        self.drafts = drafts  # paths that differ from main (editors only)
+        self.source = source
+
+
+class SiteService:
+    def __init__(self, cfg, git, local_git, mirror, spaces, templates: str = "templates"):
+        self.cfg = cfg
+        self.git = git
+        self.local_git = local_git
+        self.mirror = mirror
+        self.spaces = spaces
+        self.templates = templates
+        self._parsed: OrderedDict = OrderedDict()  # (blob id, path) -> Doc
+        self._bases: OrderedDict = OrderedDict()  # (git dir, commit) -> (docs, files)
+        self._lock = threading.Lock()
+
+    # ---- parsing with the shared cache ---------------------------------------------------------
+
+    def _parse(self, bid: str, path: str, data: bytes) -> mdindex.Doc:
+        key = (bid, path)
+        with self._lock:
+            doc = self._parsed.get(key)
+            if doc:
+                self._parsed.move_to_end(key)
+                return doc
+        doc = mdindex.parse(path, data.decode("utf-8", "replace"))
+        with self._lock:
+            self._parsed[key] = doc
+            while len(self._parsed) > PARSE_CACHE:
+                self._parsed.popitem(last=False)
+        return doc
+
+    # ---- the base (main) -------------------------------------------------------------------------
+
+    def _git(self, local: bool):
+        return self.local_git if local else self.git
+
+    def _base_index(self, commit: str, git_dir: str | None, cwd: str | None, local: bool):
+        key = (git_dir or cwd, commit)
+        with self._lock:
+            hit = self._bases.get(key)
+            if hit:
+                return hit
+        g = self._git(local)
+        out = g.run(["ls-tree", "-r", "-z", "--long", commit], git_dir=git_dir, cwd=cwd).stdout
+        docs, files, want = {}, {}, []
+        for rec in out.split(b"\0"):
+            if not rec:
+                continue
+            meta, path = rec.split(b"\t", 1)
+            mode, kind, bid, size = meta.split()
+            path = path.decode("utf-8", "replace")
+            if kind != b"blob" or mode == b"120000" or not self._public(path):
+                continue
+            if path.lower().endswith(DOC_EXT):
+                want.append((bid.decode(), path))
+            else:
+                files[path] = int(size) if size != b"-" else 0
+        missing = []
+        with self._lock:
+            for bid, path in want:
+                doc = self._parsed.get((bid, path))
+                if doc:
+                    docs[path] = doc
+                else:
+                    missing.append((bid, path))
+        if missing:
+            for (bid, path), data in zip(missing, self._cat_blobs(g, [b for b, _ in missing], git_dir, cwd)):
+                docs[path] = self._parse(bid, path, data)
+        result = (docs, files)
+        with self._lock:
+            self._bases[key] = result
+            while len(self._bases) > 8:
+                self._bases.popitem(last=False)
+        return result
+
+    @staticmethod
+    def _cat_blobs(g, bids, git_dir, cwd) -> list[bytes]:
+        out = g.run(["cat-file", "--batch"], git_dir=git_dir, cwd=cwd, stdin=("\n".join(bids) + "\n").encode()).stdout
+        blobs, i = [], 0
+        for _ in bids:
+            nl = out.index(b"\n", i)
+            header = out[i:nl].split()
+            if len(header) < 3 or header[1] != b"blob":
+                blobs.append(b"")
+                i = nl + 1
+                continue
+            size = int(header[2])
+            blobs.append(out[nl + 1:nl + 1 + size])
+            i = nl + 1 + size + 1
+        return blobs
+
+    def _public(self, path: str) -> bool:
+        parts = path.split("/")
+        if any(p.startswith(".") for p in parts) or "node_modules" in parts:
+            return False
+        try:
+            check_path(path)
+        except FileError:
+            return False
+        return True
+
+    def in_nav(self, path: str) -> bool:
+        parts = path.split("/")
+        return parts[0] != self.templates and path != "SUMMARY.md" and "assets" not in parts[:-1]
+
+    # ---- views ---------------------------------------------------------------------------------
+
+    def view(self, session, tree=None) -> View:
+        """`tree`: the editor's working copy (the app makes it, with the user's token if needed)."""
+        if self.cfg.mode == "local":
+            return self._local_view(tree)
+        if session.role == "editor" and tree is not None:
+            return self._editor_view(tree)
+        return self._main_view()
+
+    def _main_view(self) -> View:
+        head = self.mirror.head()
+        if not head:
+            return View(None, {}, {}, set(), ("mirror", self.mirror.dir))
+        docs, files = self._base_index(head, self.mirror.dir, None, False)
+        return View(head, dict(docs), dict(files), set(), ("mirror", self.mirror.dir))
+
+    def _editor_view(self, tree) -> View:
+        head = self.mirror.head()
+        return self._overlay(tree, head, tree.root, False, git_dir_for_base=self.mirror.dir)
+
+    def _local_view(self, tree) -> View:
+        g = self.local_git
+        base = None
+        for ref in (f"refs/remotes/origin/{self.cfg.branch}", f"refs/heads/{self.cfg.branch}", "refs/remotes/origin/main", "refs/heads/main",
+                    "refs/remotes/origin/master", "refs/heads/master", "HEAD"):
+            p = g.run(["rev-parse", "--verify", "-q", ref + "^{commit}"], cwd=tree.root, check=False)
+            if p.returncode == 0:
+                base = p.stdout.decode().strip()
+                break
+        return self._overlay(tree, base, tree.root, True, git_dir_for_base=None)
+
+    def _overlay(self, tree, base, work, local, git_dir_for_base) -> View:
+        g = self._git(local)
+        if base:
+            docs, files = self._base_index(base, git_dir_for_base, None if git_dir_for_base else work, local)
+            docs, files = dict(docs), dict(files)
+            # The user's own changes: against where their branch left main (files that only changed
+            # upstream show main's newer version, not a stale copy marked as a draft).
+            mb = g.run(["merge-base", "HEAD", base], cwd=work, check=False)
+            since = mb.stdout.decode().strip() if mb.returncode == 0 and mb.stdout.strip() else base
+            changed = g.run(["diff", "--name-status", "-z", "--no-renames", since], cwd=work).stdout.decode("utf-8", "replace").split("\0")
+            changes = [(changed[i], changed[i + 1]) for i in range(0, len(changed) - 1, 2)]
+        else:
+            docs, files, changes = {}, {}, []
+            for e in tree.tree():
+                if not e["d"] and not e["p"].startswith(".trash"):
+                    changes.append(("A", e["p"]))
+        untracked = g.run(["ls-files", "-z", "--others", "--exclude-standard"], cwd=work).stdout.decode("utf-8", "replace").split("\0")
+        changes += [("A", p) for p in untracked if p]
+        drafts = set()
+        for code, path in changes:
+            if not self._public(path):
+                continue
+            if code == "D":
+                docs.pop(path, None)
+                files.pop(path, None)
+                continue
+            if path.lower().endswith(DOC_EXT):
+                try:
+                    data, _, _ = tree.read(path)
+                except FileError:
+                    continue
+                docs[path] = self._parse(blob_id(data), path, data)
+            else:
+                files[path] = 0
+            drafts.add(path)
+        return View(base, docs, files, drafts, ("work", tree))
+
+    # ---- what the API returns -------------------------------------------------------------------
+
+    def nav(self, v: View) -> dict:
+        pages = {p: {"title": d.title, "url": doc_url(p), "draft": p in v.drafts, "tags": d.tags, "order": d.order, "nav": self.in_nav(p)}
+                 for p, d in v.docs.items()}
+        summary = v.docs.get("SUMMARY.md")
+        if summary is not None:
+            tree = self._summary_tree(v)
+        else:
+            tree = self._folder_tree(v)
+        downloads = sorted(p for p in v.files if ext_of(p) not in IMAGE_TYPES and self.in_nav(p))
+        return {"pages": pages, "tree": tree, "downloads": downloads, "base": v.base, "summary": summary is not None}
+
+    def _summary_tree(self, v: View) -> list:
+        text = self._read(v, "SUMMARY.md").decode("utf-8", "replace")
+
+        def walk(nodes):
+            out = []
+            for n in nodes:
+                path = n["path"] if n["path"] in v.docs else None
+                out.append({"title": n["title"] or (v.docs[path].title if path else ""), "path": path, "children": walk(n["children"])})
+            return out
+
+        return walk(mdindex.parse_summary(text))
+
+    def _folder_tree(self, v: View) -> list:
+        """Folders and documents; a folder's README.md (or index.md) is its page. Sorted by `order:`,
+        then title."""
+        root = {"children": {}, "docs": []}
+        for p in v.docs:
+            if not self.in_nav(p):
+                continue
+            parts = p.split("/")
+            node = root
+            for part in parts[:-1]:
+                node = node["children"].setdefault(part, {"children": {}, "docs": []})
+            node["docs"].append(p)
+
+        def landing(dirpath, node):
+            for name in ("README.md", "readme.md", "index.md"):
+                cand = f"{dirpath}/{name}" if dirpath else name
+                if cand in node["docs"]:
+                    return cand
+            return None
+
+        def key(item):
+            order = item.get("_order")
+            return (order is None, order if order is not None else 0, item["title"].lower())
+
+        def build(dirpath, node):
+            items = []
+            land = landing(dirpath, node)
+            for name, child in node["children"].items():
+                sub = f"{dirpath}/{name}" if dirpath else name
+                cl = landing(sub, child)
+                kids = build(sub, child)
+                title = v.docs[cl].title if cl else mdindex.title_from_name(sub + "/README.md")
+                items.append({"title": title, "path": cl, "folder": sub, "children": kids, "_order": v.docs[cl].order if cl else None})
+            for p in node["docs"]:
+                if p == land:
+                    continue
+                items.append({"title": v.docs[p].title, "path": p, "children": [], "_order": v.docs[p].order})
+            items.sort(key=key)
+            for it in items:
+                it.pop("_order", None)
+            if not dirpath and land:  # the repo's README is the home page, first in the nav
+                items.insert(0, {"title": v.docs[land].title, "path": land, "children": []})
+            return items
+
+        return build("", root)
+
+    def _read(self, v: View, path: str) -> bytes:
+        kind, src = v.source
+        if kind == "work" and (path in v.drafts or v.base is None):
+            data, _, _ = src.read(path)
+            return data
+        if v.base is None:
+            raise FileError("not found", 404)
+        g = self.local_git if self.cfg.mode == "local" else self.git
+        loc = {"git_dir": src} if kind == "mirror" else ({"cwd": src.root} if self.cfg.mode == "local" else {"git_dir": self.mirror.dir})
+        p = g.run(["cat-file", "blob", f"{v.base}:{path}"], check=False, **loc)
+        if p.returncode != 0:
+            raise FileError("not found", 404)
+        return p.stdout
+
+    def page(self, v: View, path: str) -> dict:
+        check_path(path)
+        doc = v.docs.get(path)
+        if doc is None or not self._public(path):
+            raise FileError("no such page", 404)
+        text = self._read(v, path).decode("utf-8", "replace")
+        backlinks = sorted(({"path": p, "title": d.title, "draft": p in v.drafts} for p, d in v.docs.items()
+                            if p != path and (path in d.links or self._links_by_title(d, doc) or self._links_dir(d, path))),
+                           key=lambda x: x["title"].lower())
+        return {"path": path, "url": doc_url(path), "title": doc.title, "text": text, "draft": path in v.drafts,
+                "description": doc.description, "tags": doc.tags, "updated": self.updated(v, path), "backlinks": backlinks}
+
+    @staticmethod
+    def _links_by_title(d, target) -> bool:
+        low = target.title.lower()
+        return any(w.lower() == low for w in d.wiki)
+
+    @staticmethod
+    def _links_dir(d, path) -> bool:
+        """A link to a folder reaches its README."""
+        folder, base = posixpath.split(path)
+        return base.lower() in ("readme.md", "index.md") and (folder in d.links or (folder + "/") in d.links)
+
+    def updated(self, v: View, path: str) -> dict | None:
+        """Who changed the page last on main (or the user's own branch for a draft)."""
+        if v.base is None:
+            return None
+        kind, src = v.source
+        g = self.local_git if self.cfg.mode == "local" else self.git
+        loc = {"git_dir": src} if kind == "mirror" else ({"cwd": src.root})
+        p = g.run(["log", "-1", "--format=%an%x00%at%x00%H", v.base, "--", path], check=False, **loc)
+        parts = p.stdout.decode("utf-8", "replace").strip().split("\0")
+        if p.returncode != 0 or len(parts) != 3:
+            return None
+        return {"name": parts[0], "at": int(parts[1]), "commit": parts[2]}
+
+    # ---- the static HTML export --------------------------------------------------------------
+
+    def export(self, v: View) -> dict:
+        """Everything the static HTML export needs in one answer: the nav, every page in it with its
+        text, last change and backlinks, and the other files (pictures and downloads it may copy).
+        The same view as reading: viewers get main, editors their own working copy."""
+        landing, by_title = {}, {}
+        for p, d in v.docs.items():
+            folder, base = posixpath.split(p)
+            if base.lower() in ("readme.md", "index.md"):
+                landing.setdefault(folder, []).append(p)
+            by_title.setdefault(d.title.lower(), []).append(p)
+        back = {p: set() for p in v.docs}
+        for p, d in v.docs.items():
+            targets = set()
+            for t in d.links:
+                targets.add(t)
+                targets.update(landing.get(t.rstrip("/"), ()))  # a link to a folder reaches its README
+            for w in d.wiki:
+                targets.update(by_title.get(w.lower(), ()))
+            for t in targets:
+                if t != p and t in back:
+                    back[t].add(p)
+        wanted = [p for p in v.docs if self.in_nav(p)]
+        texts = self._read_many(v, wanted)
+        pages = {}
+        for p in wanted:
+            pages[p] = {"text": texts[p].decode("utf-8", "replace"), "updated": self.updated(v, p),
+                        "backlinks": sorted(back[p], key=lambda x: v.docs[x].title.lower())}
+        return {"nav": self.nav(v), "pages": pages, "files": sorted(v.files)}
+
+    def _read_many(self, v: View, paths: list) -> dict:
+        """{path: bytes}: drafts from the working copy, the rest from the base in one git call."""
+        kind, src = v.source
+        out, base = {}, []
+        for p in paths:
+            if kind == "work" and (p in v.drafts or v.base is None):
+                try:
+                    out[p] = src.read(p)[0]
+                except FileError:
+                    out[p] = b""
+            else:
+                base.append(p)
+        if base and v.base:
+            g = self.local_git if self.cfg.mode == "local" else self.git
+            loc = {"git_dir": src} if kind == "mirror" else ({"cwd": src.root} if self.cfg.mode == "local" else {"git_dir": self.mirror.dir})
+            blobs = self._cat_blobs(g, [f"{v.base}:{p}" for p in base], loc.get("git_dir"), loc.get("cwd"))
+            out.update(zip(base, blobs))
+        return out
+
+    # ---- history (Q13) -------------------------------------------------------------------------
+
+    def _repo_loc(self, v: View) -> tuple:
+        """(git, location kwargs, refs a commit must be reachable from). Viewers: main on the mirror.
+        Editors: their own branch and upstream main, in their working copy (never other people's
+        draft branches, though their objects may share the mirror's store)."""
+        kind, src = v.source
+        g = self.local_git if self.cfg.mode == "local" else self.git
+        if kind == "mirror":
+            return g, {"git_dir": src}, [v.base] if v.base else []
+        loc = {"cwd": src.root}
+        refs = []
+        if g.run(["rev-parse", "--verify", "-q", "HEAD^{commit}"], check=False, **loc).returncode == 0:
+            refs.append("HEAD")
+        if v.base:
+            refs.append(v.base)
+        return g, loc, refs
+
+    def history(self, v: View, path: str) -> list:
+        """The commits that changed a page, newest first, following renames."""
+        check_path(path)
+        if not self._public(path):
+            raise FileError("not found", 404)
+        g, loc, refs = self._repo_loc(v)
+        if not refs:
+            return []
+        out = g.run(["log", "--follow", "-n", "200", "--format=%x1e%H%x1f%an%x1f%at%x1f%s", "--name-only", "-z", refs[0], "--", path],
+                    check=False, **loc).stdout.decode("utf-8", "replace")
+        items = []
+        for rec in out.split("\x1e")[1:]:
+            head, _, rest = rec.partition("\0")
+            fields = head.split("\x1f")
+            if len(fields) != 4:
+                continue
+            names = [n for n in rest.strip("\n\0").split("\0") if n]
+            items.append({"commit": fields[0], "name": fields[1], "at": int(fields[2]), "message": fields[3][:300],
+                          "path": names[0].strip() if names else path})
+        return items
+
+    def version(self, v: View, path: str, commit: str) -> bytes:
+        """A page's text at a commit reachable from what this user may read."""
+        check_path(path)
+        if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit) or not self._public(path):
+            raise FileError("not found", 404)
+        g, loc, refs = self._repo_loc(v)
+        if not any(g.run(["merge-base", "--is-ancestor", commit, r], check=False, **loc).returncode == 0 for r in refs):
+            raise FileError("not found", 404)
+        p = g.run(["cat-file", "blob", f"{commit}:{path}"], check=False, **loc)
+        if p.returncode != 0:
+            raise FileError("not found", 404)
+        return p.stdout
+
+    def search(self, v: View, q: str) -> list:
+        terms = [t for t in re.split(r"\s+", (q or "").lower().strip()) if t][:10]
+        if not terms:
+            return []
+        results = []
+        for p, d in v.docs.items():
+            if not self.in_nav(p) and not p.startswith(self.templates + "/"):
+                continue
+            title, body = d.title.lower(), d.text.lower()
+            heads = " ".join(h for _, h in d.headings).lower()
+            tags = " ".join(d.tags).lower()
+            if not all(t in title or t in body or t in tags for t in terms):
+                continue
+            score = sum(8 * title.count(t) + 3 * heads.count(t) + 4 * tags.count(t) + min(body.count(t), 20) for t in terms)
+            results.append((score, p, d))
+        results.sort(key=lambda r: (-r[0], r[2].title.lower()))
+        return [{"path": p, "url": doc_url(p), "title": d.title, "draft": p in v.drafts, "snippet": self._snippet(d.text, terms)}
+                for _, p, d in results[:MAX_RESULTS]]
+
+    @staticmethod
+    def _snippet(text: str, terms) -> str:
+        low = text.lower()
+        at = min((low.find(t) for t in terms if low.find(t) >= 0), default=0)
+        start = max(0, at - 70)
+        s = text[start:start + 220].replace("\n", " ")
+        return ("…" if start else "") + s.strip() + ("…" if start + 220 < len(text) else "")
+
+    def raw(self, v: View, path: str) -> tuple[bytes, str, bool]:
+        """(bytes, content type, inline). Only the safe picture types are shown inline (S1)."""
+        check_path(path)
+        if not self._public(path) or (path not in v.files and path not in v.docs):
+            raise FileError("not found", 404)
+        data = self._read(v, path)
+        want = IMAGE_TYPES.get(ext_of(path))
+        if want and image_type(data) == want:
+            return data, want, True
+        return data, "application/octet-stream", False

@@ -1,0 +1,83 @@
+---
+order: 2
+---
+# Run a server for a team
+
+On a server, the docs editor serves a team over HTTPS. Everyone logs in with their own credentials, and every editor works in a working copy of their own on the server, so nobody sees anyone else's changes before they are published.
+
+This page is the short path. The full set of settings is in [Configuration](../reference/configuration.md), and [Operating it safely](../security/operating-safely.md) covers limits, logs, backups and a checklist before going live.
+
+## 1. A user and a folder
+
+Run the server as its own, unprivileged OS user. It refuses to start as root.
+
+```sh
+sudo useradd --system --create-home --home-dir /srv/docs-editor docs-editor
+sudo -u docs-editor git clone https://github.com/<you>/md-editor.git /srv/docs-editor/app-src
+```
+
+Everything the server writes goes into its data folder, private to that user: files are `0600` and folders `0700`. A data folder that others can open is closed at start-up, with a warning.
+
+## 2. A certificate
+
+The server speaks HTTPS itself (TLS 1.2 or newer), so it needs a certificate for the host name people use, and its key:
+
+```sh
+sudo install -o docs-editor -m 600 fullchain.pem privkey.pem /srv/docs-editor/certs/
+```
+
+The default port is 8443, so the server never needs root. To serve on 443, forward the port (for example with nftables) and list the plain host name in `public_hosts`.
+
+## 3. Choose where the documentation lives
+
+The `upstream` section of the configuration decides where the repository is and how people log in:
+
+| `upstream.kind` | The repository | How people log in | Who may edit |
+|---|---|---|---|
+| `github`, `gitlab`, `gitea`, `azure` | on that host (`upstream.url`) | their own token for the host | whoever has write access there; read access makes a viewer |
+| `hosted` | a bare repository the server keeps itself | an invite code, then an access key or their own secret | everyone who registered |
+
+See [Git hosts and tokens](../git/hosts.md) for what each host needs.
+
+## 4. The configuration
+
+Start from the example in the source (`app/docs/config.example.toml`):
+
+```toml
+[server]
+public_hosts = ["docs.example.com"]
+tls_cert = "/srv/docs-editor/certs/fullchain.pem"
+tls_key = "/srv/docs-editor/certs/privkey.pem"
+data_dir = "/srv/docs-editor/data"
+
+[upstream]
+kind = "github"
+url = "https://github.com/example/handbook.git"
+branch = "main"
+```
+
+`public_hosts` must list exactly the names people reach the server by: any other `Host` header is refused.
+
+## 5. Start it
+
+```sh
+python3 -m app serve -c /srv/docs-editor/docs-editor.toml
+```
+
+For production, run it as a systemd service: [Operating it safely](../security/operating-safely.md#a-systemd-service) has a hardened unit file.
+
+## 6. Let people in
+
+- **On a token host**, send people the address. They log in with a token for the host: the first time, an editor is asked for their display name and commit email, and is added to the repository's users file. See [Accounts and login](../security/accounts-and-login.md).
+- **On a server-hosted repository**, make an invite code for each person:
+
+  ```sh
+  sudo -u docs-editor python3 -m app admin -c /srv/docs-editor/docs-editor.toml invite
+  ```
+
+  They register with it and choose between an access key the server makes for them and a secret of their own.
+
+## Next
+
+- [Your first change](your-first-change.md)
+- [Admin commands](../reference/admin-commands.md)

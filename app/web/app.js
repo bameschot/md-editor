@@ -1,0 +1,191 @@
+// Phase 1 shell: login, self-registration and the signed-in placeholder. The editor (ported from
+// md-editor) arrives in phase 2. All text from the server reaches the page through textContent only.
+
+const HOST_NAMES = { github: 'GitHub', gitlab: 'GitLab', gitea: 'Gitea / Forgejo', azure: 'Azure DevOps', hosted: 'this server', local: 'this computer' };
+const TOKEN_HELP = {
+  github: 'Use a fine-grained personal access token limited to this repository, with Contents and Pull requests set to read and write, and an expiry date.',
+  gitlab: 'Use a personal or project access token with the api and write_repository scopes, and an expiry date.',
+  gitea: 'Use an access token with repository read and write, and an expiry date.',
+  azure: 'Use a personal access token with Code (read & write) for this organisation only, and an expiry date.',
+};
+
+const root = document.getElementById('root');
+let csrf = '';
+
+async function api(method, path, body) {
+  const opt = { method, headers: { 'X-Docs-Editor': '1' }, credentials: 'same-origin' };
+  if (body !== undefined) {
+    opt.headers['Content-Type'] = 'application/json';
+    opt.body = JSON.stringify(body);
+  }
+  if (csrf) opt.headers['X-CSRF-Token'] = csrf;
+  const r = await fetch(path, opt);
+  let data = {};
+  try { data = await r.json(); } catch { /* empty body */ }
+  if (!r.ok) {
+    const e = new Error(data.error || `request failed (${r.status})`);
+    e.status = r.status;
+    throw e;
+  }
+  return data;
+}
+
+// Element builder: attributes are set as properties or attributes, text only via textContent.
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'text') el.textContent = v;
+    else if (k === 'class') el.className = v;
+    else el.setAttribute(k, v === true ? '' : String(v));
+  }
+  for (const kid of kids.flat()) if (kid != null) el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  return el;
+}
+
+function show(...nodes) {
+  root.replaceChildren(...nodes);
+  const first = root.querySelector('input,button');
+  if (first) first.focus();
+}
+
+function field(label, attrs) {
+  const id = 'f-' + Math.random().toString(36).slice(2);
+  return [h('label', { for: id, text: label }), h('input', { id, ...attrs })];
+}
+
+// A form whose submit runs `fn(values)` with a busy state and an error line.
+function form(title, intro, fields, submitLabel, fn, extra = []) {
+  const err = h('div', { class: 'error', role: 'alert' });
+  const btn = h('button', { class: 'primary', type: 'submit', text: submitLabel });
+  const f = h('form', { novalidate: true }, ...fields, ...extra, h('div', { class: 'row' }, btn), err);
+  f.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    err.textContent = '';
+    btn.disabled = true;
+    try {
+      await fn(Object.fromEntries(new FormData(f)));
+    } catch (e) {
+      err.textContent = e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  return h('div', { class: 'card' }, h('h1', { text: title }), intro ? h('p', { class: 'muted small', text: intro }) : null, f);
+}
+
+function warnings(list) {
+  return (list || []).map((w) => h('div', { class: 'warn', text: w }));
+}
+
+async function boot() {
+  let cfg;
+  try {
+    cfg = await api('GET', '/api/config');
+  } catch (e) {
+    show(h('div', { class: 'card' }, h('h1', { text: 'Docs editor' }), h('p', { class: 'error', text: e.message })));
+    return;
+  }
+  try {
+    const s = await api('GET', '/api/session');
+    csrf = s.csrf;
+    home(s.user, cfg);
+  } catch (e) {
+    if (e.status !== 401) throw e;
+    login(cfg);
+  }
+}
+
+function login(cfg) {
+  if (cfg.mode === 'local') {
+    show(h('div', { class: 'card' }, h('h1', { text: 'Docs editor' }),
+      h('p', { class: 'muted', text: 'Open the link printed in the terminal where the editor was started. It works once, for one minute; restart the editor for a new one.' })));
+    return;
+  }
+  if (cfg.kind === 'hosted') return hostedLogin(cfg, 'key');
+  const name = HOST_NAMES[cfg.kind] || cfg.kind;
+  let why = '';
+  try { why = sessionStorage.getItem('docs-editor:logout-reason') || ''; sessionStorage.removeItem('docs-editor:logout-reason'); } catch { /* no storage */ }
+  const card = form('Log in', `Log in with your ${name} token for ${cfg.upstream}. Your access on ${name} decides what you can do here.`,
+    [...field(`${name} token`, { name: 'token', type: 'password', autocomplete: 'off', required: true, spellcheck: 'false' }),
+      h('p', { class: 'muted small', text: TOKEN_HELP[cfg.kind] || '' })],
+    'Log in', async (v) => {
+      const r = await api('POST', '/api/login/token', { token: v.token });
+      if (r.register) register(cfg, r);
+      else done(r, cfg);
+    });
+  if (why) card.querySelector('.error').textContent = `You were logged out: ${why}.`;
+  show(card);
+}
+
+function register(cfg, r) {
+  show(form('Register', 'First time here: you are added to the repository\u2019s users file, committed with your own token. Check the name and the email your commits will carry.',
+    [...field('Display name', { name: 'name', type: 'text', value: r.name, required: true }),
+      ...field('Commit email', { name: 'email', type: 'email', value: r.email, required: true })],
+    'Register', async (v) => done(await api('POST', '/api/register/token', { ticket: r.ticket, name: v.name, email: v.email }), cfg),
+    warnings(r.warnings)));
+}
+
+function hostedLogin(cfg, tab) {
+  const tabs = [['key', 'Access key'], ['secret', 'Name + secret'], ['register', 'Register']];
+  const bar = h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([k, label]) =>
+    h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), text: label, onclick: () => hostedLogin(cfg, k) })));
+  let card;
+  if (tab === 'key') {
+    card = form('Log in', null, field('Access key', { name: 'key', type: 'password', autocomplete: 'off', required: true }), 'Log in',
+      async (v) => done(await api('POST', '/api/login/key', { key: v.key }), cfg));
+  } else if (tab === 'secret') {
+    card = form('Log in', null, [...field('Account name', { name: 'login', type: 'text', autocomplete: 'username', required: true }),
+      ...field('Secret', { name: 'secret', type: 'password', autocomplete: 'current-password', required: true })], 'Log in',
+      async (v) => done(await api('POST', '/api/login/secret', { login: v.login, secret: v.secret }), cfg));
+  } else {
+    const secretWrap = h('div', { hidden: true }, ...field('Your secret (at least 16 characters)', { name: 'secret', type: 'password', autocomplete: 'new-password', minlength: 16 }));
+    const pick = (ev) => { secretWrap.hidden = ev.target.value !== 'secret'; };
+    const method = h('div', { class: 'choice' },
+      h('label', {}, h('input', { type: 'radio', name: 'method', value: 'key', checked: true, onchange: pick }), 'Give me an access key'),
+      h('label', {}, h('input', { type: 'radio', name: 'method', value: 'secret', onchange: pick }), 'I choose my own secret'));
+    card = form('Register', cfg.open_registration ? 'An invite code is optional on this server.' : 'You need an invite code from the administrator.',
+      [...field('Invite code', { name: 'invite', type: 'text', autocomplete: 'off', required: !cfg.open_registration }),
+        ...field('Account name', { name: 'login', type: 'text', autocomplete: 'username', required: true }),
+        ...field('Display name', { name: 'name', type: 'text' }),
+        ...field('Commit email', { name: 'email', type: 'email', required: true }),
+        h('label', { text: 'How you log in' }), method, secretWrap],
+      'Register', async (v) => done(await api('POST', '/api/register', { invite: v.invite || null, login: v.login, name: v.name, email: v.email, method: v.method, secret: v.secret || null }), cfg));
+  }
+  card.insertBefore(bar, card.children[1]);
+  show(card);
+}
+
+async function done(r, cfg) {
+  const s = await api('GET', '/api/session');
+  csrf = s.csrf;
+  if (r.access_key) {
+    show(h('div', { class: 'card' }, h('h1', { text: 'Your access key' }),
+      h('p', { class: 'small', text: 'This key is your login. It is shown only now and the server keeps no readable copy: store it in your password manager.' }),
+      h('div', { class: 'key', text: r.access_key }),
+      h('div', { class: 'row' }, h('button', { class: 'primary', type: 'button', text: 'I have stored it', onclick: () => home(s.user, cfg) }))));
+    return;
+  }
+  home(s.user, cfg, r.warnings);
+}
+
+function home(user, cfg, warn) {
+  if (!(warn && warn.length)) { location.replace('/'); return; }   // the server serves editors the editor, viewers the site
+  const logout = async () => {
+    await api('POST', '/api/logout', {});
+    csrf = '';
+    login(cfg);
+  };
+  show(h('div', { class: 'card' },
+    h('div', { class: 'user' },
+      h('div', {}, h('h1', { text: user.name || user.login }), h('div', { class: 'muted small', text: `${user.login} \u00b7 ${HOST_NAMES[user.host] || user.host}` })),
+      h('span', { class: 'badge', text: user.role })),
+    h('p', { class: 'muted', text: 'You are signed in.' }),
+    warnings(warn),
+    h('div', { class: 'row' },
+      h('button', { class: 'primary', type: 'button', text: user.role === 'editor' ? 'Open the editor' : 'Open the documentation site', onclick: () => location.replace('/') }),
+      h('button', { type: 'button', text: 'Log out', onclick: logout }))));
+}
+
+boot();

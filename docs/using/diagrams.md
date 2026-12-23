@@ -1,0 +1,48 @@
+---
+order: 4
+tags: [editor]
+---
+# Diagrams
+
+Diagrams are written as text, in a code block whose language is `mermaid`. The docs editor draws them itself, offline, following Mermaid's syntax, so the same block also renders on GitHub and GitLab.
+
+````markdown
+```mermaid
+flowchart LR
+    Write --> Save --> Publish
+```
+````
+
+```mermaid
+flowchart LR
+    Write --> Save --> Publish
+```
+
+## What it draws
+
+Flowcharts, sequence diagrams, state diagrams, class diagrams, entity-relationship diagrams and pie charts. The editor's **Mermaid reference** (⋯ menu) lists the syntax of each, with examples you can insert, and the few things that aren't supported.
+
+```mermaid
+sequenceDiagram
+    participant You
+    participant Editor
+    participant Git as Your draft branch
+    You->>Editor: type
+    Editor->>Git: commit after a pause
+    Note over Editor,Git: Update guide/setup.md
+```
+
+## Help while you type
+
+- **A floating preview** follows the caret while it is inside a diagram, so you see the drawing change as you type.
+- **Colours** set keywords, names, labels and arrows apart.
+- **Errors**: shortly after you stop typing, the line a diagram fails on gets a wavy red underline.
+- **Suggestions** offer the keywords that fit the spot, the names already in the diagram, node shapes, arrow types and ready-made styles, which suit both the light and the dark theme. Blocks such as `subgraph`, `loop` and `alt` get their closing `end` too.
+- **Format document** (Shift+Alt+F) indents and spaces diagrams consistently, but only when the diagram draws exactly the same afterwards.
+
+## Looking at a diagram
+
+- **Ctrl + wheel** (⌘ + wheel) or a pinch zooms a diagram in the preview; drag to move it, double-click to reset it.
+- Hover a diagram for **SVG** (copy), **PNG** (download) and **⤢**, which opens it full screen.
+- The ⋯ menu switches the page's diagrams between curved and straight lines.
+- Printing and every export show whole diagrams. The static site export draws them into its pages as SVG, so they need no script to show.

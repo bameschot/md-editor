@@ -1,0 +1,99 @@
+"""Phase 7 on the server: presence (who has which page open, shown only for pages on main) and
+the conditional writes the offline queue sends (only onto the version they were made from)."""
+
+import unittest
+from unittest import mock
+from urllib.parse import quote
+
+from app.server import presence as presence_mod
+from app.server.site import blob_id
+from app.tests import test_gitcore
+from app.tests.test_gitcore import EventReader, put
+
+
+def pres(c, path, pid="page0000ann1", **kw):
+    return c.post("/api/presence", {"pid": pid, "path": path, **kw})
+
+
+class PresenceTest(unittest.TestCase):
+    setUp, tearDown = test_gitcore.HostedGitTest.setUp, test_gitcore.HostedGitTest.tearDown
+    register, publish_upstream = test_gitcore.HostedGitTest.register, test_gitcore.HostedGitTest.publish_upstream
+
+    def test_others_see_name_and_path_only_for_pages_on_main(self):
+        self.publish_upstream({"guide.md": b"# Guide\n"})
+        a, b = self.register("ann"), self.register("bo")
+        put(a, "secret-plan.md", b"# Not published\n")
+        st, _, body = pres(a, "guide.md")
+        self.assertEqual((st, body), (200, {"people": []}), "nobody else yet; your own page is not listed")
+        ev = EventReader(self.run_.port, b.cookie)
+        st, _, body = pres(b, "guide.md", "page0000bo01")
+        self.assertEqual(body["people"], [{"name": "Ann", "path": "guide.md"}])
+        pres(a, "secret-plan.md")
+        self.assertEqual(pres(b, "guide.md", "page0000bo01")[2]["people"], [], "a page only in Ann's draft is not announced")
+        pres(a, "guide.md")
+        kind, data = ev.next("presence")
+        while data["people"] != [{"name": "Ann", "path": "guide.md"}]:
+            kind, data = ev.next("presence")
+        pres(a, None, gone=True)
+        self.assertEqual(ev.next("presence")[1], {"people": []}, "the page closed: gone at once")
+        ev.close()
+
+    def test_pages_not_heard_from_expire(self):
+        self.publish_upstream({"guide.md": b"# Guide\n"})
+        a, b = self.register("ann"), self.register("bo")
+        pres(a, "guide.md")
+        self.assertEqual(len(pres(b, "guide.md", "page0000bo01")[2]["people"]), 1)
+        later = presence_mod.time.monotonic() + presence_mod.EXPIRE + 1
+        with mock.patch.object(presence_mod.time, "monotonic", return_value=later):
+            self.app.presence.prune()
+            self.assertEqual(pres(b, "guide.md", "page0000bo01")[2]["people"], [])
+
+    def test_requests_are_checked(self):
+        a = self.register("ann")
+        self.assertEqual(pres(a, "guide.md", pid="x")[0], 400)
+        self.assertEqual(pres(a, 5)[0], 400)
+        self.assertEqual(pres(a, "a" * 600)[0], 400)
+        c = self.run_.client()
+        self.assertIn(c.post("/api/presence", {"pid": "page0000ann1", "path": "guide.md"})[0], (401, 403))
+
+
+class ConditionalWriteTest(unittest.TestCase):
+    setUp, tearDown = test_gitcore.HostedGitTest.setUp, test_gitcore.HostedGitTest.tearDown
+    register = test_gitcore.HostedGitTest.register
+
+    def put_on(self, c, path, data, base):
+        return c.request("PUT", f"/api/fs/file?path={quote(path)}&base={base}", data, headers={"Content-Type": "application/octet-stream"})
+
+    def test_written_only_onto_its_base(self):
+        a = self.register("ann")
+        st, _, w = put(a, "page.md", b"# One\n")
+        self.assertEqual(w["blob"], blob_id(b"# One\n"))
+        st, hdrs, _ = a.get("/api/fs/file?path=page.md", raw=True)
+        self.assertEqual(hdrs["x-blob"], w["blob"], "reads say which version they are")
+        st, _, w2 = self.put_on(a, "page.md", b"# One\n\nOffline.\n", w["blob"])
+        self.assertEqual(st, 200, w2)
+        # Another window saved meanwhile: the queued write is refused, with the page as it is now.
+        put(a, "page.md", b"# One, renamed\n\nOffline.\n")
+        st, _, body = self.put_on(a, "page.md", b"# One\n\nOffline, more.\n", w2["blob"])
+        self.assertEqual(st, 409)
+        self.assertEqual((body["text"], body["blob"]), ("# One, renamed\n\nOffline.\n", blob_id(b"# One, renamed\n\nOffline.\n")))
+        self.assertEqual(a.get("/api/fs/file?path=page.md", raw=True)[2], b"# One, renamed\n\nOffline.\n", "nothing written")
+
+    def test_new_files(self):
+        a = self.register("ann")
+        self.assertEqual(self.put_on(a, "new.md", b"# New\n", "none")[0], 200, "created where there was none")
+        st, _, body = self.put_on(a, "new.md", b"# Other\n", "none")
+        self.assertEqual((st, body["text"]), (409, "# New\n"), "someone made it meanwhile")
+        self.assertEqual(self.put_on(a, "x.md", b"x", "nothex")[0], 400)
+        self.assertEqual(self.put_on(a, "../x.md", b"x", "none")[0], 400)
+
+
+class TemplatesFolderTest(unittest.TestCase):
+    setUp, tearDown = test_gitcore.HostedGitTest.setUp, test_gitcore.HostedGitTest.tearDown
+    register = test_gitcore.HostedGitTest.register
+
+    def test_no_readme_in_the_templates_folder(self):
+        a = self.register("ann")
+        self.assertEqual(a.get("/api/config")[2]["templates"], "templates")
+        self.assertEqual(a.post("/api/fs/mkdir", {"path": "templates"})[2], {"ok": True, "readme": False})
+        self.assertEqual(a.post("/api/fs/mkdir", {"path": "daily"})[2], {"ok": True, "readme": True})

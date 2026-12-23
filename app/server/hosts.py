@@ -1,0 +1,560 @@
+"""Host adapters: with a user's token, ask the upstream's host who the user is (a stable account
+id) and what they may do on the repo. The host decides the role, so nothing in the repo can
+grant more than the host does.
+
+They also open and merge pull requests for publishing (phase 6): find the open one for a
+branch, open one, merge it with squash, and read its state. Links to a pull request are kept
+only when they point at the upstream's own host.
+
+API base URLs come only from the server config (S11). Requests never follow redirects, so a
+token is never sent to another address, and responses are capped in size.
+"""
+
+import base64
+import json
+import re
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from urllib.parse import quote, urlsplit
+
+TIMEOUT = 15
+MAX_RESPONSE = 1 << 20
+TEXT_MAX = 200
+
+
+class HostError(Exception):
+    """The host could not be asked (network, unexpected answer). Not the same as 'no access'."""
+
+
+class BadToken(HostError):
+    """The host rejected the token."""
+
+
+class NotMergeable(HostError):
+    """The host won't merge the pull request as it is: main moved on, or the two conflict."""
+
+
+class NeedsReview(HostError):
+    """Branch protection asks for something first: approvals, passing checks, merge rights."""
+
+
+@dataclass
+class PullRequest:
+    number: str  # GitHub and Gitea number, GitLab iid, Azure DevOps id
+    url: str  # its page on the host, or "" when the host gave none we trust
+    state: str  # "open", "merged" or "closed"
+    head: str = ""  # the commit the host has for the branch
+
+    def to_json(self) -> dict:
+        return {"number": self.number, "url": self.url, "state": self.state, "head": self.head}
+
+
+@dataclass
+class Identity:
+    host: str  # adapter kind
+    id: str  # the host's immutable account id
+    login: str
+    name: str
+    email: str  # default commit email (the host's no-reply address where there is one)
+
+
+@dataclass
+class Check:
+    identity: Identity
+    role: str | None  # "editor", "viewer" or None (no access)
+    warnings: list
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
+
+
+def http_send(method: str, url: str, headers: dict, data=None) -> tuple[int, dict, bytes]:
+    """A request without redirects, `data` sent as JSON. Returns (status, headers, body) and never
+    raises for HTTP statuses; an error answer's body is kept (hosts explain refusals there)."""
+    body = None if data is None else json.dumps(data).encode()
+    h = {"User-Agent": "docs-editor", **headers}
+    if body is not None:
+        h["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=body, headers=h, method=method)
+    try:
+        with _opener.open(req, timeout=TIMEOUT) as r:
+            body = r.read(MAX_RESPONSE + 1)
+            status, hdrs = r.status, dict(r.headers)
+    except urllib.error.HTTPError as e:
+        try:
+            err = e.read(MAX_RESPONSE)
+        except OSError:
+            err = b""
+        return e.code, dict(e.headers or {}), err
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        raise HostError(f"could not reach the host: {e.__class__.__name__}") from None
+    if len(body) > MAX_RESPONSE:
+        raise HostError("host answer too large")
+    return status, hdrs, body
+
+
+def http_get(url: str, headers: dict) -> tuple[int, dict, bytes]:
+    """GET without redirects. Returns (status, headers, body); never raises for HTTP statuses."""
+    return http_send("GET", url, headers)
+
+
+def _text(v, default="") -> str:
+    v = v if isinstance(v, str) else default
+    v = "".join(c for c in v if c.isprintable())
+    return v[:TEXT_MAX]
+
+
+def _json(body: bytes):
+    try:
+        return json.loads(body)
+    except ValueError:
+        raise HostError("host answered with something other than JSON") from None
+
+
+def _path_parts(url: str, n_min: int) -> list[str]:
+    path = urlsplit(url).path.strip("/")
+    if path.endswith(".git"):
+        path = path[:-4]
+    parts = [p for p in path.split("/") if p]
+    if len(parts) < n_min:
+        raise HostError(f"cannot read the repository from {url!r}")
+    return parts
+
+
+def _message(body: bytes) -> str:
+    """The reason in a host's error answer, as plain short text."""
+    try:
+        d = json.loads(body or b"{}")
+    except ValueError:
+        return ""
+    if isinstance(d, dict):
+        for k in ("message", "error", "errorMessage"):
+            v = d.get(k)
+            if isinstance(v, list):
+                v = "; ".join(str(x) for x in v)
+            if isinstance(v, str) and v:
+                return _text(v)
+    return ""
+
+
+_REVIEW = re.compile(r"review|approv|status check|required|protected|polic|pipeline|permission|not allowed to merge", re.I)
+
+
+class Adapter:
+    kind = ""
+    WAIT = 1.0  # seconds between looks while the host is still working something out
+
+    def __init__(self, api_url: str, upstream_url: str, get=http_get, send=None):
+        self.api = api_url.rstrip("/")
+        self.upstream = upstream_url
+        self.get = get
+        self.send = send or (http_send if get is http_get else None)
+        self.netloc = urlsplit(upstream_url).netloc
+        self.sleep = time.sleep
+
+    def _call(self, url: str, token: str, auth: dict | None = None):
+        status, hdrs, body = self.get(url, auth or self.auth(token))
+        if status in (401,):
+            raise BadToken("the host rejected the token")
+        return status, {k.lower(): v for k, v in hdrs.items()}, body
+
+    def _write(self, method: str, url: str, token: str, data: dict) -> tuple[int, bytes]:
+        if not self.send:
+            raise HostError("this server cannot send requests to the host")
+        status, _, body = self.send(method, url, self.auth(token), data)
+        return status, body
+
+    def _web(self, url) -> str:
+        """A page link from the host, kept only if it is https on the upstream's own host."""
+        u = _text(url, "")
+        parts = urlsplit(u)
+        return u if parts.scheme == "https" and parts.netloc == self.netloc and not parts.username else ""
+
+    def _refused(self, status: int, body: bytes, what: str):
+        msg = _message(body)
+        if status in (401, 403) or _REVIEW.search(msg):
+            raise NeedsReview(msg or f"the host does not allow merging this {what} yet")
+        raise NotMergeable(msg or f"the host could not merge the {what} ({status})")
+
+    def auth(self, token: str) -> dict:
+        return {"Authorization": f"Bearer {token}"}
+
+    def git_username(self, identity: Identity) -> str:
+        return "oauth2"
+
+    def check(self, token: str) -> Check:
+        raise NotImplementedError
+
+    # Pull requests: `branch` into `base`, both plain branch names.
+    def find_pr(self, token: str, branch: str, base: str) -> PullRequest | None:
+        raise NotImplementedError
+
+    def create_pr(self, token: str, branch: str, base: str, title: str, body: str) -> PullRequest:
+        raise NotImplementedError
+
+    def merge_pr(self, token: str, pr: PullRequest, title: str, message: str, head: str) -> None:
+        """Squash-merge. Raises NeedsReview or NotMergeable when the host refuses."""
+        raise NotImplementedError
+
+    def pr_state(self, token: str, pr: PullRequest) -> PullRequest:
+        raise NotImplementedError
+
+
+class GitHub(Adapter):
+    kind = "github"
+    BROAD = {"delete_repo", "admin:org", "admin:enterprise", "admin:repo_hook", "admin:org_hook", "site_admin", "workflow"}
+
+    def auth(self, token):
+        return {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+
+    def git_username(self, identity):
+        return "x-access-token"
+
+    def check(self, token):
+        owner, repo = _path_parts(self.upstream, 2)[:2]
+        status, hdrs, body = self._call(f"{self.api}/user", token)
+        if status != 200:
+            raise HostError(f"GitHub /user answered {status}")
+        u = _json(body)
+        uid, login = str(u.get("id", "")), _text(u.get("login"))
+        if not uid.isdigit() or not login:
+            raise HostError("GitHub returned no account id")
+        domain = "users.noreply.github.com" if self.netloc == "github.com" else f"users.noreply.{self.netloc}"
+        ident = Identity("github", uid, login, _text(u.get("name"), login) or login, f"{uid}+{login}@{domain}")
+        warnings = []
+        scopes = hdrs.get("x-oauth-scopes")
+        if scopes is not None:
+            got = {s.strip() for s in scopes.split(",") if s.strip()}
+            warnings.append("This is a classic token: it reaches every repository you can access. A fine-grained token limited to this repository is safer.")
+            if got & self.BROAD:
+                warnings.append("The token has broad scopes (" + ", ".join(sorted(got & self.BROAD)) + ") that this app never needs.")
+        status, _, body = self._call(f"{self.api}/repos/{quote(owner)}/{quote(repo)}", token)
+        if status in (403, 404):
+            return Check(ident, None, warnings)
+        if status != 200:
+            raise HostError(f"GitHub repository check answered {status}")
+        perms = _json(body).get("permissions") or {}
+        # Note: for fine-grained tokens GitHub reports the user's permissions; a token that lacks
+        # write rights is caught when a push is refused.
+        role = "editor" if perms.get("push") or perms.get("admin") or perms.get("maintain") else "viewer" if perms.get("pull") else None
+        return Check(ident, role, warnings)
+
+    def _repo(self):
+        owner, repo = _path_parts(self.upstream, 2)[:2]
+        return owner, f"{self.api}/repos/{quote(owner)}/{quote(repo)}"
+
+    def _pr(self, d) -> PullRequest:
+        if not isinstance(d, dict) or not str(d.get("number", "")).isdigit():
+            raise HostError("GitHub returned no pull request")
+        state = "merged" if d.get("merged") or d.get("merged_at") else "open" if d.get("state") == "open" else "closed"
+        return PullRequest(str(d["number"]), self._web(d.get("html_url")), state, _text((d.get("head") or {}).get("sha")))
+
+    def find_pr(self, token, branch, base):
+        owner, repo = self._repo()
+        status, _, body = self._call(f"{repo}/pulls?state=open&head={quote(owner + ':' + branch, safe='')}&base={quote(base, safe='')}", token)
+        if status != 200:
+            raise HostError(f"GitHub pull request list answered {status}")
+        found = _json(body)
+        return self._pr(found[0]) if isinstance(found, list) and found else None
+
+    def create_pr(self, token, branch, base, title, body):
+        _, repo = self._repo()
+        status, answer = self._write("POST", f"{repo}/pulls", token, {"title": title, "head": branch, "base": base, "body": body})
+        if status != 201:
+            raise HostError(_message(answer) or f"GitHub could not open the pull request ({status})")
+        return self._pr(_json(answer))
+
+    def merge_pr(self, token, pr, title, message, head):
+        _, repo = self._repo()
+        status, answer = self._write("PUT", f"{repo}/pulls/{pr.number}/merge", token,
+                                     {"merge_method": "squash", "commit_title": title, "commit_message": message, "sha": head})
+        if status == 200:
+            return
+        if status == 409:  # the branch moved on since `head`
+            raise NotMergeable(_message(answer) or "the branch changed while merging")
+        self._refused(status, answer, "pull request")
+
+    def pr_state(self, token, pr):
+        _, repo = self._repo()
+        status, _, body = self._call(f"{repo}/pulls/{pr.number}", token)
+        if status != 200:
+            raise HostError(f"GitHub pull request answered {status}")
+        return self._pr(_json(body))
+
+
+class GitLab(Adapter):
+    kind = "gitlab"
+
+    def check(self, token):
+        path = "/".join(_path_parts(self.upstream, 2))
+        status, _, body = self._call(f"{self.api}/user", token)
+        if status != 200:
+            raise HostError(f"GitLab /user answered {status}")
+        u = _json(body)
+        uid, login = str(u.get("id", "")), _text(u.get("username"))
+        if not uid.isdigit() or not login:
+            raise HostError("GitLab returned no account id")
+        email = _text(u.get("commit_email")) or f"{uid}-{login}@users.noreply.{self.netloc}"
+        ident = Identity("gitlab", uid, login, _text(u.get("name"), login) or login, email)
+        warnings = []
+        status, _, body = self._call(f"{self.api}/personal_access_tokens/self", token)
+        if status == 200:
+            scopes = set(_json(body).get("scopes") or [])
+            if scopes & {"sudo", "admin_mode"}:
+                warnings.append("The token has admin scopes (sudo / admin_mode) that this app never needs.")
+        status, _, body = self._call(f"{self.api}/projects/{quote(path, safe='')}", token)
+        if status in (403, 404):
+            return Check(ident, None, warnings)
+        if status != 200:
+            raise HostError(f"GitLab project check answered {status}")
+        p = _json(body)
+        perms = p.get("permissions") or {}
+        level = max((perms.get(k) or {}).get("access_level", 0) or 0 for k in ("project_access", "group_access"))
+        role = "editor" if level >= 30 else "viewer" if level >= 20 or p.get("visibility") in ("public", "internal") else None
+        return Check(ident, role, warnings)
+
+    BUSY = {"checking", "unchecked", "preparing", "approvals_syncing", "cannot_be_merged_recheck"}
+
+    def _project(self):
+        return f"{self.api}/projects/{quote('/'.join(_path_parts(self.upstream, 2)), safe='')}"
+
+    def _pr(self, d) -> PullRequest:
+        if not isinstance(d, dict) or not str(d.get("iid", "")).isdigit():
+            raise HostError("GitLab returned no merge request")
+        st = d.get("state")
+        state = "merged" if st == "merged" else "open" if st == "opened" else "closed"
+        return PullRequest(str(d["iid"]), self._web(d.get("web_url")), state, _text(d.get("sha")))
+
+    def find_pr(self, token, branch, base):
+        q = f"state=opened&source_branch={quote(branch, safe='')}&target_branch={quote(base, safe='')}"
+        status, _, body = self._call(f"{self._project()}/merge_requests?{q}", token)
+        if status != 200:
+            raise HostError(f"GitLab merge request list answered {status}")
+        found = _json(body)
+        return self._pr(found[0]) if isinstance(found, list) and found else None
+
+    def create_pr(self, token, branch, base, title, body):
+        status, answer = self._write("POST", f"{self._project()}/merge_requests", token,
+                                     {"source_branch": branch, "target_branch": base, "title": title, "description": body,
+                                      "squash": True, "remove_source_branch": True})
+        if status != 201:
+            raise HostError(_message(answer) or f"GitLab could not open the merge request ({status})")
+        return self._pr(_json(answer))
+
+    def merge_pr(self, token, pr, title, message, head):
+        url = f"{self._project()}/merge_requests/{pr.number}"
+        for _ in range(10):  # a new merge request is checked for mergeability first
+            status, _, body = self._call(url, token)
+            if status != 200 or (_json(body).get("detailed_merge_status") or _json(body).get("merge_status")) not in self.BUSY:
+                break
+            self.sleep(self.WAIT)
+        status, answer = self._write("PUT", f"{url}/merge", token,
+                                     {"squash": True, "squash_commit_message": f"{title}\n\n{message}".strip(), "should_remove_source_branch": True, "sha": head})
+        if status == 200:
+            return
+        if status in (406, 409, 422):
+            raise NotMergeable(_message(answer) or "the merge request cannot be merged as it is")
+        if status == 405:  # GitLab's answer for approvals, pipelines and draft merge requests
+            raise NeedsReview(_message(answer) or "the merge request needs approval or a passing pipeline first")
+        self._refused(status, answer, "merge request")
+
+    def pr_state(self, token, pr):
+        status, _, body = self._call(f"{self._project()}/merge_requests/{pr.number}", token)
+        if status != 200:
+            raise HostError(f"GitLab merge request answered {status}")
+        return self._pr(_json(body))
+
+
+class Gitea(Adapter):
+    kind = "gitea"
+
+    def auth(self, token):
+        return {"Authorization": f"token {token}"}
+
+    def git_username(self, identity):
+        return identity.login
+
+    def check(self, token):
+        owner, repo = _path_parts(self.upstream, 2)[:2]
+        status, _, body = self._call(f"{self.api}/user", token)
+        if status != 200:
+            raise HostError(f"Gitea /user answered {status}")
+        u = _json(body)
+        uid, login = str(u.get("id", "")), _text(u.get("login"))
+        if not uid.isdigit() or not login:
+            raise HostError("Gitea returned no account id")
+        ident = Identity("gitea", uid, login, _text(u.get("full_name"), login) or login, f"{login}@noreply.{self.netloc}")
+        status, _, body = self._call(f"{self.api}/repos/{quote(owner)}/{quote(repo)}", token)
+        if status in (403, 404):
+            return Check(ident, None, [])
+        if status != 200:
+            raise HostError(f"Gitea repository check answered {status}")
+        perms = _json(body).get("permissions") or {}
+        role = "editor" if perms.get("push") or perms.get("admin") else "viewer" if perms.get("pull") else None
+        return Check(ident, role, [])
+
+    def _repo(self):
+        owner, repo = _path_parts(self.upstream, 2)[:2]
+        return f"{self.api}/repos/{quote(owner)}/{quote(repo)}"
+
+    def _pr(self, d) -> PullRequest:
+        if not isinstance(d, dict) or not str(d.get("number", "")).isdigit():
+            raise HostError("Gitea returned no pull request")
+        state = "merged" if d.get("merged") else "open" if d.get("state") == "open" else "closed"
+        return PullRequest(str(d["number"]), self._web(d.get("html_url")), state, _text((d.get("head") or {}).get("sha")))
+
+    def find_pr(self, token, branch, base):
+        for page in range(1, 6):
+            status, _, body = self._call(f"{self._repo()}/pulls?state=open&limit=50&page={page}", token)
+            if status != 200:
+                raise HostError(f"Gitea pull request list answered {status}")
+            found = _json(body)
+            if not isinstance(found, list) or not found:
+                return None
+            for d in found:
+                if isinstance(d, dict) and (d.get("head") or {}).get("ref") == branch and (d.get("base") or {}).get("ref") == base:
+                    return self._pr(d)
+        return None
+
+    def create_pr(self, token, branch, base, title, body):
+        status, answer = self._write("POST", f"{self._repo()}/pulls", token, {"head": branch, "base": base, "title": title, "body": body})
+        if status != 201:
+            raise HostError(_message(answer) or f"Gitea could not open the pull request ({status})")
+        return self._pr(_json(answer))
+
+    def merge_pr(self, token, pr, title, message, head):
+        status, answer = self._write("POST", f"{self._repo()}/pulls/{pr.number}/merge", token,
+                                     {"Do": "squash", "MergeTitleField": title, "MergeMessageField": message,
+                                      "head_commit_id": head, "delete_branch_after_merge": True})
+        if status == 200:
+            return
+        if status == 409:
+            raise NotMergeable(_message(answer) or "the pull request conflicts with the base branch")
+        self._refused(status, answer, "pull request")
+
+    def pr_state(self, token, pr):
+        status, _, body = self._call(f"{self._repo()}/pulls/{pr.number}", token)
+        if status != 200:
+            raise HostError(f"Gitea pull request answered {status}")
+        return self._pr(_json(body))
+
+
+class Azure(Adapter):
+    """Azure DevOps: https://dev.azure.com/{org}/{project}/_git/{repo}, personal access tokens."""
+
+    kind = "azure"
+    PROFILE = "https://app.vssps.visualstudio.com/_apis/profile/profiles/me?api-version=7.1"
+    GIT_NAMESPACE = "2e9eb7ed-3c0a-47d4-87c1-0ffdcd5b4d33"  # Git Repositories security namespace
+    CONTRIBUTE = 4  # GenericContribute: push
+
+    def auth(self, token):
+        return {"Authorization": "Basic " + base64.b64encode(b":" + token.encode()).decode()}
+
+    def git_username(self, identity):
+        return "pat"
+
+    def check(self, token):
+        parts = _path_parts(self.upstream, 4)
+        if parts[2] != "_git":
+            raise HostError("Azure DevOps URLs look like https://dev.azure.com/org/project/_git/repo")
+        org, project, repo = parts[0], parts[1], parts[3]
+        status, _, body = self._call(self.PROFILE, token)
+        if status in (203, 302):  # Azure answers an invalid PAT with a sign-in page
+            raise BadToken("the host rejected the token")
+        if status != 200:
+            raise HostError(f"Azure DevOps profile answered {status}")
+        u = _json(body)
+        uid = _text(u.get("id"))
+        if not re.fullmatch(r"[0-9a-fA-F-]{36}", uid):
+            raise HostError("Azure DevOps returned no account id")
+        email = _text(u.get("emailAddress"))
+        login = _text(u.get("publicAlias")) or uid
+        ident = Identity("azure", uid.lower(), email or login, _text(u.get("displayName"), login) or login, email or f"{uid}@users.noreply.dev.azure.com")
+        status, _, body = self._call(f"{self.api}/{quote(org)}/{quote(project)}/_apis/git/repositories/{quote(repo)}?api-version=7.1", token)
+        if status in (203, 403, 404):
+            return Check(ident, None, [])
+        if status != 200:
+            raise HostError(f"Azure DevOps repository check answered {status}")
+        r = _json(body)
+        repo_id, project_id = _text(r.get("id")), _text((r.get("project") or {}).get("id"))
+        if not repo_id or not project_id:
+            raise HostError("Azure DevOps returned no repository id")
+        tok = quote(f"repoV2/{project_id}/{repo_id}", safe="")
+        status, _, body = self._call(f"{self.api}/{quote(org)}/_apis/permissions/{self.GIT_NAMESPACE}/{self.CONTRIBUTE}?tokens={tok}&alwaysAllowAdministrators=true&api-version=7.1", token)
+        can_push = status == 200 and (_json(body).get("value") or [False])[0] is True
+        return Check(ident, "editor" if can_push else "viewer", [])
+
+    def _parts(self):
+        parts = _path_parts(self.upstream, 4)
+        return parts[0], parts[1], parts[3]
+
+    def _prs(self):
+        org, project, repo = self._parts()
+        return f"{self.api}/{quote(org)}/{quote(project)}/_apis/git/repositories/{quote(repo)}/pullrequests"
+
+    def _pr(self, d) -> PullRequest:
+        if not isinstance(d, dict) or not str(d.get("pullRequestId", "")).isdigit():
+            raise HostError("Azure DevOps returned no pull request")
+        st = d.get("status")
+        state = "merged" if st == "completed" else "open" if st == "active" else "closed"
+        # The API gives no web link; the page lives under the upstream URL itself.
+        url = self._web(self.upstream.removesuffix("/").removesuffix(".git") + f"/pullrequest/{d['pullRequestId']}")
+        return PullRequest(str(d["pullRequestId"]), url, state, _text((d.get("lastMergeSourceCommit") or {}).get("commitId")))
+
+    def find_pr(self, token, branch, base):
+        q = (f"searchCriteria.sourceRefName={quote('refs/heads/' + branch, safe='')}&searchCriteria.targetRefName={quote('refs/heads/' + base, safe='')}"
+             "&searchCriteria.status=active&api-version=7.1")
+        status, _, body = self._call(f"{self._prs()}?{q}", token)
+        if status != 200:
+            raise HostError(f"Azure DevOps pull request list answered {status}")
+        found = _json(body).get("value") or []
+        return self._pr(found[0]) if found else None
+
+    def create_pr(self, token, branch, base, title, body):
+        status, answer = self._write("POST", f"{self._prs()}?api-version=7.1", token,
+                                     {"sourceRefName": f"refs/heads/{branch}", "targetRefName": f"refs/heads/{base}", "title": title, "description": body[:4000]})
+        if status not in (200, 201):
+            raise HostError(_message(answer) or f"Azure DevOps could not open the pull request ({status})")
+        return self._pr(_json(answer))
+
+    def merge_pr(self, token, pr, title, message, head):
+        url = f"{self._prs()}/{pr.number}?api-version=7.1"
+        status, answer = self._write("PATCH", url, token, {
+            "status": "completed", "lastMergeSourceCommit": {"commitId": head},
+            "completionOptions": {"mergeStrategy": "squash", "deleteSourceBranch": True, "mergeCommitMessage": f"{title}\n\n{message}".strip()}})
+        if status != 200:
+            if status == 409:
+                raise NotMergeable(_message(answer) or "the pull request changed while completing it")
+            self._refused(status, answer, "pull request")
+        for _ in range(15):  # completing runs in the background
+            status, _, body = self._call(url, token)
+            d = _json(body) if status == 200 else {}
+            if d.get("status") == "completed":
+                return
+            if d.get("mergeStatus") in ("conflicts", "failure"):
+                raise NotMergeable("the pull request conflicts with the base branch")
+            if d.get("mergeStatus") == "rejectedByPolicy":
+                raise NeedsReview("the branch policies ask for more before this can be merged")
+            self.sleep(self.WAIT)
+        raise NeedsReview("Azure DevOps did not complete the pull request; it is waiting for its policies")
+
+    def pr_state(self, token, pr):
+        status, _, body = self._call(f"{self._prs()}/{pr.number}?api-version=7.1", token)
+        if status != 200:
+            raise HostError(f"Azure DevOps pull request answered {status}")
+        return self._pr(_json(body))
+
+
+ADAPTERS = {a.kind: a for a in (GitHub, GitLab, Gitea, Azure)}
+
+
+def adapter_for(cfg, get=http_get, send=None) -> Adapter | None:
+    cls = ADAPTERS.get(cfg.kind)
+    return cls(cfg.api_url, cfg.upstream_url, get, send) if cls else None

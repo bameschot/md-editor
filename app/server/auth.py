@@ -1,0 +1,368 @@
+"""Login, self-registration and account removal.
+
+Token hosts: the user pastes a host token; the host says who they are (immutable account id) and
+what they may do (editor = write, viewer = read). Editors need a record in the users file and
+register themselves on first login; viewers get no record and are identified per session.
+
+Server-hosted repos (no tokens): everyone is an editor. Registration needs an invite code (unless
+open registration is on) and gives either a server-issued access key or a secret the user chose.
+
+Local mode: one user, logged in by the launch link the server opens.
+"""
+
+import logging
+import os
+import secrets
+import shutil
+import threading
+from dataclasses import dataclass
+
+from . import util
+from .accounts import AccountError
+from .hosts import BadToken, HostError, Identity
+from .users import LOGIN, ProtectedBranch, ReviewPending, User, UsersError, add_user, clean_text, remove_user, valid_email
+
+audit = logging.getLogger("docs-editor.audit")
+
+PENDING_TTL = 600
+LIVE_FOR = 900  # seconds a token stays in memory after the account's last request or event-stream ping
+LAUNCH_TTL = 60
+
+
+class AuthError(Exception):
+    def __init__(self, msg: str, status: int = 400):
+        super().__init__(msg)
+        self.status = status
+
+
+@dataclass
+class Started:
+    cookie: str
+    session: object
+    warnings: list
+    access_key: str | None = None
+
+
+class Auth:
+    def __init__(self, cfg, tokens, sessions, accounts, mirror, adapter):
+        self.cfg = cfg
+        self.tokens = tokens
+        self.sessions = sessions
+        self.accounts = accounts
+        self.mirror = mirror
+        self.adapter = adapter
+        self.marks = util.ensure_dir(os.path.join(cfg.secrets_dir, "registered"))
+        self._pending = {}  # ticket -> (expires, token, check): memory only, never on disk
+        self._lock = threading.Lock()
+        self._live = {}  # account -> (token, git user, expires): memory only (N3)
+        self._checked = {}  # account -> when a viewer's token was last checked with the host
+        self.on_purge = lambda account: None  # set by the app: forget the account's git state
+        self._launch = None  # local mode: (token, expires)
+
+    # ---- token hosts -------------------------------------------------------------------
+
+    def _check(self, token: str):
+        if not self.adapter:
+            raise AuthError("this server does not use host tokens")
+        if not isinstance(token, str) or not 8 <= len(token.strip()) or len(token.strip().encode("utf-8")) > 254:  # what the token store holds
+            raise AuthError("paste a token")
+        token = token.strip()
+        try:
+            check = self.adapter.check(token)
+        except BadToken:
+            raise AuthError("the host rejected this token", 401) from None
+        except HostError as e:
+            raise AuthError(f"could not check the token with the host: {e}", 502) from None
+        if check.role is None:
+            raise AuthError("this account has no access to the repository", 403)
+        return token, check
+
+    def _git_user(self, check) -> str:
+        return self.adapter.git_username(check.identity)
+
+    def login_token(self, token: str) -> Started | dict:
+        token, check = self._check(token)
+        ident = check.identity
+        account = util.account_key(ident.host, ident.id)
+        if check.role == "editor":
+            self._refresh(token, self._git_user(check))
+            user = self.mirror.find(ident.host, ident.id)
+            if not user:
+                ticket = secrets.token_urlsafe(24)
+                with self._lock:
+                    self._prune_pending()
+                    self._pending[ticket] = (util.now() + PENDING_TTL, token, check)
+                return {"register": True, "ticket": ticket, "login": ident.login, "name": ident.name, "email": ident.email, "warnings": check.warnings}
+            self._mark(account)
+            info = {"host": ident.host, "login": user.login, "name": user.name, "email": user.email}
+        else:
+            info = {"host": ident.host, "login": ident.login, "name": ident.name, "email": ident.email}
+        return self._start(account, check.role, info, token, check.warnings)
+
+    def register_token(self, ticket: str, name: str, email: str) -> Started:
+        with self._lock:
+            self._prune_pending()
+            entry = self._pending.pop(ticket, None) if isinstance(ticket, str) else None
+        if not entry:
+            raise AuthError("the registration expired; log in again", 410)
+        _, token, check = entry
+        ident = check.identity
+        name = clean_text(name, 200) or ident.name
+        if not valid_email(email):
+            raise AuthError("enter a valid email address for your commits")
+        user = User(ident.host, ident.id, ident.login, name, email, util.now())
+        try:
+            self.mirror.change_users(add_user(user), f"Register {ident.login} in the docs editor", (name, email), token, self._git_user(check), self.adapter)
+        except ReviewPending as e:
+            where = f" ({e.url})" if e.url else ""
+            raise AuthError(f"The main branch is protected, so a pull request that adds you was opened{where}. Log in again once it is merged.", 409) from None
+        except ProtectedBranch:
+            raise AuthError("the main branch is protected, so registration cannot be committed yet; ask a maintainer to add you to .docs-editor/users.json", 409) from None
+        except (UsersError, OSError) as e:
+            raise AuthError(f"registration failed: {e}", 502) from None
+        account = user.account
+        self._mark(account)
+        return self._start(account, "editor", {"host": ident.host, "login": ident.login, "name": name, "email": email}, token, check.warnings)
+
+    def _start(self, account, role, info, token, warnings) -> Started:
+        with self._lock:
+            self._checked[account] = util.now()  # the host was just asked
+        uk, changed = self.tokens.put(account, token)
+        if changed:
+            self.sessions.delete_account(account)  # a new token ends the account's other sessions
+            self.drop_token(account)
+        cookie, session = self.sessions.create(account, role, info, self.tokens.share(uk))
+        return Started(cookie, session, warnings)
+
+    def _prune_pending(self):
+        t = util.now()
+        for k in [k for k, v in self._pending.items() if v[0] < t]:
+            del self._pending[k]
+
+    def git_user(self, session) -> str:
+        """The user name git sends with the session's token (some hosts want the login)."""
+        if not self.adapter:
+            return ""
+        i = session.info
+        return self.adapter.git_username(Identity(i.get("host", ""), "", i.get("login", ""), i.get("name", ""), i.get("email", "")))
+
+    # ---- tokens kept in memory for background work (N3) ---------------------------------------
+
+    def keep(self, session) -> None:
+        """Called on every request of an editor session, and by its open event stream: keeps the
+        rebuilt token in memory for LIVE_FOR seconds, so background fetches and backup pushes can
+        use it. It is never written anywhere."""
+        if not self.cfg.token_host or session.role != "editor":
+            return
+        token = self.token_for(session)
+        if token:
+            with self._lock:
+                self._live[session.account] = (token, self.git_user(session), util.now() + LIVE_FOR)
+
+    def live_token(self, account: str) -> tuple[str, str] | None:
+        """(token, git user name) while the account is active, else None (and the copy is wiped)."""
+        with self._lock:
+            entry = self._live.get(account)
+            if entry and entry[2] < util.now():
+                del self._live[account]
+                entry = None
+        return (entry[0], entry[1]) if entry else None
+
+    def drop_token(self, account: str) -> None:
+        with self._lock:
+            self._live.pop(account, None)
+
+    def revoke(self, account: str, why: str = "write access removed on the host") -> None:
+        """The host no longer accepts the token, or no longer gives this account the access it
+        logged in with: end its sessions (S4). The stored token goes too; the working copy,
+        draft branch and settings stay for when the person logs in with a new token."""
+        audit.warning("%s: %s logged out", why, account)
+        self.sessions.delete_account(account)
+        self.drop_token(account)
+        self.tokens.delete(account)
+
+    def viewer_allowed(self, session) -> bool:
+        """Viewers have no background fetch to check their access, so a request asks the host
+        again, at most once per fetch interval per account. False: the host refused the token,
+        or the account no longer has access, and its sessions have ended. A host that can't be
+        reached changes nothing (that is not a refusal)."""
+        if not self.adapter or session.role != "viewer":
+            return True
+        with self._lock:
+            t = util.now()
+            if t - self._checked.get(session.account, 0) < self.cfg.fetch_interval:
+                return True
+            self._checked[session.account] = t
+        token = self.token_for(session)
+        if not token:  # the stored token is gone or newer than this session
+            self.sessions.delete(session.id)
+            return False
+        try:
+            check = self.adapter.check(token)
+        except BadToken:
+            self.revoke(session.account, "the host no longer accepts the token")
+            return False
+        except HostError:
+            return True
+        ident = check.identity
+        if util.account_key(ident.host, ident.id) != session.account or check.role is None:
+            self.revoke(session.account, "read access removed on the host")
+            return False
+        return True
+
+    def token_for(self, session) -> str | None:
+        """The session's host token, rebuilt in memory from the cookie share (None without one)."""
+        if not session.s or not session.p:
+            return None
+        return self.tokens.token(session.account, session.s, session.p)
+
+    # ---- server-hosted repos (no tokens) -------------------------------------------------
+
+    def _need_hosted(self):
+        if self.cfg.kind != "hosted":
+            raise AuthError("this server logs in with host tokens")
+
+    def register_local_account(self, invite, login, name, email, method, secret=None) -> Started:
+        self._need_hosted()
+        if method not in ("key", "secret"):
+            raise AuthError("choose an access key or your own secret")
+        if method == "secret":
+            try:
+                self.accounts.check_secret(secret)
+            except AccountError as e:
+                raise AuthError(str(e)) from None
+        if not isinstance(login, str) or not LOGIN.fullmatch(login):
+            raise AuthError("the account name may use letters, digits, '.', '_' and '-' (up to 39)")
+        if not valid_email(email):
+            raise AuthError("enter a valid email address for your commits")
+        name = clean_text(name, 200) or login
+        claim = None
+        if invite or not self.cfg.open_registration:
+            claim = self.accounts.claim_invite(invite)
+            if not claim:
+                raise AuthError("the invite code is unknown, used or expired", 403)
+        ok = False
+        try:
+            self._refresh(None, "")
+            if self.mirror.find_login("server", login):
+                raise AuthError("that account name is taken", 409)
+            user = User("server", secrets.token_hex(8), login, name, email, util.now())
+            account = user.account
+
+            def register(users):  # checked again here, under the users file's lock, against what is committed
+                low = login.lower()
+                if any(u.host == "server" and u.login.lower() == low for u in users):
+                    raise AuthError("that account name is taken", 409)
+                return add_user(user)(users)
+
+            try:
+                self.mirror.change_users(register, f"Register {login} in the docs editor", (name, email))
+            except (UsersError, OSError) as e:
+                raise AuthError(f"registration failed: {e}", 502) from None
+            key = self.accounts.issue_key(account) if method == "key" else None
+            if method == "secret":
+                self.accounts.set_secret(account, secret)
+            self._mark(account)
+            ok = True
+        finally:
+            if claim:
+                self.accounts.release_invite(claim, ok)
+        cookie, session = self.sessions.create(account, "editor", {"host": "server", "login": login, "name": name, "email": email})
+        return Started(cookie, session, [], key)
+
+    def login_key(self, key: str) -> Started:
+        self._need_hosted()
+        account = self.accounts.login_key(key)
+        return self._start_local(account)
+
+    def login_secret(self, login: str, secret: str) -> Started:
+        self._need_hosted()
+        self._refresh(None, "")
+        user = self.mirror.find_login("server", login) if isinstance(login, str) else None
+        try:
+            ok = self.accounts.login_secret(user.account if user else None, secret)
+        except AccountError as e:
+            raise AuthError(str(e), 503) from None
+        return self._start_local(user.account if ok and user else None)
+
+    def _start_local(self, account) -> Started:
+        if not account:
+            raise AuthError("that login is not valid", 401)
+        self._refresh(None, "")
+        host, _, ident = account.partition("-")
+        user = self.mirror.find(host, ident)
+        if not user:  # removed from the users file: removed completely
+            self.purge(account)
+            raise AuthError("that login is not valid", 401)
+        cookie, session = self.sessions.create(account, "editor", {"host": "server", "login": user.login, "name": user.name, "email": user.email})
+        return Started(cookie, session, [])
+
+    # ---- local mode ----------------------------------------------------------------------
+
+    def new_launch_token(self) -> str:
+        t = secrets.token_urlsafe(32)
+        self._launch = (t, util.now() + LAUNCH_TTL)
+        return t
+
+    def claim_launch(self, t: str) -> Started:
+        """The launch link works once and only for a minute."""
+        launch, self._launch = self._launch, None
+        if not launch or not isinstance(t, str) or launch[1] < util.now() or not secrets.compare_digest(t, launch[0]):
+            raise AuthError("this launch link is used or expired; restart the app for a new one", 403)
+        cookie, session = self.sessions.create("local-user", "editor", {"host": "local", "login": os.environ.get("USER", "me"), "name": "", "email": ""})
+        return Started(cookie, session, [])
+
+    # ---- shared ----------------------------------------------------------------------------
+
+    def _refresh(self, token, username):
+        try:
+            fetched = self.mirror.refresh(token, username, force=True)
+        except Exception as e:  # GitError or OSError: upstream unreachable or refused
+            raise AuthError(f"could not read the repository: {e}", 502) from None
+        if fetched:
+            self.reconcile()
+
+    def _mark(self, account):
+        util.atomic_write(os.path.join(self.marks, account), b"")
+
+    def registered_accounts(self) -> list[str]:
+        return sorted(n for n in os.listdir(self.marks) if util.valid_account_key(n))
+
+    def logout(self, session) -> None:
+        self.sessions.delete(session.id)
+        self.drop_token(session.account)  # another open session brings it back with its next request
+
+    def purge(self, account: str) -> None:
+        """Remove everything the server keeps for an account: sessions, token, logins, working copy."""
+        if not util.valid_account_key(account):
+            return
+        audit.warning("user removed: %s (sessions, logins and working copy deleted)", account)
+        self.on_purge(account)
+        self.sessions.delete_account(account)
+        self.drop_token(account)
+        self.tokens.delete(account)
+        self.accounts.delete(account)
+        util.remove(os.path.join(self.marks, account))
+        work = os.path.join(self.cfg.data_dir, "users", account)
+        if os.path.isdir(work) and not os.path.islink(work):
+            shutil.rmtree(work)
+
+    def reconcile(self) -> list[str]:
+        """After a mirror refresh: registered accounts whose record is gone are removed (N5).
+        Viewers have no record and are not affected."""
+        if self.cfg.mode == "local" or not self.mirror.head():  # no upstream main yet: nothing to compare
+            return []
+        present = {u.account for u in self.mirror.users()}
+        gone = [a for a in self.registered_accounts() if a not in present]
+        for a in gone:
+            self.purge(a)
+        return gone
+
+    def remove_user(self, account: str, token: str | None = None, username: str = "") -> bool:
+        """Admin removal: takes effect at once on this server, and removes the record upstream
+        (server-hosted repos directly; token hosts need an editor's token)."""
+        host, _, ident = account.partition("-")
+        self.purge(account)
+        if self.cfg.kind == "hosted" or token:
+            return self.mirror.change_users(remove_user(host, ident), f"Remove {account} from the docs editor", ("docs-editor admin", "admin@docs-editor.invalid"), token, username)
+        return False

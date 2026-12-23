@@ -1,0 +1,49 @@
+---
+order: 5
+tags: [security]
+---
+# Security
+
+The docs editor holds two things worth protecting: people's **git host tokens**, which can do more than edit documentation, and people's **unpublished work**, which nobody else should see or change before it is published. Its security design follows from those two.
+
+## The principles
+
+- **Each editor's work is theirs alone until it is published.** Every editor has a working copy of their own. Which one a request reaches is decided by the server's session, never by anything the browser sends. See [Keeping editors apart](isolation.md).
+- **Each person's git work runs with their own credentials.** There is no service account. The host's own permissions, branch protection and reviews apply to everyone. See [Git hosts and tokens](../git/hosts.md).
+- **No token is ever stored readably.** The server keeps a masked copy, and the other half of the key lives only in the browser's cookie. Either half alone reveals nothing. See [How tokens are kept](token-store.md).
+- **Nothing in the repository comes from a token.** The users file holds names and emails, never a token, a hash of one or a fingerprint.
+- **Pages can't carry code.** HTML in Markdown is shown as text, uploads are limited to Markdown and a few picture formats, and the browser is told to run only the server's own scripts. See [In the browser](in-the-browser.md).
+- **Few moving parts.** Python's standard library, `git` and plain JavaScript modules, nothing else: no packages to keep patched, no build step, no CDN.
+
+## What protects what
+
+```mermaid
+flowchart TB
+    browser["Browser"] -- "HTTPS, Host check,<br>Origin + CSRF, cookie" --> server["Docs editor server"]
+    server -- "session decides<br>the working copy" --> work["Your working copy"]
+    server -- "your token, via<br>GIT_ASKPASS only" --> git["git subprocess<br>(clean environment)"]
+    git --> host[("Git host:<br>your permissions apply")]
+    server --- store[("Token store:<br>masked, needs your cookie")]
+```
+
+| Threat | What stands in the way |
+|---|---|
+| Someone reads another editor's drafts or changes them | per-person working copies chosen by the session; path checks; commit ids checked against your own branches; per-person event streams. [Keeping editors apart](isolation.md) |
+| The server's disk is stolen | tokens are masked with a key half that only browsers hold. [How tokens are kept](token-store.md) |
+| A malicious page in the repository | raw HTML shown as text, a strict content security policy, no SVG or HTML uploads, files served as downloads under a sandbox. [In the browser](in-the-browser.md) |
+| Another website acts in your name | SameSite=Strict cookie, Origin check, a request header forms can't send, a CSRF token. [In the browser](in-the-browser.md) |
+| DNS rebinding | every request's `Host` must be one of the configured names |
+| Someone loses access on the host, or their token is revoked | checked again at every background fetch for editors and at most once per fetch interval for viewers; their sessions end and the stored token is deleted |
+| A person is removed | deleting their record from the users file removes their sessions, token, logins and working copy. [Accounts and login](accounts-and-login.md) |
+| Guessing logins | 10 attempts a minute per address; secrets stored with scrypt; access keys of 256 bits |
+| One editor fills the disk | a disk quota per editor. [Operating it safely](operating-safely.md#limits) |
+
+## Pages in this section
+
+| Page | What it covers |
+|---|---|
+| [Accounts and login](accounts-and-login.md) | the login methods, registration, the users file, sessions, removing people |
+| [Keeping editors apart](isolation.md) | working copies, path checks, how git is run, the shared mirror, the isolation tests |
+| [How tokens are kept](token-store.md) | the token store: what is stored where, the threat model and its limits |
+| [In the browser](in-the-browser.md) | content security policy, cookies, CSRF, uploads, offline data, exports |
+| [Operating it safely](operating-safely.md) | the OS user, TLS, a hardened systemd unit, limits, logs, backups, a checklist |

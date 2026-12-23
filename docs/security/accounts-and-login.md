@@ -1,0 +1,67 @@
+---
+order: 1
+tags: [security]
+---
+# Accounts and login
+
+## How people log in
+
+| Mode | Login | Who they are |
+|---|---|---|
+| Local | the link printed at start, valid once, for one minute | you; nobody else can log in |
+| Token host | their own token for GitHub, GitLab, Gitea/Forgejo or Azure DevOps | the account the host says owns the token, by its immutable id |
+| Server-hosted repository | an access key, or their account name and their own secret | the account they registered |
+
+### On a token host
+
+1. You paste a token. The server asks the host who owns it (a stable account id, never the login name, which can be renamed and claimed by someone else) and what it may do on this repository.
+2. Write access makes you an editor, read access a viewer. No access: no login.
+3. **The first time**, an editor is asked for a display name and the email their commits will carry (the host's no-reply address is suggested where it has one). The server then adds a record to `.docs-editor/users.json` on `main`, committed with your own token. When `main` is protected, it goes through a pull request your token opens and merges; if that needs a review, you can log in once it is merged.
+4. Viewers get no record: they are known only for the length of their session.
+
+### On a server-hosted repository
+
+Registering needs an invite code from an administrator (`python3 -m app admin … invite`), unless `open_registration` is on. You then choose how you log in:
+
+- **An access key the server makes for you.** 256 random bits, shown once. The server keeps only its SHA-256, which is enough for a key that can't be guessed. Store it in a password manager.
+- **A secret of your own**, at least 16 characters. It is stored only as an scrypt hash with a salt of its own, because a chosen secret can be guessable. You log in with your account name and the secret, so a login costs exactly one scrypt check.
+
+Everyone on a server-hosted repository is an editor.
+
+## The users file
+
+`.docs-editor/users.json` on `main` lists the registered editors:
+
+```json
+{
+  "version": 1,
+  "note": "Users of the docs editor. Removing a record removes that user from the editor.",
+  "users": [
+    {"host": "github", "id": "1234567", "login": "ann", "name": "Ann Example",
+     "email": "1234567+ann@users.noreply.github.com", "registered": 1798012800}
+  ]
+}
+```
+
+- It holds no token, no hash of a token and no fingerprint: nothing derived from a credential is ever in the repository.
+- The server trusts only the copy on the upstream `main`, never one in somebody's working copy.
+- `.docs-editor/` is left out of the site, search, the editor and exports.
+- One account id can have only one record and one stored token.
+
+## Removing someone
+
+Delete their record from `.docs-editor/users.json` on `main`, or run `python3 -m app admin … remove-user <account>`. At the next fetch the server removes everything it holds for them: sessions, the stored token, logins and their working copy. Their unpublished work survives only as their backed-up draft branch on the host, if any.
+
+On a token host, the host is asked again: for editors at every background fetch (every `fetch_interval` while the editor is open), for viewers at most once per `fetch_interval` when they read. When the host refuses the token (revoked or expired), or the access is gone, every session of the account ends and the stored token is deleted. The working copy, draft branch and settings stay for the next login with a new token. A host that can't be reached ends nothing.
+
+## Sessions
+
+- A login starts a session with a 256-bit random id, in a cookie that page scripts can't read (`HttpOnly`), that other sites can't send (`SameSite=Strict`) and, over HTTPS, that only this exact host gets (`Secure`, `__Host-` prefix).
+- The disk holds only the SHA-256 of a session id, so a copy of the sessions folder can't be used to log in.
+- A session ends after 72 hours unused or 30 days in total (`session_idle_hours`, `session_max_days`), at logout, when the account gets a new token, when the host no longer accepts the token or the access, and when the person is removed.
+- Each account can have 20 sessions; a new one ends the one used longest ago.
+- **Admin commands** list sessions and end them: see [Admin commands](../reference/admin-commands.md).
+
+## A new token
+
+A new token for the same account replaces the stored one; the account's other sessions end, so other devices log in again. The working copy, draft branch and settings belong to the account and are kept. See [How tokens are kept](token-store.md#lifecycle).

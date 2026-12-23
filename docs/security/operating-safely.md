@@ -1,0 +1,118 @@
+---
+order: 5
+tags: [security]
+---
+# Operating it safely
+
+What an administrator does to keep a server safe: how to run it, what it limits, what it logs, what to back up, and a checklist before going live.
+
+## Its own user, its own folder
+
+- Run the server as its own unprivileged OS user. It refuses to run as root.
+- Everything it writes goes into its data folder (`data_dir`), private to that user: files `0600`, folders `0700`, umask `077`. A data folder open to others is closed at start-up, with a warning.
+- The TLS key must be readable by that user only; a readable key gets a warning at start-up.
+
+## TLS
+
+The server speaks HTTPS itself, TLS 1.2 or newer. It listens on 8443 by default so it never needs root; forward 443 to it if you want the plain address. A renewed certificate is picked up within a minute, or at once on `systemctl reload` (SIGHUP), without a restart; a pair that doesn't load is logged and the old one stays.
+
+Or put it behind a reverse proxy that serves HTTPS (`proxy = true`). Then only the `trusted_proxies` may connect, only requests the proxy received over HTTPS pass, and the client address comes from `X-Forwarded-For`, counted from the proxy's end so a client can't choose it. Set the proxy to replace that header rather than add to it. The browser still sees HTTPS, so the cookie keeps `__Host-` and `Secure`. [Running it](../reference/configuration.md#server) has the settings; `app/docs/running.md` has nginx and Caddy examples.
+
+## A systemd service
+
+`/etc/systemd/system/docs-editor.service`:
+
+```ini
+[Unit]
+Description=Docs editor
+After=network-online.target
+
+[Service]
+User=docs-editor
+WorkingDirectory=/srv/docs-editor/app-src
+ExecStart=/usr/bin/python3 -m app serve -c /srv/docs-editor/docs-editor.toml
+Restart=on-failure
+# On stop (SIGTERM) it commits what was waiting first; give it time to.
+TimeoutStopSec=60
+# systemctl reload: pick up a renewed certificate now.
+ExecReload=/bin/kill -HUP $MAINPID
+# Hardening: it needs its own folder, the network and git; nothing else.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/docs-editor/data
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
+```
+
+With `ProtectHome=true`, keep the code and data outside `/home`, as above. Then `sudo systemctl enable --now docs-editor`.
+
+## Limits
+
+| What | Limit | When it's reached |
+|---|---|---|
+| Disk room per editor | `quota_mb` (500 MB) | Saving something larger is refused, and the editor says so; making things smaller, deleting and moving always work. |
+| Sessions per account | 20 | Logging in once more ends the session used longest ago. |
+| Live connections per account | 4 | A fifth page takes over the oldest page's connection. |
+| Logins and registrations | 10 a minute per address | Answered with "too many attempts". |
+| Open connections | `max_connections` (128) requests in progress, as many open pages' event streams | The next 16 connections get 503 with `Retry-After`; past those they are dropped. |
+| Request sizes | pages 5 MiB, pictures 20 MiB, others `max_body` (1 MiB) | Refused. |
+
+Once a day, while an editor is away, their working copy gets git housekeeping: its own objects are packed, and unreachable ones older than two weeks (old saved versions, abandoned drafts) are dropped. The shared mirror is never pruned, because working copies borrow its objects.
+
+## Logs
+
+The server logs to standard error (the journal under systemd), one line per event, or one JSON object per line with `log.format = "json"`:
+
+```text
+2026-12-23 10:15:02,114 INFO docs-editor 203.0.113.7 PUT /api/fs/file 200 github-1234
+2026-12-23 10:15:40,512 WARNING docs-editor.audit login with a host token refused (401) from 203.0.113.9
+```
+
+- `docs-editor`: every request, with the address, method, path (never the query string), status and account; git trouble in the background; errors.
+- `docs-editor.audit`: security events: logins and registrations (accepted or refused, and how), too many attempts, wrong CSRF tokens, logouts, publishing, people whose host access was removed, people removed.
+
+Logs never contain tokens, access keys, secrets, invite codes, cookies, CSRF tokens or page text; a test checks this for every login method. To follow the security events:
+
+```sh
+journalctl -u docs-editor -f | grep docs-editor.audit
+```
+
+## Backups
+
+| In `data_dir` | Holds | If lost |
+|---|---|---|
+| `repos/docs.git` | a server-hosted repository: **the repository itself** | everything published. Back it up. |
+| `users/<account>/work` | each editor's working copy: **unpublished drafts** | drafts not yet backed up to the host (token hosts back them up every minute) |
+| `secrets/` | the server key, access-key and secret hashes, the token store's server shares | every session ends; on a server-hosted repository everyone needs new invites; on token hosts people log in again |
+| `sessions/` | sessions | people log in again |
+| `mirror.git` | the shared copy of the host | nothing: it is fetched again |
+
+Copy `data_dir` while the service is stopped, or from a filesystem snapshot. A server-hosted repository can be bundled while the server runs: `git -C data/repos/docs.git bundle create backup.bundle --all`. Backups hold the secrets folder, so keep them as private as the server.
+
+## Upgrading
+
+Stop the service (it commits what was waiting), update the code, start it again. Sessions, drafts and settings carry over. Run the test suite of the new version, isolation tests included, before you do:
+
+```sh
+python3 -m unittest discover -s app/tests -t .
+```
+
+## Before going live
+
+- [ ] It runs as its own user, not root; `data_dir` and the TLS key are readable by that user only.
+- [ ] `public_hosts` lists exactly the names people use.
+- [ ] `open_registration` is off, unless everyone who can reach the server may edit.
+- [ ] Only the HTTPS port is reachable from outside (behind a proxy: only the proxy reaches the server).
+- [ ] `data_dir` is backed up, secrets included, and the backups are as private as the server.
+- [ ] People on shared computers know to log out: changes made offline wait in the browser, unencrypted, until they are sent.
+- [ ] People use tokens limited to this repository, with an expiry.

@@ -1,0 +1,150 @@
+"""Server-side sessions.
+
+The cookie holds base64url(sid || P): a 256-bit random session id plus, for token accounts, the
+256-byte pad P of the token store. The server keeps the record under SHA-256(sid), so a copy of
+the server's disk holds no usable session id. Records survive a restart (the token is rebuilt
+from the cookie's P), carry an HMAC with the server secret, and expire after an idle time and an
+absolute lifetime.
+"""
+
+import hashlib
+import hmac
+import os
+import secrets
+from dataclasses import dataclass
+
+from . import util
+from .tokenstore import PAD, mac
+
+SID = 32
+VERSION = 1
+SEEN_EVERY = 60  # seconds between "last seen" writes
+MAX_PER_ACCOUNT = 20  # sessions (browsers, devices) per account
+
+
+@dataclass
+class Session:
+    id: str  # SHA-256 of the sid, hex: the record's name, never the secret itself
+    account: str
+    role: str  # "editor" or "viewer"
+    info: dict  # display data: login, name, email, host
+    csrf: str
+    created: int
+    seen: int
+    s: bytes | None  # S share, None for accounts without a host token
+    p: bytes | None  # P share from the cookie
+
+
+class SessionStore:
+    def __init__(self, secrets_dir: str, key: bytes, idle_s: int, max_s: int):
+        self.dir = util.ensure_dir(os.path.join(secrets_dir, "sessions"))
+        self.key = key
+        self.idle_s = idle_s
+        self.max_s = max_s
+
+    def _mac(self, sid_hash, rec) -> str:
+        return mac(self.key, "session", VERSION, sid_hash, rec["account"], rec["role"], rec["created"], rec.get("S") or "", rec["csrf"])
+
+    def create(self, account: str, role: str, info: dict, share=None) -> tuple[str, Session]:
+        """Returns (cookie value, session). `share` is the token store's (P, S) or None."""
+        if role not in ("editor", "viewer") or not util.valid_account_key(account):
+            raise ValueError("bad session")
+        sid = secrets.token_bytes(SID)
+        sid_hash = hashlib.sha256(sid).hexdigest()
+        p, s = share if share else (b"", None)
+        t = util.now()
+        rec = {
+            "v": VERSION,
+            "account": account,
+            "role": role,
+            "info": info,
+            "csrf": secrets.token_urlsafe(32),
+            "created": t,
+            "seen": t,
+            "S": util.b64e(s) if s else None,
+        }
+        rec["mac"] = self._mac(sid_hash, rec)
+        util.write_json(os.path.join(self.dir, sid_hash + ".json"), rec)
+        # A cap per account (quota): logging in again and again can't fill the disk; the sessions
+        # used longest ago go first.
+        mine = sorted((s for s in self.all() if s.account == account and s.id != sid_hash), key=lambda s: s.seen)
+        for s in mine[:max(0, len(mine) + 1 - MAX_PER_ACCOUNT)]:
+            self.delete(s.id)
+        return util.b64e(sid + p), self._session(sid_hash, rec, p or None)
+
+    def _session(self, sid_hash, rec, p) -> Session:
+        return Session(
+            id=sid_hash,
+            account=rec["account"],
+            role=rec["role"],
+            info=rec.get("info") or {},
+            csrf=rec["csrf"],
+            created=rec["created"],
+            seen=rec["seen"],
+            s=util.b64d(rec["S"]) if rec.get("S") else None,
+            p=p,
+        )
+
+    def lookup(self, cookie: str | None) -> Session | None:
+        if not cookie or len(cookie) > 600:
+            return None
+        try:
+            raw = util.b64d(cookie)
+        except ValueError:
+            return None
+        if len(raw) not in (SID, SID + PAD):
+            return None
+        sid, p = raw[:SID], raw[SID:]
+        sid_hash = hashlib.sha256(sid).hexdigest()
+        path = os.path.join(self.dir, sid_hash + ".json")
+        rec = util.read_json(path)
+        if not rec or rec.get("v") != VERSION:
+            return None
+        try:
+            if not hmac.compare_digest(rec.get("mac", ""), self._mac(sid_hash, rec)):
+                return None
+        except KeyError:
+            return None
+        if bool(rec.get("S")) != bool(p):
+            return None
+        t = util.now()
+        if t - rec["created"] > self.max_s or t - rec["seen"] > self.idle_s:
+            util.remove(path)
+            return None
+        if t - rec["seen"] > SEEN_EVERY:
+            rec["seen"] = t  # not covered by the MAC: only the idle clock
+            util.write_json(path, rec)
+        return self._session(sid_hash, rec, p or None)
+
+    def delete(self, sid_hash: str) -> None:
+        if len(sid_hash) == 64 and all(c in "0123456789abcdef" for c in sid_hash):
+            util.remove(os.path.join(self.dir, sid_hash + ".json"))
+
+    def all(self) -> list[Session]:
+        out = []
+        for name in sorted(os.listdir(self.dir)):
+            if not name.endswith(".json"):
+                continue
+            rec = util.read_json(os.path.join(self.dir, name))
+            sid_hash = name[:-5]
+            if rec and rec.get("v") == VERSION and hmac.compare_digest(rec.get("mac", ""), self._mac(sid_hash, rec)):
+                out.append(self._session(sid_hash, rec, None))
+        return out
+
+    def delete_account(self, account: str, keep: str | None = None) -> int:
+        """End every session of an account, except `keep` (a session id). Returns how many."""
+        n = 0
+        for s in self.all():
+            if s.account == account and s.id != keep:
+                self.delete(s.id)
+                n += 1
+        return n
+
+    def prune(self) -> int:
+        """Remove expired records (called now and then; lookups also drop them)."""
+        t, n = util.now(), 0
+        for s in self.all():
+            if t - s.created > self.max_s or t - s.seen > self.idle_s:
+                self.delete(s.id)
+                n += 1
+        return n

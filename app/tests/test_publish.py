@@ -1,0 +1,416 @@
+"""Phase 6: publishing a draft as one commit on main. Directly for the server-hosted repo and in
+local mode; through pull requests (opened, squash-merged or left for review) on a host with an
+API, faked here by a small GitHub that merges for real in the bare repo."""
+
+import json
+import os
+import re
+import subprocess
+import unittest
+from unittest import mock
+
+from app.server import config
+from app.server.gitcore import UserRepo
+from app.tests import test_gitcore
+from app.tests.support import Running, bare_repo_with_users, make_config, tempdir
+from app.tests.test_gitcore import ENV, TODAY, EventReader, git, put
+
+
+def show(repo, ref, path) -> str:
+    return git("--git-dir", repo, "show", f"{ref}:{path}")
+
+
+def branches(repo) -> list[str]:
+    return git("--git-dir", repo, "for-each-ref", "--format=%(refname:short)", "refs/heads").split()
+
+
+class FakeGitHub:
+    """Users by token, the repo's permissions, and pull requests that merge in the bare repo."""
+
+    def __init__(self, people, bare):
+        self.people, self.bare = people, bare
+        self.prs: dict[int, dict] = {}
+        self.require_review = False
+        self.sent = []
+
+    def _token(self, headers):
+        return headers.get("Authorization", "").removeprefix("Bearer ")
+
+    def _sha(self, branch):
+        p = subprocess.run(["git", "--git-dir", self.bare, "rev-parse", "-q", "--verify", f"refs/heads/{branch}"], capture_output=True)
+        return p.stdout.decode().strip()
+
+    def _json(self, pr):
+        return {"number": pr["number"], "html_url": f"https://github.test/acme/docs/pull/{pr['number']}", "state": pr["state"],
+                "merged": pr["merged"], "head": {"ref": pr["head"], "sha": pr.get("merged_sha") or self._sha(pr["head"])}}
+
+    def get(self, url, headers):
+        if self._token(headers) not in self.people:
+            return 401, {}, b""
+        uid, login, role = self.people[self._token(headers)]
+        path = url.split("?")[0]
+        if path.endswith("/user"):
+            return 200, {}, json.dumps({"id": uid, "login": login, "name": login.title()}).encode()
+        m = re.search(r"/pulls/(\d+)$", path)
+        if m:
+            pr = self.prs.get(int(m.group(1)))
+            return (200, {}, json.dumps(self._json(pr)).encode()) if pr else (404, {}, b"")
+        if path.endswith("/pulls"):
+            head = re.search(r"head=[^&]*%3A([^&]+)", url).group(1).replace("%2F", "/")
+            found = [self._json(p) for p in self.prs.values() if p["state"] == "open" and p["head"] == head]
+            return 200, {}, json.dumps(found).encode()
+        if "/repos/" in url:
+            return 200, {}, json.dumps({"permissions": {"push": role == "editor", "pull": True}}).encode()
+        return 404, {}, b""
+
+    def send(self, method, url, headers, data):
+        self.sent.append((method, url, data))
+        if self._token(headers) not in self.people:
+            return 401, {}, b""
+        path = url.split("?")[0]
+        if method == "POST" and path.endswith("/pulls"):
+            n = len(self.prs) + 1
+            self.prs[n] = {"number": n, "head": data["head"], "base": data["base"], "title": data["title"], "body": data["body"], "state": "open", "merged": False}
+            return 201, {}, json.dumps(self._json(self.prs[n])).encode()
+        m = re.search(r"/pulls/(\d+)/merge$", path)
+        if method == "PUT" and m:
+            pr = self.prs[int(m.group(1))]
+            if self.require_review:
+                return 405, {}, json.dumps({"message": "At least 1 approving review is required by reviewers with write access."}).encode()
+            if data.get("sha") and data["sha"] != self._sha(pr["head"]):
+                return 409, {}, json.dumps({"message": "Head branch was modified. Review and try the merge again."}).encode()
+            ok = self.merge(pr["number"], data["commit_title"] + "\n\n" + data["commit_message"])
+            return (200, {}, b'{"merged": true}') if ok else (405, {}, b'{"message": "Pull Request is not mergeable"}')
+        return 404, {}, b""
+
+    def merge(self, number, message="Merged on the host"):
+        """Squash-merge as GitHub does: one new commit on main with the branch's tree."""
+        pr = self.prs[number]
+        head, main = self._sha(pr["head"]), self._sha("main")
+        if subprocess.run(["git", "--git-dir", self.bare, "merge-base", "--is-ancestor", main, head]).returncode != 0:
+            return False  # the fake only merges branches that already contain main
+        tree = git("--git-dir", self.bare, "rev-parse", f"{head}^{{tree}}")
+        squash = git("--git-dir", self.bare, "commit-tree", tree, "-p", main, "-m", message)
+        git("--git-dir", self.bare, "update-ref", "refs/heads/main", squash, main)
+        pr.update(state="closed", merged=True, merged_sha=head)
+        return True
+
+
+class HostedPublishTest(unittest.TestCase):
+    setUp, tearDown = test_gitcore.HostedGitTest.setUp, test_gitcore.HostedGitTest.tearDown
+    register, repo, publish_upstream = test_gitcore.HostedGitTest.register, test_gitcore.HostedGitTest.repo, test_gitcore.HostedGitTest.publish_upstream
+
+    def main(self):
+        return git("--git-dir", self.cfg.hosted_repo, "rev-parse", "main")
+
+    def test_publish_makes_one_commit_on_main(self):
+        a = self.register("ann")
+        a.get("/api/fs/tree")
+        r = self.repo(a)
+        before = self.main()
+        put(a, "guide/setup.md", b"# Setup guide\n\nInstall it.\n")
+        r.commit()
+        put(a, "guide/setup.md", b"# Setup guide\n\nInstall it first.\n")
+        put(a, "faq.md", b"# FAQ\n")  # not committed yet: publishing commits it first
+        st, _, pre = a.post("/api/git/publish/preview")
+        self.assertEqual(st, 200, pre)
+        self.assertEqual(pre["strategy"], "direct")
+        self.assertEqual(sorted((f["path"], f["status"], f["title"]) for f in pre["files"]), [("faq.md", "added", "FAQ"), ("guide/setup.md", "added", "Setup guide")])
+        self.assertEqual(pre["title"], "Add FAQ and 1 other page")
+        self.assertEqual(pre["commits"], 2)
+        st, _, out = a.post("/api/git/publish", {"title": "Write the setup guide\nand the FAQ", "description": "For new people.\x07"})
+        self.assertEqual(st, 200, out)
+        self.assertTrue(out["published"])
+        self.assertEqual(git("--git-dir", self.cfg.hosted_repo, "rev-list", "--count", f"{before}..main"), "1", "one squashed commit")
+        self.assertEqual(git("--git-dir", self.cfg.hosted_repo, "rev-parse", "main^"), before)
+        msg = git("--git-dir", self.cfg.hosted_repo, "log", "-1", "--format=%an <%ae>%n%B", "main")
+        self.assertTrue(msg.startswith("Ann <ann@example.com>\nWrite the setup guide and the FAQ\n\nFor new people.\n\nPages:\n"), msg)
+        self.assertIn("- guide/setup.md (added)", msg)
+        self.assertEqual(show(self.cfg.hosted_repo, "main", "guide/setup.md"), "# Setup guide\n\nInstall it first.")
+        # Back on main, the draft branch gone; the next edit starts a new one.
+        s = out["status"]
+        self.assertEqual((s["branch"], s["bundle"], s["ahead"], s["behind"], s["pending"]), ("main", False, 0, 0, 0))
+        self.assertEqual(git("branch", "--list", "docs/*", cwd=r.work), "")
+        put(a, "faq.md", b"# FAQ\n\nQ?\n")
+        self.assertTrue(r.commit()["branch"].startswith("docs/ann-"))
+
+    def test_backup_branch_is_deleted_upstream(self):
+        a = self.register("ann")
+        a.get("/api/fs/tree")
+        r = self.repo(a)
+        put(a, "a.md", b"# A\n")
+        r.commit()
+        self.assertTrue(r.backup_push())
+        self.assertIn(f"{r.bundle_prefix()}{TODAY}", branches(self.cfg.hosted_repo))
+        self.assertTrue(r.publish("", "", False)["published"])
+        self.assertEqual(branches(self.cfg.hosted_repo), ["main"])
+
+    def test_upstream_is_merged_in_first(self):
+        a = self.register("ann")
+        a.get("/api/fs/tree")
+        r = self.repo(a)
+        put(a, "a.md", b"# A\n")
+        r.commit()
+        self.publish_upstream({"b.md": b"# B\n"}, "Bo adds B")
+        up = self.main()
+        out = r.publish("Add A", "", False)
+        self.assertTrue(out["published"])
+        self.assertEqual(git("--git-dir", self.cfg.hosted_repo, "rev-parse", "main^"), up, "on top of the newest main")
+        self.assertEqual(git("--git-dir", self.cfg.hosted_repo, "show", "--name-only", "--format=", "main"), "a.md", "only Ann's change")
+        self.assertEqual(show(self.cfg.hosted_repo, "main", "b.md"), "# B")
+
+    def test_conflicts_go_to_the_resolution_view_first(self):
+        self.publish_upstream({"guide.md": b"# Guide\n\nStep one.\n"})
+        a = self.register("ann")
+        a.get("/api/fs/tree")
+        r = self.repo(a)
+        put(a, "guide.md", b"# Guide\n\nStep one, by Ann.\n")
+        r.commit()
+        self.publish_upstream({"guide.md": b"# Guide\n\nStep one, by Bo.\n"})
+        up = self.main()
+        st, _, body = a.post("/api/git/publish", {"title": "Ann's step"})
+        self.assertEqual(st, 409, body)
+        self.assertEqual((body["conflicts"], body["publishing"]), (["guide.md"], True))
+        self.assertEqual(self.main(), up, "nothing published")
+        st, _, res = a.post("/api/git/resolve", {"ours": body["ours"], "theirs": body["theirs"], "choices": {"guide.md": {"content": "# Guide\n\nStep one, by Ann and Bo.\n"}}})
+        self.assertEqual(st, 200, res)
+        st, _, out = a.post("/api/git/publish", {"title": "Ann's step"})
+        self.assertEqual(st, 200, out)
+        self.assertEqual(show(self.cfg.hosted_repo, "main", "guide.md"), "# Guide\n\nStep one, by Ann and Bo.")
+        self.assertEqual(git("--git-dir", self.cfg.hosted_repo, "rev-parse", "main^"), up)
+
+    def test_someone_publishing_meanwhile_is_merged_in(self):
+        a = self.register("ann")
+        a.get("/api/fs/tree")
+        r = self.repo(a)
+        put(a, "a.md", b"# A\n")
+        r.commit()
+        real = r._publish_direct
+        calls = []
+
+        def racing(*args):
+            if not calls:  # Bo publishes just before Ann's push
+                self.publish_upstream({"b.md": b"# B\n"}, "Bo publishes")
+            calls.append(1)
+            return real(*args)
+
+        with mock.patch.object(r, "_publish_direct", racing):
+            out = r.publish("Add A", "", False)
+        self.assertTrue(out["published"])
+        self.assertEqual(len(calls), 2, "the rejected push was tried again on top of Bo's commit")
+        self.assertEqual(git("--git-dir", self.cfg.hosted_repo, "log", "--format=%s", "-2", "main").splitlines(), ["Add A", "Bo publishes"])
+
+    def test_edits_made_while_publishing_stay_on_the_draft(self):
+        a = self.register("ann")
+        a.get("/api/fs/tree")
+        r = self.repo(a)
+        put(a, "a.md", b"# A\n")
+        r.commit()
+        branch, head = r.current_branch(), r.head()
+        put(a, "a.md", b"# A\n\nTyped while publishing.\n")
+        self.assertTrue(r._finish(branch, head, self.main()), "the draft is kept")
+        self.assertEqual(r.current_branch(), branch)
+        self.assertIn("Typed while publishing", open(os.path.join(r.work, "a.md")).read())
+
+    def test_nothing_to_publish(self):
+        a = self.register("ann")
+        st, _, body = a.post("/api/git/publish", {})
+        self.assertEqual(st, 409, body)
+        self.assertEqual(body["error"], "there is no draft to publish")
+        st, _, body = a.post("/api/git/publish/preview", {})
+        self.assertEqual(st, 409)
+
+
+class TokenPublishTest(unittest.TestCase):
+    PEOPLE = {"tok-ann-1": (1, "ann", "editor")}
+
+    def setUp(self):
+        self.tmp = tempdir()
+        self.bare = bare_repo_with_users(self.tmp.name)
+        self.host = FakeGitHub(dict(self.PEOPLE), self.bare)
+        self.cfg = make_config(self.tmp.name, kind="github", upstream_url=self.bare, api_url="https://api.github.test")
+        self.run_ = Running(self.cfg, self.host.get, mirror_host="github.test", send=self.host.send).__enter__()
+        self.app = self.run_.app
+
+    def tearDown(self):
+        self.app.gitsvc.stop()
+        self.run_.__exit__()
+        self.tmp.cleanup()
+
+    def login(self):
+        c = self.run_.client()
+        st, _, body = c.post("/api/login/token", {"token": "tok-ann-1"})
+        if body.get("register"):
+            st, _, body = c.post("/api/register/token", {"ticket": body["ticket"], "name": "Ann", "email": "ann@example.com"})
+        self.assertEqual(st, 200, body)
+        c.refresh_csrf()
+        return c
+
+    def draft(self, c, path="guide.md", text=b"# Guide\n\nHello.\n"):
+        put(c, path, text)
+        r = self.app.gitsvc.repo("github-1")
+        r.commit()
+        return r
+
+    def test_pull_request_opened_and_squash_merged(self):
+        c = self.login()
+        r = self.draft(c)
+        branch, head = r.current_branch(), r.head()
+        before = git("--git-dir", self.bare, "rev-parse", "main")
+        st, _, out = c.post("/api/git/publish", {"title": "Write the guide", "description": "First version."})
+        self.assertEqual(st, 200, out)
+        self.assertTrue(out["published"])
+        self.assertEqual(out["pr"]["number"], "1")
+        self.assertEqual(out["pr"]["url"], "", "a link to another host than the upstream's is dropped")
+        method, url, data = self.host.sent[0]
+        self.assertEqual((method, data["head"], data["base"], data["title"]), ("POST", branch, "main", "Write the guide"))
+        self.assertIn("First version.", data["body"])
+        self.assertIn("- guide.md (added)", data["body"])
+        merge = self.host.sent[1]
+        self.assertEqual((merge[0], merge[2]["merge_method"], merge[2]["sha"]), ("PUT", "squash", head), "merges exactly what was pushed")
+        self.assertEqual(git("--git-dir", self.bare, "rev-parse", "main^"), before)
+        self.assertEqual(git("--git-dir", self.bare, "log", "-1", "--format=%s", "main"), "Write the guide")
+        self.assertEqual(branches(self.bare), ["main"], "the branch is deleted after the merge")
+        self.assertEqual((out["status"]["branch"], out["status"]["pr"]), ("main", None))
+
+    def test_left_for_review_then_merged_on_the_host(self):
+        c = self.login()
+        r = self.draft(c)
+        branch = r.current_branch()
+        ev = EventReader(self.run_.port, c.cookie)
+        ev.next("status")
+        out = r.publish("Write the guide", "", True)
+        self.assertEqual((out["published"], out["review"], out["pr"]["number"], out["pr"]["branch"]), (False, True, "1", branch))
+        self.assertEqual(len(self.host.sent), 1, "opened, not merged")
+        self.assertEqual(r.status()["pr"]["number"], "1")
+        self.assertTrue(r.review, "the choice is remembered")
+        # More edits go to the same branch, so the pull request follows them (E5).
+        put(c, "guide.md", b"# Guide\n\nHello again.\n")
+        r.commit()
+        r.backup = {}
+        self.assertTrue(r.backup_push())
+        self.assertEqual(self.host._sha(branch), r.head())
+        self.assertTrue(self.host.merge(1, "Write the guide"))
+        r.fetch(force=True)
+        self.assertEqual(ev.next("published")[1]["pr"]["state"], "merged")
+        self.assertEqual((r.current_branch(), r.pr), ("main", None))
+        self.assertEqual(open(os.path.join(r.work, "guide.md")).read(), "# Guide\n\nHello again.\n")
+        ev.close()
+
+    def test_review_required_keeps_the_same_pull_request(self):
+        c = self.login()
+        r = self.draft(c)
+        self.host.require_review = True
+        out = r.publish("Write the guide", "", False)
+        self.assertEqual((out["published"], out["review"]), (False, True))
+        self.assertIn("approving review", out["reason"])
+        self.assertEqual(r.current_branch().startswith("docs/ann-"), True)
+        self.host.require_review = False
+        out = r.publish("Write the guide", "", False)
+        self.assertTrue(out["published"])
+        self.assertEqual(len(self.host.prs), 1, "the open pull request was merged, not a second one")
+
+    def test_closed_pull_request_is_forgotten_and_the_draft_kept(self):
+        c = self.login()
+        r = self.draft(c)
+        r.publish("Write the guide", "", True)
+        self.host.prs[1]["state"] = "closed"
+        r.fetch(force=True)
+        self.assertIsNone(r.pr)
+        self.assertTrue(r.current_branch().startswith("docs/ann-"))
+
+    def test_registration_through_a_pull_request_when_main_is_protected(self):
+        mirror = self.app.mirror
+        real = mirror.git.run
+
+        def protected(args, **kw):
+            if args[:1] == ["push"] and args[-1].endswith(":refs/heads/main"):
+                return subprocess.CompletedProcess(args, 1, b"", b"remote: error: GH006: Protected branch update failed for refs/heads/main.\n")
+            return real(args, **kw)
+
+        with mock.patch.object(mirror.git, "run", protected):
+            self.host.require_review = True
+            c = self.run_.client()
+            _, _, body = c.post("/api/login/token", {"token": "tok-ann-1"})
+            st, _, body = c.post("/api/register/token", {"ticket": body["ticket"], "name": "Ann", "email": "ann@example.com"})
+            self.assertEqual(st, 409, body)
+            self.assertIn("pull request that adds you was opened", body["error"])
+            self.assertNotIn("users.json", git("--git-dir", self.bare, "ls-tree", "-r", "--name-only", "main"))
+            waiting = self.host.prs[1]["head"]  # its pull request stays open on the host
+            self.host.require_review = False
+            self.host.prs.clear()
+            c = self.login()
+        self.assertIn('"login": "ann"', show(self.bare, "main", ".docs-editor/users.json"))
+        self.assertEqual(c.get("/api/session")[2]["user"]["role"], "editor")
+        self.assertEqual([b for b in branches(self.bare) if b != waiting], ["main"], "the merged one is deleted")
+
+
+class LocalPublishTest(unittest.TestCase):
+    setUp, tearDown = test_gitcore.LocalGitTest.setUp, test_gitcore.LocalGitTest.tearDown
+
+    def test_squash_pushed_to_your_remote(self):
+        with open(os.path.join(self.checkout, "mine.txt"), "w") as f:
+            f.write("mine")
+        git("add", "mine.txt", cwd=self.checkout)
+        put(self.c, "guide.md", b"# Guide\n")
+        r = self.app.gitsvc.repo("local-user")
+        r.commit()
+        branch = r.current_branch()
+        r.backup_push()
+        out = r.publish("Add the guide", "", True)  # no review in local mode: there is no pull request
+        self.assertTrue(out["published"])
+        self.assertEqual(git("--git-dir", self.remote, "log", "-1", "--format=%s|%an", "main"), "Add the guide|Local Me")
+        self.assertEqual(git("--git-dir", self.remote, "show", "--name-only", "--format=", "main"), "guide.md")
+        self.assertEqual(git("rev-parse", "main", cwd=self.checkout), git("--git-dir", self.remote, "rev-parse", "main"))
+        self.assertEqual(r.current_branch(), "main")
+        self.assertEqual(git("branch", "--list", branch, cwd=self.checkout), "")
+        self.assertEqual(branches(self.remote), ["main"])
+        self.assertIn("A  mine.txt", git("status", "--porcelain", cwd=self.checkout), "your own staged work stays as it was")
+
+
+
+class SoloPublishTest(unittest.TestCase):
+    """Local mode on a repo with no remote: publishing moves your own main."""
+
+    def setUp(self):
+        self.tmp = tempdir()
+        self.solo = os.path.join(self.tmp.name, "solo")
+        git("init", "-q", "-b", "main", self.solo)
+        git("config", "user.name", "Solo", cwd=self.solo)
+        git("config", "user.email", "solo@local", cwd=self.solo)
+        with open(os.path.join(self.solo, "README.md"), "w") as f:
+            f.write("# Solo\n")
+        git("add", "-A", cwd=self.solo)
+        git("commit", "-q", "-m", "init", cwd=self.solo)
+        self.cfg = config.local(self.solo, os.path.join(self.tmp.name, "data"), 0)
+        self.run_ = Running(self.cfg).__enter__()
+        self.app = self.run_.app
+        self.c = self.run_.client()
+        self.c.get(f"/launch?t={self.app.auth.new_launch_token()}", raw=True)
+        self.c.refresh_csrf()
+
+    tearDown = test_gitcore.LocalGitTest.tearDown
+
+    def test_main_moves(self):
+        put(self.c, "a.md", b"# A\n")
+        r = self.app.gitsvc.repo("local-user")
+        r.commit()
+        init = git("rev-parse", "main", cwd=self.solo)
+        st, _, pre = self.c.post("/api/git/publish/preview")
+        self.assertEqual((st, pre["strategy"], [f["path"] for f in pre["files"]]), (200, "direct", ["a.md"]))
+        self.assertTrue(r.publish("Add A", "", False)["published"])
+        self.assertEqual(git("rev-parse", "main^", cwd=self.solo), init)
+        self.assertEqual(git("log", "-1", "--format=%s|%an", "main", cwd=self.solo), "Add A|Solo")
+        self.assertEqual(r.current_branch(), "main")
+        self.assertEqual(git("status", "--porcelain", cwd=self.solo), "")
+
+    def test_main_changed_outside_the_editor(self):
+        put(self.c, "a.md", b"# A\n")
+        r = self.app.gitsvc.repo("local-user")
+        r.commit()
+        branch = r.current_branch()
+        git("update-ref", "refs/heads/main", git("commit-tree", "main^{tree}", "-p", "main", "-m", "elsewhere", cwd=self.solo), cwd=self.solo)
+        st, _, body = self.c.post("/api/git/publish", {})
+        self.assertEqual(st, 409)
+        self.assertIn("outside the editor", body["error"])
+        self.assertEqual(r.current_branch(), branch)

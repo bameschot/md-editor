@@ -1,0 +1,292 @@
+# Running the docs editor
+
+Two ways to run it, from the same code:
+
+- **On your own machine**, for yourself, on a git checkout you already have.
+- **On a server**, for a team: over HTTPS, each editor with their own working copy.
+
+Both need Python 3.14 or newer (with `hashlib.scrypt`, which every normal build has) and `git` on the `PATH`. Nothing else is installed: the server uses only Python's standard library.
+
+## On your own machine
+
+```sh
+python3 -m app local ~/path/to/docs-checkout
+```
+
+The server binds to `127.0.0.1` only, prints a link that works once, for one minute, and opens it in your browser. That link is the login: nobody else on the machine or the network can use the editor.
+
+| Option | Default | |
+|---|---|---|
+| `--port N` | a free port | a fixed port, if you want to bookmark it (the link still has to be used once) |
+| `--data DIR` | `~/.docs-editor` | where the editor keeps its own state (`DIR/local`: settings, pins, tabs, the session) |
+| `--no-browser` | | only print the link |
+
+- The editor works on the checkout's files directly. git runs as you, with your own git config and credentials (SSH keys, credential helper), so pushing works exactly as it does in your terminal.
+- It commits only the files it changed; your own uncommitted or staged work is left alone. On `main` its first commit starts a branch `docs/<you>/<date>`. On a branch you checked out yourself, it commits there.
+- **Ctrl-C** stops it, after committing whatever was still waiting.
+- There is no disk quota and no presence: it's your disk, and you're the only one there.
+
+## On a server
+
+### 1. A user and a folder
+
+Run the server as its own, unprivileged OS user. It refuses to start as root.
+
+```sh
+sudo useradd --system --create-home --home-dir /srv/docs-editor docs-editor
+sudo -u docs-editor git clone https://github.com/<you>/md-editor.git /srv/docs-editor/app-src
+```
+
+Everything the server writes goes into the data folder (`data_dir`), private to that user. Files are 0600 and folders 0700; a data folder found open to others is closed at start-up, with a warning.
+
+### 2. A certificate
+
+The server speaks HTTPS itself (TLS 1.2 or newer). It needs a certificate for the host name people use, and its key:
+
+```sh
+sudo install -o docs-editor -m 600 fullchain.pem privkey.pem /srv/docs-editor/certs/
+```
+
+A key that other users of the machine can read gets a warning at start-up. A renewed certificate is picked up without a restart: copy the new files over, and the server switches to them within a minute, or at once on `systemctl reload docs-editor` (SIGHUP). Connections already open keep the old one. If the new pair doesn't load, the server logs an error and keeps the one it has. With Let's Encrypt, a deploy hook copies the files and runs the reload.
+
+The default port is 8443, so the server never needs root. To serve on 443, forward it, for example with nftables:
+
+```sh
+nft add table ip nat
+nft add chain ip nat prerouting '{ type nat hook prerouting priority -100; }'
+nft add rule ip nat prerouting tcp dport 443 redirect to :8443
+```
+
+When the server is reached on 443 like this, put the plain host name in `public_hosts`. If people use an explicit port, add `host:port` too.
+
+### Or behind a reverse proxy
+
+If you already run nginx, Caddy or a load balancer for HTTPS, let it serve the editor. The server then speaks plain HTTP to the proxy only:
+
+```toml
+[server]
+bind = "127.0.0.1"          # or the address the proxy reaches it on
+port = 8443
+public_hosts = ["docs.example.com"]
+proxy = true
+trusted_proxies = ["127.0.0.1"]   # the proxy's addresses or networks, like "10.0.0.0/8"
+# tls_cert / tls_key: only if the proxy talks HTTPS to the server too
+```
+
+- Only the `trusted_proxies` may connect; anyone else gets 403 (except `/healthz`).
+- The proxy must pass on HTTPS requests only, with `X-Forwarded-Proto: https`; anything else is refused. Redirect plain HTTP to HTTPS in the proxy.
+- The client is the last address in `X-Forwarded-For` that isn't a trusted proxy: that's what the logs show and what the login limit counts. Addresses a client put in front of it are ignored.
+- The proxy must pass the `Host` header on unchanged, and allow requests of 25 MB (pictures).
+- Event streams need buffering off and a long read timeout. The server already sends `X-Accel-Buffering: no`.
+- The browser still sees HTTPS, so the cookie stays `__Host-` and `Secure`, and HSTS stays on.
+
+nginx:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name docs.example.com;
+    ssl_certificate     /etc/letsencrypt/live/docs.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/docs.example.com/privkey.pem;
+    client_max_body_size 25m;
+
+    location / {
+        proxy_pass http://127.0.0.1:8443;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;   # replaces what the client sent
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+    }
+}
+server {
+    listen 80;
+    server_name docs.example.com;
+    return 301 https://$host$request_uri;
+}
+```
+
+Caddy (it gets the certificate itself, and redirects HTTP):
+
+```text
+docs.example.com {
+    request_body {
+        max_size 25MB
+    }
+    reverse_proxy 127.0.0.1:8443 {
+        flush_interval -1
+    }
+}
+```
+
+### 3. The configuration
+
+Start from [config.example.toml](config.example.toml). Relative paths are resolved from the config file's folder.
+
+Check a configuration before using it:
+
+```sh
+python3 -m app check-config -c /srv/docs-editor/docs-editor.toml
+```
+
+It says what the file means (where the server listens, which repository, where a login's token is checked) or lists every mistake. The server refuses to start with any of them:
+
+- a section or setting it doesn't know, usually a typo (`[upstrem]`, `open_registraton`), with the name it probably meant;
+- a value of the wrong type: `true`/`false` and numbers go without quotes, so `open_registration = "false"` is refused rather than read as on;
+- a number out of range (a port above 65535, `session_idle_hours = 0`, fewer than 16 connections);
+- a certificate or key file that isn't there or can't be read, a `public_hosts` entry that is a URL rather than a host name, `url` or `api` set for a `hosted` repository.
+
+| Setting | Default | |
+|---|---|---|
+| `server.public_hosts` | (required) | the host names people reach the server by; any other `Host` header is refused (DNS rebinding) |
+| `server.tls_cert`, `server.tls_key` | (required without a proxy) | the certificate chain and its key; picked up again when they change |
+| `server.bind`, `server.port` | `0.0.0.0`, `8443` | where to listen: an IPv4 or IPv6 address (`::` is IPv6 and, where the system allows, IPv4 too) |
+| `server.proxy`, `server.trusted_proxies` | `false`, `[]` | behind a reverse proxy that serves HTTPS: see [Or behind a reverse proxy](#or-behind-a-reverse-proxy) |
+| `server.data_dir` | `data` | everything the server keeps (see [Backups](#backups)) |
+| `server.quota_mb` | `500` | disk room per editor: their working copy, its own git objects, their trash; `0` turns it off (see [Limits](#limits)) |
+| `server.session_idle_hours`, `server.session_max_days` | `72`, `30` | a session ends after this long unused, or this long after login |
+| `server.max_connections` | `128` | requests in progress at once; more are dropped. Event streams of open pages have as many slots apart from these, and idle kept-alive connections close after 5 s |
+| `server.max_body` | 1 MiB | request size for everything but saving pages (5 MiB) and pictures (20 MiB) |
+| `server.open_registration` | `false` | server-hosted repos only: register without an invite code. Anyone who can reach the server becomes an editor |
+| `upstream.kind` | `hosted` | `github`, `gitlab`, `gitea`, `azure`, or `hosted` (a bare repo in `data/repos/docs.git`) |
+| `upstream.url` | | the repo's https URL (token hosts) |
+| `upstream.api` | from `url` | the host's API, where logins' tokens are sent; by default on the repository's own host (`/api/v3` for GitHub Enterprise Server) |
+| `upstream.branch` | `main` | the published branch |
+| `upstream.fetch_interval` | `120` | seconds between fetches while someone has the editor open (30 at least) |
+| `site.templates` | `templates` | the repo folder holding page templates |
+| `log.level`, `log.format` | `info`, `text` | `debug`, `info`, `warning` or `error`; `text`, or `json` (one object per line, for log collectors) |
+
+The API address comes from this file only, never from a request, so users can't point the server at other machines.
+
+### 4. Start it
+
+```sh
+python3 -m app serve -c /srv/docs-editor/docs-editor.toml
+```
+
+As a systemd service, `/etc/systemd/system/docs-editor.service`:
+
+```ini
+[Unit]
+Description=Docs editor
+After=network-online.target
+
+[Service]
+User=docs-editor
+WorkingDirectory=/srv/docs-editor/app-src
+ExecStart=/usr/bin/python3 -m app serve -c /srv/docs-editor/docs-editor.toml
+Restart=on-failure
+# On stop (SIGTERM) it commits what was waiting first; give it time to.
+TimeoutStopSec=60
+# systemctl reload: pick up a renewed certificate now.
+ExecReload=/bin/kill -HUP $MAINPID
+# Hardening: it needs its own folder, the network and git; nothing else.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/docs-editor/data
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
+```
+
+With `ProtectHome=true`, keep the code and data outside `/home`, as above. Then run `sudo systemctl enable --now docs-editor`.
+
+### 5. The first people
+
+- **Token hosts.** People log in with their own token for the host; the host decides whether they're an editor (write access) or a viewer (read access). Tokens need at least:
+  - GitHub: a fine-grained token for the repo with *Contents* and *Pull requests* read and write (*read* for viewers), or a classic token with `repo`.
+  - GitLab: `api` (it opens and merges merge requests); `read_api` and `read_repository` for viewers.
+  - Gitea and Forgejo: `write:repository` and `read:user` (`read:repository` for viewers).
+  - Azure DevOps: *Code (read and write)*; *Code (read)* for viewers.
+- **Server-hosted repo.** Make an invite code for each person: `python3 -m app admin -c … invite`. They register with it and choose between an access key the server makes for them and a secret of their own.
+
+### Admin commands
+
+They work on the data folder directly, so run them as the service user; the service can keep running.
+
+```sh
+sudo -u docs-editor python3 -m app admin -c … users            # who is registered
+sudo -u docs-editor python3 -m app admin -c … usage            # disk room per account, against quota_mb
+sudo -u docs-editor python3 -m app admin -c … sessions
+sudo -u docs-editor python3 -m app admin -c … end-sessions <account>
+sudo -u docs-editor python3 -m app admin -c … remove-user <account>   # DE_ADMIN_TOKEN=… on token hosts
+sudo -u docs-editor python3 -m app admin -c … invite --hours 72
+```
+
+## Limits
+
+| What | Limit | When it's reached |
+|---|---|---|
+| Disk room per editor | `server.quota_mb` (500 MB) | Saving something larger is refused, and the editor says so; making things smaller, deleting and moving always work. The total is counted at most once a minute. |
+| Sessions per account | 20 | Logging in once more ends the session used longest ago. |
+| Live connections per account | 4 | A fifth page takes over the oldest page's connection. |
+| Logins and registrations | 10 a minute per address | Answered with "too many attempts". |
+| Open connections | `server.max_connections` (128) requests in progress, as many open pages' event streams | The next 16 connections get 503 with `Retry-After`; past those they are dropped. An event stream past its slots gets 503 and the page tries again later. |
+| Request sizes | pages 5 MiB, pictures 20 MiB, other requests `server.max_body` | Refused. |
+
+Once a day, while an editor is away, their working copy gets git housekeeping. Its own objects are packed, and unreachable ones older than two weeks are dropped (old saved versions, abandoned drafts). So are temporary files left by a crash. The shared mirror is never pruned: working copies borrow its objects.
+
+## Health checks
+
+`GET /healthz` answers `{"ok": true}` (200) while the server runs, and 503 while it stops. It answers whatever host name it is asked by, so a load balancer or monitor can use the IP address, and it says nothing else.
+
+## Logs
+
+The server logs to standard error (the journal under systemd, the container log under Docker), one line per event. `log.level` sets how much (`info` by default), and `log.format = "json"` writes one JSON object per line (`time`, `level`, `logger`, `message`, and `error` with a traceback) for log collectors, with the same messages:
+
+```
+2026-12-23 10:15:02,114 INFO docs-editor 203.0.113.7 PUT /api/fs/file 200 github-1234
+2026-12-23 10:15:40,512 WARNING docs-editor.audit login with a host token refused (401) from 203.0.113.9
+```
+
+- `docs-editor`: each request with the client address, method, path (never the query string), status and account (or `-`). Also git trouble in the background and errors, with a traceback.
+- `docs-editor.audit`: security events, namely logins and registrations (accepted or refused, and how), too many attempts, wrong CSRF tokens, logouts, publishing, people whose host access was removed, and users removed.
+
+Logs never contain tokens, access keys, secrets, invite codes, cookies, CSRF tokens or page text; a test checks this for every login method. To follow the security events:
+
+```sh
+journalctl -u docs-editor -f | grep docs-editor.audit
+```
+
+## Backups
+
+What `data_dir` holds, and what losing it means:
+
+| Path | What | If lost |
+|---|---|---|
+| `repos/docs.git` | server-hosted repos: **the repository itself** | everything published. Back it up. |
+| `users/<account>/work` | each editor's working copy: **unpublished drafts** | drafts not yet backed up upstream (token hosts back up every minute; server-hosted repos keep them only here and in `repos/docs.git`) |
+| `secrets/` | the server key, access-key and secret hashes, the token store's server shares | every session ends; on server-hosted repos everyone needs new invites; on token hosts people just log in again |
+| `sessions/` | sessions | people log in again |
+| `mirror.git` | the shared copy of upstream | nothing: it is fetched again |
+
+Copy `data_dir` while the service is stopped, or from a filesystem snapshot. For the hosted repository on its own, `git -C data/repos/docs.git bundle create backup.bundle --all` works while it runs. Backups hold the secrets folder, so keep them as private as the server.
+
+## Upgrading
+
+Stop the service (it commits what was waiting), update the code, check the configuration (`python3 -m app check-config -c …`: a newer version may know new settings or refuse old mistakes), start it again. Sessions, drafts and settings carry over. The test suite of the new version, including the isolation tests, should pass on the release first:
+
+```sh
+python3 -m unittest discover -s app/tests -t .
+```
+
+## Before going live
+
+- [ ] It runs as its own user, not root; `data_dir` and the TLS key are readable by that user only.
+- [ ] `python3 -m app check-config -c …` finds no mistakes, and says what you meant (the repository, and where tokens are checked).
+- [ ] `public_hosts` lists exactly the names people use.
+- [ ] `open_registration` is off, unless everyone who can reach the server may edit.
+- [ ] Only the HTTPS port is reachable from outside (behind a proxy: only the proxy reaches the server).
+- [ ] `data_dir` is backed up, the secrets included, and the backups are as private as the server.
+- [ ] People on shared computers know to log out: changes made offline wait in the browser, unencrypted, until they are sent.

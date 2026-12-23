@@ -1,0 +1,47 @@
+---
+order: 1
+tags: [git]
+---
+# Saving and draft branches
+
+## Saving is committing
+
+What you type is written to your working copy as you go. Then it is committed:
+
+- about **10 seconds** after you stop typing,
+- or at most **a minute** after the first change, if you keep typing,
+- or at once with **Commit now** in the branch button.
+
+Each commit gets a generated message, such as *Update guide/setup.md* or *Rename guide/old.md → guide/new.md*, and you as its author. Moves, renames and deletions are commits too, with the links they rewrote in the same commit.
+
+## Your draft branch
+
+Your first commit after publishing (or ever) starts a **draft branch** from `main`. It collects all your changes, to any number of pages, until you publish them.
+
+| Where | Branch name | Example |
+|---|---|---|
+| On a server | `docs/<login>-<account hash>/<date>` | `docs/ann-1f3a9c2b/2026-12-23` |
+| On your machine | `docs/<your user name on the computer>/<date>` | `docs/ann/2026-12-23` |
+
+A name that is taken gets `-2`, `-3` and so on. On a server, the short hash of your account id keeps two people's branches apart even when their logins look alike once made fit for a branch name (`ann` and `ann-`); nobody can choose it. The name is fixed when the branch starts, so renaming your account on the host later doesn't touch it.
+
+## Backups on the host
+
+On a token host (GitHub, GitLab, Gitea/Forgejo, Azure DevOps), your draft branch is pushed to the host at most once a minute, with your own token. If the server's disk were lost, your unpublished work would still be on the host. On a server-hosted repository, drafts are pushed to the server's own bare repository. Locally, they are pushed to your checkout's remote, with your git credentials, when it has one.
+
+> [!WARNING]
+> Backed-up draft branches are visible to everyone with access to the repository on the host. The editor says so in the branch panel. Don't put anything in a draft that the repository's readers may not see.
+
+When the host stops accepting your token (it expired or was revoked), you are logged out at the next check, and the login page says why. Everything you saved is kept: log in with a new token and carry on where you were. If a push is refused before that check, backups pause and a banner asks you to log in again.
+
+## The branch button
+
+The branch button in the top bar shows where you are, and opens a panel with:
+
+- your draft branch, or **Not on a branch** when there is none yet;
+- what isn't committed, backed up or published yet;
+- **Publish…**, **Check for updates**, **Commit now** and, when `main` moved, **Update now**.
+
+## When the server stops
+
+Stopping the server (Ctrl-C, a service stop or any SIGTERM) commits whatever was still waiting first.

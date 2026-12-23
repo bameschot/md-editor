@@ -1,0 +1,58 @@
+# The documentation site (docs/), built with the docs editor's own static HTML export, and the
+# standalone editor (an installable web app, at app/), published to GitHub Pages.
+# Turn it on once: Settings -> Pages -> Source: GitHub Actions.
+name: docs site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "app/server/**"
+      - "app/web/**"
+      - "app/standalone/**"
+      - "app/tools/build_pages.py"
+      - "app/tools/build_standalone.py"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # each page's "Last changed" comes from git history
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Playwright (build-only, like the browser tests)
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Build the site with the docs editor's export, and the standalone editor
+        run: python app/tools/build_pages.py --out _site
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

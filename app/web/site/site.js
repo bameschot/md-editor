@@ -1,0 +1,554 @@
+/* The read-mode site: the repository as documentation.
+
+   Routes (G10): /docs/<path> (a page; a folder ends in "/"), /search?q=…, /tags/ and /tags/<tag>.
+   Pages are rendered here with the editor's own Markdown parser and Mermaid renderer. Data comes
+   from /api/site/*: viewers read main, editors their own working copy (drafts marked).
+
+   Every name, title and snippet from the server reaches the page as text (textContent) or through
+   MD.parse, which escapes raw HTML. Links are rewritten to site addresses, pictures to
+   /api/site/raw (served inline only for the safe picture types), and remote pictures stay blocked. */
+
+import { MD } from '../editor/md.js';
+import { diagrams, renderMarkdown } from '../editor/render.js';
+import { diffLines } from '../editor/diff.js';
+import { api, config, logoutNow, session } from '../editor/api.js';
+import { bridge } from '../editor/bridge.js';
+
+const root = document.getElementById('site');
+const hasEditor = !!document.getElementById('app');   // the editor's page; viewers get the site alone
+const isEditor = session.user.role === 'editor' && hasEditor;
+const repoName = (config.upstream || '').split('/').filter(Boolean).pop() || config.name || 'Documents';
+let nav = null, byUrl = new Map(), order = [], current = null, navOpen = new Set();
+
+/* ---------- small DOM helpers ---------- */
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === 'text') e.textContent = v;
+    else if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? '' : String(v));
+  }
+  e.append(...kids.flat().filter(k => k != null && k !== false));
+  return e;
+}
+const icon = (name, cls = 'ic') => {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('class', cls); s.setAttribute('aria-hidden', 'true');
+  const u = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  u.setAttribute('href', '#i-' + name);
+  s.append(u);
+  return s;
+};
+
+// replaceChildren, minus the null and false that conditional parts leave (they would show as text).
+const fill = (node, ...kids) => node.replaceChildren(...kids.flat().filter(k => k != null && k !== false));
+/* ---------- paths and addresses ---------- */
+const dirOf = p => p.slice(0, Math.max(0, p.lastIndexOf('/')));
+const baseOf = p => p.slice(p.lastIndexOf('/') + 1);
+const isLanding = p => /^(readme|index)\.md$/i.test(baseOf(p));
+const enc = p => p.split('/').map(encodeURIComponent).join('/');
+// Addresses compare decoded, one segment at a time (browsers and the server escape differently).
+const norm = u => u.split('/').map(x => { try { return decodeURIComponent(x); } catch { return x; } }).join('/');
+function urlOf(path) {
+  const page = nav && nav.pages[path];
+  if (page) return page.url;
+  const d = dirOf(path);
+  return isLanding(path) ? folderUrl(d) : '/docs/' + enc(path.replace(/\.md$/i, ''));
+}
+const folderUrl = dir => '/docs/' + (dir ? enc(dir) + '/' : '');
+function resolvePath(fromDoc, target) {
+  let t = target.split('#')[0].split('?')[0];
+  try { t = decodeURIComponent(t); } catch { /* keep it */ }
+  const parts = [];
+  for (const s of ((t.startsWith('/') ? '' : dirOf(fromDoc)) + '/' + t).split('/')) {
+    if (!s || s === '.') continue;
+    if (s === '..') { if (!parts.length) return null; parts.pop(); } else parts.push(s);
+  }
+  return parts.join('/');
+}
+const rawUrl = p => '/api/site/raw?path=' + encodeURIComponent(p);
+const isFolderPath = p => nav.folders.has(p);
+
+/* ---------- loading ---------- */
+async function loadNav() {
+  nav = await api('GET', '/api/site/nav');
+  nav.at = Date.now();
+  byUrl = new Map(Object.entries(nav.pages).map(([p, x]) => [norm(x.url), p]));
+  nav.folders = new Set();   // folders with pages in the nav
+  for (const [p, x] of Object.entries(nav.pages)) if (x.nav) for (let d = dirOf(p); d; d = dirOf(d)) nav.folders.add(d);
+  order = [];
+  const walk = items => { for (const it of items) { if (it.path) order.push(it.path); walk(it.children || []); } };
+  walk(nav.tree);
+  const home = Object.keys(nav.pages).find(p => /^(readme|index)\.md$/i.test(p));
+  if (home && !order.includes(home)) order.unshift(home);
+}
+
+/* ---------- layout ---------- */
+const navEl = el('nav', { class: 'site-tree', 'aria-label': 'Pages' });
+const crumbs = el('ol', { class: 'site-crumbs', 'aria-label': 'Location in the repository' });
+const docEl = el('div', { class: 'md site-doc' });
+const metaEl = el('p', { class: 'site-meta', role: 'note' });
+const footEl = el('footer', { class: 'site-foot' });
+const tocEl = el('nav', { class: 'site-toc', 'aria-label': 'On this page' });
+const articleEl = el('article', { class: 'site-article', id: 'siteArticle', tabindex: '-1' }, metaEl, docEl, footEl);
+const search = el('input', { type: 'search', class: 'site-search', placeholder: 'Search the docs', 'aria-label': 'Search the docs', enterkeyhint: 'search' });
+const navToggle = el('button', { type: 'button', class: 'site-navbtn', 'aria-label': 'Show pages', 'aria-expanded': 'false', onclick: () => toggleNav() }, icon('sidebar'));
+const editBtn = isEditor ? el('button', { type: 'button', class: 'btn primary site-edit', title: 'Edit this page (E)', onclick: () => edit() }, icon('file'), 'Edit') : null;
+const synced = el('p', { class: 'site-synced', hidden: true });
+const exportState = el('p', { class: 'site-export-state', role: 'status', hidden: true });
+const exportBtn = el('button', { type: 'button', class: 'site-who site-export', title: 'Every page as HTML files with search, in a .zip', onclick: () => exportNow() },
+  icon('download'), el('span', { text: 'Download as HTML' }));
+const who = el('button', { type: 'button', class: 'site-who', title: 'Log out', onclick: () => logoutNow() },
+  el('span', { text: session.user.name || session.user.login }), el('span', { class: 'site-who-act', text: 'Log out' }));
+
+fill(root, 
+  el('aside', { class: 'site-side', id: 'siteSide' },
+    el('a', { class: 'site-home', href: '/docs/' }, icon('logo', 'ic site-logo'), el('span', { text: repoName })),
+    el('form', { role: 'search', class: 'site-searchform', onsubmit: e => { e.preventDefault(); go('/search?q=' + encodeURIComponent(search.value.trim())); } }, icon('search'), search),
+    navEl,
+    el('div', { class: 'site-side-foot' }, synced, exportState, exportBtn, who)),
+  el('div', { class: 'site-scrim', onclick: () => toggleNav(false) }),
+  el('main', { class: 'site-main' },
+    el('header', { class: 'site-bar' }, navToggle, crumbs, el('span', { class: 'site-spacer' }), editBtn),
+    el('div', { class: 'site-body' },
+      articleEl,
+      tocEl)));
+
+function toggleNav(force) {
+  const open = force ?? !root.classList.contains('nav-open');
+  root.classList.toggle('nav-open', open);
+  navToggle.setAttribute('aria-expanded', String(open));
+}
+
+/* ---------- the nav tree ---------- */
+const keyOf = it => it.folder != null ? 'f:' + it.folder : it.path ? 'p:' + it.path : 't:' + it.title;
+// Open the branches that lead to the page shown (once per visit, so they can still be closed).
+function openTo(items) {
+  const here = current && current.path, hereDir = current && current.folder;
+  let hit = false;
+  for (const it of items) {
+    const self = (it.path && it.path === here) || (it.folder != null && it.folder === hereDir);
+    const below = openTo(it.children || []);
+    if (below || (self && (it.children || []).length)) navOpen.add(keyOf(it));
+    if (self || below) hit = true;
+  }
+  return hit;
+}
+function renderNav(reveal = false) {
+  if (reveal) openTo(nav.tree);
+  const here = current && current.path, hereDir = current && current.folder;
+  const list = (items, depth) => el('ul', { class: depth ? 'site-sub' : 'site-list', role: depth ? 'group' : null }, items.map(it => {
+    const kids = it.children || [];
+    const page = it.path ? nav.pages[it.path] : null;
+    const isHere = (it.path && it.path === here) || (!it.path && it.folder != null && it.folder === hereDir);
+    const label = [el('span', { class: 'site-t', text: it.title || 'Untitled' }),
+      page && page.draft ? el('span', { class: 'draft-dot', title: 'Draft: your version, not published yet' }) : null];
+    const link = it.path || it.folder != null
+      ? el('a', { href: it.path ? urlOf(it.path) : folderUrl(it.folder), class: 'site-link', 'aria-current': isHere ? 'page' : null }, label)
+      : el('span', { class: 'site-link site-part' }, label);
+    if (!kids.length) return el('li', {}, link);
+    const key = keyOf(it), open = navOpen.has(key);
+    const tog = el('button', { type: 'button', class: 'site-tog', 'aria-expanded': String(open), 'aria-label': (open ? 'Collapse ' : 'Expand ') + (it.title || ''), 'data-k': key,
+      onclick: () => {
+        navOpen.has(key) ? navOpen.delete(key) : navOpen.add(key);
+        renderNav();
+        for (const b of navEl.querySelectorAll('.site-tog')) if (b.dataset.k === key) b.focus();
+      } }, icon('chev', 'ic site-chev'));
+    return el('li', { class: 'site-folder' + (open ? ' open' : '') }, el('div', { class: 'site-row' }, tog, link), open ? list(kids, depth + 1) : null);
+  }));
+  const extra = nav.downloads.length ? el('div', { class: 'site-downloads' }, el('p', { class: 'site-dl-head', text: 'Files' }),
+    el('ul', { class: 'site-list' }, nav.downloads.slice(0, 200).map(p => el('li', {}, el('a', { class: 'site-link', href: rawUrl(p), download: '', title: p }, icon('download'), el('span', { class: 'site-t', text: baseOf(p) })))))) : null;
+  // Viewers read main as this server last fetched it (S3); editors see their own copy.
+  synced.hidden = isEditor || !nav.synced;
+  if (!synced.hidden) synced.textContent = `Synced with the repository ${ago(nav.synced)}.`;
+  fill(navEl, ...[nav.tree.length ? list(nav.tree, 0) : el('p', { class: 'site-empty', text: isEditor ? 'No pages yet. Use Edit to write the first one.' : 'No pages yet.' }), extra].filter(Boolean));
+}
+
+/* ---------- rendering a page ---------- */
+function titleToPath(t) {
+  const low = t.toLowerCase();
+  let best = null;
+  for (const [p, x] of Object.entries(nav.pages)) if (x.title.toLowerCase() === low) best = p;
+  return best;
+}
+function render(md, path) {
+  const r = MD.parse(md, { relImg: true, wiki: t => !!titleToPath(t) });
+  docEl.innerHTML = r.html;   // MD escapes raw HTML; links pass MD.safeUrl
+  if (!docEl.querySelector('h1')) {
+    const t = nav.pages[path] ? nav.pages[path].title : '';
+    if (t) docEl.prepend(el('h1', { text: t }));
+  }
+  // Pictures from the repository; remote ones stay blocked (they would tell another site who reads).
+  for (const im of docEl.querySelectorAll('img[data-rel]')) {
+    const p = resolvePath(path, im.dataset.rel);
+    im.removeAttribute('data-rel');
+    if (p != null) { im.src = rawUrl(p); im.loading = 'lazy'; }
+  }
+  for (const im of docEl.querySelectorAll('img[data-remote]')) {
+    const u = im.getAttribute('data-remote');
+    im.replaceWith(el('a', { class: 'site-remote', href: u, target: '_blank', rel: 'noopener noreferrer', title: 'A picture on another site, not loaded here' }, icon('image'), (im.alt || 'Picture') + ' (on another site)'));
+  }
+  // Links: documents become site addresses, other repo files downloads, outside links open apart.
+  for (const a of docEl.querySelectorAll('a[href]')) {
+    if (a.classList.contains('wikilink')) {
+      const p = titleToPath(a.dataset.wl || '');
+      if (p) a.href = urlOf(p) + (a.dataset.wh ? '#' + slugify(a.dataset.wh) : ''); else a.removeAttribute('href');
+      continue;
+    }
+    const href = a.getAttribute('href');
+    if (!href || href.startsWith('#')) continue;
+    if (/^[a-z][\w+.-]*:|^\/\//i.test(href)) { a.target = '_blank'; a.rel = 'noopener noreferrer'; continue; }
+    const p = resolvePath(path, href), frag = href.includes('#') ? '#' + href.split('#')[1] : '';
+    if (p == null) continue;
+    a.removeAttribute('target'); a.removeAttribute('rel');   // the parser opens every link apart; repo links stay here
+    if (nav.pages[p]) a.href = urlOf(p) + frag;
+    else if (p === '' || isFolderPath(p.replace(/\/$/, ''))) a.href = folderUrl(p.replace(/\/$/, '')) + frag;
+    else { a.href = rawUrl(p); a.setAttribute('download', ''); }
+  }
+  for (const t of docEl.querySelectorAll('.tag[data-tag]')) {
+    t.replaceWith(el('a', { class: 'tag', href: '/tags/' + encodeURIComponent(t.dataset.tag), text: t.textContent }));
+  }
+  for (const cb of docEl.querySelectorAll('input[type=checkbox]')) cb.disabled = true;
+  for (const b of docEl.querySelectorAll('.cb-copy')) {
+    b.addEventListener('click', () => {
+      const code = b.closest('.codeblock')?.querySelector('code');
+      if (code && navigator.clipboard) navigator.clipboard.writeText(code.textContent).then(() => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 1500); });
+    });
+  }
+  diagrams(docEl);
+  return r.headings;
+}
+const slugify = t => t.toLowerCase().trim().replace(/[^\p{L}\p{N}\s-]/gu, '').replace(/\s+/g, '-');
+
+function renderToc(headings) {
+  const hs = headings.filter(h => h.level === 2 || h.level === 3);
+  fill(tocEl, ...(hs.length > 1 ? [el('p', { class: 'site-toc-head', text: 'On this page' }),
+    el('ul', {}, hs.map(h => el('li', { class: 'l' + h.level }, el('a', { href: '#' + h.id, 'data-h': h.id, text: h.text }))))] : []));
+  tocEl.hidden = hs.length < 2;
+}
+
+// The TOC marks the section being read.
+function spy() {
+  const links = [...tocEl.querySelectorAll('a[data-h]')];
+  if (!links.length) return;
+  const scroller = root.querySelector('.site-main'), top = scroller.getBoundingClientRect().top + 80;
+  let cur = links[0];
+  for (const a of links) {
+    const h = document.getElementById('h-' + a.dataset.h);
+    if (h && h.getBoundingClientRect().top <= top) cur = a;
+  }
+  for (const a of links) a.classList.toggle('here', a === cur);
+}
+
+function ago(t) {
+  const d = new Date(t * 1000), days = (Date.now() - d) / 864e5;
+  const min = Math.round(days * 1440);
+  if (min < 2) return 'just now';
+  if (min < 60) return `${min} minutes ago`;
+  if (days < 1) { const h = Math.round(days * 24); return h === 1 ? 'an hour ago' : `${h} hours ago`; }
+  if (days < 2) return 'yesterday';
+  if (days < 30) return `${Math.round(days)} days ago`;
+  return 'on ' + d.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+}
+
+function setCrumbs(path, folderOnly) {
+  const parts = path ? path.split('/') : [];
+  const items = [el('li', {}, el('a', { href: '/docs/', text: repoName }))];
+  parts.forEach((part, i) => {
+    const last = i === parts.length - 1, sub = parts.slice(0, i + 1).join('/');
+    items.push(el('li', {}, last && !folderOnly ? el('span', { 'aria-current': 'page', text: part }) : el('a', { href: folderUrl(sub), text: part })));
+  });
+  fill(crumbs, ...items);
+}
+
+function prevNext(path) {
+  const i = order.indexOf(path);
+  if (i < 0) return null;
+  const link = (p, rel) => p ? el('a', { class: 'site-pn ' + rel, href: urlOf(p), rel }, el('span', { class: 'site-pn-dir', text: rel === 'prev' ? 'Previous' : 'Next' }), el('span', { text: nav.pages[p].title })) : el('span');
+  return el('div', { class: 'site-pns' }, link(order[i - 1], 'prev'), link(order[i + 1], 'next'));
+}
+
+async function showPage(path) {
+  const page = await api('GET', '/api/site/page?path=' + encodeURIComponent(path));
+  current = { path, folder: null };
+  articleEl.classList.toggle('is-draft', page.draft);
+  document.title = `${page.title} · ${repoName}`;
+  setCrumbs(path);
+  fill(metaEl, );
+  if (page.draft) metaEl.append(el('span', { class: 'site-draft', text: 'Draft' }), el('span', { text: page.updated ? `Your version, not published yet. Main was last changed by ${page.updated.name} ${ago(page.updated.at)}.` : 'Your new page, not published yet.' }));
+  else if (page.updated) metaEl.append(el('span', { text: `Last changed by ${page.updated.name} ${ago(page.updated.at)}.` }));
+  if (page.updated) metaEl.append(el('a', { href: urlOf(path) + '?history', class: 'site-hist-link', text: 'History' }));
+  metaEl.hidden = !metaEl.childNodes.length;
+  renderToc(render(page.text, path));
+  const foot = [];
+  if (page.tags.length) foot.push(el('div', { class: 'site-tags' }, el('span', { class: 'site-foot-head', text: 'Tags' }), page.tags.map(t => el('a', { class: 'site-tag', href: '/tags/' + encodeURIComponent(t), text: '#' + t }))));
+  if (page.backlinks.length) foot.push(el('div', { class: 'site-backlinks' }, el('span', { class: 'site-foot-head', text: 'Pages that link here' }),
+    el('ul', {}, page.backlinks.map(b => el('li', {}, el('a', { href: urlOf(b.path), text: b.title }), b.draft ? el('span', { class: 'draft-dot', title: 'Draft' }) : null)))));
+  const pn = prevNext(path);
+  if (pn) foot.push(pn);
+  fill(footEl, ...foot);
+}
+
+// A page's versions (git log, renames followed): each one rendered, or its changes up to now.
+async function showHistory(path, commit, mode) {
+  const [page, { versions }] = await Promise.all([
+    api('GET', '/api/site/page?path=' + encodeURIComponent(path)),
+    api('GET', '/api/site/history?path=' + encodeURIComponent(path)),
+  ]);
+  current = { path, folder: null };
+  document.title = `History: ${page.title} · ${repoName}`;
+  setCrumbs(path);
+  metaEl.hidden = true; tocEl.hidden = true; fill(footEl, );
+  const base = urlOf(path) + '?history';
+  const v = versions.find(x => x.commit === commit) || versions[0];
+  const list = el('ol', { class: 'site-versions' }, versions.map(x => el('li', {},
+    el('a', { href: `${base}&v=${x.commit}`, 'aria-current': x === v ? 'true' : null },
+      el('span', { class: 'site-v-msg', text: x.message }),
+      el('span', { class: 'site-v-meta', text: `${x.name}, ${ago(x.at)}` + (x.path !== path ? ` (as ${x.path})` : '') })))));
+  const head = [el('h1', { text: `History of ${page.title}` }),
+    el('p', { class: 'site-empty' }, el('a', { href: urlOf(path), text: 'Back to the page' }))];
+  if (!v) { fill(docEl, ...head, el('p', { class: 'site-empty', text: 'No versions yet: this page has not been committed.' })); return; }
+  const r = await fetch(`/api/site/version?path=${encodeURIComponent(v.path)}&commit=${v.commit}`, { headers: { 'X-Docs-Editor': '1' }, credentials: 'same-origin' });
+  const text = r.ok ? await r.text() : '';
+  const tabs = el('div', { class: 'seg site-v-tabs', role: 'group', 'aria-label': 'Show' },
+    el('a', { href: `${base}&v=${v.commit}`, 'aria-pressed': String(mode !== 'changes'), class: 'site-v-tab', text: 'This version' }),
+    el('a', { href: `${base}&v=${v.commit}&show=changes`, 'aria-pressed': String(mode === 'changes'), class: 'site-v-tab', text: 'Changes since' }));
+  const body = el('div', { class: 'site-v-body' });
+  if (mode === 'changes') body.append(changes(text, page.text));
+  else {
+    const md = el('div', { class: 'md site-v-doc' });
+    renderMarkdown(md, text, { imageUrl: rel => { const p = resolvePath(v.path, rel); return p == null ? null : `/api/site/version?path=${encodeURIComponent(p)}&commit=${v.commit}`; } });
+    for (const a of md.querySelectorAll('a[href]')) if (!/^[a-z][\w+.-]*:|^\/\//i.test(a.getAttribute('href'))) a.removeAttribute('href');
+    body.append(md);
+  }
+  fill(docEl, ...head, el('div', { class: 'site-history' }, list,
+    el('section', { class: 'site-v' }, el('div', { class: 'site-v-head' },
+      el('p', {}, el('strong', { text: v.message }), el('br'), el('span', { class: 'site-v-meta', text: `${v.name}, ${new Date(v.at * 1000).toLocaleString()}` })), tabs), body)));
+}
+// Line changes from a version to the current text, with a little context.
+function changes(oldText, newText) {
+  const d = diffLines(oldText.split('\n'), newText.split('\n'));
+  if (!d.some(x => x[0] !== '=')) return el('p', { class: 'site-empty', text: 'This version is the same as the page now.' });
+  const show = new Uint8Array(d.length), C = 3;
+  d.forEach((x, i) => { if (x[0] !== '=') for (let k = Math.max(0, i - C); k <= Math.min(d.length - 1, i + C); k++) show[k] = 1; });
+  const out = el('div', { class: 'diff site-diff' });
+  let gap = 0;
+  const flush = () => { if (gap) out.append(el('div', { class: 'gap', text: `${gap} unchanged ${gap === 1 ? 'line' : 'lines'}` })); gap = 0; };
+  d.forEach(([op, t], i) => {
+    if (!show[i]) { gap++; return; }
+    flush();
+    out.append(el('div', { class: op === '+' ? 'add' : op === '-' ? 'del' : null, text: t || ' ' }));
+  });
+  flush();
+  return el('div', {}, el('p', { class: 'hist-legend' }, el('span', { class: 'del', text: '− only in this version' }), ' ', el('span', { class: 'add', text: '+ added since' })), out);
+}
+
+function folderItems(dir) {
+  const items = [];
+  for (const [p, x] of Object.entries(nav.pages)) {
+    if (x.nav && dirOf(p) === dir && !isLanding(p)) items.push({ title: x.title, url: urlOf(p), draft: x.draft });
+  }
+  for (const f of nav.folders) {
+    if (dirOf(f) !== dir) continue;
+    const land = Object.keys(nav.pages).find(p => dirOf(p) === f && isLanding(p));
+    items.push({ title: land ? nav.pages[land].title : baseOf(f), url: folderUrl(f), draft: land && nav.pages[land].draft });
+  }
+  return items.sort((a, b) => a.title.localeCompare(b.title));
+}
+function showFolder(dir) {
+  const title = dir ? baseOf(dir) : repoName;
+  current = { path: null, folder: dir };
+  document.title = `${title} · ${repoName}`;
+  setCrumbs(dir, true);
+  metaEl.hidden = true;
+  const items = folderItems(dir);
+  const files = nav.downloads.filter(p => dirOf(p) === dir);
+  fill(docEl, el('h1', { text: title }),
+    items.length ? el('ul', { class: 'site-index' }, items.map(x => el('li', {}, el('a', { href: x.url, text: x.title }), x.draft ? el('span', { class: 'draft-dot', title: 'Draft' }) : null)))
+      : el('p', { class: 'site-empty', text: isEditor ? 'This folder has no pages yet. Use Edit to write the first one.' : 'This folder has no pages yet.' }),
+    files.length ? el('ul', { class: 'site-index' }, files.map(p => el('li', {}, el('a', { href: rawUrl(p), download: '', text: baseOf(p) })))) : null);
+  tocEl.hidden = true;
+  fill(footEl, );
+}
+
+async function showSearch(q) {
+  current = { path: null, folder: null };
+  search.value = q;
+  document.title = `Search: ${q} · ${repoName}`;
+  fill(crumbs, el('li', {}, el('a', { href: '/docs/', text: repoName })), el('li', {}, el('span', { 'aria-current': 'page', text: 'Search' })));
+  metaEl.hidden = true; tocEl.hidden = true; fill(footEl, );
+  if (!q) { fill(docEl, el('h1', { text: 'Search' }), el('p', { class: 'site-empty', text: 'Type words to find in titles, headings, tags and text.' })); return; }
+  const { results } = await api('GET', '/api/site/search?q=' + encodeURIComponent(q));
+  fill(docEl, el('h1', { text: `Results for “${q}”` }),
+    results.length ? el('ol', { class: 'site-results' }, results.map(r => el('li', {},
+      el('a', { href: r.url, class: 'site-result-t' }, el('span', { text: r.title }), r.draft ? el('span', { class: 'draft-dot', title: 'Draft' }) : null),
+      el('code', { class: 'site-result-p', text: r.path }),
+      el('p', { class: 'site-result-s', text: r.snippet }))))
+      : el('p', { class: 'site-empty', text: `No page mentions “${q}”. Try fewer or different words.` }));
+}
+
+function showTags(tag) {
+  current = { path: null, folder: null };
+  const all = new Map();
+  for (const [p, x] of Object.entries(nav.pages)) for (const t of x.tags) { if (!all.has(t)) all.set(t, []); all.get(t).push(p); }
+  fill(crumbs, el('li', {}, el('a', { href: '/docs/', text: repoName })), el('li', {}, tag ? el('a', { href: '/tags/', text: 'Tags' }) : el('span', { 'aria-current': 'page', text: 'Tags' })),
+    tag ? el('li', {}, el('span', { 'aria-current': 'page', text: '#' + tag })) : null);
+  metaEl.hidden = true; tocEl.hidden = true; fill(footEl, );
+  document.title = `${tag ? '#' + tag : 'Tags'} · ${repoName}`;
+  if (tag) {
+    const pages = all.get(tag) || [];
+    fill(docEl, el('h1', { text: '#' + tag }), pages.length
+      ? el('ul', { class: 'site-index' }, pages.map(p => el('li', {}, el('a', { href: urlOf(p), text: nav.pages[p].title }))))
+      : el('p', { class: 'site-empty', text: 'No page has this tag.' }));
+  } else {
+    fill(docEl, el('h1', { text: 'Tags' }), all.size
+      ? el('ul', { class: 'site-tagcloud' }, [...all].sort((a, b) => a[0].localeCompare(b[0])).map(([t, ps]) => el('li', {}, el('a', { class: 'site-tag', href: '/tags/' + encodeURIComponent(t), text: '#' + t }), el('span', { class: 'site-count', text: String(ps.length) }))))
+      : el('p', { class: 'site-empty', text: 'No page has tags yet. Write #tag in a page, or tags: in its front matter.' }));
+  }
+}
+
+function showMissing() {
+  current = { path: null, folder: null };
+  document.title = `Not found · ${repoName}`;
+  setCrumbs('', true);
+  metaEl.hidden = true; tocEl.hidden = true; fill(footEl, );
+  fill(docEl, el('h1', { text: 'No page at this address' }), el('p', {}, 'It may have been renamed or not published yet. ', el('a', { href: '/docs/', text: 'Go to the start page' }), ' or search for it.'));
+}
+
+/* ---------- routing ---------- */
+async function route(scroll = true) {
+  const u = new URL(location.href);
+  if (u.searchParams.has('edit') && isEditor) {
+    setMode('edit');
+    if (!nav) { try { await loadNav(); } catch { /* the editor opens without a page */ } }   // the URL's page is looked up in it
+    await edit(pathForUrl(u.pathname), false);
+    return;
+  }
+  setMode('site');
+  toggleNav(false);
+  articleEl.classList.remove('is-draft');
+  try {
+    if (!nav) await loadNav();
+    let p = norm(u.pathname);
+    if (p === '/' || p === '/docs') p = '/docs/';
+    if (p === '/search') await showSearch(u.searchParams.get('q') || '');
+    else if (p === '/tags/' || p === '/tags') showTags(null);
+    else if (p.startsWith('/tags/')) showTags(p.slice(6));
+    else {
+      const path = pathForUrl(p);
+      if (path && u.searchParams.has('history')) await showHistory(path, u.searchParams.get('v'), u.searchParams.get('show'));
+      else if (path) await showPage(path);
+      else if (p.endsWith('/')) {
+        const dir = p.slice(6, -1);
+        if (!dir || isFolderPath(dir)) showFolder(dir); else showMissing();
+      } else showMissing();
+    }
+  } catch (e) {
+    fill(docEl, el('h1', { text: 'This page could not be loaded' }), el('p', { text: e.message || String(e) }));
+  }
+  renderNav(true);
+  if (scroll) scrollToHash();
+  spy();
+}
+function pathForUrl(p) {
+  p = norm(p);
+  if (p === '/' || p === '/docs') p = '/docs/';
+  return byUrl.get(p) || null;
+}
+function scrollToHash() {
+  const h = decodeURIComponent(location.hash.slice(1));
+  const target = h && (document.getElementById('h-' + h) || document.getElementById(h));
+  if (target) target.scrollIntoView();
+  else document.getElementById('siteArticle').closest('.site-main').scrollTo(0, 0);
+}
+function go(url, replace = false) {
+  history[replace ? 'replaceState' : 'pushState'](null, '', url);
+  route();
+}
+root.addEventListener('click', e => {
+  const a = e.target.closest('a[href]');
+  if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || a.target || a.hasAttribute('download')) return;
+  const url = new URL(a.href, location.href);
+  if (url.origin !== location.origin) return;
+  if (url.pathname === location.pathname && url.hash && url.search === location.search) {
+    e.preventDefault();
+    history.replaceState(null, '', url.hash.startsWith('#h-') ? '#' + url.hash.slice(3) : url.hash);
+    scrollToHash();
+    return;
+  }
+  if (/^\/(docs\/|tags\/?|search$)/.test(url.pathname)) {
+    e.preventDefault();
+    if (url.pathname === location.pathname && url.searchParams.has('history') && location.search.includes('history')) { history.replaceState(null, '', url.pathname + url.search); route(false); return; }
+    go(url.pathname + url.search + url.hash);
+  }
+});
+addEventListener('popstate', () => route());
+let spyQueued = false;
+root.querySelector('.site-main').addEventListener('scroll', () => {
+  if (spyQueued) return;
+  spyQueued = true;
+  requestAnimationFrame(() => { spyQueued = false; spy(); });
+}, { passive: true });
+
+/* ---------- the static HTML export ---------- */
+// Every page as it reads here, with search, in a .zip (export.js, loaded the first time it is used).
+let exporting = false;
+async function exportNow() {
+  if (exporting) return;
+  exporting = true; exportBtn.disabled = true;
+  const say = t => { exportState.hidden = !t; exportState.textContent = t || ''; };
+  try {
+    if (bridge.flush) await bridge.flush();   // an editor's last changes are part of it
+    const { exportSite } = await import('./export.js');
+    const r = await exportSite({ repoName, lang: document.documentElement.lang || 'en', onProgress: say });
+    const url = URL.createObjectURL(r.blob), a = el('a', { href: url, download: r.name, hidden: true });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    say(`Downloaded ${r.pages} ${r.pages === 1 ? 'page' : 'pages'}` + (r.files ? ` and ${r.files} ${r.files === 1 ? 'file' : 'files'}` : '')
+      + (r.missing ? `. ${r.missing} ${r.missing === 1 ? 'file' : 'files'} could not be read and ${r.missing === 1 ? 'is' : 'are'} left out.` : '.'));
+  } catch (e) {
+    say('Could not export the site: ' + (e.message || String(e)));
+  } finally {
+    exporting = false; exportBtn.disabled = false;
+  }
+}
+
+/* ---------- reading and editing ---------- */
+function setMode(mode) {
+  document.body.classList.toggle('mode-edit', mode === 'edit');
+  document.body.classList.toggle('mode-site', mode === 'site');
+}
+async function edit(path = current && current.path, push = true) {
+  if (!isEditor) return;
+  if (push) history.pushState(null, '', (path ? urlOf(path) : location.pathname) + '?edit');
+  setMode('edit');
+  await bridge.ready;
+  if (path) bridge.openPath(path);
+}
+bridge.showSite = async path => {
+  if (bridge.flush) await bridge.flush();
+  nav = null;   // drafts and titles may have changed
+  history.pushState(null, '', path ? urlOf(path) : '/docs/');
+  await route();
+};
+
+// Keys while reading: the hidden editor never sees them (it is on the same page).
+addEventListener('keydown', e => {
+  if (!document.body.classList.contains('mode-site')) return;
+  const inField = e.target.closest && e.target.closest('input, textarea, select, [contenteditable]');
+  if (!inField && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    if (e.key === 'e' && isEditor) { e.preventDefault(); edit(); }
+    else if (e.key === '/') { e.preventDefault(); search.focus(); search.select(); }
+  }
+  if (e.key === 'Escape' && root.classList.contains('nav-open')) toggleNav(false);
+  e.stopImmediatePropagation();
+}, true);
+addEventListener('focus', () => {   // pick up what changed while away (other people's work, own drafts)
+  if (!document.body.classList.contains('mode-site') || !nav || Date.now() - (nav.at || 0) < 60000) return;
+  nav = null;
+  route(false);
+});
+
+route();

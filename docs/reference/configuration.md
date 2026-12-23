@@ -1,0 +1,116 @@
+---
+order: 1
+---
+# Configuration
+
+## Local mode
+
+```sh
+python3 -m app local <checkout> [--port N] [--data DIR] [--no-browser]
+```
+
+| Option | Default | |
+|---|---|---|
+| `<checkout>` | (required) | the git checkout to edit |
+| `--port N` | a free port | a fixed port, to bookmark (the printed link still has to be used once) |
+| `--data DIR` | `~/.docs-editor` | where the editor keeps its own state (`DIR/local`: settings, pins, tabs, the session) |
+| `--no-browser` | | only print the link |
+
+Local mode has no configuration file.
+
+## Server mode
+
+```sh
+python3 -m app serve -c docs-editor.toml
+```
+
+The configuration is a TOML file; there is no default location, so name it with `-c`. Relative paths in it are resolved from the file's folder.
+
+Check a configuration before using it:
+
+```sh
+python3 -m app check-config -c docs-editor.toml
+```
+
+It says what the file means (where the server listens, which repository, where a login's token is checked) or lists every mistake. The server refuses to start with any of them:
+
+- a section or setting it doesn't know, usually a typo (`[upstrem]`, `open_registraton`), with the name it probably meant;
+- a value of the wrong type: `true`/`false` and numbers go without quotes, so `open_registration = "false"` is refused rather than read as on;
+- a number out of range (a port above 65535, `session_idle_hours = 0`, fewer than 16 connections);
+- a certificate or key file that isn't there or can't be read, a `public_hosts` entry that is a URL rather than a host name, `url` or `api` set for a `hosted` repository.
+
+```toml
+[server]
+bind = "0.0.0.0"
+port = 8443
+public_hosts = ["docs.example.com"]
+tls_cert = "certs/fullchain.pem"
+tls_key = "certs/privkey.pem"
+data_dir = "data"
+open_registration = false
+session_idle_hours = 72
+session_max_days = 30
+quota_mb = 500
+max_connections = 128
+max_body = 1048576
+
+[upstream]
+kind = "github"
+url = "https://github.com/acme/docs.git"
+# api = "https://api.github.com"
+branch = "main"
+fetch_interval = 120
+
+[site]
+templates = "templates"
+
+[log]
+level = "info"
+format = "text"
+```
+
+### `[server]`
+
+| Setting | Default | |
+|---|---|---|
+| `public_hosts` | (required) | the host names (optionally `host:port`) people reach the server by. Any other `Host` header is refused, which blocks DNS rebinding. |
+| `tls_cert`, `tls_key` | (required without a proxy) | the certificate chain and its key. A renewed pair is picked up within a minute, or on SIGHUP. |
+| `bind`, `port` | `0.0.0.0`, `8443` | where to listen: an IPv4 or IPv6 address (`::` is IPv6 and, where the system allows, IPv4 too), and a port from 1 to 65535. In `public_hosts`, write IPv6 addresses in brackets: `[2001:db8::1]:8443`. |
+| `proxy` | `false` | behind a reverse proxy that serves HTTPS. The server then speaks plain HTTP (unless `tls_cert` is set), accepts connections only from `trusted_proxies`, refuses requests the proxy didn't receive over HTTPS (`X-Forwarded-Proto`), and takes the client address from `X-Forwarded-For`. |
+| `trusted_proxies` | | with `proxy`: the proxy's addresses or networks, like `["127.0.0.1", "10.0.0.0/8"]` |
+| `data_dir` | `data` | everything the server keeps: secrets, sessions, the mirror, working copies. See [Backups](../security/operating-safely.md#backups). |
+| `quota_mb` | `500` | disk room per editor: their working copy, its own git objects, their trash. `0` turns it off. |
+| `session_idle_hours` | `72` | a session ends after this long unused (1 to 8760) |
+| `session_max_days` | `30` | and at the latest this long after login (1 to 3650) |
+| `max_connections` | `128` | requests in progress at once (16 to 10000); more connections are dropped. Open pages' event streams have as many slots again, apart from these, and a connection left idle between requests is closed after 5 seconds. |
+| `max_body` | 1 MiB | request size for everything but saving pages (5 MiB) and pictures (20 MiB); 64 KiB to 64 MiB |
+| `open_registration` | `false` | server-hosted repositories only: register without an invite code. Anyone who can reach the server becomes an editor, so use it on trusted networks only. |
+
+### `[upstream]`
+
+| Setting | Default | |
+|---|---|---|
+| `kind` | `hosted` | `github`, `gitlab`, `gitea` (also Forgejo), `azure`, or `hosted` (a bare repository in `data/repos/docs.git`). See [Git hosts and tokens](../git/hosts.md). |
+| `url` | | the repository's https address (token hosts) |
+| `api` | from `url` | the host's API address, where every login's token is sent. Left out, it is on the repository's own host: `api.github.com` for github.com, `https://<host>/api/v3` for GitHub Enterprise Server, `/api/v4` for GitLab, `/api/v1` for Gitea, `dev.azure.com` for Azure DevOps. Set it when your host's API lives elsewhere. It comes from this file only, never from a request. |
+| `branch` | `main` | the published branch |
+| `fetch_interval` | `120` | seconds between fetches while someone has the editor open (30 to 86400). Host access is checked again at each; a viewer's at most once per interval, when they read. |
+
+### `[site]`
+
+| Setting | Default | |
+|---|---|---|
+| `templates` | `templates` | the repository folder holding page templates; left out of the navigation |
+
+### `[log]`
+
+| Setting | Default | |
+|---|---|---|
+| `level` | `info` | `debug`, `info`, `warning` or `error` |
+| `format` | `text` | `text`, or `json`: one object per line with `time`, `level`, `logger`, `message` (and `error` with a traceback), for log collectors. Logs go to standard error either way. |
+
+## Requirements
+
+- Python 3.14 or newer, with `hashlib.scrypt` (every normal build has it).
+- `git` on the `PATH`.
+- For a server: a TLS certificate and key, or a reverse proxy that serves HTTPS.

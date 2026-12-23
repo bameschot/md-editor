@@ -1,0 +1,1059 @@
+"""Git for each editor's working copy (phase 3).
+
+- Autocommit: every change the editor makes is committed after a short idle (COMMIT_IDLE seconds
+  after the last change, at most COMMIT_MAX after the first), with a generated message and the
+  user as author and committer. The first commit on the base branch (main) starts a bundle branch,
+  docs/<login>/<date>, that collects the edits until they are published (phase 6).
+- Backup push: a bundle branch is pushed upstream at most once every BACKUP_EVERY seconds, with
+  the user's own token (S5: the UI says these drafts are visible on the host).
+- Background fetch: while the user is active, upstream is fetched every fetch_interval seconds
+  (refreshing the shared mirror first, with the user's token), host access is checked again (S4),
+  and when the base branch moved, the user's pages get an `upstream` event.
+- Update: merging upstream into the working branch on demand. When the same lines changed on
+  both sides nothing changes, and the conflicts go to the resolution view (resolve()).
+- Publish (phase 6): the draft becomes one commit on main. Upstream is merged in first (conflicts
+  go to the same view), then: on a host with an API (GitHub, GitLab, Gitea, Azure DevOps) the
+  branch is pushed and a pull request opened and squash-merged with the user's token, or left
+  open for review; for the server-hosted repo and in local mode a squash commit on top of main is
+  pushed (or, with no remote, main moves to it). Afterwards the working copy is back on main and
+  the bundle branch is deleted here and upstream; the next edit starts a new one. Edits made
+  while publishing stay on the draft.
+
+Server mode: the working copy belongs to the server, so `git add -A` takes everything in it.
+Local mode (E1, E2): the checkout is yours, so only paths the editor changed are committed (the
+"touched" set, kept across restarts), with your own git config and credentials.
+
+All local git commands on a working copy hold its lock (shared with file writes); fetches and
+pushes run outside it. Remote commands use only the acting user's token.
+"""
+
+import datetime
+import hashlib
+import logging
+import os
+import posixpath
+import re
+import stat
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+from . import util
+from .files import TMP_NAME, lock_for
+from .gitrun import GitError
+from .hosts import BadToken, HostError, NeedsReview, NotMergeable, PullRequest
+
+log = logging.getLogger("docs-editor")
+
+COMMIT_IDLE = 10
+COMMIT_MAX = 60
+BACKUP_EVERY = 60
+ACTIVE_FOR = 900
+TICK = 2
+MAX_LISTED = 50
+FALLBACK_IDENTITY = ("Docs Editor", "docs-editor@localhost")
+TITLE_MAX = 120
+DESCRIPTION_MAX = 4000
+PUBLISH_TRIES = 3
+OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+MAINTAIN_EVERY = 86400  # a working copy's git housekeeping, at most once a day, while its editor is away
+PRUNE_AFTER = "14.days.ago"  # unreachable objects (old stored versions, abandoned drafts) kept this long
+
+
+def clean_title(v) -> str:
+    v = " ".join(str(v or "").split())
+    return "".join(c for c in v if c.isprintable())[:TITLE_MAX].strip()
+
+
+def clean_description(v) -> str:
+    v = str(v or "").replace("\r\n", "\n").replace("\r", "\n")
+    v = "".join(c for c in v if c.isprintable() or c in "\n\t")
+    return re.sub(r"\n{3,}", "\n\n", v)[:DESCRIPTION_MAX].strip()
+
+
+class GitCoreError(Exception):
+    def __init__(self, msg: str, status: int = 409, data: dict | None = None):
+        super().__init__(msg)
+        self.status = status
+        self.data = data or {}
+
+
+def branch_slug(login: str, account: str, unique: bool = True) -> str:
+    """A name part for the bundle branch (S10): lower-case letters, digits, '.', '_' and '-'.
+    It must differ for every account, or one editor's backup pushes and pull requests would land on
+    another's branch. The login alone can't promise that once it is made fit for a ref name ("ann-"
+    and "ann" both become "ann"), and a suffix only for changed logins could be forged by registering
+    the result as a login. So it always ends in a hash of the account id, which the server or the
+    host assigns and nobody chooses: docs/ann-1f3a9c2b/<date>. Local mode (`unique` off) has one
+    user and one account id for everyone, so there it is just the login: docs/ann/<date>."""
+    s = re.sub(r"[^a-z0-9._-]+", "-", (login or "").lower())
+    s = re.sub(r"\.{2,}", ".", s)[:32].strip(".-_")
+    if s.endswith(".lock"):
+        s = s[:-5].strip(".-_")
+    if not unique:
+        return s or "me"
+    return (s + "-" if s else "") + hashlib.sha256(account.encode()).hexdigest()[:8]
+
+
+def _split_z(out: bytes) -> list[str]:
+    return [x for x in out.decode("utf-8", "replace").split("\0") if x]
+
+
+class UserRepo:
+    def __init__(self, svc, account: str, work: str, local: bool):
+        self.svc = svc
+        self.account = account
+        self.work = work
+        self.local = local
+        self.git = svc.local_git if local else svc.git
+        self.lock = lock_for("local" if local else account)
+        self.busy = threading.Lock()  # one background job per working copy at a time
+        self.state_path = os.path.join(svc.cfg.data_dir, "local-git.json") if local else os.path.join(svc.cfg.data_dir, "users", account, "git.json")
+        st = util.read_json(self.state_path) or {}
+        self.identity = st.get("identity") if isinstance(st.get("identity"), list) else None
+        self.login = st.get("login") or ""
+        self.touched = set(p for p in st.get("touched", []) if isinstance(p, str))
+        self.backup = st.get("backup") if isinstance(st.get("backup"), dict) else {}
+        self.upstream_seen = st.get("upstream_seen")
+        self.last_commit = st.get("last_commit")
+        self.pr = st.get("pr") if isinstance(st.get("pr"), dict) else None  # a pull request left open for review
+        self.review = st.get("review") is True  # the last choice in the publish dialog
+        self.gc_at = st.get("gc_at") if isinstance(st.get("gc_at"), (int, float)) else util.now()
+        self.first_change = 0.0
+        self.changed_at = 0.0
+        self.fetched_at = 0.0
+        self.fetch_error = ""
+        self.token_state = "ok"
+        if self._pending_count():
+            self.first_change = self.changed_at = util.now() - COMMIT_IDLE  # changes from before a restart
+
+    # ---- small helpers ---------------------------------------------------------------------
+
+    def g(self, args, **kw):
+        return self.git.run(args, cwd=self.work, **kw)
+
+    def out(self, args, **kw) -> str:
+        return self.git.out(args, cwd=self.work, **kw)
+
+    def ok(self, args) -> bool:
+        return self.g(args, check=False).returncode == 0
+
+    def _save(self):
+        util.write_json(self.state_path, {
+            "identity": self.identity, "login": self.login, "touched": sorted(self.touched), "backup": self.backup,
+            "upstream_seen": self.upstream_seen, "last_commit": self.last_commit, "pr": self.pr, "review": self.review,
+            "gc_at": self.gc_at,
+        })
+
+    # ---- housekeeping ------------------------------------------------------------------------
+
+    def maintain_due(self) -> bool:
+        return not self.local and util.now() - self.gc_at >= MAINTAIN_EVERY
+
+    def maintain(self) -> None:
+        """Pack this copy's own objects and drop unreachable ones older than PRUNE_AFTER, and temp
+        files a crash left behind (server mode only: a local checkout is yours to look after).
+        The objects borrowed from the shared mirror are not touched: gc packs local objects only,
+        and the mirror itself never prunes."""
+        with self.lock:
+            self.g(["gc", "--quiet", f"--prune={PRUNE_AFTER}"], timeout=900)
+            tmp = os.path.join(self.work, ".git", TMP_NAME)
+            cutoff = util.now() - 86400
+            for name in (os.listdir(tmp) if os.path.isdir(tmp) else []):
+                p = os.path.join(tmp, name)
+                try:
+                    st = os.lstat(p)
+                    if stat.S_ISREG(st.st_mode) and st.st_mtime < cutoff:
+                        os.unlink(p)
+                except OSError:
+                    pass
+            self.gc_at = util.now()
+            self._save()
+
+    def ref_exists(self, ref: str) -> bool:
+        return self.ok(["rev-parse", "--verify", "-q", ref + "^{commit}"])
+
+    def head(self) -> str | None:
+        p = self.g(["rev-parse", "--verify", "-q", "HEAD^{commit}"], check=False)
+        return p.stdout.decode().strip() or None
+
+    def current_branch(self) -> str | None:
+        p = self.g(["symbolic-ref", "-q", "--short", "HEAD"], check=False)
+        return p.stdout.decode().strip() or None
+
+    def has_origin(self) -> bool:
+        return not self.local or self.ok(["remote", "get-url", "origin"])
+
+    def base_branch(self) -> str:
+        want = self.svc.cfg.branch
+        if not self.local:
+            return want
+        for cand in dict.fromkeys([want, "main", "master"]):
+            if self.ref_exists(f"refs/heads/{cand}") or self.ref_exists(f"refs/remotes/origin/{cand}"):
+                return cand
+        return want
+
+    def upstream_ref(self) -> str | None:
+        if not self.has_origin():
+            return None
+        ref = f"refs/remotes/origin/{self.base_branch()}"
+        return ref if self.ref_exists(ref) else None
+
+    def bundle_prefix(self) -> str:
+        return f"docs/{branch_slug(self.login, self.account, unique=not self.local)}/"
+
+    def on_bundle(self, branch: str | None) -> bool:
+        return bool(branch) and branch.startswith(self.bundle_prefix())
+
+    def env(self) -> dict:
+        if not self.identity:
+            if self.local and self.ok(["var", "GIT_AUTHOR_IDENT"]):
+                return {}  # your own git identity
+            name, email = FALLBACK_IDENTITY
+        else:
+            name, email = self.identity
+        return {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email, "GIT_COMMITTER_NAME": name, "GIT_COMMITTER_EMAIL": email}
+
+    # ---- changes and commits ---------------------------------------------------------------
+
+    def note_change(self, paths) -> None:
+        """Called by the file layer (under the lock) after a write, move or delete."""
+        t = util.now()
+        self.changed_at = t
+        self.first_change = self.first_change or t
+        if self.local:
+            self.touched.update(paths)
+            self._save()
+        self.svc.events.publish(self.account, "changed", {"paths": list(paths)[:MAX_LISTED]})
+
+    def commit_due(self) -> bool:
+        t = util.now()
+        return bool(self.first_change) and (t - self.changed_at >= COMMIT_IDLE or t - self.first_change >= COMMIT_MAX)
+
+    def _pending_count(self) -> int:
+        if self.local:
+            return len(self.touched)
+        p = self.g(["status", "--porcelain=v1", "-z", "--untracked-files=all"], check=False)
+        return len([e for e in _split_z(p.stdout) if e[:2].strip() or e.startswith("??")])
+
+    def _stage(self) -> list[str] | None:
+        """Stage the editor's changes. Returns the pathspec to commit (None: everything staged)."""
+        if not self.local:
+            self.g(["add", "-A", "--", "."])
+            return None
+        paths = sorted(self.touched)
+        for p in paths:
+            if os.path.lexists(os.path.join(self.work, p)):
+                self.g(["add", "-A", "--", p])
+            else:
+                self.g(["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", p])
+        return paths
+
+    def _staged(self, paths) -> list[tuple[str, list[str]]]:
+        args = ["diff", "--cached", "--name-status", "-z", "-M"]
+        if paths is not None:
+            args += ["--", *paths]
+        return self._name_status(args)
+
+    def _name_status(self, args) -> list[tuple[str, list[str]]]:
+        items = _split_z(self.g(args).stdout)
+        out, i = [], 0
+        while i < len(items):
+            code = items[i]
+            n = 2 if code[0] in "RC" else 1
+            out.append((code[0], items[i + 1:i + 1 + n]))
+            i += 1 + n
+        return out
+
+    @staticmethod
+    def message(changes) -> str:
+        verbs = {"A": "Add", "M": "Update", "D": "Delete", "R": "Rename", "C": "Copy", "T": "Update"}
+
+        def line(code, paths):
+            return f"{verbs.get(code, 'Update')} {' → '.join(paths)}"
+
+        if len(changes) == 1:
+            return line(*changes[0])
+        kinds = {c for c, _ in changes}
+        verb = verbs[kinds.pop()] if len(kinds) == 1 else "Update"
+        body = "\n".join(line(c, p) for c, p in changes[:MAX_LISTED])
+        more = f"\n… and {len(changes) - MAX_LISTED} more" if len(changes) > MAX_LISTED else ""
+        return f"{verb} {len(changes)} files\n\n{body}{more}"
+
+    def commit(self) -> dict | None:
+        """Commit the editor's changes now. Returns {sha, message, branch} or None (nothing to commit)."""
+        with self.lock:
+            # A failure leaves the changes pending and tries again after the next idle period.
+            self.changed_at = util.now()
+            paths = self._stage()
+            if paths == []:
+                self.first_change = 0.0
+                return None
+            changes = self._staged(paths)
+            if not changes:
+                self.first_change = 0.0
+                self.touched.clear()
+                self._save()
+                return None
+            branch = self._ensure_branch()
+            msg = self.message(changes)
+            args = ["-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", msg]
+            if paths is not None:
+                # Only what is staged: a touched path that was never committed and is gone again
+                # (created, then renamed or deleted) is unknown to git, which refuses it as a pathspec.
+                args += ["--only", "--", *sorted({p for _, ps in changes for p in ps})]
+            self.g(args, env=self.env())
+            sha = self.head()
+            self.first_change = 0.0
+            self.touched.clear()
+            self.last_commit = {"sha": sha, "message": msg.split("\n", 1)[0], "at": util.now(), "branch": branch}
+            self._save()
+        self.svc.publish_status(self)
+        return self.last_commit
+
+    def _ensure_branch(self) -> str:
+        """Commits go to a bundle branch: the first one on the base branch starts it."""
+        cur = self.current_branch()
+        if cur is None:
+            raise GitCoreError("the working copy is not on a branch (detached HEAD)")
+        if cur != self.base_branch():
+            return cur  # the bundle branch (or, in local mode, a branch you chose yourself)
+        name = self._new_bundle_name()
+        if self.head() is None:  # an empty repository: no commit to branch from yet
+            self.g(["symbolic-ref", "HEAD", f"refs/heads/{name}"])
+        else:
+            self.g(["switch", "-q", "-c", name])  # carries the staged changes along
+        return name
+
+    def _new_bundle_name(self) -> str:
+        base = self.bundle_prefix() + datetime.date.today().isoformat()
+        for n in range(1, 100):
+            name = base if n == 1 else f"{base}-{n}"
+            if not self.ok(["check-ref-format", "--branch", name]):
+                raise GitCoreError("no valid branch name for this login")
+            if not (self.ref_exists(f"refs/heads/{name}") or self.ref_exists(f"refs/remotes/origin/{name}")):
+                return name
+        raise GitCoreError("too many bundle branches today")
+
+    # ---- remote work -------------------------------------------------------------------------
+
+    def _remote(self) -> tuple[str, dict] | None:
+        """Where pushes go and the credentials for it, or None when this can't push now."""
+        if self.local:
+            return ("origin", {}) if self.has_origin() else None
+        cfg = self.svc.cfg
+        if cfg.token_host:
+            live = self.svc.auth.live_token(self.account)
+            if not live:
+                return None
+            token, user = live
+            return cfg.upstream(), {"token": token, "username": user, "host": self.svc.mirror.host}
+        return cfg.hosted_repo, {}
+
+    def backup_due(self) -> bool:
+        branch = self.current_branch()
+        if not self.on_bundle(branch):
+            return False
+        head = self.head()
+        return bool(head) and head != self.backup.get("pushed") and util.now() - self.backup.get("at", 0) >= BACKUP_EVERY
+
+    def backup_push(self) -> bool:
+        branch = self.current_branch()
+        if not self.on_bundle(branch):
+            return False
+        remote = self._remote()
+        if not remote:
+            return False
+        url, auth = remote
+        head = self.head()
+        p = self.g(["push", "-q", "--no-verify", url, f"refs/heads/{branch}:refs/heads/{branch}"], check=False, **auth)
+        err = p.stderr.decode("utf-8", "replace").strip()
+        self.backup = {"at": util.now(), "branch": branch, "pushed": head if p.returncode == 0 else self.backup.get("pushed"),
+                       "ok": p.returncode == 0, "error": "" if p.returncode == 0 else (err.splitlines() or ["push failed"])[-1][:300]}
+        with self.lock:
+            self._save()
+        if p.returncode != 0 and self._auth_failed(err):
+            self._token_rejected()
+        self.svc.publish_status(self)
+        return p.returncode == 0
+
+    @staticmethod
+    def _auth_failed(err: str) -> bool:
+        low = err.lower()
+        return "authentication failed" in low or "could not read username" in low or " 401" in low or " 403" in low
+
+    def _token_rejected(self):
+        self.token_state = "rejected"
+        self.svc.auth.drop_token(self.account)
+        self.svc.events.publish(self.account, "token", {"state": "rejected"})
+
+    def fetch(self, force: bool = False) -> dict | None:
+        """Fetch upstream (through the mirror in server mode). Returns the upstream info.
+        `force`: refresh the shared mirror even if another user's fetch just did (an explicit request)."""
+        cfg = self.svc.cfg
+        self.fetched_at = util.now()
+        try:
+            if self.local:
+                if not self.has_origin():
+                    return None
+                self.g(["fetch", "-q", "--prune", "--no-tags", "origin"])
+            else:
+                auth = {}
+                if cfg.token_host:
+                    live = self.svc.auth.live_token(self.account)
+                    if not live:
+                        self.token_state = "missing"
+                        return None
+                    token, user = live
+                    if not self.svc.recheck(self.account, token):
+                        return None
+                    auth = {"token": token, "username": user}
+                self.svc.mirror.refresh(auth.get("token"), auth.get("username", ""), force=force)
+                self.svc.auth.reconcile()
+                if not os.path.isdir(self.work):  # removed by reconcile
+                    return None
+                self.g(["fetch", "-q", "--prune", "--no-tags", "origin"])
+            self.fetch_error = ""
+            self.token_state = "ok"
+        except GitError as e:
+            self.fetch_error = (e.stderr.splitlines() or [str(e)])[-1][:300]
+            if self._auth_failed(e.stderr):
+                self._token_rejected()
+            self.svc.publish_status(self)
+            return None
+        if self.pr and not self.local and cfg.token_host:
+            self._check_pr()
+        info = self.upstream_info()
+        up = info.get("sha") if info else None
+        if up and up != self.upstream_seen and info["behind"]:
+            self.upstream_seen = up
+            with self.lock:
+                self._save()
+            self.svc.events.publish(self.account, "upstream", info)
+        self.svc.publish_status(self)
+        return info
+
+    def upstream_info(self) -> dict | None:
+        up = self.upstream_ref()
+        if not up:
+            return None
+        sha = self.out(["rev-parse", up])
+        head = self.head()
+        if head:
+            behind = int(self.out(["rev-list", "--count", f"HEAD..{up}"]) or 0)
+            files = _split_z(self.g(["diff", "--name-only", "-z", f"HEAD...{up}"]).stdout) if behind else []
+            authors = self.out(["log", "--format=%an", f"HEAD..{up}"]).splitlines() if behind else []
+        else:
+            behind = int(self.out(["rev-list", "--count", up]) or 0)
+            files = _split_z(self.g(["ls-tree", "-r", "-z", "--name-only", up]).stdout)
+            authors = self.out(["log", "--format=%an", up]).splitlines()
+        return {"sha": sha, "branch": self.base_branch(), "behind": behind, "files": files[:MAX_LISTED], "more_files": max(0, len(files) - MAX_LISTED),
+                "authors": list(dict.fromkeys(authors))[:10]}
+
+    def update(self) -> dict:
+        """Merge upstream's base branch into the working branch. The merge is worked out first with
+        `git merge-tree`, which touches neither the working copy nor the branch: when the same lines
+        changed on both sides nothing changes, and the conflicts come back (409) for resolve()."""
+        self.commit()
+        if self.has_origin():
+            self.fetch(force=True)
+            # Never compare against what an old fetch left behind.
+            if self.fetch_error:
+                raise GitCoreError("could not reach upstream: " + self.fetch_error, 502)
+            if self.token_state != "ok":
+                raise GitCoreError("could not reach upstream: your access token is missing or was rejected", 502)
+        with self.lock:
+            up = self.upstream_ref()
+            if not up:
+                return {"merged": False, "reason": "no upstream branch yet"}
+            head = self.head()
+            if head and int(self.out(["rev-list", "--count", f"HEAD..{up}"]) or 0) == 0:
+                return {"merged": False, "reason": "already up to date"}
+            theirs = self.out(["rev-parse", up])
+            self._merge_in(head, theirs)
+        self.svc.events.publish(self.account, "files", {})
+        self.svc.publish_status(self)
+        return {"merged": True}
+
+    def _merge_in(self, head: str | None, theirs: str, publishing: bool = False) -> None:
+        """Merge `theirs` into the working branch (under the lock); 409 with the conflicts, untouched."""
+        if head:
+            _, conflicts = self._merge_tree(head, theirs)
+            if conflicts:
+                info = self._conflict_info(head, theirs, conflicts)
+                if publishing:
+                    info["publishing"] = True
+                raise GitCoreError("the same lines changed here and upstream", 409, info)
+        branch = self.current_branch() or "HEAD"
+        p = self.g(["-c", "commit.gpgsign=false", "merge", "-q", "--no-verify", "--no-edit", "-m", f"Merge {self.base_branch()} into {branch}", theirs],
+                   check=False, env=self.env())
+        if p.returncode != 0:
+            if self.ok(["rev-parse", "-q", "--verify", "MERGE_HEAD"]):
+                self.g(["merge", "--abort"], check=False)
+            err = p.stderr.decode("utf-8", "replace").strip()
+            raise GitCoreError("the update could not be merged: " + ((err.splitlines() or ["merge failed"])[-1][:300]))
+        self.upstream_seen = theirs
+        self._save()
+
+    # ---- conflicts -----------------------------------------------------------------------------
+
+    def _merge_tree(self, ours: str, theirs: str) -> tuple[str, dict]:
+        """(merged tree, {path: {stage: (mode, blob)}}) for the conflicted paths ({} when clean)."""
+        p = self.g(["merge-tree", "--write-tree", "-z", "--no-messages", ours, theirs], check=False)
+        if p.returncode not in (0, 1):
+            raise GitCoreError("the update could not be worked out: " + p.stderr.decode("utf-8", "replace").strip()[-300:])
+        parts = p.stdout.split(b"\0")
+        tree, conflicts = parts[0].decode(), {}
+        for rec in parts[1:]:
+            if not rec:
+                break
+            meta, path = rec.split(b"\t", 1)
+            mode, blob, stage = meta.decode().split()
+            conflicts.setdefault(path.decode("utf-8", "replace"), {})[int(stage)] = (mode, blob)
+        return tree, conflicts
+
+    def _conflict_info(self, ours: str, theirs: str, conflicts: dict) -> dict:
+        """What the resolution view needs: the three commits and, per path, which sides have it."""
+        base = self.out(["merge-base", ours, theirs])
+        files = []
+        for path in sorted(conflicts):  # all of them: resolve() needs a choice for each
+            st = conflicts[path]
+            files.append({"path": path, "base": 1 in st, "ours": 2 in st, "theirs": 3 in st, "text": path.lower().endswith(".md")})
+        return {"conflicts": [f["path"] for f in files], "files": files, "ours": ours, "theirs": theirs, "base": base,
+                "branch": self.current_branch() or "", "upstream": self.base_branch()}
+
+    def resolve(self, ours: str, theirs: str, choices: dict) -> dict:
+        """Finish an update whose conflicts the user resolved. `choices`: {path: {"content": text} |
+        {"take": "ours" | "theirs"} | {"delete": true}}, one for every conflicted path. The merge
+        commit is built from the merged tree with those files replaced (in a separate index), and
+        the branch moves to it (fast-forward), so the working copy never holds conflict markers.
+        If the branch or upstream moved meanwhile in a way that matters, 409 with the new conflicts."""
+        from .files import MAX_MD, FileError, check_path
+
+        # Object ids only (never options or rev expressions); and see below: theirs must be upstream
+        # as it is, and ours one of this copy's own commits.
+        if not (isinstance(ours, str) and isinstance(theirs, str) and isinstance(choices, dict)
+                and OID.fullmatch(ours) and OID.fullmatch(theirs)):
+            raise GitCoreError("bad request", 400)
+        self.commit()  # what was typed while resolving goes in first
+        with self.lock:
+            up = self.upstream_ref()
+            head = self.head()
+            if not up or not head:
+                raise GitCoreError("nothing to resolve", 409)
+            if self.out(["rev-parse", up]) != theirs or not self.ok(["merge-base", "--is-ancestor", ours, "HEAD"]):
+                raise GitCoreError("upstream changed again: look at the conflicts once more", 409, self._fresh(head))
+            tree, conflicts = self._merge_tree(head, theirs)
+            if set(conflicts) != set(choices):
+                raise GitCoreError("the conflicts changed: look at them once more", 409, self._fresh(head))
+            if head != ours and _split_z(self.g(["diff", "--name-only", "-z", ours, head, "--", *conflicts]).stdout):
+                raise GitCoreError("you changed a conflicted page meanwhile: look at it once more", 409, self._fresh(head))
+            gitdir = self.out(["rev-parse", "--absolute-git-dir"])
+            index = os.path.join(gitdir, "docs-editor-merge-index")
+            util.remove(index)
+            env = {**self.env(), "GIT_INDEX_FILE": index}
+            try:
+                self.g(["read-tree", tree], env=env)
+                for path, c in choices.items():
+                    st = conflicts[path]
+                    if not isinstance(c, dict):
+                        raise GitCoreError("bad resolution for " + path, 400)
+                    if c.get("delete") is True:
+                        self.g(["update-index", "--force-remove", "--", path], env=env)
+                    elif c.get("take") in ("ours", "theirs"):
+                        side = st.get(2 if c["take"] == "ours" else 3)
+                        if side:
+                            self.g(["update-index", "--add", "--cacheinfo", f"{side[0]},{side[1]},{path}"], env=env)
+                        else:  # that side deleted it
+                            self.g(["update-index", "--force-remove", "--", path], env=env)
+                    elif isinstance(c.get("content"), str):
+                        try:
+                            check_path(path)
+                        except FileError as e:
+                            raise GitCoreError(f"{path}: {e}", e.status) from None
+                        data = c["content"].encode("utf-8")
+                        if not path.lower().endswith(".md") or len(data) > MAX_MD:
+                            raise GitCoreError(f"{path}: only Markdown pages can be edited here", 400)
+                        blob = self.out(["hash-object", "-w", "--stdin"], stdin=data)
+                        self.g(["update-index", "--add", "--cacheinfo", f"100644,{blob},{path}"], env=env)
+                    else:
+                        raise GitCoreError("bad resolution for " + path, 400)
+                final = self.out(["write-tree"], env=env)
+            finally:
+                util.remove(index)
+            branch = self.current_branch() or "HEAD"
+            msg = f"Merge {self.base_branch()} into {branch}\n\nResolved: " + ", ".join(sorted(choices)[:MAX_LISTED])
+            commit = self.out(["commit-tree", final, "-p", head, "-p", theirs, "-m", msg], env=self.env())
+            p = self.g(["merge", "--ff-only", "-q", commit], check=False)
+            if p.returncode != 0:
+                raise GitCoreError("the working copy changed while merging: try again", 409, self._fresh(self.head()))
+            self.upstream_seen = theirs
+            self.last_commit = {"sha": commit, "message": msg.split("\n", 1)[0], "at": util.now(), "branch": branch}
+            self._save()
+        self.svc.events.publish(self.account, "files", {})
+        self.svc.publish_status(self)
+        return {"merged": True}
+
+    def _fresh(self, head) -> dict:
+        up = self.upstream_ref()
+        theirs = self.out(["rev-parse", up])
+        _, conflicts = self._merge_tree(head, theirs)
+        return self._conflict_info(head, theirs, conflicts) if conflicts else {"conflicts": []}
+
+    # ---- publish -------------------------------------------------------------------------------
+
+    def strategy(self) -> str:
+        """"pr": through the host's pull requests; "direct": a squash commit pushed to main."""
+        return "pr" if not self.local and self.svc.cfg.token_host else "direct"
+
+    def _target(self) -> str | None:
+        """What the draft is published onto: upstream's main, or (local, no remote) the local main."""
+        up = self.upstream_ref()
+        if up or self.has_origin():
+            return up
+        ref = f"refs/heads/{self.base_branch()}"
+        return ref if self.ref_exists(ref) else None
+
+    def _changes_since(self, base: str | None, head: str) -> list[tuple[str, list[str]]]:
+        if not base:
+            base = self.out(["hash-object", "-t", "tree", "--stdin"], stdin=b"")  # the empty tree
+        return self._name_status(["diff", "--name-status", "-z", "-M", base, head])
+
+    def _title_of(self, ref: str, path: str) -> str:
+        from . import mdindex
+
+        if not path.lower().endswith(".md"):
+            return posixpath.basename(path)
+        p = self.g(["cat-file", "blob", f"{ref}:{path}"], check=False)
+        text = p.stdout[:200_000].decode("utf-8", "replace") if p.returncode == 0 else ""
+        return mdindex.parse(path, text).title if text else mdindex.title_from_name(path)
+
+    def _suggest(self, changes, head: str, base: str | None) -> str:
+        verbs = {"A": "Add", "D": "Delete", "R": "Move"}
+        code, paths = changes[0]
+        name = self._title_of(base if code == "D" and base else head, paths[-1] if code != "D" else paths[0])
+        kinds = {c for c, _ in changes}
+        verb = verbs.get(kinds.pop(), "Update") if len(kinds) == 1 else "Update"
+        if len(changes) == 1:
+            return clean_title(f"{verb} {name}")
+        rest = len(changes) - 1
+        return clean_title(f"{verb} {name} and {rest} other {'page' if rest == 1 else 'pages'}")
+
+    @staticmethod
+    def _change_list(changes) -> str:
+        words = {"A": "added", "D": "deleted", "R": "moved", "C": "copied"}
+        lines = [f"- {' → '.join(p)} ({words.get(c, 'edited')})" for c, p in changes[:MAX_LISTED]]
+        if len(changes) > MAX_LISTED:
+            lines.append(f"- … and {len(changes) - MAX_LISTED} more")
+        return "\n".join(lines)
+
+    def publish_preview(self) -> dict:
+        """What Publish would do: the draft's changes against main, a suggested title, the open PR."""
+        self.commit()
+        with self.lock:
+            branch = self.current_branch()
+            head = self.head()
+            if not self.on_bundle(branch) or not head:
+                raise GitCoreError("there is no draft to publish", 409)
+            target = self._target()
+            theirs = self.out(["rev-parse", target]) if target else None
+            base = self.out(["merge-base", head, theirs]) if theirs else None
+            changes = self._changes_since(base, head)
+            words = {"A": "added", "D": "deleted", "R": "moved", "C": "copied"}
+            files = [{"status": words.get(c, "edited"), "path": p[-1], "from": p[0] if len(p) > 1 else None,
+                      "title": self._title_of(base if c == "D" and base else head, p[0] if c == "D" else p[-1])}
+                     for c, p in changes[:MAX_LISTED]]
+            behind = int(self.out(["rev-list", "--count", f"HEAD..{theirs}"]) or 0) if theirs else 0
+            return {"branch": branch, "base": self.base_branch(), "strategy": self.strategy(), "files": files,
+                    "more_files": max(0, len(changes) - MAX_LISTED), "commits": int(self.out(["rev-list", "--count", f"{theirs}..HEAD" if theirs else "HEAD"]) or 0),
+                    "behind": behind, "title": self._suggest(changes, head, base) if changes else "", "pr": self.pr, "review": self.review}
+
+    def publish(self, title, description, review=False) -> dict:
+        """Publish the draft (see the module notes). 409 with conflicts when upstream must be merged
+        in first and the same lines changed; the resolution view then calls this again."""
+        title, description, review = clean_title(title), clean_description(description), review is True
+        if self.strategy() != "pr":
+            review = False
+        if not self.busy.acquire(timeout=30):  # the background job (commit, backup, fetch) first
+            raise GitCoreError("another git task is running: try again in a moment", 409)
+        try:
+            if self.review != review:
+                self.review = review
+                with self.lock:
+                    self._save()
+            return self._publish(title, description, review)
+        finally:
+            self.busy.release()
+            self.svc.publish_status(self)
+
+    def _publish(self, title, description, review) -> dict:
+        self.commit()
+        for attempt in range(PUBLISH_TRIES):
+            last = attempt == PUBLISH_TRIES - 1
+            if self.has_origin():
+                self.fetch(force=True)
+                if self.fetch_error:
+                    raise GitCoreError("could not reach upstream: " + self.fetch_error, 502)
+            with self.lock:
+                self.commit()
+                branch, head = self.current_branch(), self.head()
+                if not self.on_bundle(branch) or not head:
+                    raise GitCoreError("there is no draft to publish", 409)
+                target = self._target()
+                theirs = self.out(["rev-parse", target]) if target else None
+                if self.local and theirs:
+                    local_base = f"refs/heads/{self.base_branch()}"
+                    if target != local_base and self.ref_exists(local_base) and not self.ok(["merge-base", "--is-ancestor", local_base, theirs]):
+                        raise GitCoreError(f"your local {self.base_branch()} has commits that are not on the remote yet: push them first", 409)
+                if theirs and not self.ok(["merge-base", "--is-ancestor", theirs, head]):
+                    if target and not target.startswith("refs/remotes/"):
+                        raise GitCoreError(f"{self.base_branch()} has commits made outside the editor: merge it into {branch} first", 409)
+                    self._merge_in(head, theirs, publishing=True)
+                    head = self.head()
+                changes = self._changes_since(theirs, head)
+                if not changes:
+                    self._finish(branch, head, theirs)
+                    return {"published": False, "reason": f"{self.base_branch()} already has every change in this draft"}
+                title = title or self._suggest(changes, head, theirs)
+                body = "\n\n".join(x for x in (description, "Pages:\n" + self._change_list(changes)) if x)
+            if self.strategy() == "pr":
+                out = self._publish_pr(branch, head, title, body, review, last)
+            else:
+                out = self._publish_direct(branch, head, theirs, title, body, last)
+            if out is not None:
+                return out
+        raise GitCoreError(f"{self.base_branch()} kept changing while publishing: try again", 409)
+
+    def _publish_direct(self, branch, head, theirs, title, body, last) -> dict | None:
+        """A squash commit on top of main: pushed to the remote, or (local, no remote) main moves."""
+        base = self.base_branch()
+        with self.lock:
+            tree = self.out(["rev-parse", f"{head}^{{tree}}"])
+            squash = self.out(["commit-tree", tree, *(["-p", theirs] if theirs else []), "-m", f"{title}\n\n{body}"], env=self.env())
+        if not self.has_origin():
+            with self.lock:
+                p = self.g(["update-ref", "-m", "docs editor: publish", f"refs/heads/{base}", squash, theirs or ""], check=False)
+            if p.returncode != 0:
+                return None if not last else self._raise_moved()
+        else:
+            remote = self._remote()
+            if not remote:
+                raise GitCoreError("log in again to publish: the host needs your token", 409)
+            url, auth = remote
+            p = self.g(["push", "-q", "--no-verify", url, f"{squash}:refs/heads/{base}"], check=False, **auth)
+            if p.returncode != 0:
+                err = p.stderr.decode("utf-8", "replace")
+                if "non-fast-forward" in err or "fetch first" in err or "[rejected]" in err and "protected" not in err.lower():
+                    return None if not last else self._raise_moved()
+                if self._auth_failed(err):
+                    self._token_rejected()
+                if "protected" in err.lower() or "GH006" in err or "GH013" in err:
+                    raise GitCoreError(f"{base} is protected on the host, so it can't be pushed to directly", 409)
+                raise GitCoreError("publishing failed: " + ((err.strip().splitlines() or ["push failed"])[-1][:300]), 502)
+            if self.backup.get("branch") == branch:
+                self.g(["push", "-q", "--no-verify", url, "--delete", f"refs/heads/{branch}"], check=False, **auth)
+            self.fetch(force=True)
+        kept = self._finish(branch, head, squash)
+        return {"published": True, "commit": squash, "title": title, "kept_draft": kept}
+
+    def _raise_moved(self):
+        raise GitCoreError(f"{self.base_branch()} kept changing while publishing: try again", 409)
+
+    def _publish_pr(self, branch, head, title, body, review, last) -> dict | None:
+        adapter = self.svc.auth.adapter
+        remote = self._remote()
+        if not adapter or not remote:
+            raise GitCoreError("log in again to publish: the host needs your token", 409)
+        url, auth = remote
+        token, base = auth["token"], self.base_branch()
+        p = self.g(["push", "-q", "--no-verify", "--force", url, f"{head}:refs/heads/{branch}"], check=False, **auth)
+        if p.returncode != 0:
+            err = p.stderr.decode("utf-8", "replace")
+            if self._auth_failed(err):
+                self._token_rejected()
+            raise GitCoreError("pushing the draft failed: " + ((err.strip().splitlines() or ["push failed"])[-1][:300]), 502)
+        with self.lock:
+            self.backup = {"at": util.now(), "branch": branch, "pushed": head, "ok": True, "error": ""}
+            self._save()
+        try:
+            pr = None
+            if self.pr and self.pr.get("branch") == branch:
+                pr = adapter.pr_state(token, PullRequest(self.pr["number"], self.pr.get("url", ""), "open"))
+                pr = pr if pr.state == "open" else None
+            pr = pr or adapter.find_pr(token, branch, base) or adapter.create_pr(token, branch, base, title, body)
+            self._remember_pr(pr, branch)
+            if review:
+                return {"published": False, "review": True, "pr": self.pr}
+            try:
+                adapter.merge_pr(token, pr, title, body, head)
+            except NeedsReview as e:
+                return {"published": False, "review": True, "pr": self.pr, "reason": str(e)}
+            except NotMergeable as e:
+                if last:
+                    raise GitCoreError(f"the host could not merge the pull request: {e}", 409) from None
+                return None
+        except BadToken:
+            self.svc.end_sessions(self.account, "the host no longer accepts the token", "the host no longer accepts your token: log in again with a new one")
+            raise GitCoreError("the host no longer accepts your token: log in again", 401) from None
+        except HostError as e:
+            raise GitCoreError(f"the host: {e}", 502) from None
+        done = self.pr
+        self.g(["push", "-q", "--no-verify", url, "--delete", f"refs/heads/{branch}"], check=False, **auth)
+        self.fetch(force=True)
+        up = self.upstream_ref()
+        kept = self._finish(branch, head, self.out(["rev-parse", up]) if up else None)
+        return {"published": True, "pr": {**done, "state": "merged"}, "title": title, "kept_draft": kept}
+
+    def _remember_pr(self, pr: PullRequest, branch: str) -> None:
+        with self.lock:
+            self.pr = {**pr.to_json(), "branch": branch}
+            self._save()
+
+    def _check_pr(self) -> None:
+        """A pull request left for review: once it is merged, back to main; once closed, forget it."""
+        live = self.svc.auth.live_token(self.account)
+        adapter = self.svc.auth.adapter
+        if not live or not adapter:
+            return
+        try:
+            now = adapter.pr_state(live[0], PullRequest(self.pr["number"], self.pr.get("url", ""), "open"))
+        except HostError:
+            return
+        branch = self.pr.get("branch")
+        if now.state == "open":
+            if now.head != self.pr.get("head"):
+                self._remember_pr(now, branch)
+            return
+        pr = {**self.pr, "state": now.state}
+        if now.state == "merged":
+            up = self.upstream_ref()
+            kept = self._finish(branch, now.head, self.out(["rev-parse", up]) if up else None)
+            self.svc.events.publish(self.account, "published", {"pr": pr, "kept_draft": kept})
+        else:
+            with self.lock:
+                self.pr = None
+                self._save()
+            self.svc.events.publish(self.account, "published", {"pr": pr})
+
+    def _finish(self, branch: str, published: str, new_base: str | None) -> bool:
+        """The draft is on main now: back to main and the bundle branch is gone. Returns True when
+        the draft was kept instead, because edits came in after `published` (they publish next)."""
+        with self.lock:
+            self.commit()
+            kept = not (self.current_branch() == branch and self.head() == published and new_base)
+            if not kept:
+                p = self.g(["switch", "-q", "-C", self.base_branch(), new_base], check=False)
+                if p.returncode == 0:
+                    self.g(["branch", "-q", "-D", branch], check=False)
+                else:
+                    kept = True
+            self.pr = None
+            self.backup = {}
+            if new_base:
+                self.upstream_seen = new_base
+            self._save()
+        self.svc.events.publish(self.account, "files", {})
+        self.svc.publish_status(self)
+        return kept
+
+    # ---- status ------------------------------------------------------------------------------
+
+    def status(self) -> dict:
+        with self.lock:
+            branch = self.current_branch()
+            up = self.upstream_ref()
+            head = self.head()
+            ahead = behind = 0
+            if head:
+                ahead = int(self.out(["rev-list", "--count", f"{up}..HEAD" if up else "HEAD"]) or 0)
+                behind = int(self.out(["rev-list", "--count", f"HEAD..{up}"]) or 0) if up else 0
+            elif up:
+                behind = int(self.out(["rev-list", "--count", up]) or 0)
+            pending = self._pending_count()
+        return {
+            "mode": "local" if self.local else "server",
+            "branch": branch,
+            "head": head,
+            "base": self.base_branch(),
+            "bundle": self.on_bundle(branch),
+            "pending": pending,
+            "ahead": ahead,
+            "behind": behind,
+            "remote": self.has_origin(),
+            "last_commit": self.last_commit,
+            "backup": self.backup or None,
+            "fetched_at": self.fetched_at or None,
+            "fetch_error": self.fetch_error,
+            "token": self.token_state,
+            "publish": self.strategy(),
+            "pr": self.pr,
+        }
+
+
+class GitService:
+    """Owns the UserRepos and runs their background work."""
+
+    def __init__(self, cfg, git, local_git, mirror, auth, events, spaces):
+        self.cfg = cfg
+        self.git = git
+        self.local_git = local_git
+        self.mirror = mirror
+        self.auth = auth
+        self.events = events
+        self.spaces = spaces
+        self.repos: dict[str, UserRepo] = {}
+        self.active: dict[str, float] = {}
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread = None
+        self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="git")
+        self.fetch_every = cfg.fetch_interval
+        self.on_tick = None  # more periodic work (presence expiry)
+
+    def repo(self, account: str) -> UserRepo | None:
+        """The account's repo once its working copy exists."""
+        local = self.cfg.mode == "local"
+        with self._lock:
+            r = self.repos.get(account)
+            if r and (local or os.path.isdir(r.work)):
+                return r
+            work = self.spaces.work_dir(account)
+            if not os.path.isdir(os.path.join(work, ".git")) and not (local and os.path.exists(os.path.join(work, ".git"))):
+                self.repos.pop(account, None)
+                return None
+            r = self.repos[account] = UserRepo(self, account, work, local)
+            return r
+
+    def identify(self, account: str, login: str, name: str, email: str) -> None:
+        """Remember who commits (from the session) for background commits."""
+        r = self.repo(account)
+        if not r:
+            return
+        ident = None if self.cfg.mode == "local" else [name or login or "Docs Editor", email or FALLBACK_IDENTITY[1]]
+        if r.identity != ident or r.login != login:
+            with r.lock:
+                r.identity, r.login = ident, login
+                r._save()
+
+    def seen(self, account: str) -> None:
+        self.active[account] = util.now()
+
+    def is_active(self, account: str) -> bool:
+        return util.now() - self.active.get(account, 0) < ACTIVE_FOR or self.events.listening(account)
+
+    def note_change(self, account: str, paths) -> None:
+        r = self.repo(account)
+        if r:
+            r.note_change(paths)
+
+    def publish_status(self, r: UserRepo) -> None:
+        if self.events.listening(r.account):
+            try:
+                self.events.publish(r.account, "status", r.status())
+            except GitError as e:
+                log.warning("status of %s failed: %s", r.account, e)
+
+    def recheck(self, account: str, token: str) -> bool:
+        """Host access, checked again on every fetch (S4). False: stop the remote work."""
+        adapter = self.auth.adapter
+        if not adapter:
+            return True
+        try:
+            check = adapter.check(token)
+        except BadToken:  # revoked or expired: a 401 from the host, not a guess from git's output
+            self.end_sessions(account, "the host no longer accepts the token", "the host no longer accepts your token: log in again with a new one")
+            return False
+        except HostError as e:
+            r = self.repos.get(account)
+            if r:
+                r.fetch_error = f"could not reach the host: {e}"
+            return False
+        ident = check.identity
+        if util.account_key(ident.host, ident.id) != account or check.role != "editor":
+            self.end_sessions(account, "write access removed on the host", "your write access to the repository was removed")
+            return False
+        return True
+
+    def end_sessions(self, account: str, why: str, reason: str) -> None:
+        self.auth.revoke(account, why)
+        r = self.repos.get(account)
+        if r:
+            r.token_state = "rejected"
+        self.events.publish(account, "logout", {"reason": reason})
+
+    # ---- background loop -------------------------------------------------------------------
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._loop, name="git-loop", daemon=True)
+        self._thread.start()
+
+    def stopped(self) -> bool:
+        return self._stop.is_set()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._pool.shutdown(wait=False, cancel_futures=True)
+
+    def _loop(self):
+        while not self._stop.wait(TICK):
+            try:
+                self.tick()
+            except Exception:
+                log.exception("git background loop")
+
+    def tick(self, wait: bool = False) -> None:
+        """Start the due work: commits, backup pushes, fetches. `wait` runs it here (tests)."""
+        if self.on_tick:
+            self.on_tick()
+        with self._lock:
+            repos = list(self.repos.values())
+        futures = []
+        for r in repos:
+            fetch = self._job_for(r)
+            if fetch is not None:  # False: work to do, but no fetch
+                futures.append(self._pool.submit(self._run, r, fetch))
+        if wait:
+            for f in futures:
+                f.result()
+
+    def _job_for(self, r: UserRepo) -> bool | None:
+        """None: nothing due. Otherwise whether the job includes a fetch."""
+        if r.busy.locked():
+            return None
+        active = self.is_active(r.account)
+        fetch = active and util.now() - r.fetched_at >= self.fetch_every
+        if r.commit_due() or fetch or (active and r.backup_due()) or (not active and r.maintain_due()):
+            return fetch
+        return None
+
+    def _run(self, r: UserRepo, fetch: bool):
+        if not r.busy.acquire(blocking=False):
+            return
+        try:
+            if r.commit_due():
+                r.commit()
+            if self.is_active(r.account) and r.backup_due():
+                r.backup_push()
+            if fetch:
+                r.fetch()
+            if not self.is_active(r.account) and r.maintain_due():
+                r.maintain()
+        except (GitError, GitCoreError, OSError) as e:
+            log.warning("git work for %s failed: %s", r.account, e)
+        finally:
+            r.busy.release()
+
+    def flush(self) -> None:
+        """Commit every working copy's pending changes now (at shutdown)."""
+        with self._lock:
+            repos = list(self.repos.values())
+        for r in repos:
+            if r.first_change:
+                try:
+                    r.commit()
+                except (GitError, GitCoreError, OSError) as e:
+                    log.warning("final commit for %s failed: %s", r.account, e)
+
+    def forget(self, account: str) -> None:
+        with self._lock:
+            self.repos.pop(account, None)
+        self.active.pop(account, None)

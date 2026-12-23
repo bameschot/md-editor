@@ -1,0 +1,1274 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>Docs Editor</title>
+<meta name="theme-color" content="#fcfcfb" id="themeColorMeta">
+<link rel="stylesheet" href="/static/editor/editor.css">
+<link rel="stylesheet" href="/static/editor/git.css">
+<link rel="stylesheet" href="/static/editor/merge.css">
+<link rel="stylesheet" href="/static/site/site.css">
+<script type="module" src="/static/editor/editor.js"></script>
+<script type="module" src="/static/site/site.js"></script>
+</head>
+<body class="mode-site">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></symbol>
+    <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.3" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-bold" viewBox="0 0 24 24"><path d="M7 5h5.5a3.5 3.5 0 0 1 0 7H7zM7 12h6.5a3.5 3.5 0 0 1 0 7H7z" stroke-width="2.1"/></symbol>
+    <symbol id="i-italic" viewBox="0 0 24 24"><path d="M11 5h7M6 19h7M14.5 5l-5 14"/></symbol>
+    <symbol id="i-strike" viewBox="0 0 24 24"><path d="M4.5 12h15M16.5 7.5c-.5-1.5-2.1-2.5-4.3-2.5-2.5 0-4.4 1.3-4.4 3.2 0 1 .4 1.7 1.2 2.3M7.5 16.3c.6 1.6 2.3 2.7 4.7 2.7 2.7 0 4.5-1.3 4.5-3.3 0-.5-.1-1-.3-1.4"/></symbol>
+    <symbol id="i-indent" viewBox="0 0 24 24"><path d="M4 5h16M11.5 10h8.5M11.5 14h8.5M4 19h16M4.5 9l3.5 3-3.5 3"/></symbol>
+    <symbol id="i-outdent" viewBox="0 0 24 24"><path d="M4 5h16M11.5 10h8.5M11.5 14h8.5M4 19h16M8 9l-3.5 3L8 15"/></symbol>
+    <symbol id="i-quote" viewBox="0 0 24 24"><path d="M5 5v14M10 8h9M10 12h9M10 16h6"/></symbol>
+    <symbol id="i-ul" viewBox="0 0 24 24"><circle cx="5" cy="6.5" r="1.1" fill="currentColor"/><circle cx="5" cy="12" r="1.1" fill="currentColor"/><circle cx="5" cy="17.5" r="1.1" fill="currentColor"/><path d="M9.5 6.5H20M9.5 12H20M9.5 17.5H20"/></symbol>
+    <symbol id="i-ol" viewBox="0 0 24 24"><path d="M10.5 6.5H20M10.5 12H20M10.5 17.5H20M4.2 4.8h1.3v4M3.9 8.8h3M3.8 14.3c.3-.6.9-.9 1.6-.9.8 0 1.4.5 1.4 1.2 0 1.3-3 1.8-3 3.6h3.1" stroke-width="1.5"/></symbol>
+    <symbol id="i-task" viewBox="0 0 24 24"><rect x="3.5" y="4" width="6" height="6" rx="1.5"/><path d="m5 7 1.2 1.2L8.3 6"/><rect x="3.5" y="14" width="6" height="6" rx="1.5"/><path d="M13 7h7.5M13 17h7.5"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m9 7.5-4.5 4.5L9 16.5M15 7.5l4.5 4.5-4.5 4.5"/></symbol>
+    <symbol id="i-codeblock" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m10 9.5-2.5 2.5 2.5 2.5M14 9.5l2.5 2.5-2.5 2.5"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.8" cy="9.6" r="1.6"/><path d="m21 15.5-4.8-4.8L7 20"/></symbol>
+    <symbol id="i-diagram" viewBox="0 0 24 24"><rect x="3" y="3.5" width="7.5" height="5.5" rx="1.5"/><rect x="13.5" y="15" width="7.5" height="5.5" rx="1.5"/><path d="M6.75 9v4.25a1.75 1.75 0 0 0 1.75 1.75h5"/></symbol>
+    <symbol id="i-table" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9.5h18M3 14.8h18M9.5 9.5V20"/></symbol>
+    <symbol id="i-format" viewBox="0 0 24 24"><path d="m4 20 11-11M13 7l2-2 4 4-2 2M17.5 3v2M21 6.5h-2M19.5 13.5v2M20.5 14.5h-2M8.5 3.5v2M9.5 4.5h-2"/></symbol>
+    <symbol id="i-hr" viewBox="0 0 24 24"><path d="M4 12h16M8 7h8M8 17h8" /></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9.5 3.5h5l-.8 5.3 3.3 3.2v1.8H7v-1.8l3.3-3.2zM12 13.8v6.7"/></symbol>
+    <symbol id="i-pin-fill" viewBox="0 0 24 24"><path d="M9.5 3.5h5l-.8 5.3 3.3 3.2v1.8H7v-1.8l3.3-3.2z" fill="currentColor"/><path d="M12 13.8v6.7"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M10 11v6M14 11v6M6.5 7l.8 11.6A2 2 0 0 0 9.3 20.5h5.4a2 2 0 0 0 2-1.9L17.5 7M9.5 7V4.5h5V7"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.2"/><path d="M15.5 8.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 19V8M7.5 12.5 12 8l4.5 4.5M5 4.5h14"/></symbol>
+    <symbol id="i-print" viewBox="0 0 24 24"><path d="M7 9V4h10v5M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M7 14h10v6H7z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></symbol>
+    <symbol id="i-lstep" viewBox="0 0 24 24"><path d="M4 18.5h7.5v-13H20"/><circle cx="4" cy="18.5" r="1.2" fill="currentColor"/><circle cx="20" cy="5.5" r="1.2" fill="currentColor"/></symbol>
+    <symbol id="i-lcurve" viewBox="0 0 24 24"><path d="M4 18.5c9 0 7-13 16-13"/><circle cx="4" cy="18.5" r="1.2" fill="currentColor"/><circle cx="20" cy="5.5" r="1.2" fill="currentColor"/></symbol>
+    <symbol id="i-contrast" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/></symbol>
+    <symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M7.5 14h9"/></symbol>
+    <symbol id="i-install" viewBox="0 0 24 24"><path d="M12 3.5v11M8 10.5l4 4 4-4M4.5 16.5v1.5a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-1.5"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3.5H7.5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8zM14 3.5V8h4.5"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></symbol>
+    <symbol id="i-collapse" viewBox="0 0 24 24"><path d="m7 4 5 5 5-5M7 20l5-5 5 5"/></symbol>
+    <symbol id="i-replace" viewBox="0 0 24 24"><path d="M4 7h11.5M12 3.5 15.5 7 12 10.5M20 17H8.5M12 13.5 8.5 17l3.5 3.5"/></symbol>
+    <symbol id="i-focus" viewBox="0 0 24 24"><path d="M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3"/></symbol>
+    <symbol id="i-restore" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9M4.5 4.5V9H9"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9M4.5 4.5V9H9M12 8v4.5l3 1.8"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6.5" cy="5.5" r="2"/><circle cx="6.5" cy="18.5" r="2"/><circle cx="17.5" cy="7.5" r="2"/><path d="M6.5 7.5v9M17.5 9.5c0 4.5-5 4-9.6 7.4"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2.2h7.4a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-present" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M12 16.5v3.5M8.5 20h7M10.5 8.2v4.6l4-2.3z"/></symbol>
+    <symbol id="i-present-here" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M12 16.5v3.5M8.5 20h7M9 8v5M11.5 8.2v4.6l4-2.3z"/></symbol>
+    <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="M3.5 17.5v-10a2 2 0 0 1 2-2h3.6l2 2.2h6.4a2 2 0 0 1 2 2v1.1M3.5 17.5l2.3-5.9a1.6 1.6 0 0 1 1.5-1h12.4a1 1 0 0 1 .9 1.4l-2.3 5.8a1.6 1.6 0 0 1-1.5 1H5.5a2 2 0 0 1-2-1.3z"/></symbol>
+    <symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2.2h7.4a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2zM12 11v5M9.5 13.5h5"/></symbol>
+    <symbol id="i-sort" viewBox="0 0 24 24"><path d="M4 6h11M4 12h8M4 18h5M17 5v14M14 16l3 3 3-3"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-command" viewBox="0 0 24 24"><path d="m6 8 4 4-4 4M12 16h6"/></symbol>
+    <symbol id="i-select" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><path d="m8 12.2 2.8 2.8L16.3 9"/></symbol>
+    <symbol id="i-tag" viewBox="0 0 24 24"><path d="M3.5 12.6V5a1.5 1.5 0 0 1 1.5-1.5h7.6L20.5 11.4a1.5 1.5 0 0 1 0 2.1l-7 7a1.5 1.5 0 0 1-2.1 0zM8 8h.01"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r=".6" fill="currentColor"/></symbol>
+    <symbol id="i-graph" viewBox="0 0 24 24"><circle cx="6" cy="7" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="17.5" r="2.5"/><path d="M8.4 7.6 15.6 6.4M7.2 9.2l3.6 6M16.8 8.2l-3.6 7.2"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+    <symbol id="i-logo" viewBox="0 0 24 24"><path d="M4 17V7l4.5 5.5L13 7v10M18.5 7v9.5M15.5 13.5l3 3 3-3"/></symbol>
+  </defs>
+</svg>
+
+<div class="site" id="site"></div>
+
+<div class="app" id="app" data-view="split">
+  <aside class="sidebar" id="sidebar" aria-label="Documents">
+    <div class="sb-resizer" id="sbResizer" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="sidebar"
+      aria-label="Resize sidebar" aria-valuemin="200" aria-valuemax="560" aria-valuenow="272"
+      title="Drag to resize · double-click to reset"></div>
+    <div class="sb-head">
+      <button type="button" class="brand" id="wsBtn" aria-haspopup="menu" disabled><span class="logo" id="wsLogo"><svg viewBox="0 0 24 24"><use href="#i-logo"/></svg></span><span class="logo ws-folder" id="wsFolderIc" hidden><svg class="ic"><use href="#i-folder"/></svg></span><span class="ws-name" id="wsName">MD Editor</span><svg class="ic ws-chev" id="wsChev" aria-hidden="true" hidden><use href="#i-chev"/></svg></button>
+      <button class="icon-btn" id="selectBtn" type="button" aria-label="Select documents" aria-pressed="false"><svg class="ic"><use href="#i-select"/></svg></button>
+      <button class="icon-btn" id="sortBtn" type="button" aria-label="Sort documents" aria-haspopup="menu"><svg class="ic"><use href="#i-sort"/></svg></button>
+      <button class="icon-btn" id="collapseBtn" type="button" aria-label="Collapse all folders" title="Collapse all folders" hidden><svg class="ic"><use href="#i-collapse"/></svg></button>
+      <button class="icon-btn" id="newFolderBtn" type="button" aria-label="New folder" title="New folder"><svg class="ic"><use href="#i-folder-plus"/></svg></button>
+      <button class="icon-btn new-btn" id="newBtn" type="button" aria-label="New document"><svg class="ic"><use href="#i-plus"/></svg></button>
+    </div>
+    <div class="sb-search">
+      <svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>
+      <input id="search" type="search" placeholder="Search" aria-label="Search documents" autocomplete="off" spellcheck="false">
+      <kbd>/</kbd>
+    </div>
+    <div class="sb-tabs" role="tablist" aria-label="Sidebar">
+      <button type="button" role="tab" id="tabDocs" data-tab="docs" aria-selected="true" aria-controls="docList">Documents</button>
+      <button type="button" role="tab" id="tabOutline" data-tab="outline" aria-selected="false" aria-controls="outline">Outline</button>
+    </div>
+    <div class="sb-body" id="sbBody">
+      <div class="tag-bar" id="tagBar" role="group" aria-label="Filter by tag" hidden></div>
+      <ul class="doc-list" id="docList" role="tabpanel" aria-labelledby="tabDocs"></ul>
+      <nav class="outline" id="outline" role="tabpanel" aria-labelledby="tabOutline" hidden></nav>
+    </div>
+    <div class="sel-bar" id="selBar" hidden>
+      <div class="sel-row"><span id="selCount" aria-live="polite">0 selected</span><button type="button" id="selAll">Select all</button><button type="button" id="selDone">Done</button></div>
+      <div class="sel-actions">
+        <button type="button" data-sel="move"><svg class="ic"><use href="#i-folder"/></svg>Move</button>
+        <button type="button" data-sel="tag"><svg class="ic"><use href="#i-tag"/></svg>Tag</button>
+        <button type="button" data-sel="pin"><svg class="ic"><use href="#i-pin"/></svg><span>Pin</span></button>
+        <button type="button" data-sel="export"><svg class="ic"><use href="#i-download"/></svg>Export</button>
+        <button type="button" data-sel="trash" class="danger"><svg class="ic"><use href="#i-trash"/></svg>Trash</button>
+      </div>
+    </div>
+    <div class="sb-foot">
+      <button class="foot-btn" id="importBtn" type="button" title="Import a JSON backup or Markdown files"><svg class="ic"><use href="#i-upload"/></svg>Import</button>
+      <button class="foot-btn" id="exportBtn" type="button" title="Export a JSON backup or Markdown files" aria-haspopup="menu"><svg class="ic"><use href="#i-download"/></svg>Export</button>
+      <span class="spacer"></span>
+      <button class="icon-btn foot-badge" id="trashBtn" type="button" aria-label="Trash" aria-pressed="false" title="Trash"><svg class="ic"><use href="#i-trash"/></svg></button>
+      <button class="icon-btn" id="themeBtn" type="button" aria-label="Theme"></button>
+    </div>
+    <input type="file" id="fileInput" accept=".json,.md,.markdown,.mdown,.txt,application/json,text/markdown,text/plain" multiple hidden>
+    <input type="file" id="imgInput" accept="image/*" multiple hidden>
+  </aside>
+  <div class="scrim" id="scrim"></div>
+
+  <main class="main">
+    <header class="topbar">
+      <button class="icon-btn" id="sidebarBtn" type="button" aria-label="Toggle sidebar"><svg class="ic"><use href="#i-sidebar"/></svg></button>
+      <div class="doc-head">
+        <div class="doc-name" id="docName">MD Editor</div>
+        <div class="doc-sub" id="docSub"></div>
+      </div>
+      <div class="seg" role="group" aria-label="View mode">
+        <button type="button" data-view="edit" aria-pressed="false">Edit</button>
+        <button type="button" data-view="split" class="seg-split" aria-pressed="true">Split</button>
+        <button type="button" data-view="preview" aria-pressed="false">Preview</button>
+      </div>
+      <button class="icon-btn focus-pv" id="focusPvBtn" type="button" aria-label="Focus mode"><svg class="ic"><use href="#i-focus"/></svg></button>
+      <button class="net-badge" id="netBadge" type="button" hidden></button>
+      <button class="git-btn" id="gitBtn" type="button" aria-haspopup="dialog" aria-expanded="false" hidden><svg class="ic" aria-hidden="true"><use href="#i-branch"/></svg><span class="git-label" id="gitLabel"></span><span class="git-dot" id="gitDot" aria-hidden="true"></span></button>
+      <button class="btn done-btn" id="doneBtn" type="button" title="Back to reading">Done</button>
+      <button class="icon-btn" id="moreBtn" type="button" aria-label="More actions" aria-haspopup="menu"><svg class="ic"><use href="#i-more"/></svg></button>
+    </header>
+    <div class="git-bar" id="gitBar" role="status" hidden><svg class="ic" aria-hidden="true"><use href="#i-branch"/></svg><span class="git-bar-msg" id="gitBarMsg"></span><span class="git-bar-actions" id="gitBarActions"></span><button type="button" class="icon-btn git-bar-x" id="gitBarClose" aria-label="Dismiss"><svg class="ic"><use href="#i-x"/></svg></button></div>
+    <div class="git-pop" id="gitPop" role="dialog" aria-label="Version control" hidden></div>
+    <div class="tabbar" id="tabBar">
+      <div class="tabs" id="tabList" role="tablist" aria-label="Open documents"></div>
+      <button class="icon-btn tab-all" id="tabAll" type="button" aria-label="All open tabs" aria-haspopup="menu" title="All open tabs"><svg class="ic"><use href="#i-chev"/></svg></button>
+    </div>
+
+    <div class="toolbar" id="toolbar" role="toolbar" aria-label="Formatting">
+      <button class="icon-btn tb-h" type="button" data-cmd="heading" aria-label="Heading">H</button>
+      <button class="icon-btn" type="button" data-cmd="bold" aria-label="Bold"><svg class="ic"><use href="#i-bold"/></svg></button>
+      <button class="icon-btn" type="button" data-cmd="italic" aria-label="Italic"><svg class="ic"><use href="#i-italic"/></svg></button>
+      <button class="icon-btn" type="button" data-cmd="strike" aria-label="Strikethrough"><svg class="ic"><use href="#i-strike"/></svg></button>
+      <span class="sep"></span>
+      <button class="icon-btn" type="button" data-cmd="quote" aria-label="Quote"><svg class="ic"><use href="#i-quote"/></svg></button>
+      <button class="icon-btn" type="button" data-cmd="ul" aria-label="Bulleted list"><svg class="ic"><use href="#i-ul"/></svg></button>
+      <button class="icon-btn" type="button" data-cmd="ol" aria-label="Numbered list"><svg class="ic"><use href="#i-ol"/></svg></button>
+      <button class="icon-btn" type="button" data-cmd="task" aria-label="Task list"><svg class="ic"><use href="#i-task"/></svg></button>
+      <button class="icon-btn" type="button" data-cmd="outdent" aria-label="Outdent"><svg class="ic"><use href="#i-outdent"/></svg></button>
+      <button class="icon-btn" type="button" data-cmd="indent" aria-label="Indent"><svg class="ic"><use href="#i-indent"/></svg></button>
+      <span class="sep"></span>
+      <button class="icon-btn" type="button" data-cmd="code" aria-label="Inline code"><svg class="ic"><use href="#i-code"/></svg></button>
+      <button class="icon-btn" type="button" data-cmd="codeblock" aria-label="Code block"><svg class="ic"><use href="#i-codeblock"/></svg></button>
+      <button class="icon-btn" type="button" data-cmd="link" aria-label="Link"><svg class="ic"><use href="#i-link"/></svg></button>
+      <button class="icon-btn" type="button" data-cmd="image" aria-label="Image"><svg class="ic"><use href="#i-image"/></svg></button>
+      <button class="icon-btn" type="button" data-cmd="table" aria-label="Table"><svg class="ic"><use href="#i-table"/></svg></button>
+      <button class="icon-btn" type="button" data-cmd="diagram" aria-label="Diagram" aria-haspopup="menu"><svg class="ic"><use href="#i-diagram"/></svg></button>
+      <button class="icon-btn" type="button" data-cmd="hr" aria-label="Divider"><svg class="ic"><use href="#i-hr"/></svg></button>
+      <span class="sep"></span>
+      <button class="icon-btn" type="button" data-cmd="formatDoc" aria-label="Format document"><svg class="ic"><use href="#i-format"/></svg></button>
+      <button class="icon-btn tb-end" type="button" id="presentBtn" aria-label="Present"><svg class="ic"><use href="#i-present"/></svg></button>
+      <button class="icon-btn" type="button" id="presentHereBtn" aria-label="Present from this slide"><svg class="ic"><use href="#i-present-here"/></svg></button>
+      <button class="icon-btn" type="button" id="focusBtn" aria-label="Focus mode"><svg class="ic"><use href="#i-focus"/></svg></button>
+    </div>
+
+    <div class="panes" id="panes">
+      <section class="pane pane-editor" id="editorPane" aria-label="Editor">
+        <div class="find" id="find" role="search" aria-label="Find and replace" hidden>
+          <div class="find-row">
+            <button class="icon-btn" type="button" id="findReplToggle" aria-label="Toggle replace" aria-expanded="false" aria-controls="replRow"><svg class="ic"><use href="#i-chev"/></svg></button>
+            <div class="find-field" id="findField">
+              <input id="findInput" type="text" placeholder="Find" aria-label="Find" autocomplete="off" spellcheck="false">
+              <button class="find-opt" type="button" data-opt="findCase" aria-pressed="false" title="Match case">Aa</button>
+              <button class="find-opt" type="button" data-opt="findWord" aria-pressed="false" title="Whole word">ab</button>
+              <button class="find-opt" type="button" data-opt="findRegex" aria-pressed="false" title="Regular expression">.*</button>
+            </div>
+            <span class="find-count" id="findCount" aria-live="polite"></span>
+            <button class="icon-btn" type="button" id="findPrev" aria-label="Previous match"><svg class="ic"><use href="#i-up"/></svg></button>
+            <button class="icon-btn" type="button" id="findNext" aria-label="Next match"><svg class="ic"><use href="#i-down"/></svg></button>
+            <button class="icon-btn" type="button" id="findClose" aria-label="Close find"><svg class="ic"><use href="#i-x"/></svg></button>
+          </div>
+          <div class="find-row" id="replRow" hidden>
+            <span class="find-sp"></span>
+            <div class="find-field"><input id="replInput" type="text" placeholder="Replace" aria-label="Replace with" autocomplete="off" spellcheck="false"></div>
+            <button class="find-btn" type="button" id="replOne">Replace</button>
+            <button class="find-btn" type="button" id="replAll">All</button>
+          </div>
+        </div>
+        <textarea id="editor" aria-label="Markdown source" placeholder="Start writing…  The first line becomes the title." spellcheck="true"></textarea>
+        <div class="mm-float mm-host" id="mmFloat" role="region" aria-label="Diagram preview" hidden>
+          <div class="mm-float-head"><span>Diagram preview</span><button type="button" data-mf="curve" id="mfCurve" hidden></button><button type="button" data-mf="zoom" title="Open in the viewer" aria-label="Open in the viewer">⤢</button><button type="button" data-mf="close" title="Hide until the cursor leaves this diagram" aria-label="Hide the preview"><svg class="ic"><use href="#i-x"/></svg></button></div>
+          <div class="mm-float-body" id="mmFloatBody"></div>
+        </div>
+      </section>
+      <div class="splitter" id="splitter" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="editorPane"
+        aria-label="Resize editor and preview" aria-valuemin="20" aria-valuemax="80" aria-valuenow="50"
+        title="Drag to resize · double-click to reset"></div>
+      <section class="pane pane-preview" id="previewPane" aria-label="Preview">
+        <div class="remote-bar" id="remoteBar" role="status" hidden><svg class="ic"><use href="#i-image"/></svg><span id="remoteMsg"></span><button type="button" class="btn" id="remoteLoad">Load remote images</button></div>
+        <article class="md" id="preview"></article>
+      </section>
+    </div>
+
+    <div class="empty" id="empty" hidden>
+      <h2 id="emptyTitle">No documents</h2>
+      <p id="emptyText">Create a new document, or import a JSON backup or Markdown files.</p>
+      <div class="actions">
+        <button class="btn primary" type="button" id="emptyNew"><svg class="ic"><use href="#i-plus"/></svg>New document</button>
+        <button class="btn" type="button" id="emptyImport"><svg class="ic"><use href="#i-upload"/></svg>Import</button>
+        <button class="btn primary" type="button" id="emptyAllow" hidden><svg class="ic"><use href="#i-folder"/></svg>Allow access</button>
+        <button class="btn" type="button" id="emptyLocal" hidden>Use browser storage</button>
+      </div>
+    </div>
+
+    <button class="focus-exit" type="button" id="focusExit"><svg class="ic"><use href="#i-x"/></svg>Exit focus</button>
+
+    <footer class="statusbar">
+      <span id="stats"></span>
+      <span class="sb-right">
+        <button type="button" class="goal" id="goalBtn"><svg class="ic" aria-hidden="true"><use href="#i-target"/></svg><span class="goal-bar" aria-hidden="true"><span class="goal-fill" id="goalFill"></span></span><span class="goal-label" id="goalLabel">Set goal</span></button>
+        <span class="save" id="saveState">Saved</span>
+      </span>
+    </footer>
+  </main>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="dropzone" id="dropzone" aria-hidden="true">Drop to import, or to add images</div>
+
+<dialog id="moveDialog" aria-labelledby="moveTitle">
+  <div class="dlg-head">
+    <h2 id="moveTitle">Move to</h2>
+    <button class="icon-btn" type="button" id="moveClose" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+  </div>
+  <div class="dlg-body"><ul class="move-list" id="moveList"></ul></div>
+</dialog>
+
+<dialog id="promptDialog" aria-labelledby="promptTitle">
+  <form method="dialog">
+    <div class="dlg-head"><h2 id="promptTitle"></h2></div>
+    <div class="dlg-body">
+      <input class="prompt-field" id="promptInput" type="text" autocomplete="off" spellcheck="false" list="promptList">
+      <datalist id="promptList"></datalist>
+      <div class="dlg-actions">
+        <button class="btn" value="cancel" type="submit" formnovalidate>Cancel</button>
+        <button class="btn primary" value="ok" type="submit" id="promptOk"></button>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="confirmDialog" aria-labelledby="confirmTitle">
+  <form method="dialog">
+    <div class="dlg-head"><h2 id="confirmTitle"></h2></div>
+    <div class="dlg-body">
+      <p class="confirm-msg" id="confirmMsg"></p>
+      <div class="dlg-actions">
+        <button class="btn" value="cancel" type="submit">Cancel</button>
+        <button class="btn danger" value="ok" type="submit" id="confirmOk"></button>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="graphDialog" class="hist-dlg graph-dlg" aria-labelledby="graphTitle">
+  <div class="dlg-head">
+    <h2 id="graphTitle">Link graph</h2>
+    <div class="seg" role="group" aria-label="Show as">
+      <button type="button" data-gv="graph" aria-pressed="true">Graph</button>
+      <button type="button" data-gv="list" aria-pressed="false">List</button>
+    </div>
+    <div class="graph-ctl">
+      <label><input type="checkbox" id="graphLocal"> Only this document</label>
+      <label><input type="checkbox" id="graphOrphans" checked> Unlinked documents</label>
+      <label><input type="checkbox" id="graphTags" checked> Colour by tag</label>
+    </div>
+    <span class="spacer" style="flex:1"></span>
+    <button class="icon-btn" type="button" id="graphClose" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+  </div>
+  <div class="graph-wrap" id="graphWrap">
+    <canvas id="graphCanvas" role="img"></canvas>
+    <div class="graph-tip" id="graphTip" hidden></div>
+    <div class="graph-zoom"><button type="button" data-z="in" aria-label="Zoom in">+</button><button type="button" data-z="out" aria-label="Zoom out">−</button><button type="button" data-z="fit" aria-label="Fit to view">⤢</button></div>
+    <div class="graph-empty" id="graphEmpty" hidden></div>
+  </div>
+  <div class="graph-list" id="graphList" hidden></div>
+  <div class="graph-legend" id="graphLegend" hidden></div>
+</dialog>
+
+<dialog id="mmDialog" class="hist-dlg mm-dlg" aria-labelledby="mmTitle">
+  <div class="dlg-head">
+    <h2 id="mmTitle">Diagram</h2>
+    <span class="mm-info" id="mmInfo"></span>
+    <span class="spacer" style="flex:1"></span>
+    <button class="btn mm-svg-only" type="button" data-mmv="svg">Copy SVG</button>
+    <button class="btn mm-svg-only" type="button" data-mmv="png">Download PNG</button>
+    <button class="btn mm-img-only" type="button" data-mmv="icopy">Copy</button>
+    <button class="btn mm-img-only" type="button" data-mmv="idl">Download</button>
+    <button class="icon-btn mm-svg-only" type="button" id="mmCurve" hidden></button>
+    <button class="icon-btn" type="button" id="mmBg" data-mmv="ibg" aria-pressed="false"><svg class="ic"><use href="#i-contrast"/></svg></button>
+    <button class="icon-btn" type="button" id="mmClose" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+  </div>
+  <div class="mm-stage mm-host" id="mmStage" title="Drag or scroll to pan · Ctrl/⌘ + wheel or pinch to zoom · double-click to fit">
+    <div class="mm-pan" id="mmPan"></div>
+    <button class="mm-nav prev" type="button" data-nav="-1" aria-label="Previous image" title="Previous image (←)"><svg class="ic"><use href="#i-chev"/></svg></button>
+    <button class="mm-nav next" type="button" data-nav="1" aria-label="Next image" title="Next image (→)"><svg class="ic"><use href="#i-chev"/></svg></button>
+    <div class="graph-zoom"><button type="button" data-z="in" aria-label="Zoom in">+</button><button type="button" data-z="out" aria-label="Zoom out">−</button><button type="button" data-z="fit" aria-label="Fit to view">⤢</button></div>
+  </div>
+</dialog>
+
+<dialog id="histDialog" class="hist-dlg" aria-labelledby="histTitle">
+  <div class="dlg-head">
+    <h2 id="histTitle">Version history</h2>
+    <span class="hist-doc" id="histDoc"></span>
+    <button class="icon-btn" type="button" id="histClose" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+  </div>
+  <div class="hist-body">
+    <ul class="hist-list" id="histList" role="listbox" aria-label="Versions"></ul>
+    <section class="hist-view">
+      <div class="hist-bar">
+        <div class="seg" role="group" aria-label="Show">
+          <button type="button" data-hv="diff" aria-pressed="true">Changes</button>
+          <button type="button" data-hv="preview" aria-pressed="false">Preview</button>
+          <button type="button" data-hv="source" aria-pressed="false">Source</button>
+        </div>
+        <span class="spacer"></span>
+        <button class="btn" type="button" id="histCopy"><svg class="ic"><use href="#i-copy"/></svg>Copy</button>
+        <button class="btn primary" type="button" id="histRestore"><svg class="ic"><use href="#i-restore"/></svg>Restore this version</button>
+      </div>
+      <div class="hist-content" id="histContent"></div>
+    </section>
+  </div>
+</dialog>
+
+<dialog id="qsDialog" class="qs-dlg" aria-label="Go to">
+  <div class="qs-field">
+    <svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>
+    <input id="qsInput" type="text" autocomplete="off" spellcheck="false" placeholder="Go to a document or folder…  > commands  # headings"
+      role="combobox" aria-expanded="true" aria-controls="qsList" aria-autocomplete="list">
+  </div>
+  <ul class="qs-list" id="qsList" role="listbox"></ul>
+  <div class="qs-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> choose</span><span><kbd>Enter</kbd> open</span><span><kbd>&gt;</kbd> commands</span><span><kbd>#</kbd> headings</span><span><kbd>Esc</kbd> close</span></div>
+</dialog>
+
+<dialog id="statusDialog" aria-labelledby="statusTitle">
+  <div class="dlg-head">
+    <h2 id="statusTitle">Install status</h2>
+    <button class="icon-btn" type="button" id="statusClose" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+  </div>
+  <div class="dlg-body">
+    <table class="keys status-table" id="statusTable"></table>
+    <div class="dlg-actions" style="margin-top:14px">
+      <button class="btn" type="button" id="statusCopy"><svg class="ic"><use href="#i-copy"/></svg>Copy</button>
+      <button class="btn primary" type="button" id="statusInstall" hidden><svg class="ic"><use href="#i-install"/></svg>Install app</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="keysDialog" aria-labelledby="keysTitle">
+  <div class="dlg-head">
+    <h2 id="keysTitle">Keyboard shortcuts</h2>
+    <button class="icon-btn" type="button" id="keysClose" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+  </div>
+  <div class="dlg-body"><table class="keys" id="keysTable"></table></div>
+</dialog>
+
+<dialog id="refDialog" class="hist-dlg ref-dlg" aria-labelledby="refTitle">
+  <div class="dlg-head">
+    <h2 id="refTitle">Mermaid reference</h2>
+    <nav class="ref-nav" id="refNav" aria-label="Sections"></nav>
+    <button class="icon-btn" type="button" id="refClose" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+  </div>
+  <div class="ref-body" id="refBody"></div>
+</dialog>
+
+<!-- The Mermaid reference (Markdown), shown read-only by showMermaidRef(). Every ```mermaid
+     example must render without an error. #ref-md / #ref-mermaid links switch references. -->
+<script type="text/markdown" id="mmRefSrc">
+# Mermaid reference
+
+Diagrams are written as text in a fenced code block whose language is `mermaid`. The preview draws them, and in the Edit view a floating preview follows the caret while it is inside a diagram. In that floating preview, **Ctrl + wheel** (**⌘ + wheel**) or a pinch zooms, dragging moves the diagram, and the **+ − ⟲** buttons in its bottom-right corner zoom or show the whole diagram again (so does a double-click). The view stays put while you edit that diagram.
+
+````text
+```mermaid
+flowchart LR
+    A --> B
+```
+````
+
+Every example below shows its source next to the drawing. **Insert** puts it into the open document at the caret (one undo step); **Copy** copies the source. Hover a drawing for **SVG** (copy), **PNG** (download) and **⤢** (zoom and pan).
+
+In the document preview, **Ctrl + wheel** (**⌘ + wheel**) or a pinch zooms a diagram inside its box, and the **+ − ⟲** buttons in its hover bar zoom or return it to normal size. Once a diagram is zoomed, drag it to move it; a double-click returns it to normal size (at normal size, a double-click opens the viewer). Each diagram keeps its zoom while the document is open; printing and exports always show whole diagrams.
+
+The diagram types this editor draws are flowcharts, sequence, state, class and ER diagrams, and pie charts. They are drawn by the editor itself, offline, and follow Mermaid's syntax; the few things that are not supported are listed per type.
+
+While you type a diagram, the editor helps:
+
+- **Colours** follow the diagram type: keywords, node and participant names, labels, arrows and styles each get their own colour.
+- **Errors**: shortly after you stop typing, the line a diagram fails on gets a wavy red underline.
+- **Brackets**: with the caret next to a bracket, it and its partner are highlighted; a bracket without a partner turns red.
+- **Suggestions** appear as you type a word, as you type a symbol that starts something, or with **Ctrl+Space** (on a Mac **⌥Space**, since macOS uses Ctrl+Space to switch the input source; **Alt+Esc** / ⌥Esc also works). They cover what the diagrams here can draw, and every one renders:
+  - **Keywords** that fit the spot, each with what it does, and the names already in the diagram. Block keywords insert their closing line too: `subgraph`, `loop`, `alt` (with `else`), `par` (with `and`), `critical` (with `option`), `opt`, `break`, `rect` and `box` add `end`; `namespace`, `class … { }`, `state … { }` and an ER entity's `{` add `}`. Their name or condition is selected so you can type over it. `else`, `and`, `option` and `end` are offered only inside a block that takes them.
+  - **Line types** open as soon as you start one after a name (`A -`, `Alice-`, `Animal <`, `CUSTOMER }`), each with what it draws (`-.->` dotted arrow, `<|--` inheritance, `}o--||` zero or more to exactly one); the next characters narrow the list. A labelled link (`-->|text|`) selects `text`.
+  - **Node shapes:** `[` `(` `{` `>` right after a node id lists the shapes that start with it (`A((` → circle, double circle). `A@` offers `@{ shape: … }`, then every shape name and alias, then `label:` after a comma. Typing `"` right after a shape's opener offers plain or Markdown text, and `<` inside a label offers `<br>`, bold and italic.
+  - **Styles:** after `style`, `classDef` and `linkStyle`, the properties and ready-made styles in eight colours: a *tint* (a see-through fill that suits the light and the dark theme) or *solid* (a strong fill with white text), and for `linkStyle` coloured lines. After `fill:`, `stroke:` or `color:`, the colours themselves (with a swatch; type a colour's name, e.g. `blue`, to find it); after the others, their values (widths, dash patterns, weights, opacity). `linkStyle` lists `default` and the link numbers, each with its link, then `interpolate` and the line styles.
+  - **Per diagram:** `click` → `href`, the address, a tooltip and `_blank` / `_self` / `_parent` / `_top`. Sequence: `participant X@` → the participant symbols, `as`, `link` / `links` with their format, `autonumber off`, and see-through colours after `box` and `rect` that shade the region on either theme (after `rect` or `box` and a space the list opens by itself; for a box without a colour, press Esc and type its title). State: `[*]`, `<<fork>>` / `<<join>>` / `<<choice>>`, `state "…" as id`, multi-line notes, and a `: label` after a transition. Class: visibility `+ - # ~`, member types, return types, `$` static and `*` abstract, `<<interface>>` and the other annotations, multiplicities on `"`, and a `: label` after a relation. ER: attribute types, `PK` / `FK` / `UK`, a `"comment"`, an alias on `[`, and a `: label`. Pie: a `"Label" : 42` slice.
+  - **Everywhere:** `accTitle:`, `accDescr:` and `accDescr { … }`; `%` → a comment or a `%%{init}%%` line that sets the line style; and before the diagram type, `---` front matter, whose `config:` and `curve:` are suggested too.
+  - **Tab** or **Enter** accepts the selected one, **Shift+Enter** closes the list and starts a new line, **Esc** closes it. A word typed in full that needs nothing more closes the list, so Enter after it starts a new line.
+- **Format document** (**Shift+Alt+F**, ⇧⌥F on a Mac, or the toolbar's wand) also tidies diagrams: 4 spaces of indentation per level (inside `subgraph`, `loop`, `alt`, `{ … }` and the like; `else` lines up with its `alt`), one space around arrows, `A ->> B: text` in sequence and state transitions, `A ||--o{ B : text` in class and ER diagrams and pie slices, and at most one blank line in a row. Names, labels and quoted text stay as you wrote them. A diagram is only changed if it draws exactly the same afterwards; a diagram with an error, or of a type the editor does not draw, is left alone.
+
+## Basics
+
+- The first line names the type: `flowchart`, `graph`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram`, `erDiagram` or `pie`.
+- `%%` starts a comment line.
+- A title can go in front matter, before the first line:
+
+```mermaid
+---
+title: Order flow
+---
+flowchart LR
+    %% a comment
+    Cart --> Checkout --> Paid
+```
+
+- Use `<br>` for a line break in a label, and put a label in quotes when it contains brackets or other symbols: `A["Total (EUR)"]`. `<b>` / `<i>` make text bold or italic.
+- Flowchart labels can be Markdown strings, in quotes and backticks: `**bold**`, `_italic_`, and a new line where the text breaks (the string may run over several lines). Font Awesome codes (`fa:fa-car`) are left out, since icons are not loaded.
+
+```mermaid
+flowchart LR
+    A["`The **cat** in the _hat_`"] --> B["`Line one
+    **Line** two`"]
+```
+
+- A mistake shows **Line N:** and what is wrong under the diagram; while you fix it, the last good drawing stays visible (dimmed).
+- Styles (`style`, `classDef`, `linkStyle`) accept `fill`, `stroke`, `stroke-width`, `stroke-dasharray`, `opacity`, `fill-opacity`, `stroke-opacity`, and for text `color`, `font-weight` and `font-style`. Anything else is ignored.
+- Links (`click`, `link`) open web addresses only; JavaScript callbacks are never run.
+- `accTitle: …` names the drawing for screen readers (and titles the full-screen viewer), `accDescr: …` or a multi-line `accDescr { … }` describes it. Both work in every diagram type.
+- Lines in flowcharts, state, class and ER diagrams are smooth curves, or turn at right angles. **Diagram lines** in the ⋯ menu or the command palette sets this for every diagram; a diagram can choose its own with `curve:` under `config` in its front matter (`config: flowchart: curve:` works too), or `%%{init: {"flowchart": {"curve": "step"}}}%%`. `step`, `stepBefore` and `stepAfter` give right angles; any other curve (`basis`, `linear`, …) gives smooth lines. The line button in a diagram's hover bar, in the floating preview and in the viewer switches only that diagram: it writes `config: flowchart: curve:` (or `state:`, `class:`, `er:`) into the diagram's front matter, or takes it out again when the diagram goes back to the app's setting.
+
+```mermaid
+---
+config:
+  curve: step
+---
+flowchart TD
+    A[Order] --> B{Paid?}
+    B -->|yes| C[Ship]
+    B -->|no| D[Remind]
+    D --> B
+    C --> E[Done]
+```
+
+## Flowchart
+
+Start with `flowchart` (or `graph`) and a direction: `TD` or `TB` (top down), `BT` (bottom up), `LR` (left to right) or `RL` (right to left).
+
+```mermaid
+flowchart TD
+    A[Start] --> B{Is it working?}
+    B -->|Yes| C[Ship it]
+    B -->|No| D[Debug]
+    D --> B
+```
+
+### Node shapes
+
+A node is an id, optionally followed by its label in a shape. Once declared, use the id alone.
+
+| Syntax           | Shape                    |
+| ---------------- | ------------------------ |
+| `A[Text]`        | Rectangle                |
+| `A(Text)`        | Rounded rectangle        |
+| `A([Text])`      | Stadium                  |
+| `A[[Text]]`      | Subroutine               |
+| `A[(Text)]`      | Database (cylinder)      |
+| `A((Text))`      | Circle                   |
+| `A(((Text)))`    | Double circle            |
+| `A{Text}`        | Diamond (decision)       |
+| `A{{Text}}`      | Hexagon                  |
+| `A[/Text/]`      | Parallelogram            |
+| `A[\Text\]`      | Parallelogram, the other way |
+| `A[/Text\]`      | Trapezoid                |
+| `A[\Text/]`      | Trapezoid, upside down   |
+| `A>Text]`        | Flag                     |
+
+```mermaid
+flowchart LR
+    a[Rectangle] --- b(Rounded) --- c([Stadium]) --- d[[Subroutine]]
+    e[(Database)] --- f((Circle)) --- g(((Double))) --- h{Diamond}
+    i{{Hexagon}} --- j[/Lean right/] --- k[\Lean left\] --- l>Flag]
+```
+
+The newer form `A@{ shape: name, label: "Text" }` takes these shape names: `rect` (`process`), `rounded` (`event`), `stadium` (`terminal`, `pill`), `subroutine` (`subproc`, `framed`), `cyl` (`database`, `db`), `circle`, `dbl-circ`, `diamond` (`decision`, `question`), `hex` (`prepare`), `lean-r` (`in-out`), `lean-l` (`out-in`), `trap-b` (`priority`), `trap-t` (`manual`) and `odd`.
+
+```mermaid
+flowchart LR
+    s@{ shape: terminal, label: "Start" } --> p@{ shape: process, label: "Work" }
+    p --> d@{ shape: database, label: "Store" }
+```
+
+### Links
+
+| Syntax   | Link                       |
+| -------- | -------------------------- |
+| `A --> B`  | Arrow                    |
+| `A --- B`  | Line, no arrow           |
+| `A -.-> B` | Dotted arrow             |
+| `A -.- B`  | Dotted line              |
+| `A ==> B`  | Thick arrow              |
+| `A === B`  | Thick line               |
+| `A --o B`  | Circle end               |
+| `A --x B`  | Cross end                |
+| `A <--> B` | Arrows at both ends (also `o--o`, `x--x`) |
+| `A ~~~ B`  | Invisible (only for layout) |
+
+- Text on a link: `A -->|text| B` or `A -- text --> B` (also `-. text .->` and `== text ==>`).
+- Longer links span more ranks: add dashes (`--->`, `---->`), dots (`-..->`) or equals signs (`===>`).
+- Chains and groups: `A --> B --> C`, and `A & B --> C & D` links every pair.
+
+```mermaid
+flowchart LR
+    A -->|arrow| B
+    A -.->|dotted| C
+    A ==>|thick| D
+    B --o E
+    C --x E
+    D <--> E
+    A & B --> F
+```
+
+### Subgraphs
+
+`subgraph id [Title]` (or `subgraph "Title"`, or `subgraph Title`) up to `end` groups nodes in a box. Subgraphs nest, can be linked to like nodes, and can set their own `direction` (which is honoured when no link crosses the subgraph's border, as in Mermaid).
+
+```mermaid
+flowchart TB
+    subgraph api [API]
+        direction LR
+        r[Router] --> h[Handlers]
+    end
+    subgraph data [Data]
+        db[(Postgres)]
+        c[(Cache)]
+    end
+    client[Client] --> api
+    api --> data
+```
+
+### Styling and links
+
+- `classDef name fill:#3b82f626,stroke:#3b82f6` defines a class; `classDef default …` applies to every node.
+- `class A,B name` or `A:::name` gives nodes a class.
+- `style A fill:#dc2626,stroke:#b91c1c,color:#fff` styles one node.
+- `linkStyle 0 stroke:#ef4444,stroke-width:2px` styles links by number (counting from 0, in the order they are written), or `linkStyle default …`. `linkStyle 0,2 interpolate step` draws those links at right angles (`interpolate basis` smooth), whatever the diagram's line style.
+- `click A "https://example.com" "Tooltip"` (or `click A href "…"`) turns a node into a link.
+
+```mermaid
+flowchart LR
+    classDef hot fill:#ef444426,stroke:#ef4444
+    A[Normal] --> B[Hot]:::hot
+    B --> C[Styled]
+    style C fill:#2563eb,stroke:#1d4ed8,color:#fff
+    linkStyle 1 stroke:#3b82f6,stroke-width:2px
+    click A "https://mermaid.js.org" "Mermaid website"
+```
+
+- `A---oB` and `A---xB` give a circle or cross end, as in Mermaid: to link to a node whose name starts with o or x, put a space after the link.
+
+**Not supported:** JavaScript `click` callbacks, the extended `@{ shape: … }` shapes added in Mermaid 11.3 (such as `doc` and `delay`), icons and images in nodes (the label is shown), and edge ids/animation.
+
+## Sequence diagram
+
+```mermaid
+sequenceDiagram
+    participant A as Alice
+    actor B as Bob
+    A ->>+ B: Hello Bob, how are you?
+    B -->>- A: Great, thanks!
+```
+
+- `participant A` or `actor A` declares a participant in the order you want them; `as` gives a display name. Undeclared ones appear as they are first used. Names may contain spaces: `John Doe->>Bob: Hi`.
+- `participant A@{ "type": "database" }` draws a symbol: `boundary`, `control`, `entity`, `database`, `collections` or `queue`.
+- `link A: Docs @ https://…` (one per line) or `links A: {"Docs": "https://…", "Wiki": "https://…"}` puts links on a participant: a click on it opens the link, or a menu when there are several.
+
+```mermaid
+sequenceDiagram
+    participant W@{ "type": "boundary" } as Web
+    participant S@{ "type": "control" } as Service
+    participant D@{ "type": "database" } as Store
+    participant Q@{ "type": "queue" } as Jobs
+    W ->> S: Save
+    S ->> D: Write
+    S -) Q: Notify
+    link D: Mermaid docs @ https://mermaid.js.org
+```
+- `title Text` adds a title.
+
+### Messages
+
+| Syntax         | Message                        |
+| -------------- | ------------------------------ |
+| `A->B: text`   | Solid line, no arrow           |
+| `A-->B: text`  | Dotted line, no arrow          |
+| `A->>B: text`  | Solid line, arrow              |
+| `A-->>B: text` | Dotted line, arrow             |
+| `A-xB: text`   | Solid line, cross              |
+| `A--xB: text`  | Dotted line, cross             |
+| `A-)B: text`   | Solid line, open arrow (async) |
+| `A--)B: text`  | Dotted line, open arrow        |
+| `A<<->>B: text` | Arrows both ways (also `<<-->>`) |
+
+A message to the same participant draws a loop back to itself.
+
+### Activations, notes and numbering
+
+- `activate A` / `deactivate A`, or the shorthand `+` / `-` before the target: `A->>+B: call`, `B-->>-A: return`. Activations can nest.
+- `Note right of A: text`, `Note left of A: text`, `Note over A: text`, `Note over A,B: text`.
+- `autonumber` numbers the messages; `autonumber 10 5` starts at 10 in steps of 5; `autonumber off` stops.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Client
+    participant S as Server
+    C ->>+ S: GET /items
+    Note right of S: checks the cache
+    S ->> S: load
+    S -->>- C: 200 OK
+    Note over C,S: done
+```
+
+### Blocks and boxes
+
+- `loop text`, `opt text`, `break text` … `end`.
+- `alt text` … `else text` … `end`; `par text` … `and text` … `end`; `critical text` … `option text` … `end`.
+- `rect rgba(59, 130, 246, 0.14)` … `end` shades a region.
+- `box Color Title` … `end` groups participants (put their `participant` lines inside).
+
+```mermaid
+sequenceDiagram
+    box rgba(20, 184, 166, 0.12) Front end
+        participant U as User
+        participant W as Web
+    end
+    participant D as Database
+    U ->> W: Log in
+    alt valid password
+        W ->> D: load profile
+        D -->> W: profile
+        W -->> U: Welcome
+    else wrong password
+        W -->> U: Try again
+    end
+    loop every minute
+        W ->> D: heartbeat
+    end
+    rect rgba(245, 158, 11, 0.14)
+        U -) W: Log out
+    end
+```
+
+### Creating and destroying participants
+
+`create participant B` (or `create actor B`) just before the message that creates it draws B's box there. `destroy B` ends B's lifeline with a cross at the next message to or from B.
+
+```mermaid
+sequenceDiagram
+    participant A as App
+    A ->> A: start
+    create participant W as Worker
+    A ->> W: spawn
+    W -->> A: result
+    destroy W
+    A -x W: stop
+```
+
+**Not supported:** `links`/`link` menus and `properties`/`details` (accepted and ignored).
+
+## State diagram
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Running: start
+    Running --> Idle: stop
+    Running --> Failed: error
+    Failed --> [*]
+```
+
+- `stateDiagram-v2` (or `stateDiagram`). `direction LR` (TB, BT, RL) changes the direction.
+- `[*]` is the start (on the left of `-->`) or the end (on the right).
+- `A --> B : text` is a transition with a label.
+- `state "Long name" as A` or `A : Long name` names a state; a second `A : text` adds a description below the name.
+- Composite states nest: `state Name {` … `}`, each with its own `[*]` and optionally `direction`.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Active
+    state Active {
+        direction LR
+        [*] --> Typing
+        Typing --> Saving: pause
+        Saving --> Typing
+    }
+    Active --> Closed: close
+    Closed --> [*]
+```
+
+### Forks, choices and concurrency
+
+- `state f <<fork>>` and `state j <<join>>` are bars that split and merge.
+- `state c <<choice>>` is a decision diamond.
+- Inside a composite, `--` separates regions that run concurrently.
+
+```mermaid
+stateDiagram-v2
+    state check <<choice>>
+    [*] --> check
+    check --> Small: n < 10
+    check --> Large: n >= 10
+    state fork_state <<fork>>
+    Large --> fork_state
+    fork_state --> Left
+    fork_state --> Right
+    state join_state <<join>>
+    Left --> join_state
+    Right --> join_state
+    join_state --> [*]
+    Small --> [*]
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> Keyboard
+    state Keyboard {
+        [*] --> CapsOff
+        CapsOff --> CapsOn: Caps Lock
+        CapsOn --> CapsOff: Caps Lock
+        --
+        [*] --> NumOff
+        NumOff --> NumOn: Num Lock
+        NumOn --> NumOff: Num Lock
+    }
+```
+
+### Notes and styling
+
+- `note right of A : text` (or `left of`), or several lines ending with `end note`. A note can also go next to a composite state.
+- `note "text" as N` is a floating note.
+- `classDef name fill:…`, then `class A name` or `A:::name`; `style A fill:…`.
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    classDef bad fill:#ef444426,stroke:#ef4444
+    [*] --> Draft
+    Draft --> Review
+    Review --> Rejected:::bad
+    note right of Draft : anyone can edit
+    note left of Review
+        two approvals
+        needed
+    end note
+```
+
+**Not supported:** `hide empty description` and `scale` are accepted and ignored.
+
+## Class diagram
+
+```mermaid
+classDiagram
+    Animal <|-- Duck
+    Animal <|-- Fish
+    Animal : +int age
+    Animal : +isMammal() bool
+    class Duck {
+        +String beakColor
+        +swim()
+    }
+    class Fish {
+        -int sizeInFeet
+        -canEat()
+    }
+```
+
+### Classes and members
+
+- `class Name { … }` with one member per line, or `Name : member` one at a time. A member with `(` is a method and goes in the lower compartment.
+- Visibility: `+` public, `-` private, `#` protected, `~` package.
+- `$` after a member makes it static (underlined), `*` abstract (italic): `+count()$`, `+draw()*`.
+- Generics use tildes: `class List~T~`, `List~int~ items`.
+- Annotations: `<<interface>>` inside the body, `<<abstract>> Name`, or `class Name <<enum>>`.
+- `class Id["Display name"]` gives a class a label.
+
+```mermaid
+classDiagram
+    class Shape {
+        <<abstract>>
+        +String name
+        +area()* double
+        +count()$ int
+    }
+    class Repository~T~ {
+        <<interface>>
+        +findAll() List~T~
+        +save(T item)
+    }
+    Shape <|-- Circle
+    Circle : -double radius
+```
+
+### Relationships
+
+| Syntax       | Relationship                  |
+| ------------ | ----------------------------- |
+| `A <\|-- B`  | Inheritance (B extends A)     |
+| `A *-- B`    | Composition                   |
+| `A o-- B`    | Aggregation                   |
+| `A <-- B`    | Association                   |
+| `A -- B`     | Link (solid)                  |
+| `A ..> B`    | Dependency                    |
+| `A ..\|> B`  | Realization                   |
+| `A .. B`     | Link (dashed)                 |
+| `A ()-- B`   | Lollipop (interface)          |
+
+- Ends can be combined for two-way relations: `A <|--|> B`, `A *--o B`.
+- Label: `A --> B : uses`. Multiplicity in quotes at either end: `A "1" --> "*" B`.
+
+```mermaid
+classDiagram
+    direction LR
+    Customer "1" --> "*" Order : places
+    Order *-- "1..*" LineItem
+    Order o-- Address
+    Order ..> Payment : uses
+    PayPal ..|> Payment
+```
+
+### Namespaces, notes and styling
+
+- `namespace Name { … }` groups classes in a box.
+- `note "text"` is a floating note; `note for A "text"` sits beside A (`\n` breaks the line).
+- `direction LR` (TB, BT, RL).
+- `classDef name …` with `cssClass "A,B" name`, `class A:::name` or `A:::name`; `style A fill:…`.
+- `click A href "https://…"` or `link A "https://…"` makes a class a link.
+
+```mermaid
+classDiagram
+    namespace Shop {
+        class Cart
+        class Item
+    }
+    Cart o-- Item
+    note for Cart "holds items\nuntil checkout"
+    style Item fill:#3b82f626,stroke:#3b82f6
+```
+
+**Not supported:** `callback` and click callbacks (ignored).
+
+## ER diagram
+
+```mermaid
+erDiagram
+    CUSTOMER ||--o{ ORDER : places
+    ORDER ||--|{ LINE-ITEM : contains
+    CUSTOMER {
+        string name
+        string email PK
+    }
+    ORDER {
+        int number PK
+        date placed
+    }
+```
+
+### Relationships
+
+A relationship is `A <left end><line><right end> B : label`. Each end says how many of that entity take part:
+
+| Left   | Right  | Meaning      |
+| ------ | ------ | ------------ |
+| `\|o`  | `o\|`  | Zero or one  |
+| `\|\|` | `\|\|` | Exactly one  |
+| `}o`   | `o{`   | Zero or more |
+| `}\|`  | `\|{`  | One or more  |
+
+- `--` is identifying (solid line), `..` non-identifying (dashed).
+- Words work too: `CUSTOMER only one to zero or more ORDER : places` (`one or zero`, `zero or one`, `one or more`, `one or many`, `many(1)`, `1+`, `zero or more`, `zero or many`, `many(0)`, `0+`, `only one`, `1`), with `to` (solid) or `optionally to` (dashed).
+- The label can be quoted: `: "is billed to"`.
+
+### Attributes
+
+Inside `NAME { … }`, one attribute per line: `type name`, then optional keys `PK`, `FK`, `UK` (comma separated) and an optional `"comment"`.
+
+```mermaid
+erDiagram
+    direction LR
+    p[Person] {
+        int id PK
+        string email UK "login name"
+        int team_id FK
+    }
+    t["Team"] {
+        int id PK
+        string name
+    }
+    t ||--o{ p : has
+    p }o..o{ t : "follows"
+```
+
+- `alias[Display name]` shows another name for an entity.
+- `direction LR` (TB, BT, RL).
+- `classDef`, `class A name`, `A:::name` and `style A …` style entities.
+
+## Pie chart
+
+```mermaid
+pie showData title Pets adopted
+    "Dogs" : 386
+    "Cats" : 85
+    "Rabbits" : 15
+```
+
+- `pie`, optionally followed by `showData` (show the values) and `title Text`; both can also be lines of their own.
+- One slice per line: `"Label" : value`. Values must be zero or more.
+</script>
+
+<!-- The Markdown reference, shown read-only by showMarkdownRef(). A ```example block is shown as
+     its source beside what it renders to (use more backticks around one that holds a fence). -->
+<script type="text/markdown" id="mdRefSrc">
+# Markdown reference
+
+Everything this editor's Markdown understands, with what each piece turns into. Every example shows its source next to the result: **Insert** puts it into the open document at the caret (one undo step), **Copy** copies it.
+
+Most of it is standard [CommonMark](https://commonmark.org/help/) and GitHub-style Markdown; links between documents, tags, highlights, callouts, a table of contents and diagrams are extras. For diagrams see the [Mermaid reference](#ref-mermaid).
+
+**Suggestions while you type.** You don't need to remember all of this: the editor offers it where it fits.
+
+- **/** at the start of a line, after a list or quote marker, or after a space opens the commands: headings, lists, quote, divider, table, code block, a diagram of each type, link, image, front matter, table of contents, callouts (also foldable), a definition list, bold, italic, strikethrough, inline code, highlight, today's date, now, and a link to a document. Type to narrow it (`/tab`, `/h2`, `/note`); formats select their `text` so you can type over it.
+- At the start of a line, `#` offers the heading levels, `-` `*` `+` bullets, tasks and dividers, `>` quotes and callouts (also folded ones), `|` a header row, then the separator and rows that fit the table above, and `` ` `` a code block or diagram (`~` a code block).
+- After an opening fence (```` ``` ````), the languages: picking one closes an unclosed fence, and `mermaid` adds a first line.
+- **Ctrl+Space** (**⌥Space** on a Mac; **Alt+Esc** / ⌥Esc also works) shows the commands that fit at the caret. **Tab** or **Enter** accepts the selected one, **Shift+Enter** closes the list and starts a new line, **Esc** closes it. There are no suggestions in code, inline code or front matter. In a diagram, see the [diagram reference](#ref-mermaid) for what is suggested.
+
+**Pasting.** Text copied from a web page, Google Docs or Word comes in as Markdown: headings, paragraphs, bold, italic, strikethrough, links, images, lists (nested, numbered and tasks), quotes, code and tables. Plain text, Markdown source (such as a raw `.md` file open in a browser) and code copied from a code editor paste as they are. **Ctrl+Shift+V** (⌥⇧⌘V on a Mac) always pastes plain text, and so does pasting into code, a diagram or front matter.
+
+**Folding.** Hover a heading, an opening code fence or a list item with nested items, and click the arrow in the margin (or press **Ctrl+Shift+[**, ⌘⌥[ on a Mac) to hide its section behind a single *⋯ N lines* line. Click that line, or press **Ctrl+Shift+]** (⌘⌥]), to show it again. Folding only hides text in the editor: the preview, search, saving and links always use all of it. **Fold all sections** and **Unfold all** are in the command palette, Find opens every fold, and copying a folded section copies its text.
+
+## Paragraphs and line breaks
+
+Text separated by a blank line makes paragraphs. A single line break inside a paragraph is kept as a space; end a line with two spaces or a backslash to force a break.
+
+```example
+First paragraph, written
+over two lines.
+
+Second paragraph,  
+with a forced break.\
+And another.
+```
+
+- A backslash before a punctuation character shows it as is: `\*not italic\*`, `\#not-a-tag`, `\[not a link\]`.
+- HTML is never rendered: `<b>tags</b>` show as text, so pasted HTML cannot run anything.
+
+```example
+\*not italic\* and \#not-a-tag
+
+<b>shown as text</b>
+```
+
+## Headings
+
+`#` to `######` at the start of a line, followed by a space. A line underlined with `===` or `---` is a level 1 or 2 heading too. Headings feed the outline, the table of contents and the document title (the first line, unless front matter sets a `title`).
+
+```example
+# Heading 1
+## Heading 2
+### Heading 3
+#### Heading 4
+
+Also a heading 1
+================
+
+Also a heading 2
+----------------
+```
+
+The toolbar's **H** button cycles a line through levels 1–3; `Ctrl+Alt+1`–`3` (`⌘⌥1`–`3` on a Mac) sets one.
+
+## Emphasis
+
+```example
+*italic* or _italic_
+
+**bold** or __bold__
+
+***bold italic***
+
+~~strikethrough~~
+
+==highlight==
+
+`inline code`
+```
+
+- Underscores inside words do not italicise: `snake_case_name` stays as it is.
+- To show backticks inside inline code, use more backticks around it: ``` `` a `tick` here `` ```.
+
+## Lists
+
+Bullets start with `-`, `*` or `+`; numbered items with `1.` or `1)`. A list starts at its first number. Indent an item to nest it: **Tab** / **Shift+Tab**, **Ctrl+]** / **Ctrl+[** (⌘] / ⌘[ on a Mac) or the toolbar's Indent and Outdent buttons move it one level, under the previous item's text (3 spaces under `1. `, 2 under `- `) or back to its parent, and its nested items go with it. Other lines move 2 spaces. A blank line between items makes a list with more space between them.
+
+```example
+- Fruit
+  - Apples
+  - Pears
+- Vegetables
+
+3. Third
+4. Fourth
+   1. Nested
+   2. Numbers
+```
+
+Pressing Enter in a list continues it, and numbered lists renumber themselves as you edit.
+
+### Task lists
+
+`- [ ]` is an open task, `- [x]` a done one. Click a checkbox in the preview, or press `Ctrl+Enter` (`⌘Enter`) on the line, to tick it; the source changes with it.
+
+```example
+- [x] Write the outline
+- [ ] Fill in the sections
+  - [ ] Examples
+- [ ] Proofread
+```
+
+## Links
+
+```example
+[Inline link](https://example.com)
+[With a title](https://example.com "Shown on hover")
+<https://example.com> and <someone@example.com>
+Bare addresses link too: https://example.com and www.example.com
+
+[Reference link][docs] and [shortcut reference].
+
+[docs]: https://commonmark.org "CommonMark"
+[shortcut reference]: https://example.com
+```
+
+- Reference definitions (`[id]: url "title"`) can be anywhere in the document and are not shown.
+- Only web, mail and relative addresses work: `javascript:` and similar links are dropped.
+- `Ctrl+K` (`⌘K`) turns the selection into a link.
+
+### Footnotes
+
+`[^id]` marks a note; `[^id]: text` anywhere in the document defines it. Notes are numbered in the order they are first used and listed at the end, each with a link back. Indent further lines of a note by four spaces.
+
+```example
+Markdown was created in 2004.[^1] Footnotes are an extension.[^ext]
+
+[^1]: By John Gruber, with Aaron Swartz.
+[^ext]: Supported here,
+    with more than one line.
+```
+
+## Links between documents and tags
+
+- `[[Title]]` links to the document with that title (its first line or front matter `title`, ignoring case); `[[Title|text]]` shows other text. A link to a title that does not exist yet is shown dashed; clicking it creates the document. Typing `[[` in the editor suggests titles.
+- `[[Title#Heading]]` links to a section of another document, `[[#Heading]]` to one in this document. Typing `#` inside `[[…]]` suggests that document's headings.
+- `![[Title]]` on a line of its own shows that whole document inside this one in the preview, `![[Title#Heading]]` just that section. Embeds are read-only, have a link to their document on top and can hold embeds of their own (three levels deep); a document that would end up inside itself is not shown again.
+- Clicking a link opens its document in a new tab right after this one (or switches to its tab when it is already open); Ctrl/⌘-click or a middle click opens it in the background.
+- Renaming a document (changing its title) updates the links and embeds that point to it in other documents, with an Undo.
+- `#word` anywhere in the text is a tag. Tags need at least one letter (`#2024` is not one) and are not read inside code, headings or link addresses. Click a tag to list the documents that have it.
+
+```example
+See [[Welcome to Docs Editor]], [[Meeting notes|last week's notes]] and [[#Images]] below.
+
+Filed under #project and #ideas/later.
+```
+
+## Images
+
+```text
+![Alt text](https://example.com/photo.jpg)
+![Alt text](https://example.com/photo.jpg "Title")
+![Alt text][logo]
+
+[logo]: https://example.com/logo.png
+```
+
+Paste, drop or upload an image (the toolbar's image button) to keep it with the document: it is saved at full size and quality, exactly as pasted, as a file in the `assets/` folder beside the document, and written as a relative link such as `![name](assets/name.png)`. A name that is already taken gets `-2`, `-3`. Those images work offline, show on GitHub and in other editors too, and are included in HTML exports and Markdown (.zip) exports.
+
+Images from other websites are blocked until you allow them, because loading one tells that site that the document was opened, when, and from which network address. A bar above the preview counts them. **Load remote images** loads them for that document, and this browser remembers the choice. **Block remote images** in the ⋯ menu or the command palette undoes it. While they are blocked, HTML exports and rich-text copies show them as links.
+
+To fold an image away in the preview, hover it and click the arrow in its corner: it becomes a one-line bar with its name and size, and clicking the bar shows it again. **Collapse all images** and **Expand all images** are in the ⋯ menu and the command palette. This browser remembers which images of each document are collapsed; the Markdown does not change, and printing and HTML export show every image.
+
+Images with a transparent background can vanish into the theme (dark line art in dark mode, light art in light mode). The half-filled circle next to the arrow, also in the image viewer, the ⋯ menu and the command palette, flips the background behind every image: white in dark mode, black in light mode. Click it again to follow the theme. Only the background changes, and printing and HTML export are unaffected.
+
+Click an image in the preview to open it full screen (diagrams open there from their ⤢ button). Zoom with **Ctrl + wheel** (**⌘ + wheel**), a pinch or + / −, drag, scroll or use the ↑ ↓ arrow keys to move around, and double-click or press 0 to fit it to the window. ← / → step through the document's images. Copy and Download take the image at full size. An image that is a link opens the link instead.
+
+When you work in a folder on disk (Chrome or Edge on a computer: the switcher at the top of the sidebar), a pasted image is saved as a file in the folder's `assets/` subfolder instead, and linked with a relative path such as `![name](../assets/name.png)`. Links to the folder's own pictures (PNG, JPEG, GIF, WebP, AVIF, SVG, BMP, ICO) work too:
+
+- a path relative to the document, `![chart](images/chart.png)`, or from the folder's top, `![chart](/images/chart.png)`;
+- a file name with spaces, `![shot](My screenshot.png)` or `![shot](<My screenshot.png>)`;
+- Obsidian's `![[chart.png]]`, with a width `![[chart.png|300]]`, a size `![[chart.png|300x200]]` or alt text `![[chart.png|A chart|300]]`.
+
+A link whose file is not where it points (another letter case, or a document moved away from its pictures) still finds the folder's picture with that name, the one nearest to the document first. A picture added or changed on disk shows up in the preview by itself (at the latest when you come back to the window). HEIC and TIFF photos cannot be shown by the browser: convert them to JPEG or PNG.
+
+## Blockquotes and callouts
+
+Start lines with `>`. Quotes can hold any other Markdown and can be nested.
+
+```example
+> Quoted text can span
+> several lines.
+>
+> > And be nested,
+> > with **formatting**.
+```
+
+A quote whose first line is `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]` becomes a callout; text after it replaces the title.
+
+```example
+> [!NOTE]
+> Useful information.
+
+> [!TIP] Shortcut
+> `Ctrl+Shift+P` opens the commands.
+
+> [!IMPORTANT]
+> Key information.
+
+> [!WARNING]
+> Needs attention.
+
+> [!CAUTION]
+> Risky consequences.
+```
+
+Add `-` after the type for a callout that folds and starts closed, or `+` for one that starts open; click its title to open or close it. Printing shows folded callouts open.
+
+```example
+> [!TIP]- Click to show the answer
+> It was in the folded part all along.
+
+> [!NOTE]+ Open to begin with
+> Click the title to fold it.
+```
+
+## Definition lists
+
+A term on its own line, then its definition on a line starting with `: `. A term can have several definitions, and a blank line may separate the entries.
+
+```example
+Markdown
+: A plain-text format that reads well as it is.
+
+Callout
+: A highlighted box for a note or warning.
+: It can fold, too.
+```
+
+## Code
+
+Inline code goes between backticks. A block goes between lines of three backticks (or `~~~`), with an optional language after the opening fence; four spaces of indentation also make a block (without highlighting).
+
+````example
+```js
+function greet(name) {
+  return `Hello, ${name}!`; // highlighted
+}
+```
+
+    indented code
+    is shown as is
+````
+
+Highlighted languages: JavaScript and TypeScript (`js`, `ts`, `jsx`, `tsx`), `json`, Python (`py`), shell (`sh`, `bash`, `zsh`), `css` (`scss`, `less`), HTML and XML (`html`, `xml`, `svg`, `vue`), `sql`, `yaml`, `diff`, and the C family: `c`, `cpp`, `java`, `cs`, `go`, `rust`, `swift`, `kotlin`, `php`, `dart`, `scala`. Other languages are shown without colours. `mermaid` blocks become [diagrams](#ref-mermaid).
+
+## Tables
+
+A header row, a delimiter row of dashes, then the rows. Colons in the delimiter row align a column: `:--` left, `:-:` centre, `--:` right. Cells can hold inline formatting; write `\|` for a pipe inside a cell.
+
+```example
+| Item     | Qty | Price |
+| :------- | :-: | ----: |
+| Apples   |  3  | €1.20 |
+| **Pears**|  2  | €0.90 |
+| a \| b   |  1  | €0.10 |
+```
+
+The outer pipes are optional. `Tab` moves between cells, the toolbar's table button inserts a table, and `Ctrl+Alt+T` (`⌘⌥T`) or **Format document** (`Shift+Alt+F`) aligns the columns.
+
+## Dividers
+
+Three or more `-`, `*` or `_` on a line of their own (with a blank line above a `---`, or it underlines a heading).
+
+```example
+Above
+
+---
+
+***
+
+Below
+```
+
+## Table of contents
+
+`[TOC]` on a line of its own is replaced by a list of the document's headings, linked to them.
+
+```example
+[TOC]
+
+## Introduction
+## Details
+### A sub-section
+## Summary
+```
+
+## Diagrams
+
+A fenced block with the language `mermaid` is drawn as a diagram: flowcharts, sequence, state, class and ER diagrams, and pie charts. See the [Mermaid reference](#ref-mermaid) for the syntax.
+
+````example
+```mermaid
+flowchart LR
+    Write --> Preview --> Share
+```
+````
+
+## Front matter
+
+A block of YAML between `---` lines at the very top of a document (closed by `---` or `...`) is metadata: it is kept in the text (and in Markdown downloads), dimmed in the editor, and left out of the preview, HTML export, printing, search and the sidebar snippet. A `title:` in it becomes the document's title (quotes are optional); without one, or when it is empty, the title is the first line of the document as usual.
+
+```example
+---
+title: Weekly report
+tags: [work, reports]
+---
+# Week 12
+
+The visible document starts here.
+```
+
+## Not supported
+
+- HTML tags (shown as text), including `<details>` (use a foldable callout instead), `<br>` and comments `<!-- -->`.
+- Maths (`$…$`), sub- and superscript, emoji shortcodes (`:smile:`) and custom heading ids (`{#id}`).
+</script>
+
+</body>
+</html>

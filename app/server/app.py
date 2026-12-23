@@ -1,0 +1,662 @@
+"""The application: wiring, routes, cookies and the request-level security rules."""
+
+import collections
+import hmac
+import ipaddress
+import logging
+import os
+import posixpath
+import re
+import threading
+import time
+
+from . import mdindex, relink, util
+from .accounts import Accounts
+from .auth import Auth, AuthError, Started
+from . import events as sse
+from .events import EventBus
+from .files import IMAGE_TYPES, MAX_IMAGE, MAX_MD, TRASH, FileError, ext_of, image_type
+from .gitcore import GitCoreError, GitService
+from .gitrun import Git, GitError, LocalGit
+from .hosts import adapter_for
+from .httpserver import HTTPError, Response
+from .presence import MAX_PATH, Presence
+from .quota import Quota, QuotaError
+from .sessions import SessionStore
+from .site import SiteService, blob_id
+from .tokenstore import TokenStore, load_server_key
+from .users import Mirror
+from .workspace import MAX_STATE, WorkspaceError, Workspaces
+
+EVENT_PING = 20  # seconds between keep-alive comments on an event stream
+
+log = logging.getLogger("docs-editor")
+# Security events (logins, refusals, logouts, publishing), for the admin: account ids, client
+# addresses and outcomes only. Never tokens, keys, secrets, invite codes, cookies or page text.
+audit = logging.getLogger("docs-editor.audit")
+
+WEB_DIR = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "web"))
+STATIC_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".png": "image/png", ".ico": "image/x-icon", ".woff2": "font/woff2"}
+_STATIC_NAME = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$")
+
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob: https: http:; "
+       "font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; "
+       "frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+
+class RateLimit:
+    """At most `n` hits per `window` seconds per key (client address)."""
+
+    def __init__(self, n: int, window: int):
+        self.n, self.window = n, window
+        self.hits = collections.defaultdict(collections.deque)
+        self.lock = threading.Lock()
+
+    def hit(self, key: str) -> bool:
+        t = time.monotonic()
+        with self.lock:
+            q = self.hits[key]
+            while q and q[0] < t - self.window:
+                q.popleft()
+            if len(q) >= self.n:
+                return False
+            q.append(t)
+            if len(self.hits) > 10000:  # forget idle clients
+                for k in [k for k, v in self.hits.items() if not v or v[-1] < t - self.window]:
+                    del self.hits[k]
+            return True
+
+
+class App:
+    def __init__(self, cfg, get=None, send=None):
+        self.cfg = cfg
+        util.ensure_dir(cfg.data_dir)
+        key = load_server_key(cfg.secrets_dir)
+        self.tokens = TokenStore(cfg.secrets_dir, key)
+        self.sessions = SessionStore(cfg.secrets_dir, key, cfg.session_idle_hours * 3600, cfg.session_max_days * 86400)
+        self.accounts = Accounts(cfg.secrets_dir)
+        self.git = Git(cfg.data_dir)
+        self.local_git = LocalGit(cfg.data_dir) if cfg.mode == "local" else None
+        self.mirror = Mirror(cfg, self.git)
+        if cfg.mode == "server":
+            self.mirror.ensure()
+        self.adapter = adapter_for(cfg, get, send) if get else adapter_for(cfg)
+        self.auth = Auth(cfg, self.tokens, self.sessions, self.accounts, self.mirror, self.adapter)
+        self.spaces = Workspaces(cfg, self.local_git or self.git, self.mirror)
+        self.quota = Quota((cfg.quota_mb << 20) if cfg.mode == "server" else 0, self.spaces.user_dir)
+        self.events = EventBus()
+        self.gitsvc = GitService(cfg, self.git, self.local_git, self.mirror, self.auth, self.events, self.spaces)
+        self.spaces.on_change = self.gitsvc.note_change
+        self.site = SiteService(cfg, self.git, self.local_git, self.mirror, self.spaces, cfg.templates)
+        self.presence = Presence(self.events, lambda: self.site._main_view().docs)
+        self.gitsvc.on_tick = self.presence.prune
+
+        def purge(account):
+            self.events.publish(account, "logout", {"reason": "you were removed from the docs editor"})  # open pages stop at once
+            self.gitsvc.forget(account)
+            self.presence.leave(account)
+            self.quota.forget(account)
+
+        self.auth.on_purge = purge
+        self.login_limit = RateLimit(10, 60)
+        self._proxy_nets = [ipaddress.ip_network(p, strict=False) for p in cfg.trusted_proxies]
+        self.cookie_name = "__Host-de" if cfg.https else "de"
+        self.port = cfg.port
+        self.routes = {
+            ("GET", "/"): self.page,
+            ("GET", "/launch"): self.launch,
+            ("GET", "/api/config"): self.api_config,
+            ("GET", "/api/session"): self.api_session,
+            ("POST", "/api/login/token"): self.api_login_token,
+            ("POST", "/api/register/token"): self.api_register_token,
+            ("POST", "/api/login/key"): self.api_login_key,
+            ("POST", "/api/login/secret"): self.api_login_secret,
+            ("POST", "/api/register"): self.api_register,
+            ("POST", "/api/logout"): self.api_logout,
+            ("GET", "/api/state"): self.api_state_get,
+            ("PUT", "/api/state"): self.api_state_put,
+            ("GET", "/api/fs/tree"): self.api_fs_tree,
+            ("GET", "/api/fs/file"): self.api_fs_read,
+            ("PUT", "/api/fs/file"): self.api_fs_write,
+            ("POST", "/api/fs/mkdir"): self.api_fs_mkdir,
+            ("POST", "/api/fs/move"): self.api_fs_move,
+            ("POST", "/api/fs/remove"): self.api_fs_remove,
+            ("GET", "/api/events"): self.api_events,
+            ("GET", "/api/git/status"): self.api_git_status,
+            ("POST", "/api/git/commit"): self.api_git_commit,
+            ("POST", "/api/git/fetch"): self.api_git_fetch,
+            ("POST", "/api/git/update"): self.api_git_update,
+            ("GET", "/api/site/nav"): self.api_site_nav,
+            ("GET", "/api/site/page"): self.api_site_page,
+            ("GET", "/api/site/search"): self.api_site_search,
+            ("GET", "/api/site/raw"): self.api_site_raw,
+            ("GET", "/api/site/history"): self.api_site_history,
+            ("GET", "/api/site/version"): self.api_site_version,
+            ("GET", "/api/site/export"): self.api_site_export,
+            ("POST", "/api/git/resolve"): self.api_git_resolve,
+            ("POST", "/api/git/publish/preview"): self.api_git_publish_preview,
+            ("POST", "/api/git/publish"): self.api_git_publish,
+            ("POST", "/api/presence"): self.api_presence,
+        }
+
+    def body_limit(self, method: str, path: str) -> int:
+        """Pictures may be uploaded; everything else stays small."""
+        if method == "PUT" and path == "/api/fs/file":
+            return MAX_IMAGE + 1024
+        if method == "PUT" and path == "/api/state":
+            return MAX_STATE + 64 * 1024
+        if method == "POST" and path == "/api/git/resolve":
+            return 2 * MAX_MD + 64 * 1024  # the resolved pages, as text
+        return self.cfg.max_body
+
+    # ---- request-level rules ---------------------------------------------------------------
+
+    def allowed_hosts(self) -> set:
+        if self.cfg.mode == "local":
+            return {f"127.0.0.1:{self.port}", f"localhost:{self.port}"}
+        hosts = set()
+        for h in self.cfg.public_hosts:
+            hosts.add(h)
+            if not re.search(r":[0-9]+$", h) or h.endswith("]"):  # no port given ([::1] is an address, not a port)
+                hosts.add(f"{h}:{self.port}")
+        return hosts
+
+    def health(self):
+        """GET /healthz: 200 while the server answers and its data folder is there, else 503."""
+        ok = os.path.isdir(self.cfg.data_dir) and not self.gitsvc.stopped()
+        return Response.json({"ok": ok}, 200 if ok else 503, headers=[("Cache-Control", "no-store")])
+
+    def real_client(self, peer: str, headers) -> str:
+        """The client's address. Behind a proxy (server.proxy): only the trusted proxies may connect,
+        they must have received the request over HTTPS, and the client is the last address in
+        X-Forwarded-For that isn't one of them (the ones before it could be made up by anyone)."""
+        if not self.cfg.proxy:
+            return peer
+        if not self._trusted(peer):
+            audit.warning("refused a connection from %s: not a trusted proxy", peer)
+            raise HTTPError(403, "this server is reached through its proxy")
+        protos = [p.strip().lower() for v in headers.get_all("X-Forwarded-Proto") or [] for p in v.split(",")]
+        if not protos or any(p != "https" for p in protos):
+            raise HTTPError(403, "the proxy must pass on HTTPS requests only, with X-Forwarded-Proto: https")
+        client = peer
+        for hop in reversed([h.strip() for v in headers.get_all("X-Forwarded-For") or [] for h in v.split(",")]):
+            try:
+                client = str(ipaddress.ip_address(hop.strip("[]")))
+            except ValueError:
+                break  # not an address: what came before it can't be trusted either
+            if not self._trusted(client):
+                break
+        return client
+
+    def _trusted(self, ip: str) -> bool:
+        try:
+            a = ipaddress.ip_address(ip)
+        except ValueError:
+            return False
+        return any(a in net for net in self._proxy_nets)
+
+    def check_host(self, host: str) -> None:
+        if host.lower() not in self.allowed_hosts():
+            raise HTTPError(421, "unknown host name")
+
+    def check_origin(self, headers) -> None:
+        """State-changing requests must come from our own pages: a matching Origin, a same-origin
+        fetch, and the X-Docs-Editor header (which a cross-site form can't send)."""
+        scheme = "https" if self.cfg.https else "http"
+        origin = headers.get("Origin")
+        if not origin or origin.lower() not in {f"{scheme}://{h}" for h in self.allowed_hosts()}:
+            raise HTTPError(403, "cross-origin request refused")
+        site = headers.get("Sec-Fetch-Site")
+        if site and site != "same-origin":
+            raise HTTPError(403, "cross-site request refused")
+        if headers.get("X-Docs-Editor") != "1":
+            raise HTTPError(403, "missing request marker")
+
+    def security_headers(self, path: str) -> list:
+        h = [
+            ("Content-Security-Policy", CSP),
+            ("X-Content-Type-Options", "nosniff"),
+            ("Referrer-Policy", "no-referrer"),
+            ("X-Frame-Options", "DENY"),
+            ("Cross-Origin-Opener-Policy", "same-origin"),
+            ("Cross-Origin-Resource-Policy", "same-origin"),
+            ("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()"),
+            ("Cache-Control", "no-cache" if path.startswith("/static/") else "no-store"),
+        ]
+        if self.cfg.https:
+            h.append(("Strict-Transport-Security", "max-age=31536000"))
+        return h
+
+    def cookie(self, value: str | None) -> tuple:
+        attrs = "; Path=/; HttpOnly; SameSite=Strict" + ("; Secure" if self.cfg.https else "")
+        if value is None:
+            return ("Set-Cookie", f"{self.cookie_name}=; Max-Age=0" + attrs)
+        return ("Set-Cookie", f"{self.cookie_name}={value}; Max-Age={self.cfg.session_max_days * 86400}" + attrs)
+
+    # ---- dispatch ---------------------------------------------------------------------------
+
+    def handle(self, req):
+        req.session = self.sessions.lookup(req.cookies.get(self.cookie_name))
+        if req.session and req.session.role == "editor":
+            self.auth.keep(req.session)  # the token stays in memory while the user is active (N3)
+            self.gitsvc.seen(req.session.account)
+        elif req.session and not self.auth.viewer_allowed(req.session):
+            req.session = None  # the host refused the token or took the access away (S4, for readers)
+        fn = self.routes.get((req.method, req.path))
+        if fn:
+            if req.method != "GET" and req.session and not req.path.startswith(("/api/login/", "/api/register")):
+                if not util_compare(req.headers.get("X-CSRF-Token", ""), req.session.csrf):
+                    audit.warning("wrong CSRF token for %s on %s from %s", req.session.account, req.path, req.client)
+                    raise HTTPError(403, "missing or wrong CSRF token")
+            return fn(req)
+        if req.method == "GET" and req.path.startswith("/static/"):
+            return self.static(req.path[len("/static/"):])
+        if req.path.startswith("/api/"):
+            raise HTTPError(404, "no such API")
+        if req.method == "GET" and (req.path.startswith(("/docs/", "/tags/")) or req.path == "/search"):
+            return self.page(req)  # site URLs (G10: /docs/, /tags/, /search): the shell, which routes on the client
+        raise HTTPError(404, "not found")
+
+    def page(self, req):
+        """The editor for logged-in editors, the site for viewers, else the login."""
+        if req.session and req.session.role == "editor":
+            return self.static("editor.html", "text/html; charset=utf-8")
+        if req.session:
+            return self.static("site.html", "text/html; charset=utf-8")  # viewers: the site only
+        return self.static("index.html", "text/html; charset=utf-8")
+
+    def static(self, name: str, ctype: str | None = None):
+        if not _STATIC_NAME.fullmatch(name) or ".." in name:
+            raise HTTPError(404, "not found")
+        path = os.path.realpath(os.path.join(WEB_DIR, name))
+        if os.path.commonpath([path, WEB_DIR]) != WEB_DIR or not os.path.isfile(path):
+            raise HTTPError(404, "not found")
+        ext = os.path.splitext(name)[1]
+        ctype = ctype or STATIC_TYPES.get(ext)
+        if not ctype:
+            raise HTTPError(404, "not found")
+        with open(path, "rb") as f:
+            return Response(200, f.read(), ctype)
+
+    def _limit(self, req):
+        if not self.login_limit.hit(req.client):
+            audit.warning("too many login attempts from %s", req.client)
+            raise HTTPError(429, "too many attempts; wait a minute")
+
+    def _started(self, st: Started, extra=None):
+        body = {"ok": True, "user": self._me(st.session), "warnings": st.warnings}
+        if st.access_key:
+            body["access_key"] = st.access_key  # shown once, never stored in plain form
+        body.update(extra or {})
+        return Response.json(body, headers=[self.cookie(st.cookie)])
+
+    @staticmethod
+    def _me(s) -> dict:
+        return {"account": s.account, "role": s.role, "login": s.info.get("login", ""), "name": s.info.get("name", ""), "email": s.info.get("email", ""), "host": s.info.get("host", "")}
+
+    def _auth(self, req, what, fn, *a):
+        try:
+            res = fn(*a)
+        except AuthError as e:
+            audit.warning("%s refused (%d) from %s", what, e.status, req.client)
+            raise HTTPError(e.status, str(e)) from None
+        if isinstance(res, Started):
+            audit.info("%s: %s (%s) from %s", what, res.session.account, res.session.role, req.client)
+        else:
+            audit.info("%s: not registered yet, from %s", what, req.client)
+        return res
+
+    # ---- routes -------------------------------------------------------------------------------
+
+    def launch(self, req):
+        if self.cfg.mode != "local":
+            raise HTTPError(404, "not found")
+        st = self._auth(req, "launch", self.auth.claim_launch, req.arg("t"))
+        return Response.redirect("/", headers=[self.cookie(st.cookie)])
+
+    def api_config(self, req):
+        up = self.cfg.upstream_url
+        return Response.json({
+            "mode": self.cfg.mode,
+            "kind": self.cfg.kind,
+            "open_registration": self.cfg.open_registration,
+            "templates": self.cfg.templates,
+            "upstream": up.split("://", 1)[-1].removesuffix(".git") if up else "",
+            # The site's name in local mode, where there is no upstream to name it after: the checkout's folder.
+            "name": os.path.basename(self.cfg.local_checkout.rstrip("/")) if self.cfg.mode == "local" and self.cfg.local_checkout else "",
+        })
+
+    def api_session(self, req):
+        s = req.session
+        if not s:
+            raise HTTPError(401, "not logged in")
+        return Response.json({"user": self._me(s), "csrf": s.csrf})
+
+    def api_login_token(self, req):
+        self._limit(req)
+        res = self._auth(req, "login with a host token", self.auth.login_token, req.json().get("token"))
+        return Response.json(res) if isinstance(res, dict) else self._started(res)
+
+    def api_register_token(self, req):
+        self._limit(req)
+        d = req.json()
+        return self._started(self._auth(req, "registration with a host token", self.auth.register_token, d.get("ticket"), d.get("name"), d.get("email")))
+
+    def api_login_key(self, req):
+        self._limit(req)
+        return self._started(self._auth(req, "login with an access key", self.auth.login_key, req.json().get("key")))
+
+    def api_login_secret(self, req):
+        self._limit(req)
+        d = req.json()
+        return self._started(self._auth(req, "login with a secret", self.auth.login_secret, d.get("login"), d.get("secret")))
+
+    def api_register(self, req):
+        self._limit(req)
+        d = req.json()
+        return self._started(self._auth(req, "registration", self.auth.register_local_account, d.get("invite"), d.get("login"), d.get("name"), d.get("email"), d.get("method"), d.get("secret")))
+
+    # ---- the editor's files and state --------------------------------------------------------
+
+    def _editor(self, req):
+        s = req.session
+        if not s:
+            raise HTTPError(401, "not logged in")
+        if s.role != "editor":
+            raise HTTPError(403, "viewers can't change documents")
+        return s
+
+    def _tree(self, req):
+        s = self._editor(req)
+        try:
+            tree = self.spaces.tree(s.account, self.auth.token_for(s), self.auth.git_user(s))
+        except WorkspaceError as e:
+            raise HTTPError(e.status, str(e)) from None
+        self.gitsvc.identify(s.account, s.info.get("login", ""), s.info.get("name", ""), s.info.get("email", ""))
+        return tree
+
+    def _repo(self, req):
+        s = self._editor(req)
+        self._tree(req)  # makes the working copy on first use
+        r = self.gitsvc.repo(s.account)
+        if not r:
+            raise HTTPError(409, "no working copy yet")
+        return r
+
+    def _git(self, fn, *a):
+        try:
+            return fn(*a)
+        except GitCoreError as e:
+            return Response.json({"error": str(e), **e.data}, e.status)
+        except GitError as e:
+            raise HTTPError(502, f"{e}: {(e.stderr.splitlines() or [''])[-1][:300]}") from None
+
+    # ---- git ------------------------------------------------------------------------------------
+
+    def api_git_status(self, req):
+        r = self._repo(req)
+        return self._git(lambda: Response.json(r.status()))
+
+    def api_git_commit(self, req):
+        r = self._repo(req)
+        return self._git(lambda: Response.json({"commit": r.commit(), "status": r.status()}))
+
+    def api_git_fetch(self, req):
+        r = self._repo(req)
+        return self._git(lambda: Response.json({"upstream": r.fetch(force=True), "status": r.status()}))
+
+    def api_git_update(self, req):
+        r = self._repo(req)
+        return self._git(lambda: Response.json({**r.update(), "status": r.status()}))
+
+    def api_git_resolve(self, req):
+        r = self._repo(req)
+        d = req.json()
+        return self._git(lambda: Response.json({**r.resolve(d.get("ours"), d.get("theirs"), d.get("choices")), "status": r.status()}))
+
+    def api_git_publish_preview(self, req):
+        r = self._repo(req)
+        return self._git(lambda: Response.json({**r.publish_preview(), "status": r.status()}))
+
+    def api_git_publish(self, req):
+        r = self._repo(req)
+        d = req.json()
+        resp = self._git(lambda: Response.json({**r.publish(d.get("title"), d.get("description"), d.get("review")), "status": r.status()}))
+        audit.info("publish by %s: %s", r.account, "done" if resp.status == 200 else resp.status)
+        return resp
+
+    # ---- the read-mode site -------------------------------------------------------------------
+
+    def _view(self, req):
+        s = req.session
+        if not s:
+            raise HTTPError(401, "not logged in")
+        tree = None
+        if s.role == "editor":
+            tree = self._tree(req)
+        elif self.cfg.mode == "server":
+            # Viewers read main from the mirror; their own token refreshes it now and then (S3).
+            try:
+                before = self.mirror.last_fetch
+                self.mirror.refresh(self.auth.token_for(s), self.auth.git_user(s), wait=False)
+                if self.mirror.last_fetch != before:
+                    self.auth.reconcile()  # people taken out of the users file lose access now
+            except Exception as e:  # unreachable upstream: show what was fetched last
+                log.warning("mirror refresh for a viewer failed: %s", e.__class__.__name__)
+        try:
+            return self.site.view(s, tree)
+        except GitError as e:
+            raise HTTPError(502, f"could not read the repository: {e}") from None
+
+    def api_site_nav(self, req):
+        v = self._view(req)
+        return Response.json({**self.site.nav(v), "synced": self.mirror.last_fetch or None})
+
+    def api_site_page(self, req):
+        v = self._view(req)
+        return Response.json(self._fs(self.site.page, v, req.arg("path")))
+
+    def api_site_search(self, req):
+        v = self._view(req)
+        q = req.arg("q") or ""
+        if len(q) > 200:
+            raise HTTPError(400, "search text too long")
+        return Response.json({"results": self.site.search(v, q)})
+
+    def api_site_history(self, req):
+        v = self._view(req)
+        return Response.json({"versions": self._fs(self.site.history, v, req.arg("path"))})
+
+    def api_site_version(self, req):
+        """A page's text at a commit, or a picture's bytes (only the safe types inline, S1)."""
+        v = self._view(req)
+        path = req.arg("path") or ""
+        data = self._fs(self.site.version, v, path, req.arg("commit"))
+        want = IMAGE_TYPES.get(ext_of(path))
+        if path.lower().endswith(".md"):
+            ctype, disp = "text/plain; charset=utf-8", "attachment"
+        elif want and image_type(data) == want:
+            ctype, disp = want, "inline"
+        else:
+            ctype, disp = "application/octet-stream", "attachment"
+        return Response(200, data, ctype, [("Content-Disposition", disp), ("Content-Security-Policy", "sandbox; default-src 'none'")])
+
+    def api_site_export(self, req):
+        """What the static HTML export of the whole site needs (the browser renders and packs it)."""
+        v = self._view(req)
+        return Response.json(self._fs(self.site.export, v))
+
+    def api_site_raw(self, req):
+        v = self._view(req)
+        data, ctype, inline = self._fs(self.site.raw, v, req.arg("path"))
+        name = (req.arg("path") or "file").rsplit("/", 1)[-1]
+        safe = "".join(c if c.isalnum() or c in "._-" else "_" for c in name)[:100] or "file"
+        disposition = "inline" if inline else f'attachment; filename="{safe}"'
+        return Response(200, data, ctype, [("Content-Disposition", disposition), ("Content-Security-Policy", "sandbox; default-src 'none'")])
+
+    def api_events(self, req):
+        """Server-Sent Events for this account's pages only: status, upstream changes, token trouble."""
+        s = self._editor(req)
+        r = self._repo(req)
+        cookie = req.cookies.get(self.cookie_name)
+
+        def stream():
+            # Subscribed only once the stream runs: a generator that never starts (a HEAD request, or
+            # a connection lost before the body) never reaches its finally, so it must hold nothing.
+            sub = self.events.subscribe(s.account)
+            try:
+                yield b"retry: 5000\n\n"
+                try:
+                    first = r.status()
+                except (GitError, OSError):  # the account was removed meanwhile (its copy is gone)
+                    yield sse.encode("logout", {})
+                    return
+                yield sse.encode("status", first)
+                while True:
+                    ev = sub.get(EVENT_PING)
+                    if ev is None:
+                        live = self.sessions.lookup(cookie)  # logged out or removed meanwhile: end the stream
+                        if not live:
+                            yield sse.encode("logout", {})
+                            return
+                        self.auth.keep(live)
+                        self.gitsvc.seen(live.account)
+                        yield b": ping\n\n"
+                        continue
+                    yield sse.encode(*ev)
+                    if ev[0] in ("logout", "replaced"):
+                        return
+            finally:
+                self.events.unsubscribe(sub)
+
+        return Response(200, b"", "text/event-stream; charset=utf-8", [("X-Accel-Buffering", "no")], stream=stream())
+
+    def _fs(self, fn, *a):
+        try:
+            return fn(*a)
+        except FileError as e:
+            raise HTTPError(e.status, str(e)) from None
+        except PermissionError:
+            raise HTTPError(403, "no permission on the server") from None
+
+    def api_state_get(self, req):
+        s = self._editor(req)
+        return Response.json({"items": self.spaces.get_state(s.account)})
+
+    def api_state_put(self, req):
+        s = self._editor(req)
+        try:
+            d = req.json()
+            self.spaces.put_state(s.account, d.get("set"), d.get("del"))
+        except WorkspaceError as e:
+            raise HTTPError(e.status, str(e)) from None
+        return Response.json({"ok": True})
+
+    def api_fs_tree(self, req):
+        tree = self._tree(req)
+        return Response.json({"entries": self._fs(tree.tree)})
+
+    def api_fs_read(self, req):
+        tree = self._tree(req)
+        data, mtime, ctype = self._fs(tree.read, req.arg("path"))
+        # Raw bytes for the editor's fetch only: never rendered as a page on our origin (S1).
+        # X-Blob: the version this is, the base an offline write made from it is sent back with.
+        return Response(200, data, "application/octet-stream", [
+            ("X-Mtime", str(mtime)), ("X-Type", ctype), ("X-Blob", blob_id(data)), ("Content-Disposition", "attachment"),
+            ("Content-Security-Policy", "sandbox; default-src 'none'")])
+
+    def api_fs_write(self, req):
+        tree = self._tree(req)
+        account = req.session.account
+        old = tree.size(req.arg("path") or "")
+        try:
+            self.quota.check(account, old, len(req.body))
+        except QuotaError as e:
+            raise HTTPError(e.status, str(e)) from None
+        base = req.arg("base")
+        if base is not None:
+            # A write queued offline (Q15): only onto the version it was made from ("none": onto
+            # no file). Otherwise 409 with the page as it is now, which the editor merges with.
+            if base != "none" and not re.fullmatch(r"[0-9a-f]{40}", base):
+                raise HTTPError(400, "bad base")
+            with tree.lock:
+                try:
+                    data, _, _ = tree.read(req.arg("path"))
+                except FileError as e:
+                    if e.status != 404:
+                        raise HTTPError(e.status, str(e)) from None
+                    data = None
+                now = "none" if data is None else blob_id(data)
+                if now != base:
+                    text = data.decode("utf-8", "replace") if data is not None and (req.arg("path") or "").lower().endswith(".md") else None
+                    return Response.json({"error": "the page changed meanwhile", "blob": now, "text": text}, 409)
+                mtime = self._fs(tree.write, req.arg("path"), req.body)
+        else:
+            mtime = self._fs(tree.write, req.arg("path"), req.body)
+        # E6: a page's every saved version is stored as a git object, and its id returned: the base
+        # a later three-way merge can start from (the offline queue sends it back).
+        if (req.arg("path") or "").lower().endswith(".md"):
+            g = self.local_git if self.cfg.mode == "local" else self.git
+            g.out(["hash-object", "-w", "--stdin"], cwd=tree.root, stdin=req.body)
+        # A page's stored version costs about its size again (until the next count, which sees what git compressed).
+        self.quota.note(account, len(req.body) - old + (len(req.body) if (req.arg("path") or "").lower().endswith(".md") else 0))
+        # The id the conditional write above compares with (git's SHA-1 blob id, whatever the repo's format).
+        return Response.json({"mtime": mtime, "blob": blob_id(req.body)})
+
+    def api_presence(self, req):
+        s = self._editor(req)
+        d = req.json()
+        pid, path = d.get("pid"), d.get("path")
+        if not Presence.valid_pid(pid) or not (path is None or (isinstance(path, str) and 0 < len(path) <= MAX_PATH)):
+            raise HTTPError(400, "bad presence")
+        if self.cfg.mode == "local":  # one person: nobody to show
+            return Response.json({"people": []})
+        if d.get("gone") is True:
+            self.presence.leave(s.account, pid)
+            return Response.json({"people": []})
+        name = (s.info.get("name") or s.info.get("login") or "Someone")[:80]
+        return Response.json({"people": self.presence.update(s.account, name, pid, path)})
+
+    def api_fs_mkdir(self, req):
+        tree = self._tree(req)
+        path = req.json().get("path")
+        new = not self._fs(tree.exists, path) if isinstance(path, str) else False
+        self._fs(tree.mkdir, path)
+        # git keeps no empty folders: a new one gets a README.md titled after it (its landing page).
+        name = posixpath.basename(path) if new else ""
+        # Not in the templates folder at the top: every page there is offered as a template.
+        readme = (bool(name) and not name.startswith(".") and name.lower() != "assets" and not path.startswith(TRASH)
+                  and path.lower() != self.cfg.templates.lower())
+        if readme:
+            self._fs(tree.write, path + "/README.md", f"# {mdindex.title_from_name(path + '/README.md')}\n".encode())
+        return Response.json({"ok": True, "readme": readme})
+
+    def api_fs_move(self, req):
+        tree = self._tree(req)
+        d = req.json()
+        self._fs(tree.move, d.get("from"), d.get("to"))
+        # Links to what moved (and the moved pages' own relative links) are rewritten (same commit).
+        relinked = self._fs(relink.relink, tree, d["from"], d["to"])
+        # A folder renamed while its README is still the generated one: the title follows the name.
+        if not d["to"].startswith(TRASH) and self._fs(tree.exists, d["to"] + "/README.md"):
+            readme = d["to"] + "/README.md"
+            data, _, _ = self._fs(tree.read, readme)
+            if data == f"# {mdindex.title_from_name(d['from'] + '/README.md')}\n".encode():
+                self._fs(tree.write, readme, f"# {mdindex.title_from_name(readme)}\n".encode())
+        return Response.json({"ok": True, "relinked": relinked})
+
+    def api_fs_remove(self, req):
+        tree = self._tree(req)
+        d = req.json()
+        self._fs(tree.remove, d.get("path"), bool(d.get("recursive")))
+        return Response.json({"ok": True})
+
+    def api_logout(self, req):
+        if req.session:
+            self.auth.logout(req.session)
+            audit.info("logout: %s from %s", req.session.account, req.client)
+        return Response.json({"ok": True}, headers=[self.cookie(None)])
+
+
+def util_compare(a: str, b: str) -> bool:
+    return isinstance(a, str) and isinstance(b, str) and hmac.compare_digest(a.encode(), b.encode())

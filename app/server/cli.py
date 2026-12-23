@@ -1,0 +1,262 @@
+"""Command line: run the server, run locally, and the temporary admin commands."""
+
+import argparse
+import datetime
+import hashlib
+import json
+import logging
+import os
+import signal
+import stat
+import sys
+import threading
+import webbrowser
+
+from . import config as config_mod
+from .app import App
+from .httpserver import CertReloader, Server, ssl_context
+
+log = logging.getLogger("docs-editor")
+
+TEXT_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
+
+
+class JsonFormatter(logging.Formatter):
+    """One JSON object per line, for log collectors. The same messages as the text format, so the
+    same guarantee holds: no token, key, secret, invite, cookie or page text is ever in them."""
+
+    def format(self, record):
+        d = {
+            "time": datetime.datetime.fromtimestamp(record.created, datetime.UTC).isoformat(timespec="milliseconds"),
+            "level": record.levelname.lower(),
+            "logger": record.name,
+            "message": record.getMessage(),
+        }
+        if record.exc_info:
+            d["error"] = self.formatException(record.exc_info)
+        return json.dumps(d, ensure_ascii=False)
+
+
+def setup_logging(level: str = "info", fmt: str = "text") -> None:
+    """Everything goes to standard error (the journal under systemd, the container log under
+    Docker). The logger name tells request lines (docs-editor) from security events
+    (docs-editor.audit)."""
+    handler = logging.StreamHandler()
+    handler.setFormatter(JsonFormatter() if fmt == "json" else logging.Formatter(TEXT_FORMAT))
+    logging.basicConfig(level=getattr(logging, level.upper()), handlers=[handler], force=True)
+
+
+MIN_PYTHON = (3, 14)
+
+
+def _housekeeping(app, stop: threading.Event):
+    """Drop expired sessions now and then."""
+    while not stop.wait(300):
+        try:
+            app.sessions.prune()
+        except Exception as e:
+            log.error("housekeeping failed: %s", e.__class__.__name__)
+
+
+def preflight(cfg) -> list[str]:
+    """Checks before serving (plan: Hardening). Returns warnings; raises SystemExit on a refusal."""
+    if not hasattr(hashlib, "scrypt"):  # G9: needs Python built with OpenSSL 1.1+
+        raise SystemExit("this Python has no hashlib.scrypt (it needs OpenSSL 1.1 or newer)")
+    warnings = []
+    if cfg.mode != "server":
+        return warnings
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        raise SystemExit("don't run the server as root: give it its own user account (see app/docs/running.md)")
+    for what, path in (("the TLS key", cfg.tls_key), ("the data folder", cfg.data_dir)):
+        if not path:  # behind a proxy, without TLS of its own
+            continue
+        try:
+            mode = os.stat(path).st_mode
+        except OSError:
+            continue
+        if mode & (stat.S_IRWXG | stat.S_IRWXO):
+            if what == "the data folder":
+                os.chmod(path, stat.S_IMODE(mode) & 0o700)
+                warnings.append(f"{path} was open to other users; it is now private to this one")
+            else:
+                warnings.append(f"{what} {path} can be read by other users of this machine: chmod 600 it")
+    return warnings
+
+
+def serve(cfg, open_browser=False) -> None:
+    os.umask(0o077)  # everything the server writes is private to its OS user
+    for w in preflight(cfg):
+        log.warning("%s", w)
+    app = App(cfg)
+    ctx = ssl_context(cfg.tls_cert, cfg.tls_key) if cfg.tls else None
+    srv = Server((cfg.bind, cfg.port), app, ctx, cfg.max_connections)
+    app.port = srv.server_address[1]
+    stop = threading.Event()
+    threading.Thread(target=_housekeeping, args=(app, stop), daemon=True).start()
+    reloader = CertReloader(srv, cfg.tls_cert, cfg.tls_key) if ctx else None
+    if reloader:
+        threading.Thread(target=reloader.run, args=(stop,), name="cert-reload", daemon=True).start()
+    app.gitsvc.start()  # autocommits, backup pushes and background fetches
+    if cfg.mode == "local":
+        url = f"http://127.0.0.1:{app.port}/launch?t={app.auth.new_launch_token()}"
+        print(f"Docs editor running for {cfg.local_checkout}\nOpen: {url}\n(The link works once, for one minute.)", flush=True)
+        if open_browser:
+            webbrowser.open(url)
+    else:
+        how = "https" if cfg.tls else "http for its HTTPS proxy"
+        print(f"Docs editor serving {how} on {cfg.bind}:{app.port} for {', '.join(cfg.public_hosts)}", flush=True)
+    if threading.current_thread() is threading.main_thread():
+        # SIGTERM (systemd, Docker, kill) stops it as Ctrl-C does: pending changes are committed first.
+        def _term(signum, frame):
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a second one must not cut the last commits short
+            raise KeyboardInterrupt
+        signal.signal(signal.SIGTERM, _term)
+        if reloader and hasattr(signal, "SIGHUP"):
+            signal.signal(signal.SIGHUP, lambda signum, frame: reloader.wake.set())  # systemctl reload
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop.set()
+        if reloader:
+            reloader.wake.set()
+        app.gitsvc.stop()
+        app.gitsvc.flush()  # commit what is still pending, so nothing waits uncommitted for a restart
+        srv.server_close()
+
+
+def admin(cfg, args) -> int:
+    os.umask(0o077)
+    app = App(cfg)
+    if args.cmd == "users":
+        token = os.environ.get("DE_ADMIN_TOKEN")
+        if cfg.kind == "hosted":
+            app.mirror.refresh(force=True)
+        elif token and app.adapter:
+            app.mirror.refresh(token, app.adapter.git_username(app.adapter.check(token).identity), force=True)
+        else:
+            print("(as last fetched; set DE_ADMIN_TOKEN to fetch first)", file=sys.stderr)
+        registered = set(app.auth.registered_accounts())
+        for u in app.mirror.users():
+            print(f"{u.account}\t{u.login}\t{u.name}\t{u.email}\t{'active' if u.account in registered else 'not logged in yet'}")
+    elif args.cmd == "usage":
+        from .quota import folder_size
+
+        users = os.path.join(cfg.data_dir, "users")
+        limit = f"{cfg.quota_mb} MB" if cfg.quota_mb else "no limit"
+        for account in sorted(os.listdir(users)) if os.path.isdir(users) else []:
+            if os.path.isdir(os.path.join(users, account)):
+                print(f"{account}\t{folder_size(os.path.join(users, account)) / (1 << 20):.1f} MB\t(of {limit})")
+    elif args.cmd == "sessions":
+        for s in app.sessions.all():
+            print(f"{s.id[:16]}\t{s.account}\t{s.role}\t{s.info.get('login', '')}\tcreated {s.created}\tseen {s.seen}")
+    elif args.cmd == "end-session":
+        matches = [s for s in app.sessions.all() if s.id.startswith(args.id)] if len(args.id) >= 8 else []
+        if len(matches) != 1:
+            print("give at least 8 characters of exactly one session id", file=sys.stderr)
+            return 1
+        app.sessions.delete(matches[0].id)
+        print("session ended")
+    elif args.cmd == "end-sessions":
+        print(f"{app.sessions.delete_account(args.account)} sessions ended")
+    elif args.cmd == "remove-user":
+        token = os.environ.get("DE_ADMIN_TOKEN")
+        username = ""
+        if token and app.adapter:
+            username = app.adapter.git_username(app.adapter.check(token).identity)
+        removed = app.auth.remove_user(args.account, token, username)
+        print(f"{args.account}: sessions, token, logins and working copy removed on this server.")
+        if removed:
+            print("The record was removed from .docs-editor/users.json upstream.")
+        elif cfg.token_host and not token:
+            print("Remove the record from .docs-editor/users.json on the host too (or set DE_ADMIN_TOKEN to an editor's token and run this again), or the user can log in again.")
+    elif args.cmd == "invite":
+        if cfg.kind != "hosted":
+            print("invite codes are only for server-hosted repositories; token hosts register with their host token", file=sys.stderr)
+            return 1
+        print(app.accounts.create_invite(args.hours))
+    return 0
+
+
+def describe(cfg) -> list[str]:
+    """What a configuration means, in a few lines (check-config)."""
+    if cfg.kind == "hosted":
+        repo = f"server-hosted, in {cfg.hosted_repo}; {'open registration (anyone who reaches the server)' if cfg.open_registration else 'registration with invite codes'}"
+    else:
+        repo = f"{cfg.kind} {cfg.upstream_url}; logins with tokens checked at {cfg.api_url}"
+    if cfg.proxy:
+        served = [f"serves {'https' if cfg.tls else 'plain http'} on {cfg.bind}:{cfg.port}, only to its proxies "
+                  f"({', '.join(cfg.trusted_proxies)}), which serve https for {', '.join(cfg.public_hosts)}"]
+    else:
+        served = [f"serves https on {cfg.bind}:{cfg.port} for {', '.join(cfg.public_hosts)}"]
+    if cfg.tls:
+        served.append(f"certificate {cfg.tls_cert}, key {cfg.tls_key} (picked up again when they change, or on SIGHUP)")
+    return served + [
+        f"repository: {repo}; published branch {cfg.branch}",
+        f"data in {cfg.data_dir}",
+        f"sessions end after {cfg.session_idle_hours} h unused or {cfg.session_max_days} days; "
+        f"{cfg.max_connections} connections at once; {cfg.quota_mb or 'no'} MB per editor; fetch every {cfg.fetch_interval} s",
+        f"logs: {cfg.log_level} and up, as {cfg.log_format}, to standard error",
+    ]
+
+
+def main(argv=None) -> int:
+    if sys.version_info < MIN_PYTHON:
+        print(f"docs-editor needs Python {MIN_PYTHON[0]}.{MIN_PYTHON[1]} or newer (this is {sys.version.split()[0]})", file=sys.stderr)
+        return 2
+    p = argparse.ArgumentParser(prog="python3 -m app", description="Git-backed documentation editor")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    s = sub.add_parser("serve", help="run the server (HTTPS, many users)")
+    s.add_argument("-c", "--config", required=True)
+
+    k = sub.add_parser("check-config", help="read a configuration file and say what it means, or what is wrong with it")
+    k.add_argument("-c", "--config", required=True)
+
+    l = sub.add_parser("local", help="run on this machine for one user, on a local checkout")
+    l.add_argument("checkout")
+    l.add_argument("--port", type=int, default=0, help="0 picks a free port")
+    l.add_argument("--data", default=os.path.join(os.path.expanduser("~"), ".docs-editor"))
+    l.add_argument("--no-browser", action="store_true")
+
+    a = sub.add_parser("admin", help="temporary admin commands")
+    a.add_argument("-c", "--config", required=True)
+    asub = a.add_subparsers(dest="cmd", required=True)
+    asub.add_parser("users", help="list users from the users file")
+    asub.add_parser("sessions", help="list sessions")
+    asub.add_parser("usage", help="disk room each account uses, against server.quota_mb")
+    e = asub.add_parser("end-session", help="end one session")
+    e.add_argument("id")
+    e = asub.add_parser("end-sessions", help="end every session of an account")
+    e.add_argument("account")
+    e = asub.add_parser("remove-user", help="remove a user completely (DE_ADMIN_TOKEN for token hosts)")
+    e.add_argument("account")
+    e = asub.add_parser("invite", help="create a one-time invite code (server-hosted repos)")
+    e.add_argument("--hours", type=int, default=72)
+
+    args = p.parse_args(argv)
+    setup_logging()
+    try:
+        if args.command == "serve":
+            cfg = config_mod.load(args.config)
+            setup_logging(cfg.log_level, cfg.log_format)
+            serve(cfg)
+        elif args.command == "check-config":
+            cfg = config_mod.load(args.config)
+            print(f"{args.config}: no mistakes found")
+            for line in describe(cfg):
+                print("  " + line)
+        elif args.command == "local":
+            if not os.path.exists(os.path.join(args.checkout, ".git")):  # a worktree's .git is a file
+                print(f"{args.checkout} is not a git checkout", file=sys.stderr)
+                return 2
+            serve(config_mod.local(args.checkout, os.path.join(args.data, "local"), args.port), open_browser=not args.no_browser)
+        else:
+            cfg = config_mod.load(args.config)
+            setup_logging(cfg.log_level, cfg.log_format)
+            return admin(cfg, args)
+    except config_mod.ConfigError as e:
+        print(f"config: {e}", file=sys.stderr)
+        return 2
+    return 0

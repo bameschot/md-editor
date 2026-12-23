@@ -1,0 +1,74 @@
+# The editor (ported from md-editor)
+
+These files are md-editor (`md-editor/md-editor.html`, which stays an untouched reference) split into
+ES modules that the server serves as they are, with no build step:
+
+| File | From md-editor |
+| --- | --- |
+| `editor.css` | the `<style>` block |
+| `../editor.html` | the `<body>` markup and the two Markdown references (`<script type="text/markdown">`) |
+| `util.js` | `esc()` |
+| `md.js` | the `MD` Markdown parser |
+| `mm.js` | the `MM` Mermaid renderer |
+| `editor.js` | the rest of the app script |
+| `backend.js` | new: the connection to the server |
+| `git.js`, `git.css` | new: the branch button and panel, the upstream banner, the event stream |
+| `api.js` | new: the session and API calls, shared with the site (`backend.js` adds the working copy). An answer for another account (`X-Account`) reloads the page; a stale CSRF token of the same account is renewed once |
+| `bridge.js` | new: how the site (`../site/site.js`) and the editor hand over (Edit, Done) on the same page |
+| `diff.js` | new: Myers diff, diff3, and Markdown blocks (replaces md-editor's LCS line diff) |
+| `merge.js`, `merge.css` | new: resolving an update's conflicts |
+| `publish.js` | new: the Publish dialog (styles in `git.css`) |
+| `presence.js` | new: who else has a page open (avatars on tabs, rows and the header) |
+| `offline.js` | new: the offline queue and its badge; conflicts go to `merge.js`. Only a lost connection (or 502–504) counts as offline; a full quota or another refusal is said once and the change kept |
+| `render.js` | new: Markdown, diagrams and repository pictures outside the editor's preview |
+| `htmlexport.js` | md-editor's HTML export stylesheet and overview, shared with the site export, plus the search every HTML export carries (one source: the page's script is written out from its functions) |
+| `zip.js` | md-editor's ZIP writer, shared with the site export |
+
+`app/tools/port_editor.py` made the first version and lists every change made to md-editor's code.
+Run from the repo root, it would overwrite these files, so it is a record now: changes are made here.
+
+## What differs from md-editor
+
+- **Storage.** md-editor kept documents in `localStorage` or in a folder opened with the File System
+  Access API. Here the editor always works in a "folder": the user's own working copy on the
+  server. `backend.js` gives `root`, a directory handle with the part of that API the folder code
+  uses (`entries`, `getDirectoryHandle`, `getFileHandle`, `getFile`, `createWritable`, `move`,
+  `removeEntry`), backed by `/api/fs/*`. md-editor's disk code (`fsSync`, `fsScan`, …) runs on it
+  unchanged. A scan asks for the whole tree once (`/api/fs/tree`, reused for a second), and
+  file contents are fetched only when read (`RemoteFile`).
+- **Settings and workspace metadata** (`md-editor:settings`, `md-editor:ws:repo`, collapsed pictures,
+  allowed remote pictures) go to `store`, which is kept per user on the server (`/api/state`).
+  `localStorage` is shared by everyone who uses the browser, so the editor never uses it.
+- **IndexedDB** (pictures pasted earlier) is named per account (`docs-editor:<account>`), and so is
+  the offline queue (`docs-editor-queue:<account>`).
+- **Templates** are the pages in the repo's templates folder (`[site] templates`, `templates` by
+  default), apart from its README; daily notes go to `daily/`.
+- **Tabs, the active page and collapsed folders** come back after a reload (md-editor's own
+  behaviour when it reopens the same folder; the first port restored an old snapshot instead).
+- **Version history** comes from git: the dialog lists the commits that changed the page
+  (`/api/site/history`, renames followed) and fetches a version's text when it is shown.
+  Restore works as before.
+- **Links.** `[[` completion writes standard relative links (`[Setup](../guide/setup.md#install)`);
+  a page that doesn't exist yet stays a `[[link]]`. Relative links to other pages open them in the
+  editor. Pasted pictures go to `assets/` beside the page, and name clashes get `-2`, `-3`.
+- **Read mode.** The editor's page also holds the site (`#site`); the body's `mode-site` or
+  `mode-edit` class shows one of the two. The site switches with Edit or `e`; **Done** in the top
+  bar saves and goes back to the page.
+- **File names** are made from the title in kebab-case (`Setup guide` → `setup-guide.md`).
+- **The trash** (`.trash/` to the editor) lives in the repository's git directory, never in the
+  tracked files.
+- **Version control.** `editor.js` starts `git.js` at boot with four hooks: `flush` (write what is typed before a commit or merge), `rescan` (read the files again after a merge, or after another page of the same user changed them), `activePath` (to say when the open page changed upstream) and `toast`. An update with conflicts opens `merge.js`; **Publish…** in the branch panel opens `publish.js`.
+- **No workspace switching, service worker or install prompt** with the server: the workspace button's menu logs out.
+  The standalone app ([`../../standalone/`](../../standalone/README.md)) has them back: `backend.js`'s `standalone`
+  flag turns on md-editor's switching between browser storage (`HOME_WS`, a folder in IndexedDB) and folders on
+  disk, its version history from browser snapshots, the install items and a welcome page.
+- **Content Security Policy.** Scripts and stylesheets load only from the server; inline style
+  *attributes* are allowed (`style-src-attr 'unsafe-inline'`), because the diagram renderer and a few
+  rows draw with them. No inline `<style>` or script.
+- **HTML export** reads the stylesheet's source from `editor.css`, as md-editor read its `<style>`. Exports now
+  carry a search box: md-editor's exports allowed no script at all; these allow exactly the search script, by
+  its hash, and still no requests. A several-document export searches by document.
+
+Pictures are served from the working copy only as bytes for the editor to fetch
+(`Content-Disposition: attachment`, a sandbox policy), shown through `blob:` URLs. SVG and HTML
+can't be saved (S1).
