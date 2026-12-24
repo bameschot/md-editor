@@ -112,6 +112,8 @@ class Mirror:
         self.change_lock = lock_at(cfg.lock_path("users-file"))  # users-file commits (shared index file in system.git)
         self.last_fetch = 0  # the last fetch that worked
         self.last_try = 0  # the last one tried, worked or not: a failing upstream is tried once per FETCH_EVERY
+        self.started = 0  # fetches started so far: each has its number
+        self._good = 0  # the number of the last one that worked
         self._cache = (None, [])
         self.host = urlsplit(cfg.upstream()).netloc if "://" in cfg.upstream() else ""
 
@@ -133,11 +135,14 @@ class Mirror:
     def _auth(self, token, username) -> dict:
         return {"token": token, "username": username, "host": self.host} if token else {}
 
-    def refresh(self, token: str | None = None, username: str = "", force: bool = False, wait: bool = True) -> bool:
+    def refresh(self, token: str | None = None, username: str = "", force: bool = False, wait: bool = True, since: int | None = None) -> bool:
         """Fetch upstream branches into the mirror. Token hosts need a user's token; returns False
         when the fetch was skipped (no token). Unless forced, upstream is asked at most once per
         FETCH_EVERY, failing or not. `wait=False` (a reader's request): when another fetch is
-        running, don't queue behind it; the mirror as it is will do."""
+        running, don't queue behind it; the mirror as it is will do.
+        Forced, a fetch by someone else will do when it began after this was asked (or after fetch
+        number `since`): it saw all there was to see. So those who wait together share one."""
+        since = self.started if since is None else since
         if self.cfg.token_host and not token:
             return False
         if not force and util.now() - self.last_try < FETCH_EVERY:
@@ -145,11 +150,15 @@ class Mirror:
         if not self.lock.acquire(blocking=wait):
             return True
         try:
+            if force and self._good > since:
+                return True
             if not force and util.now() - self.last_try < FETCH_EVERY:
                 return True  # fetched while this one waited
             self.last_try = util.now()
+            self.started += 1  # before asking upstream
             self.git.run(["fetch", "-q", "--prune", "--no-tags", self.cfg.upstream(), "+refs/heads/*:refs/heads/*"],
                          git_dir=self.dir, **self._auth(token, username))
+            self._good = self.started
             self.last_fetch = util.now()
         finally:
             self.lock.release()

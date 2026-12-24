@@ -17,7 +17,7 @@
   open for review; for the server-hosted repo and in local mode a squash commit on top of main is
   pushed (or, with no remote, main moves to it). Afterwards the working copy is back on main and
   the bundle branch is deleted here and upstream; the next edit starts a new one. Edits made
-  while publishing stay on the draft.
+  while publishing stay on the draft. One publish lands at a time; see _publish().
 
 Server mode: the working copy belongs to the server, so `git add -A` takes everything in it.
 Local mode (E1, E2): the checkout is yours, so only paths the editor changed are committed (the
@@ -27,6 +27,7 @@ All local git commands on a working copy hold its lock (shared with file writes)
 pushes run outside it. Remote commands use only the acting user's token.
 """
 
+import contextlib
 import datetime
 import hashlib
 import logging
@@ -36,6 +37,7 @@ import re
 import stat
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 
 from . import util
 from .files import TMP_NAME
@@ -56,6 +58,7 @@ TITLE_MAX = 120
 DESCRIPTION_MAX = 4000
 PUBLISH_TRIES = 3
 PUBLISH_WAIT = 120  # seconds a publish waits for the ones before it
+HEAD_TRIES = 5  # looks at a pull request until the host has noticed what was just pushed to it
 OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 MAINTAIN_EVERY = 86400  # a working copy's git housekeeping, at most once a day, while its editor is away
 PRUNE_AFTER = "14.days.ago"  # unreachable objects (old stored versions, abandoned drafts) kept this long
@@ -111,6 +114,17 @@ def reads_only(args) -> bool:
     return args[0] in READS or args[:2] == ["symbolic-ref", "-q"]  # -q asks; without it HEAD is set
 
 
+@dataclass
+class Draft:
+    """What a publish puts on main: the draft with main merged in."""
+    branch: str
+    head: str
+    theirs: str | None  # main, as merged in
+    title: str
+    body: str
+    empty: bool = False  # main already has all of it
+
+
 class UserRepo:
     def __init__(self, svc, account: str, work: str, local: bool):
         self.svc = svc
@@ -120,6 +134,7 @@ class UserRepo:
         self.git = svc.local_git if local else svc.git
         self.lock = svc.spaces.lock(account)
         self.busy = threading.Lock()  # one background job per working copy at a time
+        self._landing = False  # publishing: a fetch leaves the pull request alone, publish() follows it
         self.state_path = os.path.join(svc.cfg.data_dir, "local-git.json") if local else os.path.join(svc.cfg.data_dir, "users", account, "git.json")
         st = util.read_json(self.state_path) or {}
         self.identity = st.get("identity") if isinstance(st.get("identity"), list) else None
@@ -415,8 +430,31 @@ class UserRepo:
         `force`: refresh the shared mirror even if another user's fetch just did (an explicit request).
         Without it (the background fetch, every editor's every fetch_interval), a copy whose branches
         did not move upstream is left alone, and the answer is None. Access is checked either way."""
-        cfg = self.svc.cfg
-        refs = None
+        got = self._bring(force)
+        if got is None:
+            return None
+        fetched, refs = got
+        if self.pr and not self._landing and not self.local and self.svc.cfg.token_host:
+            self._check_pr()
+        if not fetched:
+            self.svc.publish_status(self)  # when it was last looked at
+            return None
+        info = self.upstream_info()
+        up = info.get("sha") if info else None
+        if up and up != self.upstream_seen and info["behind"]:
+            self.upstream_seen = up
+            with self.lock:
+                self._save()
+            self.svc.events.publish(self.account, "upstream", info)
+        self.fetched_refs = refs  # only now: a fetch that failed on the way is done again
+        self.svc.publish_status(self)
+        return info
+
+    def _bring(self, force: bool, check: bool = True, since: int | None = None) -> tuple | None:
+        """Upstream's branches into this copy: (whether they had to be fetched, _mirror_refs()), or
+        None when that can't be (fetch_error or token_state says why). `check`: ask the host whether
+        this person still has access. `since`: see Mirror.refresh."""
+        cfg, refs = self.svc.cfg, None
         self.fetched_at = util.now()
         try:
             if self.local:
@@ -431,10 +469,10 @@ class UserRepo:
                         self.token_state = "missing"
                         return None
                     token, user = live
-                    if not self.svc.recheck(self.account, token):
+                    if check and not self.svc.recheck(self.account, token):
                         return None
                     auth = {"token": token, "username": user}
-                self.svc.mirror.refresh(auth.get("token"), auth.get("username", ""), force=force)
+                self.svc.mirror.refresh(auth.get("token"), auth.get("username", ""), force=force, since=since)
                 self.svc.auth.reconcile()
                 if not os.path.isdir(self.work):  # removed by reconcile
                     return None
@@ -449,21 +487,7 @@ class UserRepo:
                 self._token_rejected()
             self.svc.publish_status(self)
             return None
-        if self.pr and not self.local and cfg.token_host:
-            self._check_pr()
-        if refs is not None and refs == self.fetched_refs and not force:
-            self.svc.publish_status(self)  # when it was last looked at
-            return None
-        info = self.upstream_info()
-        up = info.get("sha") if info else None
-        if up and up != self.upstream_seen and info["behind"]:
-            self.upstream_seen = up
-            with self.lock:
-                self._save()
-            self.svc.events.publish(self.account, "upstream", info)
-        self.fetched_refs = refs  # only now: a fetch that failed on the way is done again
-        self.svc.publish_status(self)
-        return info
+        return force or refs is None or refs != self.fetched_refs, refs
 
     def upstream_info(self) -> dict | None:
         up = self.upstream_ref()
@@ -713,136 +737,226 @@ class UserRepo:
                 self.review = review
                 with self.lock:
                     self._save()
-            self.commit()  # before the queue: nobody has to wait for it
-            # One publish at a time per server: they all go to the same main, so racing only makes
-            # the losers merge and push again (and after PUBLISH_TRIES, give up). Queued, each one
-            # merges the newest main once and gets through. Pushes from outside are still retried.
-            if not self.svc.publish_lock.acquire(timeout=PUBLISH_WAIT):
-                raise GitCoreError("many people are publishing right now: try again in a moment", 409)
-            try:
-                return self._publish(title, description, review)
-            finally:
-                self.svc.publish_lock.release()
+            self.commit()  # before anything that can fail or take long
+            return self._publish(title, description, review)
         finally:
+            self._landing = False
             self.busy.release()
             self.svc.publish_status(self)
 
     def _publish(self, title, description, review) -> dict:
-        for attempt in range(PUBLISH_TRIES):
-            last = attempt == PUBLISH_TRIES - 1
-            if self.has_origin():
-                self.fetch(force=True)
-                if self.fetch_error:
-                    raise GitCoreError("could not reach upstream: " + self.fetch_error, 502)
-            with self.lock:
-                self.commit()
-                branch, head = self.current_branch(), self.head()
-                if not self.on_bundle(branch) or not head:
-                    raise GitCoreError("there is no draft to publish", 409)
-                target = self._target()
-                theirs = self.out(["rev-parse", target]) if target else None
-                if self.local and theirs:
-                    local_base = f"refs/heads/{self.base_branch()}"
-                    if target != local_base and self.ref_exists(local_base) and not self.ok(["merge-base", "--is-ancestor", local_base, theirs]):
-                        raise GitCoreError(f"your local {self.base_branch()} has commits that are not on the remote yet: push them first", 409)
-                if theirs and not self.ok(["merge-base", "--is-ancestor", theirs, head]):
-                    if target and not target.startswith("refs/remotes/"):
-                        raise GitCoreError(f"{self.base_branch()} has commits made outside the editor: merge it into {branch} first", 409)
-                    self._merge_in(head, theirs, publishing=True)
-                    head = self.head()
-                changes = self._changes_since(theirs, head)
-                if not changes:
-                    self._finish(branch, head, theirs)
-                    return {"published": False, "reason": f"{self.base_branch()} already has every change in this draft"}
-                title = title or self._suggest(changes, head, theirs)
-                body = "\n\n".join(x for x in (description, "Pages:\n" + self._change_list(changes)) if x)
+        """In three parts. Everyone publishes to the same main, so one at a time per server: racing
+        only makes the losers merge and push again (and after PUBLISH_TRIES, give up). But only what
+        has to be in turn is: the last merge of main and the landing. What takes long (above all
+        asking the host) comes before the queue, where conflicts show at once too, or after it.
+        Pushes to main from outside this server are not in the queue: those are retried."""
+        svc, pr, since = self.svc, None, 0
+        if not self.local:  # locally nobody else is waiting
+            since = svc.mirror.started
+            self.fetch(force=True)  # also: is this person still allowed to
+            self._main_known()
+            self._landing = True
+            draft = self._draft(title, description)
+            if draft.empty:
+                return self._nothing_new(draft)
             if self.strategy() == "pr":
-                out = self._publish_pr(branch, head, title, body, review, last)
-            else:
-                out = self._publish_direct(branch, head, theirs, title, body, last)
-            if out is not None:
-                return out
-        raise GitCoreError(f"{self.base_branch()} kept changing while publishing: try again", 409)
+                pr = self._open_pr(draft)
+                if review:
+                    return {"published": False, "review": True, "pr": self.pr}
+        if not svc.publish_lock.acquire(timeout=PUBLISH_WAIT):
+            raise GitCoreError("many people are publishing right now: try again in a moment", 409)
+        try:
+            for attempt in range(PUBLISH_TRIES):
+                last = attempt == PUBLISH_TRIES - 1
+                # A fetch of before will do while nobody published after it. If main did move
+                # otherwise, the push or the host's merge says so, and the next round asks again.
+                if self.has_origin():
+                    self._bring(True, check=False, since=max(since, svc.landed) if attempt == 0 else None)
+                    self._main_known()
+                draft = self._draft(title, description)
+                if draft.empty:
+                    break
+                if self.strategy() == "pr":
+                    landed = self._publish_pr(pr, draft, attempt > 0, last)
+                    if isinstance(landed, dict):
+                        return landed
+                else:
+                    landed = self._publish_direct(draft, last)
+                if landed:
+                    if not self.local:
+                        svc.landed = svc.mirror.started  # a fetch from here on has it
+                    break
+        finally:
+            svc.publish_lock.release()
+        return self._nothing_new(draft) if draft.empty else self._landed(draft, landed)
 
-    def _publish_direct(self, branch, head, theirs, title, body, last) -> dict | None:
-        """A squash commit on top of main: pushed to the remote, or (local, no remote) main moves."""
-        base = self.base_branch()
+    def _main_known(self) -> None:
+        """After a fetch for publishing: never go by what an old one left behind."""
+        if self.fetch_error:
+            raise GitCoreError("could not reach upstream: " + self.fetch_error, 502)
+        if self.token_state != "ok":
+            raise GitCoreError("log in again to publish: the host needs your token", 409)
+
+    def _draft(self, title, description) -> Draft:
+        """Commit, merge main in (409 with the conflicts), and what there is to publish then."""
         with self.lock:
-            tree = self.out(["rev-parse", f"{head}^{{tree}}"])
-            squash = self.out(["commit-tree", tree, *(["-p", theirs] if theirs else []), "-m", f"{title}\n\n{body}"], env=self.env())
+            self.commit()
+            branch, head = self.current_branch(), self.head()
+            if not self.on_bundle(branch) or not head:
+                raise GitCoreError("there is no draft to publish", 409)
+            target = self._target()
+            theirs = self.out(["rev-parse", target]) if target else None
+            if self.local and theirs:
+                local_base = f"refs/heads/{self.base_branch()}"
+                if target != local_base and self.ref_exists(local_base) and not self.ok(["merge-base", "--is-ancestor", local_base, theirs]):
+                    raise GitCoreError(f"your local {self.base_branch()} has commits that are not on the remote yet: push them first", 409)
+            if theirs and not self.ok(["merge-base", "--is-ancestor", theirs, head]):
+                if target and not target.startswith("refs/remotes/"):
+                    raise GitCoreError(f"{self.base_branch()} has commits made outside the editor: merge it into {branch} first", 409)
+                self._merge_in(head, theirs, publishing=True)
+                head = self.head()
+            changes = self._changes_since(theirs, head)
+            if not changes:
+                return Draft(branch, head, theirs, "", "", empty=True)
+            title = title or self._suggest(changes, head, theirs)
+            return Draft(branch, head, theirs, title, "\n\n".join(x for x in (description, "Pages:\n" + self._change_list(changes)) if x))
+
+    def _nothing_new(self, draft) -> dict:
+        self._drop_backup(draft.branch)
+        self._finish(draft.branch, draft.head, draft.theirs)
+        return {"published": False, "reason": f"{self.base_branch()} already has every change in this draft"}
+
+    def _landed(self, draft, squash) -> dict:
+        """The draft is on main (as commit `squash`, or True: through a pull request). Nobody waits
+        for what is left: the branch on the host goes, and the copy goes to the new main."""
+        out = {"published": True, "title": draft.title}
+        if squash is True:
+            out["pr"] = {**self.pr, "state": "merged"}
+        else:
+            out["commit"] = squash
+        self._drop_backup(draft.branch)
+        got = self._bring(True, check=False, since=None if self.local else self.svc.landed) if self.has_origin() else None
+        up = self.upstream_ref() if got else None
+        base = self.out(["rev-parse", up]) if up else None
+        if squash is True:
+            if not base:  # not reachable just now: the next fetch finds the pull request merged and goes on from there
+                return {**out, "kept_draft": False}
+        elif not base or not self.ok(["merge-base", "--is-ancestor", squash, base]):
+            base = squash
+        return {**out, "kept_draft": self._finish(draft.branch, draft.head, base)}
+
+    def _drop_backup(self, branch) -> None:
+        """Delete the draft's branch on the host."""
+        remote = self._remote() if branch and self.backup.get("branch") == branch else None
+        if remote:
+            url, auth = remote
+            if self.g(["push", "-q", "--no-verify", url, "--delete", f"refs/heads/{branch}"], check=False, **auth).returncode == 0:
+                self.g(["update-ref", "-d", f"refs/remotes/origin/{branch}"], check=False)
+
+    def _publish_direct(self, draft, last) -> str | None:
+        """A squash commit on top of main: pushed to the remote, or (local, no remote) main moves.
+        Returns it, or None when main moved first."""
+        base, theirs = self.base_branch(), draft.theirs
+        with self.lock:
+            tree = self.out(["rev-parse", f"{draft.head}^{{tree}}"])
+            squash = self.out(["commit-tree", tree, *(["-p", theirs] if theirs else []), "-m", f"{draft.title}\n\n{draft.body}"], env=self.env())
         if not self.has_origin():
             with self.lock:
                 p = self.g(["update-ref", "-m", "docs editor: publish", f"refs/heads/{base}", squash, theirs or ""], check=False)
             if p.returncode != 0:
                 return None if not last else self._raise_moved()
-        else:
-            remote = self._remote()
-            if not remote:
-                raise GitCoreError("log in again to publish: the host needs your token", 409)
-            url, auth = remote
-            p = self.g(["push", "-q", "--no-verify", url, f"{squash}:refs/heads/{base}"], check=False, **auth)
-            if p.returncode != 0:
-                err = p.stderr.decode("utf-8", "replace")
-                if lost_push_race(err):
-                    return None if not last else self._raise_moved()
-                if self._auth_failed(err):
-                    self._token_rejected()
-                if "protected" in err.lower() or "GH006" in err or "GH013" in err:
-                    raise GitCoreError(f"{base} is protected on the host, so it can't be pushed to directly", 409)
-                raise GitCoreError("publishing failed: " + ((err.strip().splitlines() or ["push failed"])[-1][:300]), 502)
-            if self.backup.get("branch") == branch:
-                self.g(["push", "-q", "--no-verify", url, "--delete", f"refs/heads/{branch}"], check=False, **auth)
-            self.fetch(force=True)
-        kept = self._finish(branch, head, squash)
-        return {"published": True, "commit": squash, "title": title, "kept_draft": kept}
+            return squash
+        remote = self._remote()
+        if not remote:
+            raise GitCoreError("log in again to publish: the host needs your token", 409)
+        url, auth = remote
+        p = self.g(["push", "-q", "--no-verify", url, f"{squash}:refs/heads/{base}"], check=False, **auth)
+        if p.returncode != 0:
+            err = p.stderr.decode("utf-8", "replace")
+            if lost_push_race(err):
+                return None if not last else self._raise_moved()
+            if self._auth_failed(err):
+                self._token_rejected()
+            if "protected" in err.lower() or "GH006" in err or "GH013" in err:
+                raise GitCoreError(f"{base} is protected on the host, so it can't be pushed to directly", 409)
+            raise GitCoreError("publishing failed: " + ((err.strip().splitlines() or ["push failed"])[-1][:300]), 502)
+        return squash
 
     def _raise_moved(self):
         raise GitCoreError(f"{self.base_branch()} kept changing while publishing: try again", 409)
 
-    def _publish_pr(self, branch, head, title, body, review, last) -> dict | None:
-        adapter = self.svc.auth.adapter
+    @contextlib.contextmanager
+    def _host(self):
+        """(adapter, token) for the host's API, with its errors as ours."""
+        adapter, live = self.svc.auth.adapter, self.svc.auth.live_token(self.account)
+        if not adapter or not live:
+            raise GitCoreError("log in again to publish: the host needs your token", 409)
+        try:
+            yield adapter, live[0]
+        except BadToken:
+            self.svc.end_sessions(self.account, "the host no longer accepts the token", "the host no longer accepts your token: log in again with a new one")
+            raise GitCoreError("the host no longer accepts your token: log in again", 401) from None
+        except HostError as e:
+            raise GitCoreError(f"the host: {e}", 502) from None
+
+    def _push_draft(self, draft) -> None:
         remote = self._remote()
-        if not adapter or not remote:
+        if not remote:
             raise GitCoreError("log in again to publish: the host needs your token", 409)
         url, auth = remote
-        token, base = auth["token"], self.base_branch()
-        p = self.g(["push", "-q", "--no-verify", "--force", url, f"{head}:refs/heads/{branch}"], check=False, **auth)
+        p = self.g(["push", "-q", "--no-verify", "--force", url, f"{draft.head}:refs/heads/{draft.branch}"], check=False, **auth)
         if p.returncode != 0:
             err = p.stderr.decode("utf-8", "replace")
             if self._auth_failed(err):
                 self._token_rejected()
             raise GitCoreError("pushing the draft failed: " + ((err.strip().splitlines() or ["push failed"])[-1][:300]), 502)
         with self.lock:
-            self.backup = {"at": util.now(), "branch": branch, "pushed": head, "ok": True, "error": ""}
+            self.backup = {"at": util.now(), "branch": draft.branch, "pushed": draft.head, "ok": True, "error": ""}
             self._save()
-        try:
+
+    def _open_pr(self, draft) -> PullRequest:
+        """Push the draft; its open pull request, or a new one."""
+        self._push_draft(draft)
+        with self._host() as (adapter, token):
             pr = None
-            if self.pr and self.pr.get("branch") == branch:
+            if self.pr and self.pr.get("branch") == draft.branch:
                 pr = adapter.pr_state(token, PullRequest(self.pr["number"], self.pr.get("url", ""), "open"))
                 pr = pr if pr.state == "open" else None
-            pr = pr or adapter.find_pr(token, branch, base) or adapter.create_pr(token, branch, base, title, body)
-            self._remember_pr(pr, branch)
-            if review:
-                return {"published": False, "review": True, "pr": self.pr}
+            base = self.base_branch()
+            pr = pr or adapter.find_pr(token, draft.branch, base) or adapter.create_pr(token, draft.branch, base, draft.title, draft.body)
+        self._remember_pr(pr, draft.branch)
+        return pr
+
+    def _publish_pr(self, pr, draft, again: bool, last: bool) -> dict | bool | None:
+        """Squash-merge the pull request. True, None when the host could not (main moved), or the
+        answer when it has to wait for a review. `again`: look the pull request up anew."""
+        pushed = False
+        if again:
+            pr = self._open_pr(draft)
+        elif self.backup.get("pushed") != draft.head:  # main was merged in, or more was typed
+            self._push_draft(draft)
+            pushed = True
+        with self._host() as (adapter, token):
             try:
-                adapter.merge_pr(token, pr, title, body, head)
+                try:
+                    adapter.merge_pr(token, pr, draft.title, draft.body, draft.head)
+                except NotMergeable:
+                    if not pushed:
+                        raise
+                    # Hosts notice a push to an open pull request a moment later.
+                    for _ in range(HEAD_TRIES):
+                        now = adapter.pr_state(token, pr)
+                        if now.head == draft.head or now.state != "open":
+                            break
+                        adapter.sleep(adapter.WAIT)
+                    adapter.merge_pr(token, pr, draft.title, draft.body, draft.head)
             except NeedsReview as e:
                 return {"published": False, "review": True, "pr": self.pr, "reason": str(e)}
             except NotMergeable as e:
                 if last:
                     raise GitCoreError(f"the host could not merge the pull request: {e}", 409) from None
                 return None
-        except BadToken:
-            self.svc.end_sessions(self.account, "the host no longer accepts the token", "the host no longer accepts your token: log in again with a new one")
-            raise GitCoreError("the host no longer accepts your token: log in again", 401) from None
-        except HostError as e:
-            raise GitCoreError(f"the host: {e}", 502) from None
-        done = self.pr
-        self.g(["push", "-q", "--no-verify", url, "--delete", f"refs/heads/{branch}"], check=False, **auth)
-        self.fetch(force=True)
-        up = self.upstream_ref()
-        kept = self._finish(branch, head, self.out(["rev-parse", up]) if up else None)
-        return {"published": True, "pr": {**done, "state": "merged"}, "title": title, "kept_draft": kept}
+        return True
 
     def _remember_pr(self, pr: PullRequest, branch: str) -> None:
         with self.lock:
@@ -887,6 +1001,8 @@ class UserRepo:
                     self.g(["branch", "-q", "-D", branch], check=False)
                 else:
                     kept = True
+            if kept and new_base:
+                self._go_on(branch, published, new_base)
             self.pr = None
             self.backup = {}
             if new_base:
@@ -895,6 +1011,19 @@ class UserRepo:
         self.svc.events.publish(self.account, "files", {})
         self.svc.publish_status(self)
         return kept
+
+    def _go_on(self, branch, published, new_base) -> None:
+        """A draft that goes on after `published` landed on main. Git doesn't know that the squash
+        commit there is this same work, and would find the pages edited since in conflict with it.
+        So merge main in as what it is: `published` and what others did since."""
+        head = self.head()
+        if self.current_branch() != branch or head == published or not self.ok(["merge-base", "--is-ancestor", published, head]):
+            return
+        try:
+            same = self.out(["commit-tree", f"{new_base}^{{tree}}", "-p", published, "-p", new_base, "-m", f"Merge {self.base_branch()} into {branch}"], env=self.env())
+            self._merge_in(head, same)
+        except (GitCoreError, GitError):  # others changed the same lines after it landed: for the next publish
+            log.info("the draft of %s goes on without the newest main", self.account)
 
     # ---- status ------------------------------------------------------------------------------
 
@@ -974,6 +1103,7 @@ class GitService:
         self.active: dict[str, float] = {}
         self._lock = threading.Lock()
         self.publish_lock = lock_at(cfg.lock_path("publish")) if cfg.mode == "server" else FileLock(None)  # see UserRepo.publish
+        self.landed = 0  # the mirror's last fetch (its number) that may not have the last publish yet
         self._stop = threading.Event()
         self._thread = None
         self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="git")

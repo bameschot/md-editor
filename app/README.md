@@ -74,6 +74,8 @@ Opening the app shows the repository as a documentation site; **Edit** (or `e`) 
 
 If someone published in between, `main` is merged in again and publishing is retried (last merge wins, Q14).
 
+When many publish at once, each waits its turn only for the last step (merging the newest `main` and landing on it). Checking access, pushing the draft, opening the pull request and cleaning up happen outside the queue. A publish that waits longer than two minutes is told to try again; its draft, and its pull request if one was opened, stay for the next try.
+
 ## Working together, and offline
 
 - **Presence.** Each editor's tab, sidebar row and page header show who else has that page open in the editor (initials, with the names on hover). Only a display name and a page path are shared, only between editors of this server, and only for pages that are on `main`: a page that exists only in someone's draft is never announced. Reading the site doesn't count; a page not heard from for 75 seconds is gone.
