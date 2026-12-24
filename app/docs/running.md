@@ -270,6 +270,9 @@ What `data_dir` holds, and what losing it means:
 | `secrets/` | the server key, access-key and secret hashes, the token store's server shares | every session ends; on server-hosted repos everyone needs new invites; on token hosts people just log in again |
 | `sessions/` | sessions | people log in again |
 | `mirror.git` | the shared copy of upstream | nothing: it is fetched again |
+| `locks/` | empty files that keep the server and the admin commands out of each other's way | nothing: they are made again |
+
+Keep `data_dir` on a local disk. On a network file system without file locks the server still runs (and logs a warning), but then stop it before `admin` commands that change something.
 
 Copy `data_dir` while the service is stopped, or from a filesystem snapshot. For the hosted repository on its own, `git -C data/repos/docs.git bundle create backup.bundle --all` works while it runs. Backups hold the secrets folder, so keep them as private as the server.
 

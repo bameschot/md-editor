@@ -76,6 +76,10 @@ class Config:
     def hosted_repo(self) -> str:
         return os.path.join(self.data_dir, "repos", "docs.git")
 
+    def lock_path(self, name: str) -> str:
+        """A lock file: `users-file`, `mirror`, `publish`, or `copy-<account>` for a working copy."""
+        return os.path.join(self.data_dir, "locks", name)
+
     def upstream(self) -> str:
         """The URL or path git talks to."""
         return self.hosted_repo if self.kind == "hosted" else self.upstream_url

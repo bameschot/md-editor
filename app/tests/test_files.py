@@ -2,6 +2,7 @@ import os
 import unittest
 
 from app.server.files import TRASH_NAME, FileError, Tree, check_path, image_type
+from app.server.locks import FileLock
 from app.tests.support import tempdir
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
@@ -33,7 +34,7 @@ class TreeTest(unittest.TestCase):
         self.outside = os.path.join(self.tmp.name, "secret.md")
         with open(self.outside, "w") as f:
             f.write("outside")
-        self.t = Tree(self.root, "test-" + os.path.basename(self.tmp.name))
+        self.t = Tree(self.root, FileLock(None, reentrant=True))
 
     def tearDown(self):
         self.tmp.cleanup()

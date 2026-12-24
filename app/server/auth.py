@@ -57,6 +57,7 @@ class Auth:
         self._live = {}  # account -> (token, git user, expires): memory only (N3)
         self._checked = {}  # account -> when a viewer's token was last checked with the host
         self.on_purge = lambda account: None  # set by the app: forget the account's git state
+        self.copy_lock = None  # set by the app: account -> the lock of its working copy
         self._launch = None  # local mode: (token, expires)
 
     # ---- token hosts -------------------------------------------------------------------
@@ -344,8 +345,10 @@ class Auth:
         self.accounts.delete(account)
         util.remove(os.path.join(self.marks, account))
         work = os.path.join(self.cfg.data_dir, "users", account)
-        if os.path.isdir(work) and not os.path.islink(work):
-            shutil.rmtree(work)
+        with self.copy_lock(account) as lock:  # what is being saved or committed there finishes first
+            if os.path.isdir(work) and not os.path.islink(work):
+                shutil.rmtree(work)
+            lock.delete_file()
 
     def reconcile(self) -> list[str]:
         """After a mirror refresh: registered accounts whose record is gone are removed (N5).

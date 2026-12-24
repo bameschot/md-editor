@@ -38,9 +38,10 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from . import util
-from .files import TMP_NAME, lock_for
+from .files import TMP_NAME
 from .gitrun import GitError, lost_push_race
 from .hosts import BadToken, HostError, NeedsReview, NotMergeable, PullRequest
+from .locks import FileLock, lock_at
 
 log = logging.getLogger("docs-editor")
 
@@ -106,7 +107,7 @@ class UserRepo:
         self.work = work
         self.local = local
         self.git = svc.local_git if local else svc.git
-        self.lock = lock_for("local" if local else account)
+        self.lock = svc.spaces.lock(account)
         self.busy = threading.Lock()  # one background job per working copy at a time
         self.state_path = os.path.join(svc.cfg.data_dir, "local-git.json") if local else os.path.join(svc.cfg.data_dir, "users", account, "git.json")
         st = util.read_json(self.state_path) or {}
@@ -957,7 +958,7 @@ class GitService:
         self.repos: dict[str, UserRepo] = {}
         self.active: dict[str, float] = {}
         self._lock = threading.Lock()
-        self.publish_lock = threading.Lock()  # see UserRepo.publish
+        self.publish_lock = lock_at(cfg.lock_path("publish")) if cfg.mode == "server" else FileLock(None)  # see UserRepo.publish
         self._stop = threading.Event()
         self._thread = None
         self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="git")

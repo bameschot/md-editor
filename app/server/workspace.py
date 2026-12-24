@@ -5,6 +5,7 @@ mirror's objects), made on first use. Local mode: the user's own checkout. The s
 JSON map kept per user on the server, never in the repo and never in the browser's shared storage.
 """
 
+import hashlib
 import json
 import os
 import shutil
@@ -12,6 +13,7 @@ import threading
 
 from . import util
 from .files import Tree
+from .locks import lock_at
 
 MAX_STATE = 2 << 20
 MAX_KEY = 200
@@ -28,14 +30,21 @@ class Workspaces:
         self.cfg = cfg
         self.git = git
         self.mirror = mirror
-        self._locks = {}
+        self._state_locks = {}  # account -> the lock for merging into its state file
         self._guard = threading.Lock()
         self._local_git_dir = None
         self.on_change = lambda account, paths: None  # set by the app: autocommits
 
-    def _lock(self, account):
-        with self._guard:
-            return self._locks.setdefault(account, threading.Lock())
+    def lock(self, account: str):
+        """The one lock of an account's working copy: file writes, git commands, making it and
+        removing it never interleave, not with an admin command in another process either."""
+        if self.cfg.mode == "local":  # the data folder is shared by every checkout you open
+            name = "local-" + hashlib.sha256(os.path.realpath(self.cfg.local_checkout).encode()).hexdigest()[:16]
+        elif util.valid_account_key(account):
+            name = "copy-" + account
+        else:
+            raise WorkspaceError("bad account")
+        return lock_at(self.cfg.lock_path(name), reentrant=True)
 
     def user_dir(self, account: str) -> str:
         if not util.valid_account_key(account):
@@ -53,12 +62,21 @@ class Workspaces:
             if self._local_git_dir is None:
                 # The checkout may be a worktree, whose .git is a file: ask git where its directory is.
                 self._local_git_dir = self.git.out(["rev-parse", "--absolute-git-dir"], cwd=self.cfg.local_checkout).strip()
-            return Tree(self.cfg.local_checkout, "local", self._local_git_dir, on_change=lambda paths: self.on_change(account, paths))
+            return Tree(self.cfg.local_checkout, self.lock(account), self._local_git_dir, on_change=lambda paths: self.on_change(account, paths))
         work = self.work_dir(account)
-        with self._lock(account):
-            if not os.path.isdir(os.path.join(work, ".git")):
-                self._clone(account, work, token, username)
-        return Tree(work, account, on_change=lambda paths: self.on_change(account, paths))
+        lock = self.lock(account)
+        if not os.path.isdir(os.path.join(work, ".git")):  # it appears complete, by a rename
+            self._check_registered(account)
+            with lock:
+                if not os.path.isdir(os.path.join(work, ".git")):
+                    self._check_registered(account)
+                    self._clone(account, work, token, username)
+        return Tree(work, lock, on_change=lambda paths: self.on_change(account, paths))
+
+    def _check_registered(self, account: str) -> None:
+        """A request on its way while the person was removed must not bring their copy back."""
+        if not os.path.exists(os.path.join(self.cfg.secrets_dir, "registered", account)):
+            raise WorkspaceError("log in again", 401)
 
     def _clone(self, account, work, token, username):
         if self.cfg.token_host and not token:
@@ -102,7 +120,9 @@ class Workspaces:
             raise WorkspaceError("bad state change")
         if not all(isinstance(k, str) and isinstance(v, str) and 0 < len(k) <= MAX_KEY for k, v in set_items.items()) or not all(isinstance(k, str) for k in delete):
             raise WorkspaceError("state must map short names to strings")
-        with self._lock("state:" + account):
+        with self._guard:
+            lock = self._state_locks.setdefault(account, threading.Lock())
+        with lock:
             items = self.get_state(account)
             for k in delete:
                 items.pop(k, None)

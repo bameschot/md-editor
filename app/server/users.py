@@ -14,12 +14,12 @@ the mirror is fetched again. Nothing derived from a token is ever written to the
 import json
 import os
 import re
-import threading
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from . import util
 from .gitrun import GitError, lost_push_race
+from .locks import lock_at
 
 USERS_PATH = ".docs-editor/users.json"
 HOSTS = ("github", "gitlab", "gitea", "azure", "server")
@@ -108,8 +108,8 @@ class Mirror:
         self.git = git
         self.dir = cfg.mirror_dir
         self.system = os.path.join(cfg.data_dir, "system.git")
-        self.lock = threading.Lock()  # mirror fetches
-        self.change_lock = threading.Lock()  # users-file commits (shared index file in system.git)
+        self.lock = lock_at(cfg.lock_path("mirror"))  # mirror fetches
+        self.change_lock = lock_at(cfg.lock_path("users-file"))  # users-file commits (shared index file in system.git)
         self.last_fetch = 0  # the last fetch that worked
         self.last_try = 0  # the last one tried, worked or not: a failing upstream is tried once per FETCH_EVERY
         self._cache = (None, [])
@@ -162,8 +162,9 @@ class Mirror:
     def users(self) -> list[User]:
         """The users file as it is on upstream main (cached per commit)."""
         head = self.head()
-        if head and head == self._cache[0]:
-            return self._cache[1]
+        at, cached = self._cache  # read once: another thread may replace it
+        if head and head == at:
+            return cached
         users = self._users_at(head)
         self._cache = (head, users)
         return users

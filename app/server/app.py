@@ -73,6 +73,7 @@ class App:
     def __init__(self, cfg, get=None, send=None):
         self.cfg = cfg
         util.ensure_dir(cfg.data_dir)
+        util.ensure_dir(os.path.join(cfg.data_dir, "locks"))
         key = load_server_key(cfg.secrets_dir)
         self.tokens = TokenStore(cfg.secrets_dir, key)
         self.sessions = SessionStore(cfg.secrets_dir, key, cfg.session_idle_hours * 3600, cfg.session_max_days * 86400)
@@ -85,6 +86,7 @@ class App:
         self.adapter = adapter_for(cfg, get, send) if get else adapter_for(cfg)
         self.auth = Auth(cfg, self.tokens, self.sessions, self.accounts, self.mirror, self.adapter)
         self.spaces = Workspaces(cfg, self.local_git or self.git, self.mirror)
+        self.auth.copy_lock = self.spaces.lock
         self.quota = Quota((cfg.quota_mb << 20) if cfg.mode == "server" else 0, self.spaces.user_dir)
         self.events = EventBus()
         self.gitsvc = GitService(cfg, self.git, self.local_git, self.mirror, self.auth, self.events, self.spaces)
@@ -609,7 +611,12 @@ class App:
         # a later three-way merge can start from (the offline queue sends it back).
         if (req.arg("path") or "").lower().endswith(".md"):
             g = self.local_git if self.cfg.mode == "local" else self.git
-            g.out(["hash-object", "-w", "--stdin"], cwd=tree.root, stdin=req.body)
+            try:
+                g.out(["hash-object", "-w", "--stdin"], cwd=tree.root, stdin=req.body)
+            except (GitError, OSError):
+                if os.path.isdir(tree.root):
+                    raise
+                raise HTTPError(401, "log in again") from None  # the person was removed just now
         # A page's stored version costs about its size again (until the next count, which sees what git compressed).
         self.quota.note(account, len(req.body) - old + (len(req.body) if (req.arg("path") or "").lower().endswith(".md") else 0))
         # The id the conditional write above compares with (git's SHA-1 blob id, whatever the repo's format).

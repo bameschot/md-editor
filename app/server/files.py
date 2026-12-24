@@ -17,7 +17,6 @@ import os
 import secrets
 import shutil
 import stat
-import threading
 
 TRASH = ".trash"
 TRASH_NAME = "docs-editor-trash"
@@ -83,26 +82,17 @@ def ext_of(name: str) -> str:
     return name[i:].lower() if i > 0 else ""
 
 
-_locks: dict = {}
-_locks_guard = threading.Lock()
-
-
-def lock_for(key: str) -> threading.RLock:
-    """The one lock of a working copy: file writes and git commands on it never interleave."""
-    with _locks_guard:
-        return _locks.setdefault(key, threading.RLock())
-
-
 class Tree:
-    """One working copy. All operations of one user run under its lock (no interleaved writes).
+    """One working copy. All operations of one user run under its lock (Workspaces.lock), which git
+    commands on it take too: no interleaved writes.
     `on_change(paths)` hears about every change (still under the lock), for autocommits."""
 
-    def __init__(self, root: str, key: str, git_dir: str | None = None, on_change=None):
+    def __init__(self, root: str, lock, git_dir: str | None = None, on_change=None):
         self.root = os.path.realpath(root)
         gd = os.path.realpath(git_dir or os.path.join(root, ".git"))
         self.trash = os.path.join(gd, TRASH_NAME)
         self.tmp = os.path.join(gd, TMP_NAME)  # temp files stay out of the tracked tree
-        self.lock = lock_for(key)
+        self.lock = lock
         self.on_change = on_change or (lambda paths: None)
 
     # ---- descriptor walking -------------------------------------------------------------------
@@ -111,7 +101,10 @@ class Tree:
         """The descriptor to start from and the remaining parts (the trash has its own root)."""
         if parts and parts[0] == TRASH:
             return self._trash_fd(), parts[1:]
-        return os.open(self.root, _O_DIR), parts
+        try:
+            return os.open(self.root, _O_DIR), parts
+        except FileNotFoundError:  # the person was removed while this request waited
+            raise FileError("log in again", 401) from None
 
     def _trash_fd(self) -> int:
         os.makedirs(self.trash, 0o700, exist_ok=True)
