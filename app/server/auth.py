@@ -54,6 +54,8 @@ class Auth:
         self.marks = util.ensure_dir(os.path.join(cfg.secrets_dir, "registered"))
         self._pending = {}  # ticket -> (expires, token, check): memory only, never on disk
         self._lock = threading.Lock()
+        self._marked = object()  # another one after every registration
+        self._reconciled = None  # (_marked, main's commit) as reconcile() last found everyone in order
         self._live = {}  # account -> (token, git user, expires): memory only (N3)
         self._checked = {}  # account -> when a viewer's token was last checked with the host
         self.on_purge = lambda account: None  # set by the app: forget the account's git state
@@ -325,6 +327,7 @@ class Auth:
 
     def _mark(self, account):
         util.atomic_write(os.path.join(self.marks, account), b"")
+        self._marked = object()  # after it: compared again, should main have moved meanwhile
 
     def registered_accounts(self) -> list[str]:
         return sorted(n for n in os.listdir(self.marks) if util.valid_account_key(n))
@@ -353,12 +356,16 @@ class Auth:
     def reconcile(self) -> list[str]:
         """After a mirror refresh: registered accounts whose record is gone are removed (N5).
         Viewers have no record and are not affected."""
-        if self.cfg.mode == "local" or not self.mirror.head():  # no upstream main yet: nothing to compare
+        if self.cfg.mode == "local":
+            return []
+        now = (self._marked, self.mirror.head())  # before looking
+        if not now[1] or now == self._reconciled:  # no upstream main yet, or the same one: nothing to compare
             return []
         present = {u.account for u in self.mirror.users()}
         gone = [a for a in self.registered_accounts() if a not in present]
         for a in gone:
             self.purge(a)
+        self._reconciled = now
         return gone
 
     def remove_user(self, account: str, token: str | None = None, username: str = "") -> bool:
