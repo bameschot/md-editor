@@ -422,6 +422,7 @@ function showMissing() {
 async function route(scroll = true) {
   const u = new URL(location.href);
   if (u.searchParams.has('edit') && isEditor) {
+    setMode('edit');   // at once, not the site first
     loadEditor().catch(() => {});   // edit() says so
     if (!nav) { try { await loadNav(); } catch { /* the editor opens without a page */ } }   // the URL's page is looked up in it
     await edit(pathForUrl(u.pathname), false);
