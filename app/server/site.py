@@ -13,9 +13,11 @@ folder and SUMMARY.md are left out of the nav; `.docs-editor/` never appears any
 
 import hashlib
 import json
+import os
 import posixpath
 import re
 import threading
+import time
 from collections import OrderedDict
 from urllib.parse import quote
 
@@ -25,6 +27,10 @@ from .files import IMAGE_TYPES, FileError, check_path, ext_of, image_type
 PARSE_CACHE = 20000
 MAX_RESULTS = 50
 NAV_CACHE = 4  # commits whose finished nav is kept
+UPDATED_CACHE = 20000  # pages (at a commit) whose last change is remembered
+TEXT_CACHE = 32 << 20  # bytes of page text kept, by blob id
+OVERLAY_CACHE = 1000  # editors whose changes to main are remembered
+OVERLAY_FOR = 60  # seconds at most, should anything but this server change a working copy
 DOC_EXT = ".md"
 
 
@@ -44,13 +50,14 @@ def doc_url(path: str) -> str:
 class View:
     """What one user sees: {path: entry} for documents and other files, and where they come from."""
 
-    def __init__(self, base: str | None, docs: dict, files: dict, drafts: set, source, plain: bool = False):
+    def __init__(self, base: str | None, docs: dict, files: dict, drafts: set, source, plain: bool = False, ids: dict | None = None):
         self.base = base
         self.docs = docs  # path -> mdindex.Doc
         self.files = files  # path -> size, for non-document files (pictures, downloads)
         self.drafts = drafts  # paths that differ from main (editors only)
         self.source = source
         self.plain = plain  # exactly the base commit: nothing added, changed or deleted on top
+        self.ids = ids or {}  # path -> blob id of the base commit's documents (shared: read only)
 
 
 class SiteService:
@@ -62,8 +69,12 @@ class SiteService:
         self.spaces = spaces
         self.templates = templates
         self._parsed: OrderedDict = OrderedDict()  # (blob id, path) -> Doc
-        self._bases: OrderedDict = OrderedDict()  # (git dir, commit) -> (docs, files)
+        self._bases: OrderedDict = OrderedDict()  # (git dir, commit) -> (docs, files, blob ids)
         self._navs: OrderedDict = OrderedDict()  # commit -> its nav as JSON
+        self._overlays: OrderedDict = OrderedDict()  # working copy -> (its version, base, when, what differs)
+        self._texts: OrderedDict = OrderedDict()  # blob id -> bytes
+        self._texts_size = 0
+        self._updated: OrderedDict = OrderedDict()  # (commit, path) -> who changed the page last
         self._lock = threading.Lock()
         self._nav_lock = threading.Lock()  # one nav is built at a time: the others asking for it wait
 
@@ -120,7 +131,7 @@ class SiteService:
         if missing:
             for (bid, path), data in zip(missing, self._cat_blobs(g, [b for b, _ in missing], git_dir, cwd)):
                 docs[path] = self._parse(bid, path, data)
-        result = (docs, files)
+        result = (docs, files, {path: bid for bid, path in want})
         with self._lock:
             self._bases[key] = result
             while len(self._bases) > 8:
@@ -171,8 +182,8 @@ class SiteService:
         head = self.mirror.head()
         if not head:
             return View(None, {}, {}, set(), ("mirror", self.mirror.dir))
-        docs, files = self._base_index(head, self.mirror.dir, None, False)
-        return View(head, dict(docs), dict(files), set(), ("mirror", self.mirror.dir), plain=True)
+        docs, files, ids = self._base_index(head, self.mirror.dir, None, False)
+        return View(head, dict(docs), dict(files), set(), ("mirror", self.mirror.dir), plain=True, ids=ids)
 
     def main_paths(self):
         """The paths of the pages on main (read only: it is the shared index itself)."""
@@ -195,10 +206,46 @@ class SiteService:
         return self._overlay(tree, base, tree.root, True, git_dir_for_base=None)
 
     def _overlay(self, tree, base, work, local, git_dir_for_base) -> View:
+        docs, files, ids = {}, {}, {}
+        if base:
+            docs, files, ids = self._base_index(base, git_dir_for_base, None if git_dir_for_base else work, local)
+            docs, files = dict(docs), dict(files)
+        gone, my_docs, my_files, plain = self._changes(tree, base, work, local)
+        for path in gone:
+            docs.pop(path, None)
+            files.pop(path, None)
+        docs.update(my_docs)
+        files.update(dict.fromkeys(my_files, 0))
+        return View(base, docs, files, my_docs.keys() | my_files, ("work", tree), plain, ids)
+
+    def _changes(self, tree, base, work, local) -> tuple:
+        """_find_changes(), remembered until the working copy or main changes. Only on the server:
+        a local checkout is also changed by whatever else you use."""
+        if local or not base:
+            return self._find_changes(tree, base, work, local)
+        version, now = tree.lock.version, time.monotonic()  # the version from before looking
+        with self._lock:
+            hit = self._overlays.get(work)
+            if hit and hit[0] is version and hit[1] == base and 0 <= now - hit[2] < OVERLAY_FOR:
+                self._overlays.move_to_end(work)
+                return hit[3]
+        found = self._find_changes(tree, base, work, local)
+        with self._lock:
+            self._overlays[work] = (version, base, now, found)
+            self._overlays.move_to_end(work)
+            while len(self._overlays) > OVERLAY_CACHE:
+                self._overlays.popitem(last=False)
+        return found
+
+    def forget(self, account: str) -> None:
+        with self._lock:
+            self._overlays.pop(os.path.realpath(self.spaces.work_dir(account)), None)
+
+    def _find_changes(self, tree, base, work, local) -> tuple:
+        """What differs from main in a working copy: (paths deleted, {path: Doc} of the documents and
+        the set of the other files added or changed, whether it is nothing at all)."""
         g = self._git(local)
         if base:
-            docs, files = self._base_index(base, git_dir_for_base, None if git_dir_for_base else work, local)
-            docs, files = dict(docs), dict(files)
             # The user's own changes: against where their branch left main (files that only changed
             # upstream show main's newer version, not a stale copy marked as a draft).
             mb = g.run(["merge-base", "HEAD", base], cwd=work, check=False)
@@ -206,30 +253,28 @@ class SiteService:
             changed = g.run(["diff", "--name-status", "-z", "--no-renames", since], cwd=work).stdout.decode("utf-8", "replace").split("\0")
             changes = [(changed[i], changed[i + 1]) for i in range(0, len(changed) - 1, 2)]
         else:
-            docs, files, changes = {}, {}, []
+            changes = []
             for e in tree.tree():
                 if not e["d"] and not e["p"].startswith(".trash"):
                     changes.append(("A", e["p"]))
         untracked = g.run(["ls-files", "-z", "--others", "--exclude-standard"], cwd=work).stdout.decode("utf-8", "replace").split("\0")
         changes += [("A", p) for p in untracked if p]
-        drafts = set()
+        gone, my_docs, my_files = set(), {}, set()
         changes = [(code, path) for code, path in changes if self._public(path)]
         plain = base is not None and not changes
         texts = self._read_drafts(tree, [p for code, p in changes if code != "D" and p.lower().endswith(DOC_EXT)])
         for code, path in changes:
             if code == "D":
-                docs.pop(path, None)
-                files.pop(path, None)
+                gone.add(path)
                 continue
             if path.lower().endswith(DOC_EXT):
                 data = texts.get(path)
                 if data is None:
                     continue
-                docs[path] = self._parse(blob_id(data), path, data)
+                my_docs[path] = self._parse(blob_id(data), path, data)
             else:
-                files[path] = 0
-            drafts.add(path)
-        return View(base, docs, files, drafts, ("work", tree), plain)
+                my_files.add(path)
+        return gone, my_docs, my_files, plain
 
     @staticmethod
     def _read_drafts(tree, paths) -> dict:
@@ -338,12 +383,30 @@ class SiteService:
             return data
         if v.base is None:
             raise FileError("not found", 404)
+        bid = v.ids.get(path)
+        if bid:
+            with self._lock:
+                data = self._texts.get(bid)
+                if data is not None:
+                    self._texts.move_to_end(bid)
+                    return data
         g = self.local_git if self.cfg.mode == "local" else self.git
         loc = {"git_dir": src} if kind == "mirror" else ({"cwd": src.root} if self.cfg.mode == "local" else {"git_dir": self.mirror.dir})
         p = g.run(["cat-file", "blob", f"{v.base}:{path}"], check=False, **loc)
         if p.returncode != 0:
             raise FileError("not found", 404)
+        if bid:
+            self._keep_text(bid, p.stdout)
         return p.stdout
+
+    def _keep_text(self, bid: str, data: bytes) -> None:
+        with self._lock:
+            if bid in self._texts or len(data) > TEXT_CACHE // 8:
+                return
+            self._texts[bid] = data
+            self._texts_size += len(data)
+            while self._texts_size > TEXT_CACHE:
+                self._texts_size -= len(self._texts.popitem(last=False)[1])
 
     def page(self, v: View, path: str) -> dict:
         check_path(path)
@@ -372,6 +435,12 @@ class SiteService:
         """Who changed the page last on main (or the user's own branch for a draft)."""
         if v.base is None:
             return None
+        key = (v.base, path)  # a commit's history never changes
+        with self._lock:
+            hit = self._updated.get(key)
+            if hit:
+                self._updated.move_to_end(key)
+                return hit
         kind, src = v.source
         g = self.local_git if self.cfg.mode == "local" else self.git
         loc = {"git_dir": src} if kind == "mirror" else ({"cwd": src.root})
@@ -379,7 +448,12 @@ class SiteService:
         parts = p.stdout.decode("utf-8", "replace").strip().split("\0")
         if p.returncode != 0 or len(parts) != 3:
             return None
-        return {"name": parts[0], "at": int(parts[1]), "commit": parts[2]}
+        info = {"name": parts[0], "at": int(parts[1]), "commit": parts[2]}
+        with self._lock:
+            self._updated[key] = info
+            while len(self._updated) > UPDATED_CACHE:
+                self._updated.popitem(last=False)
+        return info
 
     def updated_many(self, v: View, paths) -> dict:
         """updated() for many pages in one walk over the history (one git call, not one per page):

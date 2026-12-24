@@ -100,6 +100,17 @@ def _split_z(out: bytes) -> list[str]:
     return [x for x in out.decode("utf-8", "replace").split("\0") if x]
 
 
+# git commands that change neither the files, the index nor HEAD of the copy they run in (at most its
+# objects, its remote branches or the remote). Any other one ends what is remembered about the copy
+# (FileLock.changed), so one missing here costs time, never a stale page. Keep it that way round.
+READS = {"cat-file", "check-ref-format", "commit-tree", "diff", "fetch", "for-each-ref", "grep", "hash-object", "log", "ls-files",
+         "ls-tree", "merge-base", "merge-tree", "push", "remote", "rev-list", "rev-parse", "status", "var"}
+
+
+def reads_only(args) -> bool:
+    return args[0] in READS or args[:2] == ["symbolic-ref", "-q"]  # -q asks; without it HEAD is set
+
+
 class UserRepo:
     def __init__(self, svc, account: str, work: str, local: bool):
         self.svc = svc
@@ -132,10 +143,14 @@ class UserRepo:
     # ---- small helpers ---------------------------------------------------------------------
 
     def g(self, args, **kw):
-        return self.git.run(args, cwd=self.work, **kw)
+        try:
+            return self.git.run(args, cwd=self.work, **kw)
+        finally:
+            if not reads_only(args):
+                self.lock.changed()
 
     def out(self, args, **kw) -> str:
-        return self.git.out(args, cwd=self.work, **kw)
+        return self.g(args, **kw).stdout.decode("utf-8", "replace").strip()
 
     def ok(self, args) -> bool:
         return self.g(args, check=False).returncode == 0

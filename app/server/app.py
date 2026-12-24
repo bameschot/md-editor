@@ -100,6 +100,7 @@ class App:
             self.gitsvc.forget(account)
             self.presence.leave(account)
             self.quota.forget(account)
+            self.site.forget(account)
 
         self.auth.on_purge = purge
         self.login_limit = RateLimit(10, 60)

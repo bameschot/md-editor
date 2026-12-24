@@ -71,6 +71,7 @@ class Workspaces:
                 if not os.path.isdir(os.path.join(work, ".git")):
                     self._check_registered(account)
                     self._clone(account, work, token, username)
+                    lock.changed()  # another copy than the one before, if there was one
         return Tree(work, lock, on_change=lambda paths: self.on_change(account, paths))
 
     def _check_registered(self, account: str) -> None:

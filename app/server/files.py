@@ -12,6 +12,7 @@ The editor's trash (`.trash/…` to the client) lives in the repository's git di
 and private to this working copy.
 """
 
+import contextlib
 import errno
 import os
 import secrets
@@ -94,6 +95,19 @@ class Tree:
         self.tmp = os.path.join(gd, TMP_NAME)  # temp files stay out of the tracked tree
         self.lock = lock
         self.on_change = on_change or (lambda paths: None)
+
+    @contextlib.contextmanager
+    def _changing(self):
+        """Under the lock, for whatever changes files: also one that fails halfway counts as a change."""
+        with self.lock:
+            try:
+                yield
+            finally:
+                self.lock.changed()
+
+    def _tell(self, paths) -> None:
+        self.lock.changed()  # first: whoever hears of the change may look at once
+        self.on_change(paths)
 
     # ---- descriptor walking -------------------------------------------------------------------
 
@@ -249,7 +263,7 @@ class Tree:
 
     def write(self, p: str, data: bytes) -> int:
         """Write a file atomically (creating folders above it). Returns the new mtime in ms."""
-        with self.lock:
+        with self._changing():
             pfd, name = self._parent(p, create=True)
             try:
                 self.check_content(name, data)
@@ -284,7 +298,7 @@ class Tree:
             finally:
                 os.close(pfd)
             if not p.startswith(TRASH + "/"):
-                self.on_change([p])
+                self._tell([p])
             return mtime
 
     def exists(self, p: str) -> bool:
@@ -312,7 +326,7 @@ class Tree:
                 os.close(pfd)
 
     def mkdir(self, p: str) -> None:
-        with self.lock:
+        with self._changing():
             parts = check_path(p)
             root, rest = self._root_fd(parts)
             try:
@@ -322,7 +336,7 @@ class Tree:
 
     def move(self, src: str, dst: str) -> None:
         """Move a file or folder (the trash included). Never overwrites."""
-        with self.lock:
+        with self._changing():
             sfd, sname = self._parent(src)
             try:
                 dfd, dname = self._parent(dst, create=True)
@@ -341,7 +355,7 @@ class Tree:
                     os.close(dfd)
             finally:
                 os.close(sfd)
-            self.on_change([q for q in (src, dst) if not q.startswith(TRASH + "/")])
+            self._tell([q for q in (src, dst) if not q.startswith(TRASH + "/")])
 
     @staticmethod
     def _same_name(sfd, sname, dfd, dname) -> bool:
@@ -351,7 +365,7 @@ class Tree:
         return (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
 
     def remove(self, p: str, recursive: bool = False) -> None:
-        with self.lock:
+        with self._changing():
             pfd, name = self._parent(p)
             try:
                 st = self._lstat(pfd, name)
@@ -370,4 +384,4 @@ class Tree:
             finally:
                 os.close(pfd)
             if not p.startswith(TRASH + "/"):
-                self.on_change([p])
+                self._tell([p])

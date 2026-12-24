@@ -35,6 +35,12 @@ class FileLock:
         self._threads = threading.RLock() if reentrant else threading.Lock()
         self._depth = 0  # how often the thread that has it took it
         self._fd = None
+        self.version = object()  # another one after every change to what the lock guards, for caches
+
+    def changed(self) -> None:
+        """What the lock guards was changed (or may have been): call it after the change and before
+        telling anyone. A cache takes `version` before it looks, and holds while that is the one."""
+        self.version = object()
 
     def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
         end = time.monotonic() + timeout if blocking and timeout >= 0 else None
