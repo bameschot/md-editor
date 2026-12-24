@@ -103,7 +103,7 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = True
     request_queue_size = 64
 
-    def __init__(self, addr, app, ssl_ctx=None, max_connections=512):
+    def __init__(self, addr, app, ssl_ctx=None, max_connections=2000):
         if ":" in addr[0]:
             self.address_family = socket.AF_INET6
         self.app = app
