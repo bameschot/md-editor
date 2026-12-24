@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from app.server.users import USERS_PATH, parse_users, remove_user
+from app.server.users import USERS_PATH, UsersUnreadable, parse_users, remove_user
 from app.tests.support import Running, bare_repo_with_users, git_show, make_config, tempdir
 
 SECRET = "correct horse battery staple"
@@ -116,8 +116,10 @@ class HostedServerTest(unittest.TestCase):
             {"host": "nope", "id": "b2", "login": "bad"},
             {"host": "server", "id": "a1", "login": "dup"},
             "junk"]}).encode())
-        self.assertEqual([(u.login, u.registered) for u in users], [("ok", 0)])
-        self.assertEqual(parse_users(b"not json"), [])
+        self.assertEqual([(u.login, u.registered) for u in users.users], [("ok", 0)])
+        self.assertEqual(len(users.odd), 3, "set apart, not dropped")
+        for bad in (b"not json", b"", b"[]", b"{}", b"[" * 100000, b'{"users": {}}'):
+            self.assertRaises(UsersUnreadable, parse_users, bad)
 
     def test_rate_limit(self):
         c = self.run_.client()
@@ -135,7 +137,7 @@ class HostedServerTest(unittest.TestCase):
         _, body = self.register("ann")
         key = body["access_key"]
         self.assertEqual(body["user"]["role"], "editor")
-        users = parse_users(git_show(self.cfg.hosted_repo, USERS_PATH))
+        users = parse_users(git_show(self.cfg.hosted_repo, USERS_PATH)).users
         self.assertEqual([u.login for u in users], ["ann"])
         raw = git_show(self.cfg.hosted_repo, USERS_PATH)
         self.assertNotIn(key.encode(), raw)
@@ -170,7 +172,7 @@ class HostedServerTest(unittest.TestCase):
             st, _, body = self.run_.client().post("/api/register", {"invite": self.app.accounts.create_invite(), "login": "DEE",
                                                                     "email": "d@example.com", "method": "key"})
         self.assertEqual(st, 409, body)
-        self.assertEqual([u.login for u in parse_users(git_show(self.cfg.hosted_repo, USERS_PATH))], ["dee"])
+        self.assertEqual([u.login for u in parse_users(git_show(self.cfg.hosted_repo, USERS_PATH)).users], ["dee"])
 
     def test_an_event_stream_that_never_starts_holds_nothing(self):
         c, body = self.register("ann")
@@ -294,7 +296,7 @@ class TokenServerTest(unittest.TestCase):
     def test_viewer_gets_no_record(self):
         c, st, body = self.login("tok-vic-1")
         self.assertEqual((st, body["user"]["role"]), (200, "viewer"))
-        self.assertEqual(parse_users(self.app.mirror._users_at(self.app.mirror.head())), [])
+        self.assertEqual(self.app.mirror.users(), [])
 
     def test_no_access_and_bad_token(self):
         self.assertEqual(self.login("tok-out-1")[1], 403)
@@ -302,7 +304,7 @@ class TokenServerTest(unittest.TestCase):
 
     def test_editor_registers_with_own_commit(self):
         c = self.register_ann()
-        users = parse_users(git_show(self.bare, USERS_PATH))
+        users = parse_users(git_show(self.bare, USERS_PATH)).users
         self.assertEqual([(u.host, u.id, u.login, u.email) for u in users], [("github", "1", "ann", "ann@example.com")])
         log = subprocess.run(["git", "--git-dir", self.bare, "log", "-1", "--format=%an%x09%ae", "main"], capture_output=True, text=True).stdout.strip()
         self.assertEqual(log, "Ann\tann@example.com")

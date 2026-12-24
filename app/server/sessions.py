@@ -19,7 +19,7 @@ from .tokenstore import PAD, mac
 
 SID = 32
 VERSION = 1
-SEEN_EVERY = 60  # seconds between "last seen" writes
+SEEN_EVERY = 60  # seconds between updates of "last seen"
 MAX_PER_ACCOUNT = 20  # sessions (browsers, devices) per account
 
 
@@ -90,8 +90,20 @@ class SessionStore:
             self._ids[account] = {s.id for s in found}  # without those that ended meanwhile
         return found
 
+    def _read(self, sid_hash: str) -> dict | None:
+        """The record. When it was last seen is the file's time (in the record: when it was made, or
+        an older version of the server wrote it). Not covered by the MAC: only the idle clock."""
+        path = os.path.join(self.dir, sid_hash + ".json")
+        rec = util.read_json(path)
+        if rec:
+            try:
+                rec["seen"] = max(rec["seen"], int(os.stat(path).st_mtime))
+            except FileNotFoundError:
+                return None
+        return rec
+
     def _load(self, sid_hash: str) -> Session | None:
-        rec = util.read_json(os.path.join(self.dir, sid_hash + ".json"))
+        rec = self._read(sid_hash)
         if rec and rec.get("v") == VERSION and hmac.compare_digest(rec.get("mac", ""), self._mac(sid_hash, rec)):
             return self._session(sid_hash, rec, None)
         return None
@@ -121,7 +133,7 @@ class SessionStore:
         sid, p = raw[:SID], raw[SID:]
         sid_hash = hashlib.sha256(sid).hexdigest()
         path = os.path.join(self.dir, sid_hash + ".json")
-        rec = util.read_json(path)
+        rec = self._read(sid_hash)
         if not rec or rec.get("v") != VERSION:
             return None
         try:
@@ -136,8 +148,13 @@ class SessionStore:
             util.remove(path)
             return None
         if t - rec["seen"] > SEEN_EVERY:
-            rec["seen"] = t  # not covered by the MAC: only the idle clock
-            util.write_json(path, rec)
+            # On the file that is there, never by writing it anew: a logout may just have removed it,
+            # and the session would be back.
+            try:
+                os.utime(path, (t, t))
+            except FileNotFoundError:
+                return None
+            rec["seen"] = t
         return self._session(sid_hash, rec, p or None)
 
     def delete(self, sid_hash: str) -> None:

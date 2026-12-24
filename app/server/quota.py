@@ -3,18 +3,21 @@
 What counts is everything kept for one account under data/users/<account>: the working copy, its
 own git objects (drafts, autocommits, the stored versions of saved pages; the objects borrowed
 from the shared mirror don't count), the trash, and the editor state. The total is counted by
-walking the folder at most once a minute, and estimated from the writes in between.
+walking the folder about once a minute, and estimated from the writes and deletions in between; before
+a write is refused it is counted again.
 
 A write that makes a file larger is refused (507) once the account is over its limit. A write that
 keeps a file the same size or makes it smaller always goes through, and so do deleting and moving:
 someone who hits the limit can always tidy up.
 """
 
+import math
 import os
 import threading
 import time
 
 RECOUNT = 60  # seconds a counted total is trusted for (plus the writes since)
+REFUSE = 5  # the same for saying no: someone may just have made room
 
 
 class QuotaError(Exception):
@@ -82,12 +85,19 @@ class Quota:
         """Raise QuotaError if replacing `old` bytes by `new` would take the account past its limit."""
         if not self.on or new <= old:
             return
-        if self.usage(account) + new - old > self.limit:
+        over = self.usage(account) + new - old > self.limit
+        if over and self._age(account) >= REFUSE:  # the total is partly an estimate: not on that alone
+            over = self._count(account) + new - old > self.limit
+        if over:
             raise QuotaError(f"Your copy of the repository has reached its {self.limit // (1 << 20)} MB limit. "
                              "Delete pages or pictures you no longer need (and empty the trash), or ask the server's admin for more room.")
 
+    def _age(self, account: str) -> float:
+        with self._lock:
+            return time.monotonic() - self._used.get(account, (0, -math.inf))[1]
+
     def note(self, account: str, delta: int) -> None:
-        """A write changed the total by about `delta` bytes (until the next count)."""
+        """A write or a deletion changed the total by about `delta` bytes (until the next count)."""
         with self._lock:
             if account in self._used:
                 used, at = self._used[account]

@@ -11,6 +11,7 @@ import posixpath
 import re
 import threading
 import time
+from urllib.parse import quote
 
 from . import mdindex, relink, util
 from .accounts import Accounts
@@ -513,8 +514,9 @@ class App:
         v = self._view(req)
         data, ctype, inline = self._fs(self.site.raw, v, req.arg("path"))
         name = (req.arg("path") or "file").rsplit("/", 1)[-1]
-        safe = "".join(c if c.isalnum() or c in "._-" else "_" for c in name)[:100] or "file"
-        disposition = "inline" if inline else f'attachment; filename="{safe}"'
+        # Headers are Latin-1: the plain name is for old browsers, the real one goes in filename*.
+        safe = "".join(c if c.isascii() and (c.isalnum() or c in "._-") else "_" for c in name)[-100:]
+        disposition = "inline" if inline else f'attachment; filename="{safe}"' + ("" if safe == name else f"; filename*=UTF-8''{quote(name, safe='')}")
         return Response(200, data, ctype, [("Content-Disposition", disposition), ("Content-Security-Policy", "sandbox; default-src 'none'")])
 
     def api_events(self, req):
@@ -647,6 +649,8 @@ class App:
                 if there:
                     raise
                 raise HTTPError(401, "log in again") from None  # the person was removed just now
+            if not local:
+                self.gitsvc.stored(account, req.arg("path"), blob_id(req.body))
         # A page's stored version costs about its size again (until the next count, which sees what git compressed).
         self.quota.note(account, len(req.body) - old + (len(req.body) if (req.arg("path") or "").lower().endswith(".md") else 0))
         # The id the conditional write above compares with (git's SHA-1 blob id, whatever the repo's format).
@@ -720,7 +724,8 @@ class App:
     def api_fs_remove(self, req):
         tree = self._tree(req)
         d = req.json()
-        self._fs(tree.remove, d.get("path"), bool(d.get("recursive")))
+        freed = self._fs(tree.remove, d.get("path"), bool(d.get("recursive")))
+        self.quota.note(req.session.account, -freed)
         return Response.json({"ok": True})
 
     def api_logout(self, req):

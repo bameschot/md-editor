@@ -162,6 +162,8 @@ class UserRepo:
         self.fetch_error = ""
         self.token_state = "ok"
         self.queued = set()  # the kinds of background work waiting or running for this copy (GitService)
+        self.stored = {}  # page -> the git object its last save was stored as, not yet surely on the disk
+        self.checked = local  # whether objects a power cut damaged were looked for
         self.looked = False  # whether changes from before a restart were looked for
         if local:  # known without asking git
             self.look()
@@ -352,6 +354,7 @@ class UserRepo:
             # A failure leaves the changes pending and tries again after the next interval.
             self.first_change = util.now()
             self.looked = True  # whatever there was goes in now
+            self._mend_objects()
             paths = self._stage()
             if paths == []:
                 self.first_change = 0.0
@@ -371,6 +374,7 @@ class UserRepo:
                 # Only what is staged: a touched path that was never committed and is gone again
                 # (created, then renamed or deleted) is unknown to git, which refuses it as a pathspec.
                 args += ["--only", "--", *sorted({p for _, ps in changes for p in ps})]
+            self._sync_objects()
             self.g(args, env=self.env())
             sha = self.head()
             self.first_change = 0.0
@@ -379,6 +383,41 @@ class UserRepo:
             self._save()
         self.svc.publish_status(self)
         return self.last_commit
+
+    def _sync_objects(self) -> None:
+        """git waits for the disk with every object it writes, but a save is stored without it (see
+        Tree.store): the pages' last versions are what a commit is made of, so they are due now."""
+        stored, self.stored = self.stored, {}
+        for blob in set(list(stored.values())):
+            try:
+                fd = os.open(os.path.join(self.work, ".git", "objects", blob[:2], blob[2:]), os.O_RDONLY | os.O_CLOEXEC)
+            except FileNotFoundError:  # packed meanwhile
+                continue
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+
+    def _mend_objects(self) -> None:
+        """Once, before the first commit after a start: a power cut can leave objects empty that were
+        stored but not committed yet. git takes an object with the right name for a good one and would
+        commit it, so those go, and git makes them again from the files."""
+        if self.checked:
+            return
+        gone = 0
+        top = os.path.join(self.work, ".git", "objects")
+        for d in os.listdir(top):
+            if len(d) != 2:
+                continue
+            with os.scandir(os.path.join(top, d)) as it:
+                for e in it:
+                    if len(e.name) >= 38 and not e.stat(follow_symlinks=False).st_size:
+                        os.unlink(e.path)
+                        gone += 1
+        if gone:
+            log.warning("%s: %d empty git objects removed (a power cut?)", self.account, gone)
+            self.g(["read-tree", "HEAD" if self.head() else "--empty"])  # what was staged is read from the files again
+        self.checked = True
 
     def _ensure_branch(self) -> str:
         """Commits go to a bundle branch: the first one on the base branch starts it."""
@@ -1180,6 +1219,10 @@ class GitService:
             return None
         # Under this copy's own lock, not everyone's: nearly every request comes through here.
         with self.spaces.lock(account):
+            if not os.path.isdir(work):  # the person was removed while this waited
+                with self._lock:
+                    self.repos.pop(account, None)
+                return None
             r = self.repos.get(account)
             if not r:
                 r = UserRepo(self, account, work, local)
@@ -1197,6 +1240,11 @@ class GitService:
             with r.lock:
                 r.identity, r.login = ident, login
                 r._save()
+
+    def stored(self, account: str, path: str, blob: str) -> None:
+        r = self.repos.get(account)
+        if r:
+            r.stored[path] = blob
 
     def seen(self, account: str) -> None:
         self.active[account] = util.now()
@@ -1303,7 +1351,10 @@ class GitService:
         try:
             work(r)
         except (GitError, GitCoreError, OSError) as e:
-            log.warning("git work for %s failed: %s", r.account, e)
+            if os.path.isdir(r.work):
+                log.warning("git work for %s failed: %s", r.account, e)
+            else:  # the person was removed
+                self.forget(r.account)
         finally:
             r.queued.discard(kind)
 

@@ -205,7 +205,7 @@ class BackgroundTest(unittest.TestCase):
         self.register("ann")
         auth, mirror = self.app.auth, self.app.mirror
         auth.reconcile()
-        with mock.patch.object(mirror, "users", wraps=mirror.users) as users:
+        with mock.patch.object(mirror, "missing", wraps=mirror.missing) as users:
             auth.reconcile()
             users.assert_not_called()
             # Someone taken out of the list while their login was still under way: found although main stays where it is.

@@ -9,19 +9,176 @@ forgiving elsewhere.
 import math
 import posixpath
 import re
+from bisect import bisect_left
 from dataclasses import dataclass, field
 from urllib.parse import unquote
 
 MAX_TEXT = 200_000
 
 RE_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-RE_ATX = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$")
+RE_ATX = re.compile(r"^ {0,3}(#{1,6})(?=[ \t]|$)(.*)$")
 RE_LINK = re.compile(r"(?<!!)\[((?:[^\[\]]|\[[^\]]*\])*)\]\(\s*(<[^>]*>|[^)\s]+)(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)")
 RE_REFDEF = re.compile(r"^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)>?")
-RE_WIKI = re.compile(r"(?<!!)\[\[([^\]|#\n]*)(#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\]")
-RE_CODE_SPAN = re.compile(r"(`+)(.+?)\1")
 RE_TAG = re.compile(r"(?<![\w&/#\]])#([\w/-]*[^\W\d_][\w/-]*)")
 RE_SCHEME = re.compile(r"^[a-zA-Z][\w+.-]*:|^//")
+RE_SPACES = re.compile(r"\s*")
+
+# A page is whatever someone typed or pasted, up to 5 MB, on one line if they like. A regular
+# expression that looks for an end which isn't there does so again from every possible beginning:
+# seconds for some kilobytes of brackets, with everyone waiting (it holds Python's one lock). So
+# whatever has a beginning and an end is found by the functions below, in time that grows with the
+# line and no faster.
+FEW = 16  # beginnings in a line up to which RE_LINK is used after all: quicker, and it can't get far
+
+
+def links(line: str) -> list[tuple[int, int, str, str]]:
+    """The [text](destination "title") links of a line as (start, end, text, destination): what
+    RE_LINK finds, pictures not included."""
+    if "](" not in line:
+        return []
+    if line.count("[") <= FEW:
+        return [(m.start(), m.end(), m.group(1), m.group(2)) for m in RE_LINK.finditer(line)]
+    at = [m.start() for m in re.finditer(r"[\[\]]", line)]
+    # From each bracket on: the "]" that ends a text it is in. A "[" there is skipped with its own "]"
+    # (one level, as in RE_LINK), so its answer is that of the bracket after that.
+    ends, close = [None] * (len(at) + 1), None
+    for k in range(len(at) - 1, -1, -1):
+        if line[at[k]] == "]":
+            ends[k] = at[k]
+            close = k
+        elif close is not None:
+            ends[k] = ends[close + 1]
+    gt = [m.start() for m in re.finditer(">", line)]
+    stops = [m.start() for m in re.finditer(r"[)\s]", line)]
+    tails, closings = {}, {}
+
+    def following(where: list, p: int) -> int | None:
+        i = bisect_left(where, p)
+        return where[i] if i < len(where) else None
+
+    def closing(p: int) -> int | None:
+        """The end of the link when its destination ends at `p`: a title perhaps, and the ")"."""
+        if p not in closings:
+            closings[p] = None
+            q = RE_SPACES.match(line, p).end()
+            if q > p and line[q:q + 1] in ('"', "'"):
+                e = line.find(line[q], q + 1)
+                r = RE_SPACES.match(line, e + 1).end() if e >= 0 else -1
+                if e >= 0 and line[r:r + 1] == ")":
+                    closings[p] = r + 1
+            if closings[p] is None and line[q:q + 1] == ")":
+                closings[p] = q + 1
+        return closings[p]
+
+    def tail(e: int) -> tuple[int, str] | None:
+        """(end, destination) of the link whose text ends with the "]" at `e`."""
+        if line[e + 1:e + 2] != "(":
+            return None
+        p = RE_SPACES.match(line, e + 2).end()
+        if line[p:p + 1] == "<":
+            g = following(gt, p + 1)
+            if g is not None and closing(g + 1):
+                return closing(g + 1), line[p:g + 1]
+        q = following(stops, p)
+        return (closing(q), line[p:q]) if q is not None and q > p and closing(q) else None
+
+    out, done = [], 0
+    for k, i in enumerate(at):
+        e = ends[k + 1]
+        if i < done or line[i] == "]" or e is None or (i and line[i - 1] == "!"):
+            continue
+        if e not in tails:
+            tails[e] = tail(e)
+        if tails[e]:
+            done, dest = tails[e]
+            out.append((i, done, line[i + 1:e], dest))
+    return out
+
+
+def wiki_links(line: str) -> list[tuple[int, int, str]]:
+    """The [[title#part|label]] links of a line as (start, end, title)."""
+    out, i = [], line.find("[[")
+    while i >= 0:
+        if i and line[i - 1] == "!":
+            i = line.find("[[", i + 1)
+            continue
+        e = line.find("]", i + 2)
+        if e < 0:
+            break
+        if line[e + 1:e + 2] == "]":
+            out.append((i, e + 2, re.split(r"[|#]", line[i + 2:e], maxsplit=1)[0]))
+            e += 1
+        i = line.find("[[", e + 1)  # whatever begins before this "]" ends with it too
+    return out
+
+
+def pictures(line: str) -> list[tuple[int, int, str]]:
+    """The ![alt](…) pictures of a line as (start, end, alt)."""
+    out, i = [], line.find("![")
+    while i >= 0:
+        e = line.find("]", i + 2)
+        if e < 0:
+            break
+        if line[e + 1:e + 2] == "(":
+            z = line.find(")", e + 2)
+            if z < 0:
+                break
+            out.append((i, z + 1, line[i + 2:e]))
+            e = z
+        i = line.find("![", e + 1)
+    return out
+
+
+def code_spans(line: str) -> list[tuple[int, int]]:
+    """The `code spans` of a line as (start, end): some backticks, something, as many backticks. With
+    no match for all the backticks there are, for as many of them as there is one."""
+    runs = [(m.start(), m.end()) for m in re.finditer("`+", line)]
+    longest = [0] * (len(runs) + 1)  # the longest run from here on
+    for k in range(len(runs) - 1, -1, -1):
+        longest[k] = max(longest[k + 1], runs[k][1] - runs[k][0])
+    out, k, i = [], 0, 0
+    while k < len(runs):
+        i = max(i, runs[k][0])
+        have = runs[k][1] - i
+        n = max(min(have, longest[k + 1]), (have - 1) // 2)  # the second: closed within the run itself
+        if n < 1:
+            k += 1
+            continue
+        if 2 * n + 1 <= have:
+            end = i + 2 * n + 1
+        else:
+            k += 1
+            while runs[k][1] - runs[k][0] < n:
+                k += 1
+            end = runs[k][0] + n
+        out.append((i, end))
+        i = end
+        if i >= runs[k][1]:
+            k += 1
+    return out
+
+
+def _replace(line: str, found, text) -> str:
+    """The line with everything found in it, (start, end, …), replaced by `text(it)`."""
+    if not found:
+        return line
+    out, at = [], 0
+    for f in found:
+        out += (line[at:f[0]], text(f))
+        at = f[1]
+    return "".join(out) + line[at:]
+
+
+def heading(line: str) -> tuple[int, str] | None:
+    """(level, text) of a # heading, without the #s that may close it."""
+    m = RE_ATX.match(line)
+    if not m:
+        return None
+    text = m.group(2).strip(" \t")
+    bare = text.rstrip("#")
+    if bare != text and bare and bare[-1] in " \t":
+        text = bare.rstrip(" \t")
+    return len(m.group(1)), text
 
 
 @dataclass
@@ -106,9 +263,9 @@ def resolve(doc_path: str, target: str) -> str | None:
 
 
 def plain(line: str) -> str:
-    line = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", line)
-    line = RE_LINK.sub(lambda m: m.group(1), line)
-    line = RE_WIKI.sub(lambda m: (m.group(1) or "").strip(), line)
+    line = _replace(line, pictures(line), lambda f: f[2])
+    line = _replace(line, links(line), lambda f: f[2])
+    line = _replace(line, wiki_links(line), lambda f: f[2].strip())
     line = re.sub(r"^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)", "", line)
     line = re.sub(r"[*_~`|]+", "", line)
     return line.strip()
@@ -117,7 +274,7 @@ def plain(line: str) -> str:
 def parse(path: str, text: str) -> Doc:
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     fm, skip = front_matter(lines)
-    headings, links, wiki, tags, out = [], [], [], [], []
+    headings, targets, wiki, tags, out = [], [], [], [], []
     fence = None
     for line in lines[skip:]:
         m = RE_FENCE.match(line)
@@ -130,22 +287,21 @@ def parse(path: str, text: str) -> Doc:
         if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
             fence = m.group(1)
             continue
-        h = RE_ATX.match(line)
+        h = heading(line)
         if h:
-            headings.append((len(h.group(1)), plain(h.group(2) or "")))
-            out.append(plain(h.group(2) or ""))
+            text = plain(h[1])
+            headings.append((h[0], text))
+            out.append(text)
             continue
         ref = RE_REFDEF.match(line)
         if ref:
-            links.append(ref.group(1))
+            targets.append(ref.group(1))
             continue
-        bare = RE_CODE_SPAN.sub(" ", line)
-        for lm in RE_LINK.finditer(bare):
-            links.append(lm.group(2))
-        for wm in RE_WIKI.finditer(bare):
-            if (wm.group(1) or "").strip():
-                wiki.append(wm.group(1).strip())
-        no_urls = RE_LINK.sub(lambda lm: " " + lm.group(1) + " ", bare)
+        bare = _replace(line, code_spans(line), lambda f: " ")
+        found = links(bare)
+        targets += [f[3] for f in found]
+        wiki += [f[2].strip() for f in wiki_links(bare) if f[2].strip()]
+        no_urls = _replace(bare, found, lambda f: f" {f[2]} ")
         tags += [t.rstrip("/-") for t in RE_TAG.findall(no_urls)]
         out.append(plain(line))
     fm_tags = fm.get("tags")
@@ -164,7 +320,7 @@ def parse(path: str, text: str) -> Doc:
     except (TypeError, ValueError):
         order = None
     resolved = []
-    for t in links:
+    for t in targets:
         r = resolve(path, t)
         if r is not None:
             resolved.append(r)
@@ -191,8 +347,9 @@ def parse_summary(text: str) -> list:
                 stack[-1][1].append({"title": m2.group(1), "path": resolve("SUMMARY.md", m2.group(2)) if m2.group(2) else None, "children": []})
             continue
         indent = len(m.group(1).replace("\t", "    "))
-        lm = RE_LINK.match(m.group(2).strip())
-        node = {"title": plain(lm.group(1)) if lm else plain(m.group(2)), "path": resolve("SUMMARY.md", lm.group(2)) if lm and lm.group(2).strip() else None, "children": []}
+        first = links(m.group(2).strip())[:1]
+        title, dest = (first[0][2], first[0][3]) if first and first[0][0] == 0 else (m.group(2), "")
+        node = {"title": plain(title), "path": resolve("SUMMARY.md", dest) if dest.strip() else None, "children": []}
         while len(stack) > 1 and stack[-1][0] >= indent:
             stack.pop()
         stack[-1][1].append(node)
