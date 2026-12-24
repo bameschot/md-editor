@@ -108,6 +108,7 @@ class PresenceRateTest(unittest.TestCase):
             self.p.update(f"u{i:02}", f"U{i:02}", "page00000001", "a.md")
         self.wait_for("u00", [{"name": f"U{i:02}", "path": "a.md"} for i in range(1, 60)])
         time.sleep(0.2)
+        self.first_events = {a: sent[-1] for a, sent in self.events.items()}
         self.events.clear()
         with mock.patch.object(presence_mod, "PAUSE", 0.2):
             t = time.monotonic()
@@ -120,6 +121,9 @@ class PresenceRateTest(unittest.TestCase):
         shared = self.events["u00"][0]
         self.assertIs(shared, self.events["u01"][0])
         self.assertEqual(encode("presence", shared), encode("presence", dict(shared)), "written once, and the same")
+        self.assertEqual(self.events["u07"][0]["add"], [])
+        for sent in (self.events["u07"][0], self.first_events["u33"]):  # without themselves
+            self.assertEqual(encode("presence", sent), encode("presence", dict(sent)))
 
     def test_a_failed_broadcast_does_not_stop_the_next(self):
         with mock.patch.object(self.p, "every", 0.05):

@@ -13,6 +13,7 @@ another number than the current one (a page just opened, or one that missed an e
 everyone on every change, it would grow with the square of the number of people.
 """
 
+import json
 import logging
 import threading
 import time
@@ -146,10 +147,36 @@ class Presence:
             self._shown = people
             self._n = n = self._n + 1
             here = {a for a, _ in self._pages}
-        everyone = Shared("presence", {"n": n, "add": self._view_for("", add), "gone": self._view_for("", gone)})
-        own = {a for _, _, a in add + gone}  # those who hear it without their own part, but still the number
+        add, gone = _Part(add), _Part(gone)
+        everyone = self._event(n, add, gone, None)  # the others hear it without their own part, but still the number
         for i, account in enumerate(here):
             if i and i % BATCH == 0:
                 time.sleep(PAUSE)
-            self.events.publish(account, "presence", everyone if account not in own else
-                                {"n": n, "add": self._view_for(account, add), "gone": self._view_for(account, gone)})
+            self.events.publish(account, "presence", self._event(n, add, gone, account) if account in add.at or account in gone.at else everyone)
+
+    @staticmethod
+    def _event(n: int, add: "_Part", gone: "_Part", account: str | None) -> Shared:
+        (a, a_text), (g, g_text) = add.without(account), gone.without(account)
+        return Shared({"n": n, "add": a, "gone": g}, _written(n, a_text, g_text))
+
+
+def _written(n: int, add: str, gone: str) -> bytes:
+    return f'event: presence\ndata: {{"n": {n}, "add": [{add}], "gone": [{gone}]}}\n\n'.encode("utf-8")
+
+
+class _Part:
+    """People in an event, each written out once. After a restart everyone is in it and everyone
+    gets it without themselves: written out for each of them, that grows with the square."""
+
+    def __init__(self, people):
+        self.views = Presence._view_for("", people)
+        self.texts = [json.dumps(v, ensure_ascii=False) for v in self.views]
+        self.at: dict[str, list[int]] = {}  # account -> where it is
+        for i, (_, _, account) in enumerate(people):
+            self.at.setdefault(account, []).append(i)
+
+    def without(self, account: str | None) -> tuple[list, str]:
+        views, texts = self.views[:], self.texts[:]
+        for i in reversed(self.at.get(account, ())):
+            del views[i], texts[i]
+        return views, ", ".join(texts)

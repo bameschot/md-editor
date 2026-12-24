@@ -69,11 +69,12 @@ class EventBus:
 
 
 class Shared(dict):
-    """The same data for many accounts: written out once, not again by every stream it goes to."""
+    """Data that is written out already (`encoded`: what encode() would make of it), not again by
+    every stream it goes to."""
 
-    def __init__(self, kind: str, data: dict):
+    def __init__(self, data: dict, encoded: bytes):
         super().__init__(data)
-        self.encoded = encode(kind, data)
+        self.encoded = encoded
 
 
 def encode(kind: str, data) -> bytes:

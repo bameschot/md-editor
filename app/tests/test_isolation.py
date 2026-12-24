@@ -51,10 +51,11 @@ class OpenFilesTest(unittest.TestCase):
             keep_files_private()
             tmp = tempfile.mkdtemp(dir=sys.argv[2])
             a, b = socket.socketpair()
-            f, d = open(__file__ if "__file__" in globals() else "/dev/null"), os.dup(a.fileno())
+            f, d = open(os.path.join(tmp, "f"), "w"), os.dup(a.fileno())
+            mine = {os.readlink(f"/proc/self/fd/{n}") for n in (given, a.fileno(), b.fileno(), f.fileno(), d)}
             for git in (Git(tmp), LocalGit(tmp)):
-                fds = git.out(["-c", "alias.fds=!for f in /proc/$$/fd/*; do echo ${f##*/}; done", "fds"]).split()
-                print(given in map(int, fds), sorted(int(x) for x in fds if int(x) in (given, a.fileno(), b.fileno(), f.fileno(), d)))
+                got = git.out(["-c", "alias.fds=!for f in /proc/$$/fd/*; do readlink $f; done; true", "fds"]).split()
+                print(len(got) > 2, mine & set(got))
         """
         with tempdir() as tmp:
             r, w = os.pipe()
@@ -64,7 +65,7 @@ class OpenFilesTest(unittest.TestCase):
             finally:
                 os.close(r)
                 os.close(w)
-        self.assertEqual((p.stdout.split("\n")[:2], p.returncode), (["False []"] * 2, 0), p.stderr)
+        self.assertEqual((p.stdout.split("\n")[:2], p.returncode), (["True set()"] * 2, 0), p.stderr)
 
 
 class IsolationTest(unittest.TestCase):
