@@ -46,4 +46,4 @@ flowchart TB
 | [Keeping editors apart](isolation.md) | working copies, path checks, how git is run, the shared mirror, the isolation tests |
 | [How tokens are kept](token-store.md) | the token store: what is stored where, the threat model and its limits |
 | [In the browser](in-the-browser.md) | content security policy, cookies, CSRF, uploads, offline data, exports |
-| [Operating it safely](operating-safely.md) | the OS user, TLS, a hardened systemd unit, limits, logs, backups, a checklist |
+| [Operating it safely](operating-safely.md) | the OS user, TLS, a hardened systemd unit, limits, how many people it handles, logs, backups, a checklist |

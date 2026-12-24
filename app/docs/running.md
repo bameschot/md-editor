@@ -237,6 +237,10 @@ sudo -u docs-editor python3 -m app admin -c … invite --hours 72
 
 Once a day, while an editor is away, their working copy gets git housekeeping. Its own objects are packed, and unreachable ones older than two weeks are dropped (old saved versions, abandoned drafts). So are temporary files left by a crash. The shared mirror is never pruned: working copies borrow its objects.
 
+### How many people it handles
+
+On 4 cores with 500 pages, 95 of 100 saves finished within 55 ms with 500 people editing at once on standard Python 3.14, and within 47 ms with 900 on free-threaded Python (`python3.14t`). Standard Python was overloaded at 700. Plan for about 400 on standard Python, and raise `server.max_connections` above about 500 open editors. The full table and how it was measured: [Operating it safely](../../docs/security/operating-safely.md#how-many-people-it-handles).
+
 ## Health checks
 
 `GET /healthz` answers `{"ok": true}` (200) while the server runs, and 503 while it stops. It answers whatever host name it is asked by, so a load balancer or monitor can use the IP address, and it says nothing else.
