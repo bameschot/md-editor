@@ -52,6 +52,8 @@ Everyone on a server-hosted repository is an editor.
 
 Delete their record from `.docs-editor/users.json` on `main`, or run `python3 -m app admin … remove-user <account>`. At the next fetch the server removes everything it holds for them: sessions, the stored token, logins and their working copy. Their unpublished work survives only as their backed-up draft branch on the host, if any.
 
+A users file that can't be read removes nobody. When it is not valid JSON, is gone from `main`, or has a record without a valid `host` and `id`, the server keeps everyone and writes an error to its log. When the file as a whole can't be read, nobody can log in or register until a maintainer repairs it; people who are logged in go on working. To remove someone meanwhile, use `remove-user`.
+
 On a token host, the host is asked again: for editors at every background fetch (every `fetch_interval` while the editor is open), for viewers at most once per `fetch_interval` when they read. When the host refuses the token (revoked or expired), or the access is gone, every session of the account ends and the stored token is deleted. The working copy, draft branch and settings stay for the next login with a new token. A host that can't be reached ends nothing.
 
 ## Sessions

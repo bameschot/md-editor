@@ -15,11 +15,14 @@ and private to this working copy.
 import contextlib
 import errno
 import hashlib
+import logging
 import os
 import secrets
 import shutil
 import stat
 import zlib
+
+log = logging.getLogger("docs-editor")
 
 TRASH = ".trash"
 TRASH_NAME = "docs-editor-trash"
@@ -56,7 +59,11 @@ def check_path(p) -> list[str]:
         raise FileError("bad path")
     parts = p.split("/")
     for s in parts:
-        if s in ("", ".", "..") or len(s.encode("utf-8")) > 255 or s.startswith("-") or any(ord(c) < 32 or ord(c) == 127 for c in s):
+        try:
+            size = len(s.encode("utf-8"))
+        except UnicodeEncodeError:  # half a character: JSON can hold it, a file name can't
+            raise FileError("bad path") from None
+        if s in ("", ".", "..") or size > 255 or s.startswith("-") or any(ord(c) < 32 or ord(c) == 127 for c in s):
             raise FileError("bad path")
         n = _norm(s)
         if n == ".git" or n.startswith("git~"):
@@ -339,11 +346,18 @@ class Tree:
         blob = blob_id(data)
         folder = os.path.join(self.objects, blob[:2])
         path = os.path.join(folder, blob[2:])
+        content = b"blob %d\0" % len(data) + data
         try:
-            os.utime(path)  # there already: as good as new, for the housekeeping that drops old ones
-            return True
+            with open(path, "rb") as f:
+                whole = zlib.decompress(f.read()) == content
+            if whole:
+                os.utime(path)  # there already: as good as new, for the housekeeping that drops old ones
+                return True
+            log.warning("a damaged git object was written anew: %s", path)
         except FileNotFoundError:
             pass
+        except zlib.error:  # cut short or emptied, as after a power cut
+            log.warning("a damaged git object was written anew: %s", path)
         try:
             os.mkdir(folder)
         except FileExistsError:
@@ -352,7 +366,7 @@ class Tree:
         try:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o444)
             with os.fdopen(fd, "wb") as f:
-                f.write(zlib.compress(b"blob %d\0" % len(data) + data, 1))
+                f.write(zlib.compress(content, 1))
             os.replace(tmp, path)
         except BaseException:
             try:
@@ -398,6 +412,8 @@ class Tree:
     def move(self, src: str, dst: str) -> None:
         """Move a file or folder (the trash included). Never overwrites."""
         with self._changing():
+            if check_path(dst)[:len(check_path(src))] == check_path(src) and src != dst:
+                raise FileError("a folder can't be moved into itself", 409)
             sfd, sname = self._parent(src)
             try:
                 dfd, dname = self._parent(dst, create=True)
@@ -407,11 +423,17 @@ class Tree:
                         raise FileError("not found", 404)
                     if stat.S_ISLNK(st.st_mode):
                         raise FileError("links can't be moved", 409)
-                    if not stat.S_ISDIR(st.st_mode):
+                    # What the repository brought (an SVG) may be moved too, as what it is.
+                    if not stat.S_ISDIR(st.st_mode) and not ext_of(sname) == ext_of(dname) in LISTED_ONLY:
                         self.check_content(dname, b"")
                     if self._lstat(dfd, dname) is not None and not self._same_name(sfd, sname, dfd, dname):
                         raise FileError("something with that name exists already", 409)
-                    os.rename(sname, dname, src_dir_fd=sfd, dst_dir_fd=dfd)
+                    try:
+                        os.rename(sname, dname, src_dir_fd=sfd, dst_dir_fd=dfd)
+                    except OSError as e:
+                        if e.errno != errno.EINVAL:
+                            raise
+                        raise FileError("a folder can't be moved into itself", 409) from None  # on a disk that ignores case
                 finally:
                     os.close(dfd)
             finally:
@@ -425,7 +447,20 @@ class Tree:
         b = os.stat(dname, dir_fd=dfd, follow_symlinks=False)
         return (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
 
-    def remove(self, p: str, recursive: bool = False) -> None:
+    @staticmethod
+    def _size_below(pfd: int, name: str) -> int:
+        total = 0
+        for _, _, files, fd in os.fwalk(name, dir_fd=pfd, follow_symlinks=False):
+            for f in files:
+                try:
+                    total += os.stat(f, dir_fd=fd, follow_symlinks=False).st_size
+                except OSError:
+                    pass
+        return total
+
+    def remove(self, p: str, recursive: bool = False) -> int:
+        """Returns how many bytes of files are gone."""
+        freed = 0
         with self._changing():
             pfd, name = self._parent(p)
             try:
@@ -434,6 +469,7 @@ class Tree:
                     raise FileError("not found", 404)
                 if stat.S_ISDIR(st.st_mode):
                     if recursive:
+                        freed = self._size_below(pfd, name)
                         shutil.rmtree(name, dir_fd=pfd)
                     else:
                         try:
@@ -442,7 +478,9 @@ class Tree:
                             raise FileError("the folder is not empty", 409) from None
                 else:
                     os.unlink(name, dir_fd=pfd)
+                    freed = st.st_size
             finally:
                 os.close(pfd)
             if not p.startswith(TRASH + "/"):
                 self._tell([p])
+        return freed

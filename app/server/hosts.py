@@ -144,6 +144,14 @@ def _message(body: bytes) -> str:
     return ""
 
 
+def _wait_asked(status: int, headers: dict, body: bytes) -> bool:
+    """Whether the host refuses because it was asked too often (GitHub says so with a 403): that says
+    nothing about what the token may do."""
+    h = {k.lower(): v for k, v in headers.items()}
+    return status == 429 or status == 403 and ("retry-after" in h or h.get("x-ratelimit-remaining") == "0" or "rate limit" in _message(body).lower())
+
+
+BUSY = "the host answers no more requests for now (rate limit); try again later"
 _REVIEW = re.compile(r"review|approv|status check|required|protected|polic|pipeline|permission|not allowed to merge", re.I)
 
 
@@ -163,12 +171,16 @@ class Adapter:
         status, hdrs, body = self.get(url, auth or self.auth(token))
         if status in (401,):
             raise BadToken("the host rejected the token")
+        if _wait_asked(status, hdrs, body):
+            raise HostError(BUSY)
         return status, {k.lower(): v for k, v in hdrs.items()}, body
 
     def _write(self, method: str, url: str, token: str, data: dict) -> tuple[int, bytes]:
         if not self.send:
             raise HostError("this server cannot send requests to the host")
-        status, _, body = self.send(method, url, self.auth(token), data)
+        status, hdrs, body = self.send(method, url, self.auth(token), data)
+        if _wait_asked(status, hdrs, body):
+            raise HostError(BUSY)
         return status, body
 
     def _web(self, url) -> str:
@@ -488,6 +500,8 @@ class Azure(Adapter):
             raise HostError("Azure DevOps returned no repository id")
         tok = quote(f"repoV2/{project_id}/{repo_id}", safe="")
         status, _, body = self._call(f"{self.api}/{quote(org)}/_apis/permissions/{self.GIT_NAMESPACE}/{self.CONTRIBUTE}?tokens={tok}&alwaysAllowAdministrators=true&api-version=7.1", token)
+        if status not in (200, 203, 403, 404):  # an outage is no answer, and not the answer "may not push"
+            raise HostError(f"Azure DevOps permission check answered {status}")
         can_push = status == 200 and (_json(body).get("value") or [False])[0] is True
         return Check(ident, "editor" if can_push else "viewer", [])
 

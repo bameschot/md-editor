@@ -543,14 +543,15 @@ class SiteService:
         return g, loc, refs
 
     def history(self, v: View, path: str) -> list:
-        """The commits that changed a page, newest first, following renames."""
+        """The commits that changed a page, newest first, following renames: an editor's own, and
+        those on main, which their branch may not have yet although the page is shown as it is there."""
         check_path(path)
         if not self._public(path):
             raise FileError("not found", 404)
         g, loc, refs = self._repo_loc(v)
         if not refs:
             return []
-        out = g.run(["log", "--follow", "-n", "200", "--format=%x1e%H%x1f%an%x1f%at%x1f%s", "--name-only", "-z", refs[0], "--", path],
+        out = g.run(["log", "--follow", "-n", "200", "--format=%x1e%H%x1f%an%x1f%at%x1f%s", "--name-only", "-z", *refs, "--", path],
                     check=False, **loc).stdout.decode("utf-8", "replace")
         items = []
         for rec in out.split("\x1e")[1:]:

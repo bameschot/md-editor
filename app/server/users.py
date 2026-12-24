@@ -12,15 +12,18 @@ the mirror is fetched again. Nothing derived from a token is ever written to the
 """
 
 import json
+import logging
 import os
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from . import util
 from .gitrun import GitError, lost_push_race
 from .locks import lock_at
+
+log = logging.getLogger("docs-editor")
 
 USERS_PATH = ".docs-editor/users.json"
 HOSTS = ("github", "gitlab", "gitea", "azure", "server")
@@ -33,6 +36,14 @@ FETCH_EVERY = 30  # seconds between mirror refreshes when nothing forces one
 
 class UsersError(Exception):
     pass
+
+
+class UsersUnreadable(UsersError):
+    """The users file is damaged or gone, so nobody can tell from it who is an editor and who is not.
+    Never the same as an empty one: taking it for that would remove everyone, work included."""
+
+    def __init__(self, why: str):
+        super().__init__(f"the list of editors, {USERS_PATH} on the main branch, {why}; a maintainer has to repair it")
 
 
 class ProtectedBranch(UsersError):
@@ -72,33 +83,46 @@ class User:
         return {"host": self.host, "id": self.id, "login": self.login, "name": self.name, "email": self.email, "registered": self.registered}
 
 
-def parse_users(raw: bytes | None) -> list[User]:
-    """Valid records only; a malformed record is skipped rather than trusted."""
-    if not raw:
-        return []
+@dataclass
+class UsersFile:
+    users: list[User]
+    odd: list = field(default_factory=list)  # records that can't be read as a user, as they are in the file
+    there: bool = True  # False: main has no such file
+
+
+def _account_of(r) -> str | None:
+    """Whose record this is, or None when it doesn't say."""
+    host, ident = (r.get("host"), str(r.get("id", ""))) if isinstance(r, dict) else (None, "")
+    return util.account_key(host, ident) if host in HOSTS and _ID.fullmatch(ident) else None
+
+
+def parse_users(raw: bytes) -> UsersFile:
+    """A malformed record is set apart rather than trusted. Raises UsersUnreadable when the file as a
+    whole makes no sense."""
     try:
         data = json.loads(raw)
-    except ValueError:
-        return []
-    out, seen = [], set()
-    for r in (data.get("users") if isinstance(data, dict) else None) or []:
-        if not isinstance(r, dict):
+    except (ValueError, RecursionError):
+        raise UsersUnreadable("is not valid JSON") from None
+    if not isinstance(data, dict) or not isinstance(data.get("users"), list):
+        raise UsersUnreadable('has no list of "users"')
+    out, odd, seen = [], [], set()
+    for r in data["users"]:
+        login = clean_text(r.get("login"), 100) if isinstance(r, dict) else ""
+        if not _account_of(r) or not login:
+            odd.append(r)
             continue
-        host, ident = r.get("host"), str(r.get("id", ""))
-        if host not in HOSTS or not _ID.fullmatch(ident) or (host, ident) in seen:
+        host, ident = r["host"], str(r["id"])
+        if (host, ident) in seen:
             continue
         email = r.get("email") if valid_email(r.get("email")) else ""
-        login = clean_text(r.get("login"), 100)
-        if not login:
-            continue
         seen.add((host, ident))
         reg = r.get("registered")
         out.append(User(host, ident, login, clean_text(r.get("name"), 200) or login, email, reg if isinstance(reg, int) and not isinstance(reg, bool) else 0))
-    return out
+    return UsersFile(out, odd)
 
 
-def dump_users(users: list[User]) -> bytes:
-    body = {"version": 1, "note": "Users of the docs editor. Removing a record removes that user from the editor.", "users": [u.record() for u in users]}
+def dump_users(users: list[User], odd=()) -> bytes:
+    body = {"version": 1, "note": "Users of the docs editor. Removing a record removes that user from the editor.", "users": [u.record() for u in users] + list(odd)}
     return (json.dumps(body, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
 
@@ -116,7 +140,8 @@ class Mirror:
         self.last_try = 0  # the last one tried, worked or not: a failing upstream is tried once per FETCH_EVERY
         self.started = 0  # fetches started so far: each has its number
         self._good = 0  # the number of the last one that worked
-        self._cache = (None, [])
+        self._cache = (None, None)  # (main's commit, its UsersFile)
+        self.has_editors = lambda: False  # set by Auth: whether this server knows editors already
         self._head = None  # (the lock's version, when, main's commit)
         self.host = urlsplit(cfg.upstream()).netloc if "://" in cfg.upstream() else ""
 
@@ -179,20 +204,44 @@ class Mirror:
         return head
 
     def users(self) -> list[User]:
-        """The users file as it is on upstream main (cached per commit)."""
+        """Everyone in the users file as it is on upstream main. Raises UsersUnreadable, or GitError
+        when git can't read it."""
+        return self._file().users
+
+    def _file(self) -> UsersFile:
+        """The users file on upstream main (cached per commit)."""
         head = self.head()
         at, cached = self._cache  # read once: another thread may replace it
         if head and head == at:
             return cached
-        users = self._users_at(head)
-        self._cache = (head, users)
-        return users
+        f = self._file_at(head)
+        self._cache = (head, f)
+        return f
 
-    def _users_at(self, commit: str | None) -> list[User]:
+    def _file_at(self, commit: str | None) -> UsersFile:
         if not commit:
-            return []
+            return UsersFile([], there=False)
         p = self.git.run(["cat-file", "blob", f"{commit}:{USERS_PATH}"], git_dir=self.dir, check=False)
-        return parse_users(p.stdout) if p.returncode == 0 else []
+        if p.returncode == 0:
+            return parse_users(p.stdout)
+        # No such file, or git failed? The second must not look like the first.
+        if self.git.out(["ls-tree", commit, "--", USERS_PATH], git_dir=self.dir):
+            raise GitError("could not read the users file", p.stderr.decode("utf-8", "replace")[-2000:], p.returncode)
+        return UsersFile([], there=False)
+
+    def missing(self, accounts: list[str]) -> list[str]:
+        """Those of `accounts` that have certainly no record any more. Raises UsersUnreadable when the
+        file can't tell: it is damaged or gone, or has a record that doesn't say whose it is."""
+        if not accounts:
+            return []
+        f = self._file()
+        if not f.there:
+            raise UsersUnreadable("is gone")
+        odd = {_account_of(r) for r in f.odd}
+        if None in odd:
+            raise UsersUnreadable("has a record without a valid host and id")
+        present = {u.account for u in f.users} | odd
+        return [a for a in accounts if a not in present]
 
     def find(self, host: str, ident: str) -> User | None:
         return next((u for u in self.users() if u.host == host and u.id == ident), None)
@@ -213,15 +262,18 @@ class Mirror:
         for _ in range(3):
             self.refresh(token, username, force=True)
             parent = self.head()
-            users = self._users_at(parent)
-            new = change(list(users))
+            f = self._file_at(parent)
+            new = change(list(f.users))
             if new is None:
                 return False
-            commit = self._commit(parent, dump_users(new), message, author)
+            if not f.there and self.has_editors():
+                raise UsersUnreadable("is gone")  # a new one without the others in it would remove them
+            now = {u.account for u in new}
+            commit = self._commit(parent, dump_users(new, [r for r in f.odd if _account_of(r) not in now]), message, author)
             p = self.git.run(["push", "-q", self.cfg.upstream(), f"{commit}:refs/heads/{self.cfg.branch}"],
                              git_dir=self.system, check=False, **self._auth(token, username))
             if p.returncode == 0:
-                self.refresh(token, username, force=True)
+                self._landed(commit, token, username)
                 return True
             err = p.stderr.decode("utf-8", "replace")
             if "protected" in err.lower() or "GH006" in err or "GH013" in err:
@@ -234,6 +286,21 @@ class Mirror:
                 continue  # main moved: start over on the new head
             raise UsersError("pushing the users file failed: " + err.strip()[-300:])
         raise UsersError("upstream kept changing; try again")
+
+    def _landed(self, commit: str, token, username) -> None:
+        """Main is `commit` now: the mirror has to know. The change is made, so a fetch that fails
+        doesn't undo it: the commit is taken from where it was built instead."""
+        try:
+            self.refresh(token, username, force=True)
+            return
+        except (GitError, OSError) as e:
+            log.warning("fetching after a change to the users file failed: %s", e)
+        self.git.run(["update-ref", "refs/heads/landed", commit], git_dir=self.system)
+        with self.lock:
+            try:  # not forced: a mirror that has moved on has it already
+                self.git.run(["fetch", "-q", "--no-tags", self.system, f"refs/heads/landed:refs/heads/{self.cfg.branch}"], git_dir=self.dir, check=False)
+            finally:
+                self.lock.changed()
 
     def _through_pr(self, commit: str, message: str, token: str, username: str, adapter) -> bool:
         from .hosts import HostError, NeedsReview, NotMergeable
@@ -291,4 +358,4 @@ def remove_user(host: str, ident: str):
     return change
 
 
-__all__ = ["Mirror", "User", "UsersError", "ProtectedBranch", "ReviewPending", "GitError", "add_user", "remove_user", "parse_users", "dump_users"]
+__all__ = ["Mirror", "User", "UsersError", "UsersFile", "UsersUnreadable", "ProtectedBranch", "ReviewPending", "GitError", "add_user", "remove_user", "parse_users", "dump_users"]

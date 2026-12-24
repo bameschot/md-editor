@@ -14,8 +14,9 @@ import webbrowser
 
 from . import config as config_mod
 from .app import App
-from .gitrun import keep_files_private
+from .gitrun import GitError, keep_files_private
 from .httpserver import CertReloader, Server, ssl_context
+from .users import UsersError
 
 log = logging.getLogger("docs-editor")
 
@@ -186,8 +187,10 @@ def admin(cfg, args) -> int:
         username = ""
         if token and app.adapter:
             username = app.adapter.git_username(app.adapter.check(token).identity)
-        removed = app.auth.remove_user(args.account, token, username)
-        print(f"{args.account}: sessions, token, logins and working copy removed on this server.")
+        try:
+            removed = app.auth.remove_user(args.account, token, username)
+        finally:  # done first, whatever becomes of the record
+            print(f"{args.account}: sessions, token, logins and working copy removed on this server.", flush=True)
         if removed:
             print("The record was removed from .docs-editor/users.json upstream.")
         elif cfg.token_host and not token:
@@ -278,7 +281,11 @@ def main(argv=None) -> int:
         else:
             cfg = config_mod.load(args.config)
             setup_logging(cfg.log_level, cfg.log_format)
-            return admin(cfg, args)
+            try:
+                return admin(cfg, args)
+            except (UsersError, GitError) as e:
+                print(f"{args.cmd}: {e}", file=sys.stderr)
+                return 1
     except config_mod.ConfigError as e:
         print(f"config: {e}", file=sys.stderr)
         return 2

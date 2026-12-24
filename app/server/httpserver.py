@@ -14,7 +14,6 @@ Python documents http.server as not production-hardened, so this layer adds (S8)
   query can hold a launch token; bodies hold page text, keys and tokens).
 """
 
-import http.cookies
 import ipaddress
 import json
 import logging
@@ -49,6 +48,17 @@ class HTTPError(Exception):
         self.message = message
 
 
+def parse_cookies(header: str) -> dict:
+    """Each cookie on its own. (http.cookies gives up at the first one it finds odd, and another app
+    on the same host name may well have set one.)"""
+    out = {}
+    for part in header.split(";"):
+        name, eq, value = part.partition("=")
+        if eq and name.strip():
+            out[name.strip()] = value.strip().strip('"')
+    return out
+
+
 class Request:
     def __init__(self, method, path, query, headers, body, client):
         self.method = method
@@ -59,12 +69,7 @@ class Request:
         self.client = client
         self.session = None
         self.gone = lambda: False  # whether the client hung up (set by the handler; for event streams)
-        cookie = http.cookies.SimpleCookie()
-        try:
-            cookie.load(headers.get("Cookie", ""))
-        except http.cookies.CookieError:
-            pass
-        self.cookies = {k: m.value for k, m in cookie.items()}
+        self.cookies = parse_cookies(headers.get("Cookie", ""))
 
     def arg(self, name: str) -> str | None:
         v = self.query.get(name)

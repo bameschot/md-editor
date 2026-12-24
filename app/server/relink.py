@@ -20,8 +20,8 @@ from .mdindex import RE_FENCE, RE_SCHEME
 
 # An inline link or picture destination: ](dest) or ](dest "title"); dest may be <in brackets>.
 RE_DEST = re.compile(r"(\]\(\s*)(<[^>\n]*>|[^)\s]+)")
+RE_DEST_PLAIN = re.compile(r"(\]\(\s*)([^)\s]+)")
 RE_REF = re.compile(r"^( {0,3}\[[^\]]+\]:\s*)(<[^>\n]*>|\S+)")
-RE_CODE_SPAN = re.compile(r"(`+)[^`]*?\1")
 
 
 def moved(path: str, src: str, dst: str) -> str:
@@ -56,6 +56,37 @@ def _target(doc_path: str, dest: str):
     if joined.startswith("../") or joined in ("..", "."):
         return None
     return joined, suffix, path.endswith("/"), raw.startswith("/") or path.startswith("/")
+
+
+def _code_spans(line: str) -> list[tuple[int, int]]:
+    """The code spans of a line as (start, end): backticks up to the next ones, when those are as
+    many or more. (A regular expression tries every number of them: too slow for a long row.)"""
+    runs = [(m.start(), m.end()) for m in re.finditer("`+", line)]
+    out, k, i = [], 0, 0
+    while k < len(runs):
+        i = max(i, runs[k][0])
+        n = runs[k][1] - i
+        if k + 1 < len(runs) and n and runs[k + 1][1] - runs[k + 1][0] >= n:
+            end = runs[k + 1][0] + n
+            k += 1
+        elif n > 1:  # nothing to close it: pairs with nothing in them
+            end = i + n // 2 * 2
+        else:
+            k += 1
+            continue
+        out.append((i, end))
+        i = end
+    return out
+
+
+def _fix_links(text: str, fix) -> str:
+    """The text with every link destination replaced by `fix(destination)`."""
+    last = text.rfind(">")  # a <destination> after it has no end: not looked for again from each "<"
+    out, at = [], 0
+    while m := (RE_DEST if at <= last else RE_DEST_PLAIN).search(text, at):
+        out += (text[at:m.start()], m.group(1), fix(m.group(2)))
+        at = m.end()
+    return "".join(out) + text[at:]
 
 
 def rewrite(text: str, old_doc: str, new_doc: str, src: str, dst: str) -> str:
@@ -94,11 +125,11 @@ def rewrite(text: str, old_doc: str, new_doc: str, src: str, dst: str) -> str:
             continue
         # Leave code spans as they are: rewrite only the parts between them.
         parts, last = [], 0
-        for cm in RE_CODE_SPAN.finditer(line):
-            parts.append(RE_DEST.sub(lambda d: d.group(1) + fix(d.group(2)), line[last:cm.start()]))
-            parts.append(cm.group(0))
-            last = cm.end()
-        parts.append(RE_DEST.sub(lambda d: d.group(1) + fix(d.group(2)), line[last:]))
+        for start, end in _code_spans(line):
+            parts.append(_fix_links(line[last:start], fix))
+            parts.append(line[start:end])
+            last = end
+        parts.append(_fix_links(line[last:], fix))
         out.append("".join(parts))
     return "\n".join(out)
 

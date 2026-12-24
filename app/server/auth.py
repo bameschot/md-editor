@@ -19,9 +19,11 @@ from dataclasses import dataclass
 
 from . import util
 from .accounts import AccountError
+from .gitrun import GitError
 from .hosts import BadToken, HostError, Identity
-from .users import LOGIN, ProtectedBranch, ReviewPending, User, UsersError, add_user, clean_text, remove_user, valid_email
+from .users import LOGIN, USERS_PATH, ProtectedBranch, ReviewPending, User, UsersError, UsersUnreadable, add_user, clean_text, remove_user, valid_email
 
+log = logging.getLogger("docs-editor")
 audit = logging.getLogger("docs-editor.audit")
 
 PENDING_TTL = 600
@@ -60,6 +62,7 @@ class Auth:
         self._checked = {}  # account -> when a viewer's token was last checked with the host
         self.on_purge = lambda account: None  # set by the app: forget the account's git state
         self.copy_lock = None  # set by the app: account -> the lock of its working copy
+        mirror.has_editors = lambda: bool(self.registered_accounts())
         self._launch = None  # local mode: (token, expires)
 
     # ---- token hosts -------------------------------------------------------------------
@@ -89,7 +92,7 @@ class Auth:
         account = util.account_key(ident.host, ident.id)
         if check.role == "editor":
             self._refresh(token, self._git_user(check))
-            user = self.mirror.find(ident.host, ident.id)
+            user = self._find(ident.host, ident.id)
             if not user:
                 ticket = secrets.token_urlsafe(24)
                 with self._lock:
@@ -121,7 +124,7 @@ class Auth:
             raise AuthError(f"The main branch is protected, so a pull request that adds you was opened{where}. Log in again once it is merged.", 409) from None
         except ProtectedBranch:
             raise AuthError("the main branch is protected, so registration cannot be committed yet; ask a maintainer to add you to .docs-editor/users.json", 409) from None
-        except (UsersError, OSError) as e:
+        except (UsersError, GitError, OSError) as e:
             raise AuthError(f"registration failed: {e}", 502) from None
         account = user.account
         self._mark(account)
@@ -244,10 +247,10 @@ class Auth:
             claim = self.accounts.claim_invite(invite)
             if not claim:
                 raise AuthError("the invite code is unknown, used or expired", 403)
-        ok = False
+        ok, account = False, None
         try:
             self._refresh(None, "")
-            if self.mirror.find_login("server", login):
+            if self._find_login(login):
                 raise AuthError("that account name is taken", 409)
             user = User("server", secrets.token_hex(8), login, name, email, util.now())
             account = user.account
@@ -258,16 +261,21 @@ class Auth:
                     raise AuthError("that account name is taken", 409)
                 return add_user(user)(users)
 
-            try:
-                self.mirror.change_users(register, f"Register {login} in the docs editor", (name, email))
-            except (UsersError, OSError) as e:
-                raise AuthError(f"registration failed: {e}", 502) from None
+            # The login first: once the record is on main the name is taken, so nothing may fail after it.
             key = self.accounts.issue_key(account) if method == "key" else None
-            if method == "secret":
-                self.accounts.set_secret(account, secret)
+            try:
+                if method == "secret":
+                    self.accounts.set_secret(account, secret)
+                self.mirror.change_users(register, f"Register {login} in the docs editor", (name, email))
+            except AccountError as e:
+                raise AuthError(str(e), 503) from None
+            except (UsersError, GitError, OSError) as e:
+                raise AuthError(f"registration failed: {e}", 502) from None
             self._mark(account)
             ok = True
         finally:
+            if account and not ok:
+                self.accounts.delete(account)
             if claim:
                 self.accounts.release_invite(claim, ok)
         cookie, session = self.sessions.create(account, "editor", {"host": "server", "login": login, "name": name, "email": email})
@@ -281,7 +289,7 @@ class Auth:
     def login_secret(self, login: str, secret: str) -> Started:
         self._need_hosted()
         self._refresh(None, "")
-        user = self.mirror.find_login("server", login) if isinstance(login, str) else None
+        user = self._find_login(login) if isinstance(login, str) else None
         try:
             ok = self.accounts.login_secret(user.account if user else None, secret)
         except AccountError as e:
@@ -293,9 +301,11 @@ class Auth:
             raise AuthError("that login is not valid", 401)
         self._refresh(None, "")
         host, _, ident = account.partition("-")
-        user = self.mirror.find(host, ident)
-        if not user:  # removed from the users file: removed completely
-            self.purge(account)
+        user = self._find(host, ident)
+        if not user:
+            if not self._ask_users(self.mirror.missing, [account]):
+                raise AuthError(f"your record in {USERS_PATH} can't be read; a maintainer has to repair it", 502)
+            self.purge(account)  # removed from the users file: removed completely
             raise AuthError("that login is not valid", 401)
         cookie, session = self.sessions.create(account, "editor", {"host": "server", "login": user.login, "name": user.name, "email": user.email})
         return Started(cookie, session, [])
@@ -324,6 +334,20 @@ class Auth:
             raise AuthError(f"could not read the repository: {e}", 502) from None
         if fetched:
             self.reconcile()
+
+    @staticmethod
+    def _ask_users(ask, *a):
+        """An answer from the users file, for a login: without it nobody can log in, or be refused."""
+        try:
+            return ask(*a)
+        except (UsersError, GitError) as e:
+            raise AuthError(str(e), 502) from None
+
+    def _find(self, host, ident):
+        return self._ask_users(self.mirror.find, host, ident)
+
+    def _find_login(self, login):
+        return self._ask_users(self.mirror.find_login, "server", login)
 
     def _mark(self, account):
         util.atomic_write(os.path.join(self.marks, account), b"")
@@ -355,14 +379,21 @@ class Auth:
 
     def reconcile(self) -> list[str]:
         """After a mirror refresh: registered accounts whose record is gone are removed (N5).
-        Viewers have no record and are not affected."""
+        Viewers have no record and are not affected. A users file that can't be read removes nobody."""
         if self.cfg.mode == "local":
             return []
         now = (self._marked, self.mirror.head())  # before looking
         if not now[1] or now == self._reconciled:  # no upstream main yet, or the same one: nothing to compare
             return []
-        present = {u.account for u in self.mirror.users()}
-        gone = [a for a in self.registered_accounts() if a not in present]
+        try:
+            gone = self.mirror.missing(self.registered_accounts())
+        except UsersUnreadable as e:
+            log.error("nobody is removed: %s", e)  # once: it is as it is until main changes
+            self._reconciled = now
+            return []
+        except GitError as e:
+            log.error("nobody is removed, the users file could not be read: %s", e)
+            return []
         for a in gone:
             self.purge(a)
         self._reconciled = now
