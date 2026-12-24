@@ -74,7 +74,26 @@ Once a day, while an editor is away, their working copy gets git housekeeping: i
 
 ## How many people it handles
 
-Plan for up to about **400 people editing at the same time** on a machine with 4 cores. The table shows how long saving took while everyone was editing: 95 of 100 saves finished within this time.
+On a machine with 4 cores and standard Python, plan for up to about **1000 people with the editor open**, of whom up to about **400 are typing at the same time**.
+
+### Normal use
+
+With 1000 people online on standard Python 3.14, about 230 of them typing at any moment, in three runs of 60 seconds:
+
+| | |
+|---|---|
+| 95 of 100 saves finished within | 25 ms |
+| The slowest save | 0.24 s |
+| Opening a page to read | about 55 ms |
+| Publishing | about 0.4 s |
+| Load | 0.3 core for the server, 0.5 for git |
+| Memory | 0.26 GB |
+
+No request failed. How often people do things was assumed: each types for 2 minutes in every 8, switches pages 16 times an hour, reads 10 pages an hour, and somebody publishes every 6 seconds. More than 1000 was not tested.
+
+### Everyone typing at once
+
+The busiest case: everybody saves about every 6 seconds without a pause. 95 of 100 saves finished within this time:
 
 | People editing at once | Standard Python 3.14 | Free-threaded Python 3.14 |
 |---|---|---|
@@ -85,13 +104,17 @@ Plan for up to about **400 people editing at the same time** on a machine with 4
 | 700 | 3.2 s: overloaded | 18 ms |
 | 900 | 8.6 s: overloaded | 47 ms |
 
-- **Standard Python** runs one thread of the server's own code at a time, so it stops at about one core, plus the git processes it starts. The limit is somewhere between 500 and 700. More cores don't move it much.
+### What sets the limits
+
+- **Standard Python** runs one thread of the server's own code at a time, so it stops at about one core, plus the git processes it starts. With everyone typing, the limit is somewhere between 500 and 700. More cores don't move it much.
 - **Free-threaded Python** (`python3.14t`, a separate build) uses all cores. 900 was the most tested, not its limit. It needs more memory: 1.9 GB with 900 people, against 0.4 GB. It has had no long-term use with this server, so try it on a test server first.
 - **Every page open in the editor holds one live connection**, also when nobody is typing. `max_connections` allows 2000 of them by default. Each is a thread and an open file, so the service needs room for them: `LimitNOFILE` and `TasksMax` in [the unit above](#a-systemd-service). At start-up the server raises its open-file limit itself as far as it may, and warns if that is not enough.
 - **Publishing takes turns.** Twenty people publishing at the same moment waited 10 to 11 seconds with 900 people connected.
 - **People who only read** cost far less: they hold no live connection.
 
-These are measurements from December 2026, one run of 20 seconds per level: 500 pages, a server-hosted repository, plain HTTP as behind a reverse proxy, and the simulated people on the same 4 cores. Each saved about every 6 seconds without a pause, which is busier than real writing. Commits, updates about who is here and checks for updates ran more often than the defaults do now. On a git host, publishing and checking for updates also take as long as the host needs to answer.
+### How it was measured
+
+In December 2026, with 500 pages, a server-hosted repository, plain HTTP as behind a reverse proxy, and the simulated people on the same 4 cores. The table with everyone typing comes from one run of 20 seconds per level, with an earlier version that did more work in the background than this one. On a git host, publishing and checking for updates also take as long as the host needs to answer.
 
 ## Logs
 
