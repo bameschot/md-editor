@@ -866,18 +866,47 @@ class UserRepo:
 
     # ---- status ------------------------------------------------------------------------------
 
+    def _work_state(self) -> tuple[str | None, str | None, int]:
+        """(branch, head commit, pending changes). One git call in server mode: every open page asks
+        for the status after every save, so each call saved here counts."""
+        if not self.local:
+            p = self.g(["status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "--untracked-files=all"], check=False)
+            if p.returncode == 0:
+                return self._parse_status(p.stdout)
+        return self.current_branch(), self.head(), self._pending_count()
+
+    @staticmethod
+    def _parse_status(out: bytes) -> tuple[str | None, str | None, int]:
+        branch = head = None
+        pending = 0
+        items = iter(_split_z(out))
+        for e in items:
+            if e.startswith("# branch.oid "):
+                head = e[len("# branch.oid "):]
+            elif e.startswith("# branch.head "):
+                branch = e[len("# branch.head "):]
+            elif not e.startswith("# "):
+                pending += 1
+                if e.startswith("2 "):
+                    next(items, None)  # a rename is followed by the old path, as an item of its own
+        return None if branch == "(detached)" else branch, None if head == "(initial)" else head, pending
+
+    def _ahead_behind(self, head: str | None) -> tuple[int, int]:
+        """Commits only on the working copy's branch, and only on upstream's base branch."""
+        # Server mode skips asking whether the ref exists: the count itself fails when it doesn't.
+        up = self.upstream_ref() if self.local else f"refs/remotes/origin/{self.base_branch()}"
+        if up:
+            args = ["--left-right", f"{head}...{up}"] if head else [up]
+            p = self.g(["rev-list", "--count", *args, "--"], check=False)
+            if p.returncode == 0:
+                n = [int(x) for x in p.stdout.split()]
+                return (n[0], n[1]) if head else (0, n[0])
+        return (int(self.out(["rev-list", "--count", head, "--"])) if head else 0), 0
+
     def status(self) -> dict:
         with self.lock:
-            branch = self.current_branch()
-            up = self.upstream_ref()
-            head = self.head()
-            ahead = behind = 0
-            if head:
-                ahead = int(self.out(["rev-list", "--count", f"{up}..HEAD" if up else "HEAD"]) or 0)
-                behind = int(self.out(["rev-list", "--count", f"HEAD..{up}"]) or 0) if up else 0
-            elif up:
-                behind = int(self.out(["rev-list", "--count", up]) or 0)
-            pending = self._pending_count()
+            branch, head, pending = self._work_state()
+            ahead, behind = self._ahead_behind(head)
         return {
             "mode": "local" if self.local else "server",
             "branch": branch,

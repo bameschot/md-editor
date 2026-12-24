@@ -240,6 +240,63 @@ class RunningTest(unittest.TestCase):
             self.assertLess(time.monotonic() - t, 5, "closed after the idle time, not the 30 s request timeout")
             s.close()
 
+    def test_small_answers_leave_at_once(self):
+        """On a kept-alive connection the body must not wait for the client's delayed ACK (40 ms)."""
+        import http.client
+        import statistics
+
+        run = self.start()
+        conn = http.client.HTTPConnection("127.0.0.1", run.port, timeout=10)
+        self.addCleanup(conn.close)
+        took = []
+        for _ in range(15):
+            t = time.monotonic()
+            conn.request("GET", "/api/config")
+            conn.getresponse().read()
+            took.append(time.monotonic() - t)
+        self.assertLess(statistics.median(took), 0.03)
+
+    def test_a_stream_on_a_high_descriptor(self):
+        """select() can't watch descriptors from 1024 up: an open page there must not count as gone."""
+        try:
+            import fcntl
+            import resource
+        except ImportError:
+            self.skipTest("POSIX only")
+        if resource.getrlimit(resource.RLIMIT_NOFILE)[0] <= 1100:
+            self.skipTest("the open files limit is too low")
+        from types import SimpleNamespace
+
+        from app.server.httpserver import Handler
+
+        a, b = socket.socketpair()
+        high = socket.socket(fileno=fcntl.fcntl(a.fileno(), fcntl.F_DUPFD, 1050))
+        a.close()
+        try:
+            h = SimpleNamespace(connection=high)
+            self.assertFalse(Handler._peer_gone(h))
+            b.close()
+            self.assertTrue(Handler._peer_gone(h))
+        finally:
+            high.close()
+
+    def test_the_open_files_limit_fits_the_connections(self):
+        try:
+            import resource
+        except ImportError:
+            self.skipTest("POSIX only")
+        from app.server.cli import raise_file_limit
+
+        with mock.patch.object(resource, "getrlimit", return_value=(1024, 4096)), mock.patch.object(resource, "setrlimit") as put:
+            raise_file_limit(1536)
+            put.assert_called_once_with(resource.RLIMIT_NOFILE, (1536, 4096))
+            put.reset_mock()
+            raise_file_limit(1000)
+            put.assert_not_called()
+            with self.assertLogs("docs-editor", "WARNING"):
+                raise_file_limit(20512)
+            put.assert_called_once_with(resource.RLIMIT_NOFILE, (4096, 4096))
+
     def test_event_streams_have_slots_of_their_own(self):
         from app.tests.test_gitcore import EventReader
 

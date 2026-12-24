@@ -103,7 +103,7 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = True
     request_queue_size = 64
 
-    def __init__(self, addr, app, ssl_ctx=None, max_connections=128):
+    def __init__(self, addr, app, ssl_ctx=None, max_connections=512):
         if ":" in addr[0]:
             self.address_family = socket.AF_INET6
         self.app = app
@@ -215,6 +215,9 @@ class Handler(BaseHTTPRequestHandler):
     sys_version = ""
     protocol_version = "HTTP/1.1"
     timeout = 30  # socket timeout per connection
+    # Headers and body are written apart; with Nagle's algorithm the body waits for the client's
+    # delayed ACK, some 40 ms per small answer on a kept-alive connection.
+    disable_nagle_algorithm = True
 
     def log_message(self, fmt, *args):  # the default logs the full path, query and launch token included
         pass
@@ -251,7 +254,12 @@ class Handler(BaseHTTPRequestHandler):
         its request, so anything readable is the end: EOF, or a TLS close_notify."""
         sock = self.connection
         try:
-            readable, _, _ = select.select([sock], [], [], 0)
+            if hasattr(select, "poll"):  # select() can't watch descriptors from 1024 up
+                p = select.poll()
+                p.register(sock, select.POLLIN)
+                readable = p.poll(0)
+            else:  # Windows
+                readable, _, _ = select.select([sock], [], [], 0)
         except (OSError, ValueError):
             return True
         if not readable:

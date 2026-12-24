@@ -308,6 +308,62 @@ class HostedGitTest(unittest.TestCase):
             ev.close()
 
 
+class StatusTest(unittest.TestCase):
+    """What status() reads from git, in every state a working copy can be in."""
+
+    def setUp(self):
+        self.tmp = tempdir()
+        self.addCleanup(self.tmp.cleanup)
+        self.run_ = Running(make_config(self.tmp.name)).__enter__()
+        self.addCleanup(self.run_.__exit__)
+        c = self.run_.client()
+        st, _, body = c.post("/api/register", {"invite": self.run_.app.accounts.create_invite(), "login": "ann", "email": "a@example.com", "method": "key"})
+        self.assertEqual(st, 200, body)
+        c.refresh_csrf()
+        self.assertEqual(put(c, "a.md", b"# A\n\nSome text that stays the same.\n")[0], 200)
+        self.r = self.run_.app.gitsvc.repo(body["user"]["account"])
+        self.r.commit()
+        self.work = self.r.work
+
+    def seen(self):
+        s = self.r.status()
+        return s["branch"], s["head"], s["pending"], s["ahead"], s["behind"]
+
+    def test_the_states_of_a_working_copy(self):
+        w, up = self.work, "refs/remotes/origin/main"
+        branch, head = git("symbolic-ref", "--short", "HEAD", cwd=w), git("rev-parse", "HEAD", cwd=w)
+        self.assertEqual(self.seen(), (branch, head, 0, 1, 0))
+        # Upstream moved on by two, on a line of its own.
+        base = git("rev-parse", up, cwd=w)
+        tree, new = git("rev-parse", up + "^{tree}", cwd=w), base
+        for i in range(2):
+            new = git("commit-tree", tree, "-p", new, "-m", f"up {i}", cwd=w)
+        git("update-ref", up, new, cwd=w)
+        self.assertEqual(self.seen(), (branch, head, 0, 1, 2))
+        # A staged rename is one change, not two; every new file counts, in new folders too.
+        git("mv", "a.md", "b.md", cwd=w)
+        os.makedirs(os.path.join(w, "new dir"))
+        for n in ("1 x.md", "é.md"):
+            with open(os.path.join(w, "new dir", n), "w") as fh:
+                fh.write("x")
+        self.assertEqual(self.seen(), (branch, head, 3, 1, 2))
+        git("switch", "-q", "--detach", cwd=w)
+        self.assertEqual(self.seen(), (None, head, 3, 1, 2))
+        # No upstream branch: everything here is ahead.
+        git("update-ref", "-d", up, cwd=w)
+        self.assertEqual(self.seen(), (None, head, 3, int(git("rev-list", "--count", "HEAD", cwd=w)), 0))
+        # No commit yet, without and with an upstream.
+        git("symbolic-ref", "HEAD", "refs/heads/fresh", cwd=w)
+        self.assertEqual(self.seen()[:2] + self.seen()[3:], ("fresh", None, 0, 0))
+        git("update-ref", up, new, cwd=w)
+        self.assertEqual(self.seen()[3:], (0, int(git("rev-list", "--count", new, cwd=w))))
+
+    def test_two_git_calls(self):
+        with mock.patch.object(self.r.git, "run", wraps=self.r.git.run) as run:
+            self.r.status()
+        self.assertEqual([c.args[0][0] for c in run.call_args_list], ["status", "rev-list"])
+
+
 class TokenHostGitTest(unittest.TestCase):
     PEOPLE = {"tok-ann-1": (1, "ann", "editor")}
 
