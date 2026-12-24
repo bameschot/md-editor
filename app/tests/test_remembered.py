@@ -167,11 +167,11 @@ class RememberedTest(unittest.TestCase):
             return [c.args[0][0] for c in run.call_args_list]
 
         calls()
-        self.assertEqual(calls(), ["rev-parse"], "only where main is")
+        self.assertEqual(calls(), [], "where main is, is remembered too")
         with mock.patch.object(site_mod, "OVERLAY_FOR", 0):
             self.assertIn("diff", calls(), "looked at again after a while, whatever happened")
         put(a, "mine.md", b"# Mine 2\n")
-        self.assertEqual(sorted(calls()), ["diff", "ls-files", "merge-base", "rev-parse"], "after a save the page of main is still known")
+        self.assertEqual(sorted(calls()), ["diff", "ls-files", "merge-base"], "after a save the page of main is still known")
 
     def test_the_backup_timer_starts_no_git_while_nothing_changes(self):
         self.publish_upstream({"README.md": b"# Home\n"})

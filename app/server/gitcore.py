@@ -31,6 +31,7 @@ import contextlib
 import datetime
 import hashlib
 import logging
+import math
 import os
 import posixpath
 import re
@@ -51,7 +52,7 @@ log = logging.getLogger("docs-editor")
 BACKUP_EVERY = 60
 ACTIVE_FOR = 900
 TICK = 2
-TIP_FOR = 60  # seconds a copy's branch and head are remembered at most, should anything but this server change it
+TIP_FOR = 600  # seconds a copy's branch and head are remembered at most, should anything but this server change it
 MAX_LISTED = 50
 FALLBACK_IDENTITY = ("Docs Editor", "docs-editor@localhost")
 TITLE_MAX = 120
@@ -61,6 +62,11 @@ PUBLISH_WAIT = 120  # seconds a publish waits for the ones before it
 HEAD_TRIES = 5  # looks at a pull request until the host has noticed what was just pushed to it
 OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 MAINTAIN_EVERY = 86400  # a working copy's git housekeeping, at most once a day, while its editor is away
+LOCAL_WORKERS = 4  # commits and housekeeping at once
+HOST_WORKERS = 4  # fetches and backup pushes at once, when upstream is on this machine: that is work for its cores
+REMOTE_WORKERS = 16  # the same for a git host, which is mostly waiting for its answers
+FETCH_SPREAD = 60  # seconds over which fetches that are all due together (a restart) are spread
+FLUSH_WORKERS = 8  # commits at once when the server stops
 PRUNE_AFTER = "14.days.ago"  # unreachable objects (old stored versions, abandoned drafts) kept this long
 
 
@@ -137,6 +143,7 @@ class UserRepo:
         self._tip_was = None  # see _tip()
         self._unsaved = (None, set())  # (git_version, paths): what is not committed, as status() last saw it, and saved since
         self.upstream_untold = False  # main moved while no editor was open to hear of it
+        self.publishing = False
         self._landing = False  # publishing: a fetch leaves the pull request alone, publish() follows it
         self.state_path = os.path.join(svc.cfg.data_dir, "local-git.json") if local else os.path.join(svc.cfg.data_dir, "users", account, "git.json")
         st = util.read_json(self.state_path) or {}
@@ -154,8 +161,10 @@ class UserRepo:
         self.fetched_refs = None  # what upstream looked like at the last fetch (see _mirror_refs)
         self.fetch_error = ""
         self.token_state = "ok"
-        if self._pending_count():
-            self.first_change = util.now() - svc.cfg.commit_interval  # changes from before a restart
+        self.queued = set()  # the kinds of background work waiting or running for this copy (GitService)
+        self.looked = False  # whether changes from before a restart were looked for
+        if local:  # known without asking git
+            self.look()
 
     # ---- small helpers ---------------------------------------------------------------------
 
@@ -275,6 +284,15 @@ class UserRepo:
         unsaved.add(paths[0])
         return len(unsaved)
 
+    def look(self) -> None:
+        """Changes left uncommitted before a restart are due at once. Asking git takes a while, and after
+        a restart everyone's copy is new: so this is background work, no request waits for it."""
+        with self.lock:
+            if not self.looked:
+                if not self.first_change and self._pending_count():  # with something saved since: all goes in with that
+                    self.first_change = util.now() - self.svc.cfg.commit_interval
+                self.looked = True
+
     def commit_due(self) -> bool:
         return bool(self.first_change) and util.now() - self.first_change >= self.svc.cfg.commit_interval
 
@@ -333,6 +351,7 @@ class UserRepo:
         with self.lock:
             # A failure leaves the changes pending and tries again after the next interval.
             self.first_change = util.now()
+            self.looked = True  # whatever there was goes in now
             paths = self._stage()
             if paths == []:
                 self.first_change = 0.0
@@ -764,6 +783,7 @@ class UserRepo:
         if not self.busy.acquire(timeout=30):  # the background job (commit, backup, fetch) first
             raise GitCoreError("another git task is running: try again in a moment", 409)
         try:
+            self.publishing = True
             if self.review != review:
                 self.review = review
                 with self.lock:
@@ -771,7 +791,7 @@ class UserRepo:
             self.commit()  # before anything that can fail or take long
             return self._publish(title, description, review)
         finally:
-            self._landing = False
+            self.publishing = self._landing = False
             self.busy.release()
             self.svc.publish_status(self)
 
@@ -1141,22 +1161,30 @@ class GitService:
         self.landed = 0  # the mirror's last fetch (its number) that may not have the last publish yet
         self._stop = threading.Event()
         self._thread = None
-        self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="git")
+        # Apart, so that a slow or unreachable host never holds up commits.
+        self._pools = {"local": ThreadPoolExecutor(LOCAL_WORKERS, thread_name_prefix="git"),
+                       "host": ThreadPoolExecutor(REMOTE_WORKERS if cfg.token_host else HOST_WORKERS, thread_name_prefix="git-host")}
         self.fetch_every = cfg.fetch_interval
         self.on_tick = None  # more periodic work (presence expiry)
 
     def repo(self, account: str) -> UserRepo | None:
         """The account's repo once its working copy exists."""
         local = self.cfg.mode == "local"
-        with self._lock:
-            r = self.repos.get(account)
-            if r and (local or os.path.isdir(r.work)):
-                return r
-            work = self.spaces.work_dir(account)
-            if not os.path.isdir(os.path.join(work, ".git")) and not (local and os.path.exists(os.path.join(work, ".git"))):
+        r = self.repos.get(account)
+        if r and (local or os.path.isdir(r.work)):
+            return r
+        work = self.spaces.work_dir(account)
+        if not os.path.isdir(os.path.join(work, ".git")) and not (local and os.path.exists(os.path.join(work, ".git"))):
+            with self._lock:
                 self.repos.pop(account, None)
-                return None
-            r = self.repos[account] = UserRepo(self, account, work, local)
+            return None
+        # Under this copy's own lock, not everyone's: nearly every request comes through here.
+        with self.spaces.lock(account):
+            r = self.repos.get(account)
+            if not r:
+                r = UserRepo(self, account, work, local)
+                with self._lock:
+                    self.repos[account] = r
             return r
 
     def identify(self, account: str, login: str, name: str, email: str) -> None:
@@ -1182,7 +1210,7 @@ class GitService:
             r.note_change(paths)
 
     def publish_status(self, r: UserRepo) -> None:
-        if self.events.listening(r.account):
+        if not self.stopped() and self.events.listening(r.account):
             try:
                 self.events.publish(r.account, "status", r.status())
             except GitError as e:
@@ -1227,7 +1255,8 @@ class GitService:
 
     def stop(self) -> None:
         self._stop.set()
-        self._pool.shutdown(wait=False, cancel_futures=True)
+        for pool in self._pools.values():
+            pool.shutdown(wait=False, cancel_futures=True)
 
     def _loop(self):
         while not self._stop.wait(TICK):
@@ -1237,57 +1266,101 @@ class GitService:
                 log.exception("git background loop")
 
     def tick(self, wait: bool = False) -> None:
-        """Start the due work: commits, backup pushes, fetches. `wait` runs it here (tests)."""
+        """Start the due work: commits, backup pushes, fetches. `wait` waits for it (tests)."""
         if self.on_tick:
             self.on_tick()
         with self._lock:
             repos = list(self.repos.values())
-        futures = []
+        self._start([(r, "local", self._local_work) for r in repos if self._local_due(r)], wait)
+        fetch, push = [], []
         for r in repos:
-            fetch = self._job_for(r)
-            if fetch is not None:  # False: work to do, but no fetch
-                futures.append(self._pool.submit(self._run, r, fetch))
+            if "host" in r.queued or r.busy.locked():
+                continue
+            if self._fetch_due(r):
+                fetch.append(r)
+            elif self._backup_due(r):
+                push.append(r)
+        # When many are due together, those that waited longest go first and the rest with the next ticks.
+        fetch.sort(key=lambda r: r.fetched_at)
+        most = max(10, math.ceil(len(repos) * TICK / min(FETCH_SPREAD, self.fetch_every / 2)))
+        self._start([(r, "host", self._host_work) for r in push + fetch[:most]], wait)
+
+    def _start(self, jobs, wait: bool) -> None:
+        futures = []
+        for r, kind, work in jobs:
+            # One at a time of a kind for each copy, waiting included: what waits for a slow host
+            # would otherwise be put in line again with every tick.
+            r.queued.add(kind)
+            try:
+                futures.append(self._pools[kind].submit(self._run, r, kind, work))
+            except RuntimeError:  # stopped meanwhile
+                r.queued.discard(kind)
         if wait:
             for f in futures:
                 f.result()
 
-    def _job_for(self, r: UserRepo) -> bool | None:
-        """None: nothing due. Otherwise whether the job includes a fetch."""
-        if r.busy.locked():
-            return None
-        active = self.is_active(r.account)
-        fetch = active and util.now() - r.fetched_at >= self.fetch_every
-        if r.commit_due() or fetch or (active and r.backup_due()) or (not active and r.maintain_due()):
-            return fetch
-        return None
+    def _run(self, r: UserRepo, kind: str, work) -> None:
+        try:
+            work(r)
+        except (GitError, GitCoreError, OSError) as e:
+            log.warning("git work for %s failed: %s", r.account, e)
+        finally:
+            r.queued.discard(kind)
 
-    def _run(self, r: UserRepo, fetch: bool):
+    # What is due is asked again when the work begins: it may have waited, and a publish or a request
+    # may have done it by then.
+
+    def _local_due(self, r: UserRepo) -> bool:
+        return "local" not in r.queued and (not r.looked or r.commit_due() or self._maintain_due(r))
+
+    def _maintain_due(self, r: UserRepo) -> bool:
+        return r.maintain_due() and not r.busy.locked() and not self.is_active(r.account)
+
+    def _fetch_due(self, r: UserRepo) -> bool:
+        return util.now() - r.fetched_at >= self.fetch_every and self.is_active(r.account)
+
+    def _backup_due(self, r: UserRepo) -> bool:
+        return self.is_active(r.account) and r.backup_due()
+
+    def _local_work(self, r: UserRepo) -> None:
+        if not r.looked:
+            r.look()
+        if r.commit_due() and not r.publishing:  # a publish commits by itself
+            r.commit()
+        if self._maintain_due(r) and r.busy.acquire(blocking=False):
+            try:
+                r.maintain()
+            finally:
+                r.busy.release()
+
+    def _host_work(self, r: UserRepo) -> None:
         if not r.busy.acquire(blocking=False):
             return
         try:
-            if r.commit_due():
-                r.commit()
-            if self.is_active(r.account) and r.backup_due():
+            if self._backup_due(r):
                 r.backup_push()
-            if fetch:
+            if self._fetch_due(r):
                 r.fetch()
-            if not self.is_active(r.account) and r.maintain_due():
-                r.maintain()
-        except (GitError, GitCoreError, OSError) as e:
-            log.warning("git work for %s failed: %s", r.account, e)
         finally:
             r.busy.release()
 
     def flush(self) -> None:
-        """Commit every working copy's pending changes now (at shutdown)."""
+        """Commit every working copy's pending changes now (at shutdown), several at once: with a
+        long commit_interval nearly everyone has some, and a service manager waits only so long."""
         with self._lock:
             repos = list(self.repos.values())
-        for r in repos:
-            if r.first_change:
-                try:
+
+        def last(r):
+            try:
+                if not r.looked:
+                    r.look()
+                if r.first_change:
                     r.commit()
-                except (GitError, GitCoreError, OSError) as e:
-                    log.warning("final commit for %s failed: %s", r.account, e)
+            except (GitError, GitCoreError, OSError) as e:
+                log.warning("final commit for %s failed: %s", r.account, e)
+
+        with ThreadPoolExecutor(FLUSH_WORKERS, thread_name_prefix="git-flush") as pool:
+            list(pool.map(last, repos))
 
     def forget(self, account: str) -> None:
         with self._lock:

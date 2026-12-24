@@ -181,7 +181,7 @@ WorkingDirectory=/srv/docs-editor/app-src
 ExecStart=/usr/bin/python3 -m app serve -c /srv/docs-editor/docs-editor.toml
 Restart=on-failure
 # On stop (SIGTERM) it commits what was waiting first; give it time to.
-TimeoutStopSec=60
+TimeoutStopSec=180
 # systemctl reload: pick up a renewed certificate now.
 ExecReload=/bin/kill -HUP $MAINPID
 # Each connection is a thread and an open file: room for max_connections (2000) twice, and git.

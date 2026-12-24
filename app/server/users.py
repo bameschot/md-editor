@@ -14,6 +14,7 @@ the mirror is fetched again. Nothing derived from a token is ever written to the
 import json
 import os
 import re
+import time
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -26,6 +27,7 @@ HOSTS = ("github", "gitlab", "gitea", "azure", "server")
 _ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _EMAIL = re.compile(r"^[^@\s<>\"]{1,128}@[^@\s<>\"]{1,125}$")
 LOGIN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,38}$")
+HEAD_FOR = 10  # seconds main's commit is remembered at most, should an admin command fetch it anew
 FETCH_EVERY = 30  # seconds between mirror refreshes when nothing forces one
 
 
@@ -115,6 +117,7 @@ class Mirror:
         self.started = 0  # fetches started so far: each has its number
         self._good = 0  # the number of the last one that worked
         self._cache = (None, [])
+        self._head = None  # (the lock's version, when, main's commit)
         self.host = urlsplit(cfg.upstream()).netloc if "://" in cfg.upstream() else ""
 
     def ensure(self) -> None:
@@ -161,12 +164,19 @@ class Mirror:
             self._good = self.started
             self.last_fetch = util.now()
         finally:
+            self.lock.changed()
             self.lock.release()
         return True
 
     def head(self) -> str | None:
+        """Main's commit, remembered until a fetch: nearly every request asks."""
+        version, now, was = self.lock.version, time.monotonic(), self._head  # the version from before looking
+        if was and was[0] is version and now - was[1] < HEAD_FOR:
+            return was[2]
         p = self.git.run(["rev-parse", "--verify", "-q", f"refs/heads/{self.cfg.branch}^{{commit}}"], git_dir=self.dir, check=False)
-        return p.stdout.decode().strip() or None
+        head = p.stdout.decode().strip() or None
+        self._head = (version, now, head)
+        return head
 
     def users(self) -> list[User]:
         """The users file as it is on upstream main (cached per commit)."""

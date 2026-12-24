@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import os
 import secrets
+import threading
 from dataclasses import dataclass
 
 from . import util
@@ -41,6 +42,8 @@ class SessionStore:
         self.key = key
         self.idle_s = idle_s
         self.max_s = max_s
+        self._lock = threading.Lock()
+        self._ids: dict[str, set[str]] | None = None  # account -> its sessions, read from the folder once
 
     def _mac(self, sid_hash, rec) -> str:
         return mac(self.key, "session", VERSION, sid_hash, rec["account"], rec["role"], rec["created"], rec.get("S") or "", rec["csrf"])
@@ -67,10 +70,31 @@ class SessionStore:
         util.write_json(os.path.join(self.dir, sid_hash + ".json"), rec)
         # A cap per account (quota): logging in again and again can't fill the disk; the sessions
         # used longest ago go first.
-        mine = sorted((s for s in self.all() if s.account == account and s.id != sid_hash), key=lambda s: s.seen)
+        mine = sorted((s for s in self._of(account, sid_hash) if s.id != sid_hash), key=lambda s: s.seen)
         for s in mine[:max(0, len(mine) + 1 - MAX_PER_ACCOUNT)]:
             self.delete(s.id)
         return util.b64e(sid + p), self._session(sid_hash, rec, p or None)
+
+    def _of(self, account: str, new: str) -> list[Session]:
+        """The account's sessions, `new` (just made) included. Only this process makes them, so it can
+        keep count: reading everyone's at every login would take longer the more people there are.
+        Ending sessions (delete_account) goes by the folder itself."""
+        with self._lock:
+            if self._ids is None:
+                self._ids = {}
+                for s in self.all():
+                    self._ids.setdefault(s.account, set()).add(s.id)
+            ids = self._ids.setdefault(account, set())
+            ids.add(new)
+            found = [s for s in map(self._load, sorted(ids)) if s]
+            self._ids[account] = {s.id for s in found}  # without those that ended meanwhile
+        return found
+
+    def _load(self, sid_hash: str) -> Session | None:
+        rec = util.read_json(os.path.join(self.dir, sid_hash + ".json"))
+        if rec and rec.get("v") == VERSION and hmac.compare_digest(rec.get("mac", ""), self._mac(sid_hash, rec)):
+            return self._session(sid_hash, rec, None)
+        return None
 
     def _session(self, sid_hash, rec, p) -> Session:
         return Session(
@@ -121,15 +145,8 @@ class SessionStore:
             util.remove(os.path.join(self.dir, sid_hash + ".json"))
 
     def all(self) -> list[Session]:
-        out = []
-        for name in sorted(os.listdir(self.dir)):
-            if not name.endswith(".json"):
-                continue
-            rec = util.read_json(os.path.join(self.dir, name))
-            sid_hash = name[:-5]
-            if rec and rec.get("v") == VERSION and hmac.compare_digest(rec.get("mac", ""), self._mac(sid_hash, rec)):
-                out.append(self._session(sid_hash, rec, None))
-        return out
+        found = (self._load(name[:-5]) for name in sorted(os.listdir(self.dir)) if name.endswith(".json"))
+        return [s for s in found if s]
 
     def delete_account(self, account: str, keep: str | None = None) -> int:
         """End every session of an account, except `keep` (a session id). Returns how many."""
