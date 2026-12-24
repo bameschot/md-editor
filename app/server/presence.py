@@ -17,10 +17,14 @@ import logging
 import threading
 import time
 
+from .events import Shared
+
 log = logging.getLogger("docs-editor")
 
 EXPIRE = 75  # seconds without a heartbeat
 MAIN_FOR = 1  # seconds the pages on main are remembered
+BATCH = 20  # editors told at once, then a PAUSE: every stream is a thread, and all of them woken together
+PAUSE = 0.02  # hold up everyone else's requests (a thousand editors hear it within a second)
 RECHECK = 10  # seconds after which a heartbeat without news looks again at which pages are on main
 PAGES_PER_ACCOUNT = 8
 MAX_PATH = 512
@@ -80,15 +84,16 @@ class Presence:
             self._changed()
 
     def _changed(self) -> None:
-        """Tell the others: at once, or with whatever else changes until `every` seconds after the
+        """Tell the others: now, or with whatever else changes until `every` seconds after the
         last time. One broadcast looks at everyone for everyone, so it must not run per change."""
         with self._lock:
             if self._waiting:
                 return
             now = time.monotonic()
             wait = min(self.every, self._sent_at + self.every - now)
-            if wait > 0:
-                t = threading.Timer(wait, self._late)
+            # To many people it takes a moment: not in the request that brought the change.
+            if wait > 0 or len(self._pages) > BATCH:
+                t = threading.Timer(max(wait, 0), self._late)
                 t.daemon = True
                 t.start()
                 self._waiting = True  # only once it runs: a thread that can't start must not end all updates
@@ -141,8 +146,10 @@ class Presence:
             self._shown = people
             self._n = n = self._n + 1
             here = {a for a, _ in self._pages}
-        everyone = {"n": n, "add": self._view_for("", add), "gone": self._view_for("", gone)}
+        everyone = Shared("presence", {"n": n, "add": self._view_for("", add), "gone": self._view_for("", gone)})
         own = {a for _, _, a in add + gone}  # those who hear it without their own part, but still the number
-        for account in here:
+        for i, account in enumerate(here):
+            if i and i % BATCH == 0:
+                time.sleep(PAUSE)
             self.events.publish(account, "presence", everyone if account not in own else
                                 {"n": n, "add": self._view_for(account, add), "gone": self._view_for(account, gone)})

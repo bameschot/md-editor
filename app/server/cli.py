@@ -14,6 +14,7 @@ import webbrowser
 
 from . import config as config_mod
 from .app import App
+from .gitrun import keep_files_private
 from .httpserver import CertReloader, Server, ssl_context
 
 log = logging.getLogger("docs-editor")
@@ -258,6 +259,7 @@ def main(argv=None) -> int:
 
     args = p.parse_args(argv)
     setup_logging()
+    keep_files_private()
     try:
         if args.command == "serve":
             cfg = config_mod.load(args.config)

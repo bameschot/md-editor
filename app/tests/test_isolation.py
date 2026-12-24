@@ -10,12 +10,15 @@ import json
 import os
 import socket
 import subprocess
+import sys
 import unittest
 from urllib.parse import quote
 
 from app.server.gitcore import branch_slug
 from app.tests.support import Running, make_config, tempdir
 from app.tests.test_gitcore import ENV, EventReader, git, put
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 TODAY = __import__("datetime").date.today().isoformat()
 
@@ -34,6 +37,34 @@ def drain(ev: EventReader, seconds: float) -> list:
     except (socket.timeout, TimeoutError, EOFError):
         pass
     return out
+
+
+@unittest.skipUnless(os.path.isdir("/proc/self/fd"), "looks in /proc")
+class OpenFilesTest(unittest.TestCase):
+    """git gets none of the server's open files and connections, those of its start included."""
+
+    def test_git_gets_nothing_of_the_servers(self):
+        code = """if True:
+            import os, socket, sys, tempfile
+            from app.server.gitrun import Git, LocalGit, keep_files_private
+            given = int(sys.argv[1])
+            keep_files_private()
+            tmp = tempfile.mkdtemp(dir=sys.argv[2])
+            a, b = socket.socketpair()
+            f, d = open(__file__ if "__file__" in globals() else "/dev/null"), os.dup(a.fileno())
+            for git in (Git(tmp), LocalGit(tmp)):
+                fds = git.out(["-c", "alias.fds=!for f in /proc/$$/fd/*; do echo ${f##*/}; done", "fds"]).split()
+                print(given in map(int, fds), sorted(int(x) for x in fds if int(x) in (given, a.fileno(), b.fileno(), f.fileno(), d)))
+        """
+        with tempdir() as tmp:
+            r, w = os.pipe()
+            try:
+                os.set_inheritable(w, True)
+                p = subprocess.run([sys.executable, "-c", code, str(w), tmp], capture_output=True, text=True, pass_fds=[w], cwd=ROOT)
+            finally:
+                os.close(r)
+                os.close(w)
+        self.assertEqual((p.stdout.split("\n")[:2], p.returncode), (["False []"] * 2, 0), p.stderr)
 
 
 class IsolationTest(unittest.TestCase):

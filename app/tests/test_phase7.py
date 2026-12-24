@@ -7,6 +7,7 @@ from unittest import mock
 from urllib.parse import quote
 
 from app.server import presence as presence_mod
+from app.server.events import encode
 from app.server.site import blob_id
 from app.tests import test_gitcore
 from app.tests.test_gitcore import EventReader, put
@@ -88,19 +89,37 @@ class PresenceRateTest(unittest.TestCase):
 
     def test_a_change_goes_out_as_the_change_alone(self):
         with mock.patch.object(self.p, "every", 0):
-            for i in range(50):
+            for i in range(20):
                 self.p.update(f"u{i:02}", f"U{i:02}", "page00000001", "a.md")
             full = self.p.update("u00", "U00", "page00000001", "a.md")
-            self.assertEqual([p["name"] for p in full["people"]], [f"U{i:02}" for i in range(1, 50)])
+            self.assertEqual([p["name"] for p in full["people"]], [f"U{i:02}" for i in range(1, 20)])
             self.assertEqual(self.p.update("u00", "U00", "page00000001", "a.md", full["n"]), {"n": full["n"]}, "nothing new")
             self.events.clear()
             self.p.update("u07", "U07", "page00000001", "b.md")
-            self.assertEqual(len(self.events), 50)
+            self.assertEqual(len(self.events), 20)
             self.assertEqual(self.events["u00"], [{"n": full["n"] + 1, "add": [{"name": "U07", "path": "b.md"}], "gone": [{"name": "U07", "path": "a.md"}]}])
             self.assertEqual(self.events["u07"], [{"n": full["n"] + 1, "add": [], "gone": []}], "your own page is not shown, but counts")
             missed = self.p.update("u00", "U00", "page00000001", "a.md", full["n"])
             self.assertIn({"name": "U07", "path": "b.md"}, missed["people"], "one behind: the whole list")
             self.assertNotIn("account", str(missed))
+
+    def test_many_are_told_a_few_at_a_time(self):
+        for i in range(60):
+            self.p.update(f"u{i:02}", f"U{i:02}", "page00000001", "a.md")
+        self.wait_for("u00", [{"name": f"U{i:02}", "path": "a.md"} for i in range(1, 60)])
+        time.sleep(0.2)
+        self.events.clear()
+        with mock.patch.object(presence_mod, "PAUSE", 0.2):
+            t = time.monotonic()
+            self.p.update("u07", "U07", "page00000001", "b.md")
+            self.assertLess(time.monotonic() - t, 0.15, "whoever brings the change does not wait")
+            time.sleep(0.1)
+            self.assertLessEqual(len(self.events), 20)
+            time.sleep(0.6)
+        self.assertEqual(len(self.events), 60)
+        shared = self.events["u00"][0]
+        self.assertIs(shared, self.events["u01"][0])
+        self.assertEqual(encode("presence", shared), encode("presence", dict(shared)), "written once, and the same")
 
     def test_a_failed_broadcast_does_not_stop_the_next(self):
         with mock.patch.object(self.p, "every", 0.05):

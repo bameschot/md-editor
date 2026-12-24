@@ -9,6 +9,11 @@ script answers only for the expected host.
 
 LocalGit is the local-mode variant (E2): it runs as you, in your own checkout, with your own git
 config and credential helper, and only turns hooks and fsmonitor off for the editor's own commands.
+
+git gets no open file or connection of the server's: Python opens every one so that the system closes
+it when another program starts, and keep_files_private() does the same for those the server was
+started with. So subprocess need not close them one by one (close_fds), which takes milliseconds for
+every git process when a thousand pages are connected.
 """
 
 import os
@@ -43,6 +48,20 @@ case "$1" in
   *) printf '%s\\n' "$DE_GIT_TOKEN" ;;
 esac
 """
+
+
+def keep_files_private() -> None:
+    """Files this process was started with (a service manager's, a shell's) don't go on to git."""
+    try:
+        fds = [int(n) for n in os.listdir("/dev/fd")]
+    except (OSError, ValueError):  # Windows: a program gets only what it is given
+        return
+    for fd in fds:
+        if fd > 2:
+            try:
+                os.set_inheritable(fd, False)
+            except OSError:  # the one the listing itself used
+                pass
 
 
 class GitError(Exception):
@@ -108,7 +127,7 @@ class Git:
             cmd += ["--git-dir", git_dir]
         cmd += args
         try:
-            p = subprocess.run(cmd, cwd=cwd or self.home, env=e, input=stdin, capture_output=True, timeout=timeout)
+            p = subprocess.run(cmd, cwd=cwd or self.home, env=e, input=stdin, capture_output=True, timeout=timeout, close_fds=False)
         except subprocess.TimeoutExpired:
             raise GitError(f"git {args[0]} timed out") from None
         if check and p.returncode != 0:
@@ -152,7 +171,7 @@ class LocalGit(Git):
         e.update(env or {})
         cmd = [self.exe, *LOCAL_FORCED] + (["--git-dir", git_dir] if git_dir else []) + args
         try:
-            p = subprocess.run(cmd, cwd=cwd or self.home, env=e, input=stdin, capture_output=True, timeout=timeout)
+            p = subprocess.run(cmd, cwd=cwd or self.home, env=e, input=stdin, capture_output=True, timeout=timeout, close_fds=False)
         except subprocess.TimeoutExpired:
             raise GitError(f"git {args[0]} timed out") from None
         if check and p.returncode != 0:
