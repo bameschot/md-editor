@@ -53,13 +53,15 @@ session_max_days = 30
 quota_mb = 500
 max_connections = 2000
 max_body = 1048576
+commit_interval = 120
+presence_interval = 10
 
 [upstream]
 kind = "github"
 url = "https://github.com/acme/docs.git"
 # api = "https://api.github.com"
 branch = "main"
-fetch_interval = 120
+fetch_interval = 300
 
 [site]
 templates = "templates"
@@ -84,6 +86,8 @@ format = "text"
 | `session_max_days` | `30` | and at the latest this long after login (1 to 3650) |
 | `max_connections` | `2000` | requests in progress at once (16 to 10000); more connections are dropped. Open pages' event streams have as many slots again, apart from these, and a connection left idle between requests is closed after 5 seconds. It is far above what one server handles on standard Python: see [How many people it handles](../security/operating-safely.md#how-many-people-it-handles). |
 | `max_body` | 1 MiB | request size for everything but saving pages (5 MiB) and pictures (20 MiB); 64 KiB to 64 MiB |
+| `commit_interval` | `120` | an editor's changes are committed this many seconds after the first of them (10 to 600). Saving doesn't wait for it. Shorter gives more steps in a page's history and more work for the server. |
+| `presence_interval` | `10` | seconds between updates about who else has which page open (1 to 60) |
 | `open_registration` | `false` | server-hosted repositories only: register without an invite code. Anyone who can reach the server becomes an editor, so use it on trusted networks only. |
 
 ### `[upstream]`
@@ -94,7 +98,7 @@ format = "text"
 | `url` | | the repository's https address (token hosts) |
 | `api` | from `url` | the host's API address, where every login's token is sent. Left out, it is on the repository's own host: `api.github.com` for github.com, `https://<host>/api/v3` for GitHub Enterprise Server, `/api/v4` for GitLab, `/api/v1` for Gitea, `dev.azure.com` for Azure DevOps. Set it when your host's API lives elsewhere. It comes from this file only, never from a request. |
 | `branch` | `main` | the published branch |
-| `fetch_interval` | `120` | seconds between fetches while someone has the editor open (30 to 86400). Host access is checked again at each; a viewer's at most once per interval, when they read. |
+| `fetch_interval` | `300` | seconds between fetches while someone has the editor open (30 to 86400). Host access is checked again at each; a viewer's at most once per interval, when they read. |
 
 ### `[site]`
 

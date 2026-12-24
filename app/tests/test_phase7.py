@@ -44,7 +44,7 @@ class PresenceRateTest(unittest.TestCase):
             self.lookups += 1
             return {"a.md", "b.md"}
 
-        self.p = presence_mod.Presence(Events, on_main)
+        self.p = presence_mod.Presence(Events, on_main, 0)
 
     def wait_for(self, account, people):
         end = time.monotonic() + 5
@@ -56,7 +56,7 @@ class PresenceRateTest(unittest.TestCase):
         self.fail(f"{account} was never told {people}: {self.sent}")
 
     def test_a_crowd_arriving(self):
-        with mock.patch.object(presence_mod, "EVERY", 0.3), mock.patch.object(self.p, "_broadcast", wraps=self.p._broadcast) as b:
+        with mock.patch.object(self.p, "every", 0.3), mock.patch.object(self.p, "_broadcast", wraps=self.p._broadcast) as b:
             t = time.monotonic()
             for i in range(200):
                 self.p.update(f"u{i:03}", f"U{i:03}", "page00000001", "a.md")
@@ -66,7 +66,7 @@ class PresenceRateTest(unittest.TestCase):
             self.assertLessEqual(self.lookups, 2 + took / 0.3)
 
     def test_the_last_change_always_arrives(self):
-        with mock.patch.object(presence_mod, "EVERY", 0.2):
+        with mock.patch.object(self.p, "every", 0.2):
             self.p.update("ann", "Ann", "page00000001", None)
             self.p.update("bo", "Bo", "page00000002", "a.md")
             self.assertEqual(self.p.update("ann", "Ann", "page00000001", "b.md").keys(), {"n", "people"}, "the answer never waits")
@@ -77,7 +77,7 @@ class PresenceRateTest(unittest.TestCase):
             self.wait_for("ann", [])
 
     def test_heartbeats_without_news_are_quiet(self):
-        with mock.patch.object(presence_mod, "EVERY", 0):
+        with mock.patch.object(self.p, "every", 0):
             self.p.update("ann", "Ann", "page00000001", "a.md")
             with mock.patch.object(self.p, "_broadcast") as b:
                 self.p.update("ann", "Ann", "page00000001", "a.md")
@@ -87,7 +87,7 @@ class PresenceRateTest(unittest.TestCase):
                 b.assert_called_once()
 
     def test_a_change_goes_out_as_the_change_alone(self):
-        with mock.patch.object(presence_mod, "EVERY", 0):
+        with mock.patch.object(self.p, "every", 0):
             for i in range(50):
                 self.p.update(f"u{i:02}", f"U{i:02}", "page00000001", "a.md")
             full = self.p.update("u00", "U00", "page00000001", "a.md")
@@ -103,7 +103,7 @@ class PresenceRateTest(unittest.TestCase):
             self.assertNotIn("account", str(missed))
 
     def test_a_failed_broadcast_does_not_stop_the_next(self):
-        with mock.patch.object(presence_mod, "EVERY", 0.05):
+        with mock.patch.object(self.p, "every", 0.05):
             self.p.update("ann", "Ann", "page00000001", None)
             with mock.patch.object(self.p, "_broadcast_now", side_effect=OSError), self.assertLogs("docs-editor", "WARNING"):
                 self.p.leave("nobody")

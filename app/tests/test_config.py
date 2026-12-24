@@ -91,10 +91,17 @@ class ConfigFileTest(unittest.TestCase):
 
     def test_values_in_range(self):
         for setting, words in (("session_idle_hours = 0", "between 1 and 8760"), ("max_connections = 0", "between 16"),
-                               ("port = 70000", "between 1 and 65535"), ("quota_mb = -1", "at least 0"), ("max_body = 10", "between")):
+                               ("port = 70000", "between 1 and 65535"), ("quota_mb = -1", "at least 0"), ("max_body = 10", "between"),
+                               ("commit_interval = 5", "between 10 and 600"), ("presence_interval = 0", "between 1 and 60")):
             self.refused(self.conf(setting), setting.split()[0], words)
         self.refused(self.conf(upstream='kind = "hosted"\nfetch_interval = 5'), "fetch_interval")
         self.refused(self.conf('bind = "everywhere"'), "server.bind must be an IP address")
+
+    def test_intervals(self):
+        cfg = config.load(self.conf())
+        self.assertEqual((cfg.commit_interval, cfg.presence_interval, cfg.fetch_interval), (120, 10, 300))
+        cfg = config.load(self.conf("commit_interval = 30\npresence_interval = 2", upstream='kind = "hosted"\nfetch_interval = 60'))
+        self.assertEqual((cfg.commit_interval, cfg.presence_interval, cfg.fetch_interval), (30, 2, 60))
 
     def test_ipv6_addresses(self):
         self.assertEqual(config.load(self.conf('bind = "::"')).bind, "::")

@@ -13,7 +13,8 @@ from app.server.httpserver import Server
 
 
 def make_config(tmp, **kw) -> Config:
-    base = dict(mode="server", bind="127.0.0.1", port=0, data_dir=os.path.join(tmp, "data"), public_hosts=["127.0.0.1"], kind="hosted")
+    base = dict(mode="server", bind="127.0.0.1", port=0, data_dir=os.path.join(tmp, "data"), public_hosts=["127.0.0.1"], kind="hosted",
+                presence_interval=1)  # the shortest: tests wait for it
     base.update(kw)
     return Config(**base)
 

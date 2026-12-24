@@ -8,8 +8,7 @@ tags: [git]
 
 What you type is written to your working copy as you go. Then it is committed:
 
-- about **10 seconds** after you stop typing,
-- or at most **a minute** after the first change, if you keep typing,
+- **two minutes** after the first change that isn't committed yet, together with everything you changed since (`commit_interval` in [the configuration](../reference/configuration.md#server)),
 - or at once with **Commit now** in the branch button.
 
 Each commit gets a generated message, such as *Update guide/setup.md* or *Rename guide/old.md → guide/new.md*, and you as its author. Moves, renames and deletions are commits too, with the links they rewrote in the same commit.

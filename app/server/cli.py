@@ -216,7 +216,8 @@ def describe(cfg) -> list[str]:
         f"repository: {repo}; published branch {cfg.branch}",
         f"data in {cfg.data_dir}",
         f"sessions end after {cfg.session_idle_hours} h unused or {cfg.session_max_days} days; "
-        f"{cfg.max_connections} connections at once; {cfg.quota_mb or 'no'} MB per editor; fetch every {cfg.fetch_interval} s",
+        f"{cfg.max_connections} connections at once; {cfg.quota_mb or 'no'} MB per editor",
+        f"commits every {cfg.commit_interval} s, who is here every {cfg.presence_interval} s, fetches every {cfg.fetch_interval} s",
         f"logs: {cfg.log_level} and up, as {cfg.log_format}, to standard error",
     ]
 

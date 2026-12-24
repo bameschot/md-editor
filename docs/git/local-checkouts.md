@@ -15,7 +15,7 @@ In local mode (`python3 -m app local <checkout>`) the docs editor works in a git
 | Your own work | uncommitted and staged changes of yours are left alone, never committed by the editor |
 | Remote | `origin`, with your git credentials (SSH keys, credential helper) |
 | `main` | the configured branch, else `main`, else `master` |
-| Fetches | `origin`, every two minutes while the editor is open |
+| Fetches | `origin`, every five minutes while the editor is open |
 
 The editor remembers which files it changed, across restarts, so its commits never pick up anything else.
 

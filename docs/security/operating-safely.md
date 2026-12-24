@@ -91,7 +91,7 @@ Plan for up to about **400 people editing at the same time** on a machine with 4
 - **Publishing takes turns.** Twenty people publishing at the same moment waited 10 to 11 seconds with 900 people connected.
 - **People who only read** cost far less: they hold no live connection.
 
-These are measurements from December 2026, one run of 20 seconds per level: 500 pages, a server-hosted repository, plain HTTP as behind a reverse proxy, and the simulated people on the same 4 cores. Each saved about every 6 seconds without a pause, which is busier than real writing. On a git host, publishing and checking for updates also take as long as the host needs to answer.
+These are measurements from December 2026, one run of 20 seconds per level: 500 pages, a server-hosted repository, plain HTTP as behind a reverse proxy, and the simulated people on the same 4 cores. Each saved about every 6 seconds without a pause, which is busier than real writing. Commits, updates about who is here and checks for updates ran more often than the defaults do now. On a git host, publishing and checking for updates also take as long as the host needs to answer.
 
 ## Logs
 

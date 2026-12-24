@@ -5,7 +5,8 @@ when it changes and every HEARTBEAT seconds; a page not heard from for EXPIRE se
 What others see is a display name and a page path, nothing else, and only for pages that exist on
 main: a page someone has only in their own draft is not announced, its name included.
 
-The list has a number that goes up by one with every change, at most once a second. Every editor
+The list has a number that goes up by one with every change, at most once
+every `presence_interval` seconds. Every editor
 whose event stream is open gets a `presence` event with that number and what changed since the one
 before: {n, add, gone}, their own pages left out. The whole list goes only to a page that asks with
 another number than the current one (a page just opened, or one that missed an event): sent to
@@ -19,15 +20,17 @@ import time
 log = logging.getLogger("docs-editor")
 
 EXPIRE = 75  # seconds without a heartbeat
-EVERY = 1  # seconds between broadcasts at the least: changes in between go out together
+MAIN_FOR = 1  # seconds the pages on main are remembered
 RECHECK = 10  # seconds after which a heartbeat without news looks again at which pages are on main
 PAGES_PER_ACCOUNT = 8
 MAX_PATH = 512
 
 
 class Presence:
-    def __init__(self, events, on_main):
-        """`on_main() -> container of paths`: the pages on main (only those may be announced)."""
+    def __init__(self, events, on_main, every: float):
+        """`on_main() -> container of paths`: the pages on main (only those may be announced).
+        `every`: seconds between broadcasts at the least; changes in between go out together."""
+        self.every = every
         self.events = events
         self.on_main = on_main
         self._lock = threading.Lock()
@@ -77,13 +80,13 @@ class Presence:
             self._changed()
 
     def _changed(self) -> None:
-        """Tell the others: at once, or with whatever else changes until EVERY seconds after the
+        """Tell the others: at once, or with whatever else changes until `every` seconds after the
         last time. One broadcast looks at everyone for everyone, so it must not run per change."""
         with self._lock:
             if self._waiting:
                 return
             now = time.monotonic()
-            wait = min(EVERY, self._sent_at + EVERY - now)
+            wait = min(self.every, self._sent_at + self.every - now)
             if wait > 0:
                 t = threading.Timer(wait, self._late)
                 t.daemon = True
@@ -103,10 +106,10 @@ class Presence:
             log.warning("presence update failed: %s", e.__class__.__name__)
 
     def _main(self):
-        """The pages on main, looked up at most every EVERY seconds."""
+        """The pages on main, looked up at most every MAIN_FOR seconds."""
         paths, at = self._main_paths
         now = time.monotonic()
-        if paths is None or not 0 <= now - at < EVERY:
+        if paths is None or not 0 <= now - at < MAIN_FOR:
             paths = self.on_main()
             self._main_paths = (paths, now)
         return paths

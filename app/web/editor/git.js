@@ -60,7 +60,7 @@ function render() {
 function fillPop() {
   const s = status, behind = (upstream && upstream.behind) || s.behind, items = [];
   const li = (text, cls) => items.push(el('li', { class: cls, text }));
-  if (s.pending) li(`${plural(s.pending, 'change')} waiting to be committed (after a short pause in typing)`, 'is-on');
+  if (s.pending) li(`${plural(s.pending, 'change')} saved, and committed within a few minutes`, 'is-on');
   else li('Every change is committed', '');
   if (s.ahead) li(`${plural(s.ahead, 'commit')} not yet published to ${s.base}`, 'is-on');
   if (s.pr) items.push(el('li', { class: 'is-on' }, `Pull request #${s.pr.number} is waiting for review. `, prLink(s.pr, 'Open it')));
