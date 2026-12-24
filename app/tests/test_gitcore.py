@@ -328,6 +328,40 @@ class HostedGitTest(unittest.TestCase):
         self.assertEqual(slots._value, free + 1)
         self.assertEqual(self.app.events._subs.get(a.account) or [], [], "unsubscribed too")
 
+    def test_a_stream_that_missed_an_event_ends(self):
+        """The page trusts the stream to say when files change: it must notice when that failed."""
+        from app.server.events import QUEUE
+
+        a = self.register("ann")
+        ev = EventReader(self.run_.port, a.cookie)
+        ev.next("status")
+        sub = self.app.events._subs[a.account][0]
+        with sub.q.mutex:  # a page that does not read
+            sub.q.queue.extend([("changed", {"paths": []})] * QUEUE)
+        self.app.events.publish(a.account, "changed", {"paths": ["lost.md"]})
+        self.assertTrue(sub.lost)
+        with sub.q.not_empty:
+            sub.q.not_empty.notify()
+        with self.assertRaises(EOFError):
+            for _ in range(QUEUE + 1):
+                ev.next()
+        ev.close()
+
+    def test_a_quiet_stream_is_heard(self):
+        a = self.register("ann")
+        with mock.patch("app.server.app.EVENT_PING", 0.1):
+            ev = EventReader(self.run_.port, a.cookie)
+            self.assertEqual(ev.next("ping"), ("ping", {}))
+            ev.close()
+
+    def test_a_new_folder_is_announced(self):
+        a = self.register("ann")
+        ev = EventReader(self.run_.port, a.cookie)
+        ev.next("status")
+        self.assertEqual(a.post("/api/fs/mkdir", {"path": "assets"})[0], 200)   # gets no README.md
+        self.assertEqual(ev.next("changed")[1], {"paths": ["assets"]})
+        ev.close()
+
     def test_logout_ends_the_stream(self):
         a = self.register("ann")
         with mock.patch("app.server.app.EVENT_PING", 0.2):  # the stream checks the session at every ping

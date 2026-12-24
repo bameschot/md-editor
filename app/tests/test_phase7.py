@@ -20,11 +20,25 @@ class PresenceRateTest(unittest.TestCase):
     """Broadcasts are grouped: their number doesn't grow with the number of people."""
 
     def setUp(self):
-        self.sent = []
+        self.sent = []  # (account, what it shows after each event)
+        self.events = {}
         self.lookups = 0
 
+        def publish(account, kind, data):
+            """As presence.js does it: each event is one more than the last, and changes what is shown."""
+            was = self.events.setdefault(account, [])
+            if was:
+                self.assertEqual(data["n"], was[-1]["n"] + 1)
+            was.append(data)
+            people = next((v for a, v in reversed(self.sent) if a == account), [])[:]
+            for g in data["gone"]:
+                if g in people:  # not when it came before this account's first event
+                    people.remove(g)
+            self.sent.append((account, sorted(people + data["add"], key=lambda p: (p["path"], p["name"]))))
+
         class Events:
-            publish = staticmethod(lambda account, kind, data: self.sent.append((account, data["people"])))
+            pass
+        Events.publish = staticmethod(publish)
 
         def on_main():
             self.lookups += 1
@@ -55,7 +69,8 @@ class PresenceRateTest(unittest.TestCase):
         with mock.patch.object(presence_mod, "EVERY", 0.2):
             self.p.update("ann", "Ann", "page00000001", None)
             self.p.update("bo", "Bo", "page00000002", "a.md")
-            self.assertEqual(self.p.update("ann", "Ann", "page00000001", "b.md"), [{"name": "Bo", "path": "a.md"}], "the answer never waits")
+            self.assertEqual(self.p.update("ann", "Ann", "page00000001", "b.md").keys(), {"n", "people"}, "the answer never waits")
+            self.wait_for("ann", [{"name": "Bo", "path": "a.md"}])
             self.p.update("bo", "Bo", "page00000002", "b.md")
             self.wait_for("ann", [{"name": "Bo", "path": "b.md"}])
             self.p.leave("bo")
@@ -70,6 +85,22 @@ class PresenceRateTest(unittest.TestCase):
                 with mock.patch.object(presence_mod, "RECHECK", 0):  # now and then main is looked at again
                     self.p.update("ann", "Ann", "page00000001", "a.md")
                 b.assert_called_once()
+
+    def test_a_change_goes_out_as_the_change_alone(self):
+        with mock.patch.object(presence_mod, "EVERY", 0):
+            for i in range(50):
+                self.p.update(f"u{i:02}", f"U{i:02}", "page00000001", "a.md")
+            full = self.p.update("u00", "U00", "page00000001", "a.md")
+            self.assertEqual([p["name"] for p in full["people"]], [f"U{i:02}" for i in range(1, 50)])
+            self.assertEqual(self.p.update("u00", "U00", "page00000001", "a.md", full["n"]), {"n": full["n"]}, "nothing new")
+            self.events.clear()
+            self.p.update("u07", "U07", "page00000001", "b.md")
+            self.assertEqual(len(self.events), 50)
+            self.assertEqual(self.events["u00"], [{"n": full["n"] + 1, "add": [{"name": "U07", "path": "b.md"}], "gone": [{"name": "U07", "path": "a.md"}]}])
+            self.assertEqual(self.events["u07"], [{"n": full["n"] + 1, "add": [], "gone": []}], "your own page is not shown, but counts")
+            missed = self.p.update("u00", "U00", "page00000001", "a.md", full["n"])
+            self.assertIn({"name": "U07", "path": "b.md"}, missed["people"], "one behind: the whole list")
+            self.assertNotIn("account", str(missed))
 
     def test_a_failed_broadcast_does_not_stop_the_next(self):
         with mock.patch.object(presence_mod, "EVERY", 0.05):
@@ -90,18 +121,25 @@ class PresenceTest(unittest.TestCase):
         a, b = self.register("ann"), self.register("bo")
         put(a, "secret-plan.md", b"# Not published\n")
         st, _, body = pres(a, "guide.md")
-        self.assertEqual((st, body), (200, {"people": []}), "nobody else yet; your own page is not listed")
+        self.assertEqual((st, body["people"]), (200, []), "nobody else yet; your own page is not listed")
         ev = EventReader(self.run_.port, b.cookie)
         st, _, body = pres(b, "guide.md", "page0000bo01")
-        self.assertEqual(body["people"], [{"name": "Ann", "path": "guide.md"}])
+        ann = [{"name": "Ann", "path": "guide.md"}]
+        self.assertEqual(body["people"], ann)
+
+        def until(**want):
+            while True:  # Bo's own arrival is an event too, without his page
+                _, data = ev.next("presence")
+                self.assertNotIn("secret", str(data))
+                if {k: data[k] for k in want} == want:
+                    return
         pres(a, "secret-plan.md")
+        until(add=[], gone=ann)
         self.assertEqual(pres(b, "guide.md", "page0000bo01")[2]["people"], [], "a page only in Ann's draft is not announced")
         pres(a, "guide.md")
-        kind, data = ev.next("presence")
-        while data["people"] != [{"name": "Ann", "path": "guide.md"}]:
-            kind, data = ev.next("presence")
+        until(add=ann, gone=[])
         pres(a, None, gone=True)
-        self.assertEqual(ev.next("presence")[1], {"people": []}, "the page closed: gone at once")
+        until(add=[], gone=ann)
         ev.close()
 
     def test_pages_not_heard_from_expire(self):
@@ -112,6 +150,7 @@ class PresenceTest(unittest.TestCase):
         later = presence_mod.time.monotonic() + presence_mod.EXPIRE + 1
         with mock.patch.object(presence_mod.time, "monotonic", return_value=later):
             self.app.presence.prune()
+            self.app.presence._broadcast()
             self.assertEqual(pres(b, "guide.md", "page0000bo01")[2]["people"], [])
 
     def test_requests_are_checked(self):

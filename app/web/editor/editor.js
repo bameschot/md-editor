@@ -2,7 +2,7 @@
 import { esc } from './util.js';
 import { MD } from './md.js';
 import { MM } from './mm.js';
-import { session, store, root, logout, config, standalone, forgetListing } from './backend.js';
+import { session, store, root, logout, config, standalone, filesKnown, filesMark, forgetListing } from './backend.js';
 import { startGit } from './git.js';
 import { bridge } from './bridge.js';
 import { diffLines } from './diff.js';
@@ -8383,21 +8383,22 @@ function fsUseText(d, text) {
    less often when a scan is slow (FS_POLL_SLOW times its duration), so a big folder on a slow disk
    never keeps the queue busy and saves waiting. Our own writes come back as records too: a document
    whose file still has the mtime we wrote is skipped without reading it. */
-const FS_POLL_WATCHED = 30000, FS_POLL_SLOW = 5;
-let fsScanAt = 0, fsScanMs = 0, fsScanning = false;
+const FS_POLL_WATCHED = 30000, FS_POLL_KNOWN = 600000, FS_POLL_SLOW = 5;
+let fsScanFrom = 0, fsScanAt = 0, fsScanMs = 0, fsScanning = false;
 async function fsScanTimed(initial) {
   if (fsScanning) return;
   fsScanning = true;
-  const t = performance.now();
-  try { await fsScan(initial); }
+  const t = performance.now(), from = filesMark();
+  try { await fsScan(initial); fsScanFrom = from; }
   finally { fsScanning = false; fsScanMs = performance.now() - t; fsScanAt = Date.now(); }
   if (!initial && FS && FS.ready) fsImgRefresh(!FS.observer);     // pictures are not watched without an observer
 }
 function fsScanDue() {
   if (!FS || !FS.ready || fsScanning) return false;
-  // On the server, its event stream says when the files change (another page, an update), so the
-  // full scan is only the safety net, as with an observer.
-  const every = FS.observer || !standalone ? FS_POLL_WATCHED : Math.max(FS_POLL, fsScanMs * FS_POLL_SLOW);
+  // On the server, its event stream says when the files change (another page, an update): while it is
+  // heard, and nothing changed since the last scan began, there is next to nothing to look for. The
+  // full scan is the safety net, as with an observer.
+  const every = filesKnown(fsScanFrom) ? FS_POLL_KNOWN : FS.observer || !standalone ? FS_POLL_WATCHED : Math.max(FS_POLL, fsScanMs * FS_POLL_SLOW);
   return Date.now() - fsScanAt >= every;
 }
 setInterval(() => { if (document.visibilityState === 'visible' && !fsQueued && fsScanDue()) fsRun(() => fsScanTimed(false)); }, 1000);

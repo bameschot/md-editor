@@ -5,8 +5,11 @@ when it changes and every HEARTBEAT seconds; a page not heard from for EXPIRE se
 What others see is a display name and a page path, nothing else, and only for pages that exist on
 main: a page someone has only in their own draft is not announced, its name included.
 
-Every editor whose event stream is open gets a `presence` event with the people on other pages
-when that list changes (their own pages are left out), at most once a second.
+The list has a number that goes up by one with every change, at most once a second. Every editor
+whose event stream is open gets a `presence` event with that number and what changed since the one
+before: {n, add, gone}, their own pages left out. The whole list goes only to a page that asks with
+another number than the current one (a page just opened, or one that missed an event): sent to
+everyone on every change, it would grow with the square of the number of people.
 """
 
 import logging
@@ -30,7 +33,8 @@ class Presence:
         self._lock = threading.Lock()
         self._sending = threading.Lock()  # one broadcast at a time, so the last one sent is the newest
         self._pages: dict[tuple[str, str], tuple[str, str | None, float]] = {}  # (account, pid) -> (name, path, at)
-        self._last: dict[str, list] = {}  # account -> the list it was last sent
+        self._shown: list[tuple[str, str, str]] = []  # (path, name, account), sorted: what everyone was told
+        self._n = int(time.time() * 1000)  # its number; not from 0, so that one from before a restart is never current
         self._sent_at = float("-inf")  # when the last broadcast started
         self._waiting = False  # a broadcast is scheduled
         self._main_paths = (None, 0.0)  # (pages on main, looked up at)
@@ -39,8 +43,9 @@ class Presence:
     def valid_pid(pid) -> bool:
         return isinstance(pid, str) and 8 <= len(pid) <= 64 and pid.isalnum()
 
-    def update(self, account: str, name: str, pid: str, path: str | None) -> list:
-        """Record a page's active document (None: none). Returns what this account sees now."""
+    def update(self, account: str, name: str, pid: str, path: str | None, have: int | None = None) -> dict:
+        """Record a page's active document (None: none). Returns {n, people}: what this account sees,
+        without `people` when the page has that already (`have`: the number it is at)."""
         now = time.monotonic()
         with self._lock:
             before = self._pages.get((account, pid))
@@ -52,7 +57,9 @@ class Presence:
             news = before is None or before[:2] != (name, path) or now - self._sent_at >= RECHECK
         if news:
             self._changed()
-        return self._view_for(account, self._people())
+        with self._lock:
+            n, shown = self._n, self._shown
+        return {"n": n} if have == n else {"n": n, "people": self._view_for(account, shown)}
 
     def leave(self, account: str, pid: str | None = None) -> None:
         with self._lock:
@@ -123,16 +130,16 @@ class Presence:
 
     def _broadcast_now(self) -> None:
         people = self._people()
-        sends = []
         with self._lock:
+            if people == self._shown:
+                return
+            now, was = set(people), set(self._shown)
+            add, gone = sorted(now - was), sorted(was - now)
+            self._shown = people
+            self._n = n = self._n + 1
             here = {a for a, _ in self._pages}
-            for account in here | set(self._last):
-                view = self._view_for(account, people)
-                if view != self._last.get(account):
-                    self._last[account] = view
-                    sends.append((account, view))
-            for account in [a for a in self._last if a not in here]:
-                if not self._last[account]:
-                    del self._last[account]
-        for account, view in sends:
-            self.events.publish(account, "presence", {"people": view})
+        everyone = {"n": n, "add": self._view_for("", add), "gone": self._view_for("", gone)}
+        own = {a for _, _, a in add + gone}  # those who hear it without their own part, but still the number
+        for account in here:
+            self.events.publish(account, "presence", everyone if account not in own else
+                                {"n": n, "add": self._view_for(account, add), "gone": self._view_for(account, gone)})

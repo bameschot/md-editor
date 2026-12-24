@@ -3,7 +3,7 @@
 
    Everything from the server reaches the page as text (textContent), never as HTML. */
 
-import { api, forgetListing, logout, ownChange } from './backend.js';
+import { api, forgetListing, logout, ownChange, streamDown, streamHeard } from './backend.js';
 import { openMerge } from './merge.js';
 import { openPublish, prLink } from './publish.js';
 
@@ -252,6 +252,9 @@ let rescanTimer = 0;
 function connect() {
   const es = new EventSource('/api/events');
   for (const [kind, fn] of extra) es.addEventListener(kind, e => fn(JSON.parse(e.data)));
+  // What the file layer trusts its listing by: the stream is there, and said something lately.
+  for (const kind of ['status', 'changed', 'files', 'ping']) es.addEventListener(kind, streamHeard);
+  es.addEventListener('error', streamDown);
   es.addEventListener('status', e => { status = JSON.parse(e.data); render(); });
   es.addEventListener('upstream', e => showUpstream(JSON.parse(e.data)));
   // A change made by another page of this user (or ours): look at the files and the status again,
@@ -288,7 +291,7 @@ function connect() {
   // Another page of this user took this page's place (at most four per user): connect again
   // when this one is looked at.
   es.addEventListener('replaced', () => {
-    es.close();
+    es.close(); streamDown();
     const back = () => { if (document.visibilityState === 'visible') { removeEventListener('focus', back); document.removeEventListener('visibilitychange', back); connect(); } };
     addEventListener('focus', back);
     document.addEventListener('visibilitychange', back);

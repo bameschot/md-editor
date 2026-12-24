@@ -10,6 +10,7 @@ On a server, the editor shows who else has a page open in the editor: their init
 
 - Only a display name and a page path are shared, only between editors of this server, and only for pages that are on `main`. A page that exists only in someone's draft is never announced.
 - Reading the site doesn't count; only having the page open in the editor does.
+- Changes show within a second or two.
 - Someone not heard from for 75 seconds is gone.
 
 Presence is a heads-up, not a lock. Two people can edit the same page; whoever updates or publishes second resolves the overlap in the [conflict view](updates-and-conflicts.md#the-conflict-view).

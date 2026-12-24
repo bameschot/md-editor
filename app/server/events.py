@@ -16,6 +16,7 @@ class Subscription:
     def __init__(self, account: str):
         self.account = account
         self.q = queue.Queue(QUEUE)
+        self.lost = False  # an event did not fit: the stream ends, and the page starts over on a new one
 
     def get(self, timeout: float):
         try:
@@ -63,8 +64,8 @@ class EventBus:
         for sub in subs:
             try:
                 sub.q.put_nowait((kind, data))
-            except queue.Full:  # a stalled page: drop the event, it gets a fresh status on reconnect
-                pass
+            except queue.Full:  # a stalled page: what it shows can no longer be trusted
+                sub.lost = True
 
 
 def encode(kind: str, data) -> bytes:

@@ -35,9 +35,13 @@ Run from the repo root, it would overwrite these files, so it is a record now: c
   server. `backend.js` gives `root`, a directory handle with the part of that API the folder code
   uses (`entries`, `getDirectoryHandle`, `getFileHandle`, `getFile`, `createWritable`, `move`,
   `removeEntry`), backed by `/api/fs/*`. md-editor's disk code (`fsSync`, `fsScan`, …) runs on it
-  unchanged. A scan asks for the whole tree once (`/api/fs/tree`, reused for a second), and
+  unchanged. A scan asks for the whole tree once (`/api/fs/tree`), and
   file contents are fetched only when read (`RemoteFile`). The first listing asks for the pages'
   texts too (`?texts=1`), so opening the editor is one request instead of one per page.
+- **The listing is reused** by scans and saves while the event stream is heard, since it announces every
+  change made elsewhere (checked every 10 minutes all the same). Without the stream, and in local mode,
+  where any program may change the files, the editor looks every 30 seconds. So whatever changes a
+  working copy on the server must publish `changed` or `files`.
 - **Loaded when needed.** An editor's page starts as the site alone: `site.js` imports `editor.js` on
   the first Edit (or an address with `?edit`, or when changes made offline still wait to be sent).
   Whatever the site needs of an editor must therefore not live in the editor's modules.

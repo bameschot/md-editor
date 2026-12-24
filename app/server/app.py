@@ -30,7 +30,7 @@ from .tokenstore import TokenStore, load_server_key
 from .users import Mirror
 from .workspace import MAX_STATE, WorkspaceError, Workspaces
 
-EVENT_PING = 20  # seconds between keep-alive comments on an event stream
+EVENT_PING = 20  # seconds between keep-alives on a quiet event stream (backend.js: HEARD_FOR is more than twice this)
 EVENT_CHECK = 5  # seconds between looks at whether a stream's page is still there
 
 log = logging.getLogger("docs-editor")
@@ -543,6 +543,8 @@ class App:
                         pass
                 quiet = 0
                 while True:
+                    if sub.lost:  # the page connects again and looks at everything afresh
+                        return
                     ev = sub.get(min(EVENT_CHECK, EVENT_PING))
                     if ev is None:
                         # A closed page is noticed within seconds, not at the next failed write (two
@@ -559,7 +561,7 @@ class App:
                             return
                         self.auth.keep(live)
                         self.gitsvc.seen(live.account)
-                        yield b": ping\n\n"
+                        yield sse.encode("ping", {})  # an event, not a comment: the page counts on hearing it
                         continue
                     yield sse.encode(*ev)
                     if ev[0] in ("logout", "replaced"):
@@ -639,7 +641,9 @@ class App:
             try:
                 g.out(["hash-object", "-w", "--stdin"], cwd=tree.root, stdin=req.body)
             except (GitError, OSError):
-                if os.path.isdir(tree.root):
+                with tree.lock:  # a removal under way holds it until the copy is all gone
+                    there = os.path.isdir(tree.root)
+                if there:
                     raise
                 raise HTTPError(401, "log in again") from None  # the person was removed just now
         # A page's stored version costs about its size again (until the next count, which sees what git compressed).
@@ -659,13 +663,16 @@ class App:
             self.presence.leave(s.account, pid)
             return Response.json({"people": []})
         name = (s.info.get("name") or s.info.get("login") or "Someone")[:80]
-        return Response.json({"people": self.presence.update(s.account, name, pid, path)})
+        have = d.get("have")
+        return Response.json(self.presence.update(s.account, name, pid, path, have if type(have) is int else None))
 
     def api_fs_mkdir(self, req):
         tree = self._tree(req)
         path = req.json().get("path")
         new = not self._fs(tree.exists, path) if isinstance(path, str) else False
         self._fs(tree.mkdir, path)
+        if new:  # no file changed, so nothing else tells this person's other windows
+            self.events.publish(req.session.account, "changed", {"paths": [path]})
         # git keeps no empty folders: a new one gets a README.md titled after it (its landing page).
         name = posixpath.basename(path) if new else ""
         # Not in the templates folder at the top: every page there is offered as a template.
