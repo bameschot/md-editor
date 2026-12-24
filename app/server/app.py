@@ -3,6 +3,8 @@
 import collections
 import hmac
 import ipaddress
+import hashlib
+import json
 import logging
 import os
 import posixpath
@@ -28,7 +30,7 @@ from .tokenstore import TokenStore, load_server_key
 from .users import Mirror
 from .workspace import MAX_STATE, WorkspaceError, Workspaces
 
-EVENT_PING = 20  # seconds between keep-alive comments on an event stream
+EVENT_PING = 20  # seconds between keep-alives on a quiet event stream (backend.js: HEARD_FOR is more than twice this)
 EVENT_CHECK = 5  # seconds between looks at whether a stream's page is still there
 
 log = logging.getLogger("docs-editor")
@@ -72,6 +74,7 @@ class App:
     def __init__(self, cfg, get=None, send=None):
         self.cfg = cfg
         util.ensure_dir(cfg.data_dir)
+        util.ensure_dir(os.path.join(cfg.data_dir, "locks"))
         key = load_server_key(cfg.secrets_dir)
         self.tokens = TokenStore(cfg.secrets_dir, key)
         self.sessions = SessionStore(cfg.secrets_dir, key, cfg.session_idle_hours * 3600, cfg.session_max_days * 86400)
@@ -84,19 +87,22 @@ class App:
         self.adapter = adapter_for(cfg, get, send) if get else adapter_for(cfg)
         self.auth = Auth(cfg, self.tokens, self.sessions, self.accounts, self.mirror, self.adapter)
         self.spaces = Workspaces(cfg, self.local_git or self.git, self.mirror)
+        self.auth.copy_lock = self.spaces.lock
         self.quota = Quota((cfg.quota_mb << 20) if cfg.mode == "server" else 0, self.spaces.user_dir)
         self.events = EventBus()
         self.gitsvc = GitService(cfg, self.git, self.local_git, self.mirror, self.auth, self.events, self.spaces)
         self.spaces.on_change = self.gitsvc.note_change
         self.site = SiteService(cfg, self.git, self.local_git, self.mirror, self.spaces, cfg.templates)
-        self.presence = Presence(self.events, lambda: self.site._main_view().docs)
+        self.presence = Presence(self.events, self.site.main_paths)
         self.gitsvc.on_tick = self.presence.prune
+        self._tags: dict[str, tuple] = {}  # static file -> (which file it was, its ETag)
 
         def purge(account):
             self.events.publish(account, "logout", {"reason": "you were removed from the docs editor"})  # open pages stop at once
             self.gitsvc.forget(account)
             self.presence.leave(account)
             self.quota.forget(account)
+            self.site.forget(account)
 
         self.auth.on_purge = purge
         self.login_limit = RateLimit(10, 60)
@@ -251,7 +257,7 @@ class App:
                     raise HTTPError(403, "missing or wrong CSRF token")
             return fn(req)
         if req.method == "GET" and req.path.startswith("/static/"):
-            return self.static(req.path[len("/static/"):])
+            return self.static(req.path[len("/static/"):], known=req.headers.get("If-None-Match") or "")
         if req.path.startswith("/api/"):
             raise HTTPError(404, "no such API")
         if req.method == "GET" and (req.path.startswith(("/docs/", "/tags/")) or req.path == "/search"):
@@ -266,7 +272,9 @@ class App:
             return self.static("site.html", "text/html; charset=utf-8")  # viewers: the site only
         return self.static("index.html", "text/html; charset=utf-8")
 
-    def static(self, name: str, ctype: str | None = None):
+    def static(self, name: str, ctype: str | None = None, known: str | None = None):
+        """A file of the web app. `known` (the browser's If-None-Match, "" without one): it may keep
+        the file, and asks each time whether it is still this one (304, without the file)."""
         if not _STATIC_NAME.fullmatch(name) or ".." in name:
             raise HTTPError(404, "not found")
         path = os.path.realpath(os.path.join(WEB_DIR, name))
@@ -277,7 +285,20 @@ class App:
         if not ctype:
             raise HTTPError(404, "not found")
         with open(path, "rb") as f:
-            return Response(200, f.read(), ctype)
+            if known is None:
+                return Response(200, f.read(), ctype)
+            st = os.fstat(f.fileno())
+            at = (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+            was, tag = self._tags.get(name, (None, ""))
+            data = None
+            if was != at:
+                data = f.read()
+                tag = f'"{hashlib.sha256(data).hexdigest()[:32]}"'
+                self._tags[name] = (at, tag)
+            tags = [("ETag", tag)]
+            if tag in (t.strip().removeprefix("W/") for t in known.split(",")):
+                return Response(304, b"", ctype, tags)
+            return Response(200, f.read() if data is None else data, ctype, tags)
 
     def _limit(self, req):
         if not self.login_limit.hit(req.client):
@@ -451,7 +472,8 @@ class App:
 
     def api_site_nav(self, req):
         v = self._view(req)
-        return Response.json({**self.site.nav(v), "synced": self.mirror.last_fetch or None})
+        nav = self.site.nav_json(v)  # a JSON object, shared between requests: `synced` goes in front
+        return Response(200, f'{{"synced": {json.dumps(self.mirror.last_fetch or None)}, {nav[1:]}', "application/json; charset=utf-8")
 
     def api_site_page(self, req):
         v = self._view(req)
@@ -513,8 +535,16 @@ class App:
                     yield sse.encode("logout", {})
                     return
                 yield sse.encode("status", first)
+                if r.upstream_untold and first.get("behind"):
+                    try:
+                        yield sse.encode("upstream", r.upstream_info())
+                        r.upstream_untold = False
+                    except (GitError, OSError):
+                        pass
                 quiet = 0
                 while True:
+                    if sub.lost:  # the page connects again and looks at everything afresh
+                        return
                     ev = sub.get(min(EVENT_CHECK, EVENT_PING))
                     if ev is None:
                         # A closed page is noticed within seconds, not at the next failed write (two
@@ -531,7 +561,7 @@ class App:
                             return
                         self.auth.keep(live)
                         self.gitsvc.seen(live.account)
-                        yield b": ping\n\n"
+                        yield sse.encode("ping", {})  # an event, not a comment: the page counts on hearing it
                         continue
                     yield sse.encode(*ev)
                     if ev[0] in ("logout", "replaced"):
@@ -564,7 +594,8 @@ class App:
 
     def api_fs_tree(self, req):
         tree = self._tree(req)
-        return Response.json({"entries": self._fs(tree.tree)})
+        # The editor's first look brings the pages' texts too (texts=1), not a request for each.
+        return Response.json({"entries": self._fs(tree.tree, req.arg("texts") == "1")})
 
     def api_fs_read(self, req):
         tree = self._tree(req)
@@ -606,8 +637,16 @@ class App:
         # E6: a page's every saved version is stored as a git object, and its id returned: the base
         # a later three-way merge can start from (the offline queue sends it back).
         if (req.arg("path") or "").lower().endswith(".md"):
-            g = self.local_git if self.cfg.mode == "local" else self.git
-            g.out(["hash-object", "-w", "--stdin"], cwd=tree.root, stdin=req.body)
+            local = self.cfg.mode == "local"  # your own checkout: only git itself writes in its .git
+            try:
+                if local or not tree.store(req.body):
+                    (self.local_git if local else self.git).out(["hash-object", "-w", "--stdin"], cwd=tree.root, stdin=req.body)
+            except (GitError, OSError):
+                with tree.lock:  # a removal under way holds it until the copy is all gone
+                    there = os.path.isdir(tree.root)
+                if there:
+                    raise
+                raise HTTPError(401, "log in again") from None  # the person was removed just now
         # A page's stored version costs about its size again (until the next count, which sees what git compressed).
         self.quota.note(account, len(req.body) - old + (len(req.body) if (req.arg("path") or "").lower().endswith(".md") else 0))
         # The id the conditional write above compares with (git's SHA-1 blob id, whatever the repo's format).
@@ -625,13 +664,16 @@ class App:
             self.presence.leave(s.account, pid)
             return Response.json({"people": []})
         name = (s.info.get("name") or s.info.get("login") or "Someone")[:80]
-        return Response.json({"people": self.presence.update(s.account, name, pid, path)})
+        have = d.get("have")
+        return Response.json(self.presence.update(s.account, name, pid, path, have if type(have) is int else None))
 
     def api_fs_mkdir(self, req):
         tree = self._tree(req)
         path = req.json().get("path")
         new = not self._fs(tree.exists, path) if isinstance(path, str) else False
         self._fs(tree.mkdir, path)
+        if new:  # no file changed, so nothing else tells this person's other windows
+            self.events.publish(req.session.account, "changed", {"paths": [path]})
         # git keeps no empty folders: a new one gets a README.md titled after it (its landing page).
         name = posixpath.basename(path) if new else ""
         # Not in the templates folder at the top: every page there is offered as a template.

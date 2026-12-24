@@ -83,10 +83,30 @@ def preflight(cfg) -> list[str]:
     return warnings
 
 
+def raise_file_limit(want: int) -> None:
+    """Room for every connection the settings allow: each is an open file, each git call a few more,
+    and the usual soft limit is 1024. Raised as far as the hard limit lets it."""
+    try:
+        import resource
+    except ImportError:  # Windows
+        return
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if soft == resource.RLIM_INFINITY or soft >= want:
+        return
+    new = want if hard == resource.RLIM_INFINITY else min(want, hard)
+    try:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (new, hard))
+    except (OSError, ValueError):
+        new = soft
+    if new < want:
+        log.warning("this process may open %d files, but max_connections needs up to %d: raise its limit (LimitNOFILE, ulimit -n)", new, want)
+
+
 def serve(cfg, open_browser=False) -> None:
     os.umask(0o077)  # everything the server writes is private to its OS user
     for w in preflight(cfg):
         log.warning("%s", w)
+    raise_file_limit(2 * cfg.max_connections + 512)  # requests, event streams, and room for git and files
     app = App(cfg)
     ctx = ssl_context(cfg.tls_cert, cfg.tls_key) if cfg.tls else None
     srv = Server((cfg.bind, cfg.port), app, ctx, cfg.max_connections)

@@ -186,6 +186,36 @@ class HostedGitTest(unittest.TestCase):
         self.assertEqual(git("--git-dir", self.cfg.hosted_repo, "rev-parse", branch), r.head())
         self.assertNotEqual(git("--git-dir", self.cfg.hosted_repo, "rev-parse", "main"), r.head(), "main is never pushed")
 
+    def test_background_fetch_leaves_a_copy_alone_when_nothing_moved(self):
+        self.publish_upstream({"README.md": b"# Docs\n"})
+        a = self.register("ann")
+        put(a, "a.md", b"a")
+        r = self.repo(a)
+        r.commit()
+
+        def fetches():
+            self.app.mirror.last_try = 0  # ask upstream now, not once per FETCH_EVERY
+            with mock.patch.object(r.git, "run", wraps=r.git.run) as run:
+                info = r.fetch()
+            return info, sum(1 for c in run.call_args_list if c.args[0][0] == "fetch" and c.kwargs.get("cwd") == r.work)
+
+        self.assertEqual(fetches()[1], 1, "the first one since the server started")
+        before = r.fetched_at
+        with later(5):
+            self.assertEqual(fetches(), (None, 0))
+        self.assertGreater(r.status()["fetched_at"], before, "it was still looked at")
+        self.publish_upstream({"up.md": b"# Up\n"})
+        info, n = fetches()
+        self.assertEqual((n, info["behind"], info["files"]), (1, 1, ["up.md"]))
+        self.assertTrue(r.backup_push())
+        self.assertEqual(fetches()[1], 1, "its own draft branch moved upstream")
+        self.assertEqual(fetches()[1], 0)
+        # A fetch that failed after git's part is not taken for done.
+        self.publish_upstream({"up2.md": b"# Up\n"})
+        with mock.patch.object(r, "upstream_info", side_effect=OSError), self.assertRaises(OSError):
+            fetches()
+        self.assertEqual(fetches()[0]["files"], ["up.md", "up2.md"])
+
     def test_edits_stay_in_their_own_copy_until_pushed(self):
         a = self.register("ann")
         b = self.register("bo")
@@ -298,6 +328,93 @@ class HostedGitTest(unittest.TestCase):
         self.assertEqual(slots._value, free + 1)
         self.assertEqual(self.app.events._subs.get(a.account) or [], [], "unsubscribed too")
 
+    def test_a_stream_that_missed_an_event_ends(self):
+        """The page trusts the stream to say when files change: it must notice when that failed."""
+        from app.server.events import QUEUE
+
+        a = self.register("ann")
+        ev = EventReader(self.run_.port, a.cookie)
+        ev.next("status")
+        sub = self.app.events._subs[a.account][0]
+        with sub.q.mutex:  # a page that does not read
+            sub.q.queue.extend([("changed", {"paths": []})] * QUEUE)
+        self.app.events.publish(a.account, "changed", {"paths": ["lost.md"]})
+        self.assertTrue(sub.lost)
+        with sub.q.not_empty:
+            sub.q.not_empty.notify()
+        with self.assertRaises(EOFError):
+            for _ in range(QUEUE + 1):
+                ev.next()
+        ev.close()
+
+    def test_a_quiet_stream_is_heard(self):
+        a = self.register("ann")
+        with mock.patch("app.server.app.EVENT_PING", 0.1):
+            ev = EventReader(self.run_.port, a.cookie)
+            self.assertEqual(ev.next("ping"), ("ping", {}))
+            ev.close()
+
+    def test_a_new_folder_is_announced(self):
+        a = self.register("ann")
+        ev = EventReader(self.run_.port, a.cookie)
+        ev.next("status")
+        self.assertEqual(a.post("/api/fs/mkdir", {"path": "assets"})[0], 200)   # gets no README.md
+        self.assertEqual(ev.next("changed")[1], {"paths": ["assets"]})
+        ev.close()
+
+    def test_a_save_says_what_changed_without_git(self):
+        self.publish_upstream({"README.md": b"# Home\n"})
+        a = self.register("ann")
+        ev = EventReader(self.run_.port, a.cookie)
+        self.assertEqual(ev.next("status")[1]["pending"], 0)
+        r = self.app.gitsvc.repo(a.account)
+        self.assertEqual(put(a, "a.md", b"# A\n")[0], 200)
+        r.backup_due()
+        with mock.patch.object(type(r.git), "run", side_effect=AssertionError("a save starts no git")):
+            for i, (path, pending) in enumerate((("a.md", 1), ("b.md", 2), ("a.md", 2), ("README.md", 3))):
+                self.assertEqual(put(a, path, f"# {i}\n".encode())[0], 200)
+                r.backup_due()
+                data = ev.next("changed")[1]
+                while data["paths"] != [path] or (i == 0 and data["pending"] is None):
+                    data = ev.next("changed")[1]
+                self.assertEqual(data["pending"], pending)
+        self.assertEqual(r.status()["pending"], 3, "as git counts them")
+        # Deleting one: the pages open are to ask.
+        self.assertEqual(a.post("/api/fs/remove", {"path": "b.md"})[0], 200)
+        self.assertNotIn("pending", ev.next("changed")[1])
+        self.assertEqual(r.status()["pending"], 2)
+        r.commit()
+        self.assertEqual(ev.next("status")[1]["pending"], 0)
+        put(a, "a.md", b"# other\n")
+        self.assertEqual(ev.next("changed")[1]["pending"], 1)
+        # Typed and taken back: nothing to commit, and the pages hear that nothing waits any more.
+        put(a, "a.md", b"# 2\n")
+        self.assertIsNone(r.commit())
+        self.assertEqual(ev.next("status")[1]["pending"], 0)
+        ev.close()
+
+    def test_saved_versions_are_git_objects(self):
+        a = self.register("ann")
+        put(a, "first.md", b"x")
+        r = self.app.gitsvc.repo(a.account)
+        tree = self.app.spaces.tree(a.account)
+        for data in (b"", b"# A\n", "é\r\n".encode() * 5000):
+            self.assertTrue(tree.store(data))
+            self.assertTrue(tree.store(data), "again")
+            oid = r.out(["hash-object", "--stdin"], stdin=data)
+            self.assertEqual(r.g(["cat-file", "blob", oid]).stdout, data)
+            path = os.path.join(tree.objects, oid[:2], oid[2:])
+            self.assertEqual(os.stat(path).st_mode & 0o222, 0, "read-only, as git makes them")
+            os.utime(path, (1, 1))
+            tree.store(data)
+            self.assertGreater(os.stat(path).st_mtime, 1e9, "kept for another while")
+            self.assertFalse([n for n in os.listdir(os.path.dirname(path)) if n.startswith("tmp")])
+        r.g(["fsck", "--strict", "--no-progress"])
+        with mock.patch("app.server.files.os.replace", side_effect=OSError), self.assertRaises(OSError):
+            tree.store(b"no room")
+        r.g(["config", "extensions.objectFormat", "sha1"])
+        self.assertFalse(tree.store(b"whatever is not plainly SHA-1 is left to git"))
+
     def test_logout_ends_the_stream(self):
         a = self.register("ann")
         with mock.patch("app.server.app.EVENT_PING", 0.2):  # the stream checks the session at every ping
@@ -306,6 +423,62 @@ class HostedGitTest(unittest.TestCase):
             a.post("/api/logout")
             self.assertEqual(ev.next("logout")[0], "logout")
             ev.close()
+
+
+class StatusTest(unittest.TestCase):
+    """What status() reads from git, in every state a working copy can be in."""
+
+    def setUp(self):
+        self.tmp = tempdir()
+        self.addCleanup(self.tmp.cleanup)
+        self.run_ = Running(make_config(self.tmp.name)).__enter__()
+        self.addCleanup(self.run_.__exit__)
+        c = self.run_.client()
+        st, _, body = c.post("/api/register", {"invite": self.run_.app.accounts.create_invite(), "login": "ann", "email": "a@example.com", "method": "key"})
+        self.assertEqual(st, 200, body)
+        c.refresh_csrf()
+        self.assertEqual(put(c, "a.md", b"# A\n\nSome text that stays the same.\n")[0], 200)
+        self.r = self.run_.app.gitsvc.repo(body["user"]["account"])
+        self.r.commit()
+        self.work = self.r.work
+
+    def seen(self):
+        s = self.r.status()
+        return s["branch"], s["head"], s["pending"], s["ahead"], s["behind"]
+
+    def test_the_states_of_a_working_copy(self):
+        w, up = self.work, "refs/remotes/origin/main"
+        branch, head = git("symbolic-ref", "--short", "HEAD", cwd=w), git("rev-parse", "HEAD", cwd=w)
+        self.assertEqual(self.seen(), (branch, head, 0, 1, 0))
+        # Upstream moved on by two, on a line of its own.
+        base = git("rev-parse", up, cwd=w)
+        tree, new = git("rev-parse", up + "^{tree}", cwd=w), base
+        for i in range(2):
+            new = git("commit-tree", tree, "-p", new, "-m", f"up {i}", cwd=w)
+        git("update-ref", up, new, cwd=w)
+        self.assertEqual(self.seen(), (branch, head, 0, 1, 2))
+        # A staged rename is one change, not two; every new file counts, in new folders too.
+        git("mv", "a.md", "b.md", cwd=w)
+        os.makedirs(os.path.join(w, "new dir"))
+        for n in ("1 x.md", "é.md"):
+            with open(os.path.join(w, "new dir", n), "w") as fh:
+                fh.write("x")
+        self.assertEqual(self.seen(), (branch, head, 3, 1, 2))
+        git("switch", "-q", "--detach", cwd=w)
+        self.assertEqual(self.seen(), (None, head, 3, 1, 2))
+        # No upstream branch: everything here is ahead.
+        git("update-ref", "-d", up, cwd=w)
+        self.assertEqual(self.seen(), (None, head, 3, int(git("rev-list", "--count", "HEAD", cwd=w)), 0))
+        # No commit yet, without and with an upstream.
+        git("symbolic-ref", "HEAD", "refs/heads/fresh", cwd=w)
+        self.assertEqual(self.seen()[:2] + self.seen()[3:], ("fresh", None, 0, 0))
+        git("update-ref", up, new, cwd=w)
+        self.assertEqual(self.seen()[3:], (0, int(git("rev-list", "--count", new, cwd=w))))
+
+    def test_two_git_calls(self):
+        with mock.patch.object(self.r.git, "run", wraps=self.r.git.run) as run:
+            self.r.status()
+        self.assertEqual([c.args[0][0] for c in run.call_args_list], ["status", "rev-list"])
 
 
 class TokenHostGitTest(unittest.TestCase):

@@ -5,7 +5,9 @@ import json
 import os
 import socket
 import subprocess
+import tempfile
 import unittest
+from unittest import mock
 
 from app.server.users import USERS_PATH, parse_users, remove_user
 from app.tests.support import Running, bare_repo_with_users, git_show, make_config, tempdir
@@ -43,6 +45,23 @@ class HostedServerTest(unittest.TestCase):
         self.assertEqual(h["cache-control"], "no-store")
         self.assertEqual(h["referrer-policy"], "no-referrer")
         self.assertIn(b'src="/static/app.js"', body)
+
+    def test_a_browser_keeps_static_files(self):
+        c = self.run_.client()
+        st, h, body = c.get("/static/app.js", raw=True)
+        tag = h["etag"]
+        for known in (tag, "W/" + tag, f'"other", {tag}'):
+            st, h, got = c.request("GET", "/static/app.js", headers={"If-None-Match": known}, raw=True)
+            self.assertEqual((st, got, h["etag"], h.get("content-length")), (304, b"", tag, None))
+            self.assertIn("content-security-policy", h)
+        self.assertEqual(c.request("GET", "/static/app.js", headers={"If-None-Match": '"other"'}, raw=True)[::2], (200, body))
+        # Another version of the file is another tag, and the page itself is never kept.
+        with tempfile.TemporaryDirectory() as d, mock.patch("app.server.app.WEB_DIR", os.path.realpath(d)):
+            for text in (b"one", b"two"):
+                with open(os.path.join(d, "app.js"), "wb") as f:
+                    f.write(text)
+                self.assertEqual(c.request("GET", "/static/app.js", headers={"If-None-Match": tag}, raw=True)[::2], (200, text))
+        self.assertNotIn("etag", c.get("/", raw=True)[1])
 
     def test_static_files_and_traversal(self):
         c = self.run_.client()

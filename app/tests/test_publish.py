@@ -7,12 +7,14 @@ import os
 import re
 import subprocess
 import threading
+import time
 import unittest
 from unittest import mock
 
 from app.server import config
-from app.server.gitrun import lost_push_race
+from app.server.gitrun import GitError, lost_push_race
 from app.server.gitcore import UserRepo
+from app.server.hosts import HostError
 from app.tests import test_gitcore
 from app.tests.support import Running, bare_repo_with_users, make_config, tempdir
 from app.tests.test_gitcore import ENV, TODAY, EventReader, git, put
@@ -159,6 +161,16 @@ class HostedPublishTest(unittest.TestCase):
         for i in range(len(people)):
             self.assertEqual(show(self.cfg.hosted_repo, "main", f"page-{i}.md"), f"# Page {i}")
 
+    def test_the_draft_is_committed_before_waiting_for_others(self):
+        a = self.register("ann")
+        put(a, "a.md", b"# A\n")
+        r = self.repo(a)
+        with self.app.gitsvc.publish_lock, mock.patch("app.server.gitcore.PUBLISH_WAIT", 0.05):
+            st, _, body = a.post("/api/git/publish", {"title": "A"})
+        self.assertEqual(st, 409, body)
+        self.assertEqual((r.status()["pending"], r.status()["ahead"]), (0, 1))
+        self.assertEqual(a.post("/api/git/publish", {"title": "A"})[0], 200, "and the next try goes through")
+
     def test_a_push_that_lost_a_race_is_tried_again(self):
         # What git says when two pushes to the same branch meet (both seen in practice), and hosts.
         for err in (" ! [rejected]        abc -> main (non-fast-forward)",
@@ -250,6 +262,27 @@ class HostedPublishTest(unittest.TestCase):
         self.assertTrue(r._finish(branch, head, self.main()), "the draft is kept")
         self.assertEqual(r.current_branch(), branch)
         self.assertIn("Typed while publishing", open(os.path.join(r.work, "a.md")).read())
+
+    def test_what_was_typed_meanwhile_does_not_conflict_with_what_was_published(self):
+        a = self.register("ann")
+        a.get("/api/fs/tree")
+        r = self.repo(a)
+        put(a, "a.md", b"# A\n\nOne.\n")
+        real = r._finish
+
+        def typing(*args):
+            put(a, "a.md", b"# A\n\nTyped.\n")
+            self.publish_upstream({"b.md": b"# B\n"}, "Bo's")
+            return real(*args)
+
+        with mock.patch.object(r, "_finish", typing):
+            self.assertTrue(r.publish("Add A", "", False)["kept_draft"])
+        st = r.status()
+        self.assertEqual((st["behind"], st["pending"]), (0, 0))
+        st, _, body = a.post("/api/git/publish", {"title": "More"})
+        self.assertEqual((st, body.get("published"), body.get("kept_draft")), (200, True, False), body)
+        self.assertEqual(show(self.cfg.hosted_repo, "main", "a.md"), "# A\n\nTyped.")
+        self.assertEqual(show(self.cfg.hosted_repo, "main", "b.md"), "# B")
 
     def test_nothing_to_publish(self):
         a = self.register("ann")
@@ -358,6 +391,186 @@ class TokenPublishTest(unittest.TestCase):
         self.assertIsNone(r.pr)
         self.assertTrue(r.current_branch().startswith("docs/ann-"))
 
+    # ---- the queue: what is in it, what is not, and what can go wrong at each step ----
+
+    def upstream(self, path, text, message="Theirs"):
+        """Someone changes main outside this server."""
+        w = os.path.join(self.tmp.name, "other")
+        if not os.path.isdir(w):
+            git("clone", "-q", self.bare, w)
+        git("pull", "-q", "origin", "main", cwd=w)
+        with open(os.path.join(w, path), "wb") as f:
+            f.write(text)
+        git("add", "-A", cwd=w)
+        git("commit", "-q", "-m", message, cwd=w)
+        git("push", "-q", "origin", "HEAD:refs/heads/main", cwd=w)
+
+    def trips(self, c, during=None):
+        """Publish; every trip to the host with whether the queue was held. `during`: {trip: what
+        happens just before it, once}."""
+        lock, out, during = self.app.gitsvc.publish_lock, [], dict(during or {})
+        get, send, run = self.host.get, self.host.send, self.app.git.run
+        adapter = self.app.auth.adapter
+
+        def trip(what):
+            out.append((what, lock._depth > 0))
+            during.pop(what, lambda: None)()
+
+        def name(method, url):
+            path = url.split("?")[0]
+            return method + " " + ("merge" if path.endswith("/merge") else "pulls" if path.endswith("/pulls") else "pull" if "/pulls/" in path else "access")
+
+        def g(url, headers):
+            trip(name("GET", url))
+            return get(url, headers)
+
+        def s(method, url, headers, data):
+            trip(name(method, url))
+            return send(method, url, headers, data)
+
+        def r(args, **kw):
+            if args[0] == "push":
+                trip("delete" if "--delete" in args else "push")
+            elif args[0] == "fetch" and kw.get("git_dir") == self.cfg.mirror_dir:
+                trip("fetch")
+            return run(args, **kw)
+
+        with mock.patch.object(adapter, "get", g), mock.patch.object(adapter, "send", s), mock.patch.object(self.app.git, "run", r), \
+                mock.patch.object(adapter, "sleep", lambda s: trip("sleep")):
+            st, _, body = c.post("/api/git/publish", {"title": "T"})
+        return st, body, out
+
+    def test_only_landing_is_in_the_queue(self):
+        c = self.login()
+        self.draft(c)
+        ev = EventReader(self.run_.port, c.cookie)
+        ev.next("status")
+        st, body, trips = self.trips(c)
+        ev.close()
+        self.assertEqual(st, 200, body)
+        self.assertFalse(body["kept_draft"], "nothing was typed meanwhile")
+        self.assertEqual(trips, [("GET access", False), ("GET access", False), ("fetch", False), ("push", False), ("GET pulls", False), ("POST pulls", False),
+                                 ("PUT merge", True), ("delete", False), ("fetch", False)])
+
+    def test_in_the_queue_after_someone_else_published(self):
+        c = self.login()
+        r = self.draft(c)
+
+        def other_publish():  # one that was ahead in the queue lands
+            self.upstream("theirs.md", b"# Theirs\n")
+            self.app.gitsvc.landed = self.app.mirror.started
+
+        st, body, trips = self.trips(c, {"POST pulls": other_publish})
+        self.assertEqual(st, 200, body)
+        self.assertEqual([t for t, queued in trips if queued], ["fetch", "push", "PUT merge"])
+        self.assertEqual(show(self.bare, "main", "theirs.md"), "# Theirs")
+        self.assertEqual(show(self.bare, "main", "guide.md"), "# Guide\n\nHello.")
+        self.assertEqual((r.current_branch(), r.status()["behind"], len(self.host.prs)), ("main", 0, 1))
+
+    def test_main_moving_at_any_step_is_merged_in(self):
+        c = self.login()
+        for i, step in enumerate(("push", "GET pulls", "POST pulls", "PUT merge", "delete", "GET access")):
+            self.draft(c, f"mine-{i}.md", b"# Mine\n")
+            st, body, _ = self.trips(c, {step: lambda: self.upstream(f"theirs-{i}.md", b"# Theirs\n")})
+            self.assertEqual((st, body.get("published")), (200, True), (step, body))
+            files = git("--git-dir", self.bare, "ls-tree", "--name-only", "main").splitlines()
+            for f in (f"mine-{i}.md", f"theirs-{i}.md"):
+                self.assertIn(f, files, step)
+            self.assertEqual(body["status"]["branch"], "main", step)
+
+    def test_a_conflict_that_comes_up_in_the_queue(self):
+        c = self.login()
+        r = self.draft(c)
+        st, body, _ = self.trips(c, {"PUT merge": lambda: self.upstream("guide.md", b"# Guide\n\nOther.\n")})
+        self.assertEqual((st, body["conflicts"], body["publishing"]), (409, ["guide.md"], True), body)
+        self.assertEqual(open(os.path.join(r.work, "guide.md")).read(), "# Guide\n\nHello.\n")
+        self.assertTrue(self.app.gitsvc.publish_lock.acquire(blocking=False), "the queue goes on")
+        self.app.gitsvc.publish_lock.release()
+        st, _, body = c.post("/api/git/resolve", {"ours": body["ours"], "theirs": body["theirs"], "choices": {"guide.md": {"content": "# Both\n"}}})
+        self.assertEqual(st, 200, body)
+        st, body, _ = self.trips(c)
+        self.assertEqual((st, body["published"], len(self.host.prs)), (200, True, 1), "through the same pull request")
+        self.assertEqual(show(self.bare, "main", "guide.md"), "# Both")
+
+    def test_typing_at_any_step_is_never_lost(self):
+        c = self.login()
+        for step in ("GET access", "fetch", "push", "GET pulls", "POST pulls", "PUT merge", "delete"):
+            self.draft(c, "guide.md", f"# Guide\n\nBefore {step}.\n".encode())
+            typed = f"# Guide\n\nTyped at {step}.\n"
+            st, body, _ = self.trips(c, {step: lambda: put(c, "guide.md", typed.encode())})
+            self.assertEqual((st, body.get("published")), (200, True), (step, body))
+            r = self.app.gitsvc.repo("github-1")
+            self.assertEqual(open(os.path.join(r.work, "guide.md")).read(), typed, step)
+            on_main = show(self.bare, "main", "guide.md") + "\n" == typed
+            self.assertNotEqual(on_main, body["kept_draft"], f"{step}: either published or said to be kept")
+            if body["kept_draft"]:
+                st, body, _ = self.trips(c)
+                self.assertEqual((st, body["published"], body["kept_draft"]), (200, True, False), step)
+                self.assertEqual(show(self.bare, "main", "guide.md") + "\n", typed, step)
+
+    def test_a_failure_at_any_step_leaves_a_draft_to_publish_again(self):
+        c = self.login()
+
+        def down():
+            raise HostError("down")
+
+        def git_down():
+            raise GitError("push", "fatal: unable to access: connection reset")
+
+        for step in ("fetch", "push", "GET pulls", "POST pulls", "PUT merge"):
+            r = self.draft(c, "guide.md", f"# Guide\n\n{step}\n".encode())
+            st, body, _ = self.trips(c, {step: git_down if step in ("fetch", "push") else down})
+            self.assertGreaterEqual(st, 400, step)
+            self.assertFalse(r.busy.locked() or self.app.gitsvc.publish_lock._depth, step)
+            self.assertFalse(r._landing)
+            self.assertEqual(open(os.path.join(r.work, "guide.md")).read(), f"# Guide\n\n{step}\n")
+            st, body, _ = self.trips(c)
+            self.assertEqual((st, body["published"], body["kept_draft"]), (200, True, False), (step, body))
+        self.assertEqual([p["state"] for p in self.host.prs.values()], ["closed"] * len(self.host.prs), "none left open")
+
+    def test_the_host_out_of_reach_right_after_the_merge(self):
+        c = self.login()
+        r = self.draft(c)
+
+        def git_down():
+            raise GitError("fetch", "fatal: unable to access: connection reset")
+
+        real, n = self.app.git.run, []
+
+        def run(args, **kw):
+            if args[0] == "fetch" and kw.get("git_dir") == self.cfg.mirror_dir:
+                n.append(1)
+                if len(n) == 2:
+                    git_down()
+            return real(args, **kw)
+
+        with mock.patch.object(self.app.git, "run", run):
+            st, _, body = c.post("/api/git/publish", {"title": "T"})
+        self.assertEqual((st, body["published"]), (200, True), body)
+        self.assertTrue(os.path.exists(os.path.join(r.work, "guide.md")), "the page does not disappear")
+        r.fetch(force=True)
+        self.assertEqual((r.current_branch(), r.pr), ("main", None), "the next fetch finishes it")
+        self.assertTrue(os.path.exists(os.path.join(r.work, "guide.md")))
+
+    def test_a_host_slow_to_notice_the_push(self):
+        c = self.login()
+        self.draft(c)
+        real, stale = self.host._sha, []
+
+        def sha(branch):  # what the pull request has: the old commit, for a while
+            if stale and branch != "main":
+                return stale.pop()
+            return real(branch)
+
+        def other():
+            self.upstream("theirs.md", b"# T\n")
+            self.app.gitsvc.landed = self.app.mirror.started
+
+        self.host._sha = sha
+        st, body, trips = self.trips(c, {"POST pulls": other, "PUT merge": lambda: stale.extend(["0" * 40] * 3)})
+        self.assertEqual((st, body.get("published")), (200, True), body)
+        self.assertEqual([t for t, q in trips if q], ["fetch", "push", "PUT merge", "GET pull", "sleep", "GET pull", "sleep", "GET pull", "PUT merge"])
+
     def test_registration_through_a_pull_request_when_main_is_protected(self):
         mirror = self.app.mirror
         real = mirror.git.run
@@ -382,6 +595,68 @@ class TokenPublishTest(unittest.TestCase):
         self.assertIn('"login": "ann"', show(self.bare, "main", ".docs-editor/users.json"))
         self.assertEqual(c.get("/api/session")[2]["user"]["role"], "editor")
         self.assertEqual([b for b in branches(self.bare) if b != waiting], ["main"], "the merged one is deleted")
+
+
+class SharedFetchTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempdir()
+        self.run_ = Running(make_config(self.tmp.name)).__enter__()
+        self.m = self.run_.app.mirror
+
+    def tearDown(self):
+        self.run_.__exit__()
+        self.tmp.cleanup()
+
+    def fetches(self, fail_first=False):
+        """Five ask while a fetch runs: (how many fetches there were, how many of the five failed)."""
+        started, go, n, failed = threading.Event(), threading.Event(), [], []
+        real = self.m.git.run
+
+        def run(args, **kw):
+            if args[0] == "fetch":
+                n.append(1)
+                if len(n) == 1:
+                    started.set()
+                    go.wait(20)
+                elif fail_first and len(n) == 2:
+                    raise GitError("fetch", "fatal: no")
+            return real(args, **kw)
+
+        def ask():
+            try:
+                self.m.refresh(force=True)
+            except GitError:
+                failed.append(1)
+
+        with mock.patch.object(self.m.git, "run", run):
+            ts = [threading.Thread(target=ask)]
+            ts[0].start()
+            started.wait(20)
+            ts += [threading.Thread(target=ask) for _ in range(5)]
+            for t in ts[1:]:
+                t.start()
+            time.sleep(0.3)  # all of them wait
+            go.set()
+            for t in ts:
+                t.join(20)
+        return len(n), len(failed)
+
+    def test_those_who_wait_share_the_next_one(self):
+        self.assertEqual(self.fetches(), (2, 0), "not the one that ran already: it may have missed what they ask for")
+
+    def test_a_failed_one_is_not_shared(self):
+        self.assertEqual(self.fetches(fail_first=True), (3, 1))
+
+    def test_since(self):
+        m = self.m
+        m.refresh(force=True)
+        n = m.started
+        m.refresh(force=True, since=n - 1)
+        self.assertEqual(m.started, n, "the last one will do")
+        m.refresh(force=True, since=n)
+        self.assertEqual(m.started, n + 1)
+        m.refresh(force=True)
+        self.assertEqual(m.started, n + 2, "asked anew: a new one")
 
 
 class LocalPublishTest(unittest.TestCase):

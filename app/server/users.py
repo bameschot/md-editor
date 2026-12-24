@@ -14,12 +14,12 @@ the mirror is fetched again. Nothing derived from a token is ever written to the
 import json
 import os
 import re
-import threading
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from . import util
 from .gitrun import GitError, lost_push_race
+from .locks import lock_at
 
 USERS_PATH = ".docs-editor/users.json"
 HOSTS = ("github", "gitlab", "gitea", "azure", "server")
@@ -108,10 +108,12 @@ class Mirror:
         self.git = git
         self.dir = cfg.mirror_dir
         self.system = os.path.join(cfg.data_dir, "system.git")
-        self.lock = threading.Lock()  # mirror fetches
-        self.change_lock = threading.Lock()  # users-file commits (shared index file in system.git)
+        self.lock = lock_at(cfg.lock_path("mirror"))  # mirror fetches
+        self.change_lock = lock_at(cfg.lock_path("users-file"))  # users-file commits (shared index file in system.git)
         self.last_fetch = 0  # the last fetch that worked
         self.last_try = 0  # the last one tried, worked or not: a failing upstream is tried once per FETCH_EVERY
+        self.started = 0  # fetches started so far: each has its number
+        self._good = 0  # the number of the last one that worked
         self._cache = (None, [])
         self.host = urlsplit(cfg.upstream()).netloc if "://" in cfg.upstream() else ""
 
@@ -133,11 +135,14 @@ class Mirror:
     def _auth(self, token, username) -> dict:
         return {"token": token, "username": username, "host": self.host} if token else {}
 
-    def refresh(self, token: str | None = None, username: str = "", force: bool = False, wait: bool = True) -> bool:
+    def refresh(self, token: str | None = None, username: str = "", force: bool = False, wait: bool = True, since: int | None = None) -> bool:
         """Fetch upstream branches into the mirror. Token hosts need a user's token; returns False
         when the fetch was skipped (no token). Unless forced, upstream is asked at most once per
         FETCH_EVERY, failing or not. `wait=False` (a reader's request): when another fetch is
-        running, don't queue behind it; the mirror as it is will do."""
+        running, don't queue behind it; the mirror as it is will do.
+        Forced, a fetch by someone else will do when it began after this was asked (or after fetch
+        number `since`): it saw all there was to see. So those who wait together share one."""
+        since = self.started if since is None else since
         if self.cfg.token_host and not token:
             return False
         if not force and util.now() - self.last_try < FETCH_EVERY:
@@ -145,11 +150,15 @@ class Mirror:
         if not self.lock.acquire(blocking=wait):
             return True
         try:
+            if force and self._good > since:
+                return True
             if not force and util.now() - self.last_try < FETCH_EVERY:
                 return True  # fetched while this one waited
             self.last_try = util.now()
+            self.started += 1  # before asking upstream
             self.git.run(["fetch", "-q", "--prune", "--no-tags", self.cfg.upstream(), "+refs/heads/*:refs/heads/*"],
                          git_dir=self.dir, **self._auth(token, username))
+            self._good = self.started
             self.last_fetch = util.now()
         finally:
             self.lock.release()
@@ -162,8 +171,9 @@ class Mirror:
     def users(self) -> list[User]:
         """The users file as it is on upstream main (cached per commit)."""
         head = self.head()
-        if head and head == self._cache[0]:
-            return self._cache[1]
+        at, cached = self._cache  # read once: another thread may replace it
+        if head and head == at:
+            return cached
         users = self._users_at(head)
         self._cache = (head, users)
         return users

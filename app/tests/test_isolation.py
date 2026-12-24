@@ -283,7 +283,8 @@ class IsolationTest(unittest.TestCase):
         # On a page that is on main, Ann sees Bo's name and that path, and nothing more.
         self.bo.post("/api/presence", {"pid": pid, "path": "guide.md"})
         kind, data = ev_a.next("presence")
-        self.assertEqual(data, {"people": [{"name": "Bo", "path": "guide.md"}]})
+        self.assertIs(type(data.pop("n")), int)
+        self.assertEqual(data, {"add": [{"name": "Bo", "path": "guide.md"}], "gone": []})
         ev_a.close()
         ev_b.close()
 

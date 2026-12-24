@@ -509,8 +509,12 @@ class WorkingDayTest(ScaleBase):
                 p.save(path, text.replace("Owner: nobody yet.", f"Owner: {who}.").encode())
                 p.post("/api/git/commit")
                 ready.wait(60)
-                people = p.post("/api/presence", {"pid": f"{p.name}tab0001", "path": path})["people"]
-                if not any(x.get("name") == (b if first else a).name.title() for x in people):
+                for _ in range(20):  # changes go out at most once a second
+                    people = p.post("/api/presence", {"pid": f"{p.name}tab0001", "path": path})["people"]
+                    if any(x.get("name") == (b if first else a).name.title() for x in people):
+                        break
+                    time.sleep(0.5)
+                else:
                     result["presence"] = f"{p.name} doesn't see the other person on {path}: {people}"
                 if first:
                     try:

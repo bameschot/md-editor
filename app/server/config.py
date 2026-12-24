@@ -40,7 +40,7 @@ class Config:
     session_idle_hours: int = 72
     session_max_days: int = 30
     max_body: int = 1 << 20
-    max_connections: int = 128
+    max_connections: int = 512
     quota_mb: int = 500  # disk room per editor (working copy, own git objects, trash); 0: no limit
     fetch_interval: int = 120  # seconds between background fetches while a user is active
     templates: str = "templates"  # the repo's templates folder, left out of the site's nav
@@ -75,6 +75,10 @@ class Config:
     @property
     def hosted_repo(self) -> str:
         return os.path.join(self.data_dir, "repos", "docs.git")
+
+    def lock_path(self, name: str) -> str:
+        """A lock file: `users-file`, `mirror`, `publish`, or `copy-<account>` for a working copy."""
+        return os.path.join(self.data_dir, "locks", name)
 
     def upstream(self) -> str:
         """The URL or path git talks to."""
@@ -206,7 +210,7 @@ def load(path: str) -> Config:
         session_idle_hours=srv.get("session_idle_hours", 72),
         session_max_days=srv.get("session_max_days", 30),
         max_body=srv.get("max_body", 1 << 20),
-        max_connections=srv.get("max_connections", 128),
+        max_connections=srv.get("max_connections", 512),
         quota_mb=srv.get("quota_mb", 500),
         fetch_interval=up.get("fetch_interval", 120),
         proxy=srv.get("proxy", False),

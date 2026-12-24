@@ -53,7 +53,7 @@ Opening the app shows the repository as a documentation site; **Edit** (or `e`) 
 
 ## How edits become commits
 
-- Saving is automatic. The editor's changes are committed after about 10 seconds without typing (at most a minute after the first change), with a generated message ("Update guide/setup.md") and the user as author.
+- Saving is automatic: a second after you pause, and every 5 seconds while you keep typing. The editor's changes are committed after about 10 seconds without typing (at most a minute after the first change), with a generated message ("Update guide/setup.md") and the user as author.
 - The first commit starts the user's draft branch, `docs/<login>-<account hash>/<date>` (`-2`, `-3` … when the name is taken), for example `docs/ann-1f3a9c2b/2026-12-23`. It collects the edits until they are published. The hash of the account id keeps two people's branches apart even when their logins look alike once made fit for a branch name (`ann` and `ann-`); nobody can choose it.
 - The draft branch is pushed upstream as a backup at most once a minute, with the user's own token. Everyone with access to the repository can see it there; the editor says so.
 - While the editor is open, upstream is fetched every `fetch_interval` seconds (120 by default), and host access is checked again each time. When `main` moved, a banner names the changed files and their authors, with **Update now**, which merges `main` into the draft branch.
@@ -73,6 +73,8 @@ Opening the app shows the repository as a documentation site; **Edit** (or `e`) 
 3. The draft branch is deleted, here and on the host, and the editor is back on `main`; the next edit starts a new draft. Anything typed while publishing stays in the draft for next time.
 
 If someone published in between, `main` is merged in again and publishing is retried (last merge wins, Q14).
+
+When many publish at once, each waits its turn only for the last step (merging the newest `main` and landing on it). Checking access, pushing the draft, opening the pull request and cleaning up happen outside the queue. A publish that waits longer than two minutes is told to try again; its draft, and its pull request if one was opened, stay for the next try.
 
 ## Working together, and offline
 
@@ -141,7 +143,7 @@ DE_SCALE=huge python3 -m unittest -v app.tests.test_scale # 60 editors, 20,000 p
 - `server/files.py` (the guarded file layer), `server/workspace.py` (working copies and per-user editor state), `server/gitcore.py` (autocommits, branches, backup pushes, fetches, updates, conflicts, publishing) and `server/events.py` (each user's event stream)
 - `server/presence.py` (who has which page open), `server/quota.py` (disk room per editor)
 - `server/site.py` (the site's nav, pages, search, backlinks and the data for the HTML export: one index of main, shared, with each editor's drafts laid over it), `server/mdindex.py` (what the index reads from a page) and `server/relink.py` (link rewriting on moves)
-- `web/`: the browser side (ES modules, no build step): `app.js` (login), `site/` (the documentation site; `site/export.js` its static HTML export), `editor/` (the ported editor, see [its README](web/editor/README.md)); `editor.html` holds both the site and the editor, `site.html` is the viewers' page
+- `web/`: the browser side (ES modules, no build step): `app.js` (login), `site/` (the documentation site; `site/export.js` its static HTML export), `editor/` (the ported editor, see [its README](web/editor/README.md)); `editor.html` holds both the site and the editor (whose modules are loaded on the first **Edit**), `site.html` is the viewers' page
 - `standalone/`: the editor without a server: stand-ins for the modules that talk to it (`backend.js`, `api.js`, `git.js`, `presence.js`, `offline.js`), browser storage (`idbfs.js`), and the files that make it installable (`boot.js`, `sw.js`, `manifest.json`, icons)
 - `tools/port_editor.py`: the record of how md-editor was ported; `tools/build_pages.py`: builds the documentation site (`docs/`) with the editor's own export, for GitHub Pages (needs Playwright, like the browser tests), and the standalone editor beside it; `tools/build_standalone.py`: builds the standalone editor alone (standard library only)
 - `tests/`: unit, integration and browser tests

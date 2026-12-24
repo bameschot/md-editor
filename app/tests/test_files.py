@@ -1,7 +1,9 @@
 import os
 import unittest
+from unittest import mock
 
-from app.server.files import TRASH_NAME, FileError, Tree, check_path, image_type
+from app.server.files import TRASH_NAME, FileError, Tree, blob_id, check_path, image_type
+from app.server.locks import FileLock
 from app.tests.support import tempdir
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
@@ -33,7 +35,7 @@ class TreeTest(unittest.TestCase):
         self.outside = os.path.join(self.tmp.name, "secret.md")
         with open(self.outside, "w") as f:
             f.write("outside")
-        self.t = Tree(self.root, "test-" + os.path.basename(self.tmp.name))
+        self.t = Tree(self.root, FileLock(None, reentrant=True))
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -46,6 +48,23 @@ class TreeTest(unittest.TestCase):
         data, mtime, ctype = self.t.read("Guide/Intro.md")
         self.assertEqual((data, mtime, ctype), (b"# Hi\n", m, "text/markdown; charset=utf-8"))
         self.assertEqual(self.paths(), {"Guide": True, "Guide/Intro.md": False, ".trash": True})
+
+    def test_a_listing_with_the_texts(self):
+        self.t.write("Guide/Intro.md", "# Hé\r\n".encode())
+        self.t.write("assets/x.png", PNG)
+        for name, data in (("bom.md", b"\xef\xbb\xbf# B\n"), ("bad.md", b"\xff\n")):
+            with open(os.path.join(self.root, name), "wb") as f:
+                f.write(data)
+        os.symlink(self.outside, os.path.join(self.root, "link.md"))
+        plain, full = self.t.tree(), {e["p"]: e for e in self.t.tree(texts=True)}
+        self.assertFalse([e for e in plain if "t" in e])
+        self.assertEqual([{k: v for k, v in e.items() if k not in "tb"} for e in full.values()], plain)
+        self.assertEqual({p: e["t"] for p, e in full.items() if "t" in e}, {"Guide/Intro.md": "# Hé\r\n"})
+        self.assertEqual(full["Guide/Intro.md"]["b"], blob_id("# Hé\r\n".encode()))
+        # Past the limit a page comes without its text; smaller ones after it still fit.
+        self.t.write("a.md", b"x" * 40)
+        with mock.patch("app.server.files.MAX_TEXTS", 20):
+            self.assertEqual([e["p"] for e in self.t.tree(texts=True) if "t" in e], ["Guide/Intro.md"])
 
     def test_content_rules(self):
         with self.assertRaises(FileError):

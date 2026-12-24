@@ -12,12 +12,14 @@ The editor's trash (`.trash/…` to the client) lives in the repository's git di
 and private to this working copy.
 """
 
+import contextlib
 import errno
+import hashlib
 import os
 import secrets
 import shutil
 import stat
-import threading
+import zlib
 
 TRASH = ".trash"
 TRASH_NAME = "docs-editor-trash"
@@ -28,6 +30,7 @@ MAX_DEPTH = 24
 MAX_MD = 5 << 20
 MAX_IMAGE = 20 << 20
 MAX_READ = 50 << 20
+MAX_TEXTS = 32 << 20  # page text sent along with a listing
 
 DOC_EXT = (".md",)
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif"}
@@ -63,6 +66,11 @@ def check_path(p) -> list[str]:
     return parts
 
 
+def blob_id(data: bytes) -> str:
+    """The git blob id of some bytes (SHA-1, as git computes it)."""
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
 def image_type(data: bytes) -> str | None:
     """The picture type from the file's first bytes."""
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -83,27 +91,33 @@ def ext_of(name: str) -> str:
     return name[i:].lower() if i > 0 else ""
 
 
-_locks: dict = {}
-_locks_guard = threading.Lock()
-
-
-def lock_for(key: str) -> threading.RLock:
-    """The one lock of a working copy: file writes and git commands on it never interleave."""
-    with _locks_guard:
-        return _locks.setdefault(key, threading.RLock())
-
-
 class Tree:
-    """One working copy. All operations of one user run under its lock (no interleaved writes).
+    """One working copy. All operations of one user run under its lock (Workspaces.lock), which git
+    commands on it take too: no interleaved writes.
     `on_change(paths)` hears about every change (still under the lock), for autocommits."""
 
-    def __init__(self, root: str, key: str, git_dir: str | None = None, on_change=None):
+    def __init__(self, root: str, lock, git_dir: str | None = None, on_change=None):
         self.root = os.path.realpath(root)
         gd = os.path.realpath(git_dir or os.path.join(root, ".git"))
         self.trash = os.path.join(gd, TRASH_NAME)
         self.tmp = os.path.join(gd, TMP_NAME)  # temp files stay out of the tracked tree
-        self.lock = lock_for(key)
+        self.objects = os.path.join(gd, "objects")
+        self.config = os.path.join(gd, "config")
+        self.lock = lock
         self.on_change = on_change or (lambda paths: None)
+
+    @contextlib.contextmanager
+    def _changing(self):
+        """Under the lock, for whatever changes files: also one that fails halfway counts as a change."""
+        with self.lock:
+            try:
+                yield
+            finally:
+                self.lock.changed(files_only=True)
+
+    def _tell(self, paths) -> None:
+        self.lock.changed(files_only=True)  # first: whoever hears of the change may look at once
+        self.on_change(paths)
 
     # ---- descriptor walking -------------------------------------------------------------------
 
@@ -111,7 +125,10 @@ class Tree:
         """The descriptor to start from and the remaining parts (the trash has its own root)."""
         if parts and parts[0] == TRASH:
             return self._trash_fd(), parts[1:]
-        return os.open(self.root, _O_DIR), parts
+        try:
+            return os.open(self.root, _O_DIR), parts
+        except FileNotFoundError:  # the person was removed while this request waited
+            raise FileError("log in again", 401) from None
 
     def _trash_fd(self) -> int:
         os.makedirs(self.trash, 0o700, exist_ok=True)
@@ -158,24 +175,27 @@ class Tree:
 
     # ---- listing ----------------------------------------------------------------------------------
 
-    def tree(self) -> list[dict]:
-        """Folders, Markdown files and pictures: [{p, d, s, m}] (path, is folder, size, mtime ms)."""
+    def tree(self, texts: bool = False) -> list[dict]:
+        """Folders, Markdown files and pictures: [{p, d, s, m}] (path, is folder, size, mtime ms).
+        `texts`: documents come with their text and version too (t, b: the blob id), up to MAX_TEXTS
+        bytes in all; one without them is to be read on its own."""
         out = []
+        left = [MAX_TEXTS] if texts else None
         with self.lock:
             fd = os.open(self.root, _O_DIR)
             try:
-                self._list(fd, "", 0, out, top=True)
+                self._list(fd, "", 0, out, True, left)
                 tfd = self._trash_fd()
                 try:
                     out.append({"p": TRASH, "d": True, "s": 0, "m": 0})
-                    self._list(tfd, TRASH, 1, out, top=False)
+                    self._list(tfd, TRASH, 1, out, False, left)
                 finally:
                     os.close(tfd)
             finally:
                 os.close(fd)
         return out
 
-    def _list(self, fd, prefix, depth, out, top):
+    def _list(self, fd, prefix, depth, out, top, left=None):
         if depth > MAX_DEPTH:
             return
         with os.scandir(fd) as it:
@@ -198,13 +218,29 @@ class Tree:
                 except OSError:
                     continue
                 try:
-                    self._list(sub, p, depth + 1, out, False)
+                    self._list(sub, p, depth + 1, out, False, left)
                 finally:
                     os.close(sub)
             elif stat.S_ISREG(st.st_mode):
                 ext = ext_of(name)
                 if ext in DOC_EXT or ext in IMAGE_TYPES or ext in LISTED_ONLY:
-                    out.append({"p": p, "d": False, "s": st.st_size, "m": st.st_mtime_ns // 1_000_000})
+                    e = {"p": p, "d": False, "s": st.st_size, "m": st.st_mtime_ns // 1_000_000}
+                    if left and ext in DOC_EXT and st.st_size <= min(left[0], MAX_MD):
+                        self._add_text(fd, name, e, left)
+                    out.append(e)
+
+    @staticmethod
+    def _add_text(fd, name, e, left) -> None:
+        try:
+            f = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0), dir_fd=fd)
+            with os.fdopen(f, "rb") as f:
+                data = f.read(e["s"] + 1)
+            if len(data) != e["s"] or data.startswith(b"\xef\xbb\xbf"):  # changed just now; or a browser reads it otherwise
+                return
+            e["t"], e["b"] = data.decode("utf-8"), blob_id(data)
+            left[0] -= len(data)
+        except (OSError, UnicodeDecodeError):
+            pass
 
     # ---- files ------------------------------------------------------------------------------------
 
@@ -256,7 +292,7 @@ class Tree:
 
     def write(self, p: str, data: bytes) -> int:
         """Write a file atomically (creating folders above it). Returns the new mtime in ms."""
-        with self.lock:
+        with self._changing():
             pfd, name = self._parent(p, create=True)
             try:
                 self.check_content(name, data)
@@ -291,8 +327,40 @@ class Tree:
             finally:
                 os.close(pfd)
             if not p.startswith(TRASH + "/"):
-                self.on_change([p])
+                self._tell([p])
             return mtime
+
+    def store(self, data: bytes) -> bool:
+        """Keep these bytes as a git object, as `git hash-object -w` does, without starting git (every
+        save comes here). False: this repository's objects are not SHA-1 ones; ask git."""
+        with open(self.config, "rb") as f:
+            if b"objectformat" in f.read().lower():
+                return False
+        blob = blob_id(data)
+        folder = os.path.join(self.objects, blob[:2])
+        path = os.path.join(folder, blob[2:])
+        try:
+            os.utime(path)  # there already: as good as new, for the housekeeping that drops old ones
+            return True
+        except FileNotFoundError:
+            pass
+        try:
+            os.mkdir(folder)
+        except FileExistsError:
+            pass
+        tmp = os.path.join(folder, f"tmp_obj_{secrets.token_hex(8)}")  # a name git's own cleaning knows
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o444)
+            with os.fdopen(fd, "wb") as f:
+                f.write(zlib.compress(b"blob %d\0" % len(data) + data, 1))
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+        return True
 
     def exists(self, p: str) -> bool:
         with self.lock:
@@ -319,7 +387,7 @@ class Tree:
                 os.close(pfd)
 
     def mkdir(self, p: str) -> None:
-        with self.lock:
+        with self._changing():
             parts = check_path(p)
             root, rest = self._root_fd(parts)
             try:
@@ -329,7 +397,7 @@ class Tree:
 
     def move(self, src: str, dst: str) -> None:
         """Move a file or folder (the trash included). Never overwrites."""
-        with self.lock:
+        with self._changing():
             sfd, sname = self._parent(src)
             try:
                 dfd, dname = self._parent(dst, create=True)
@@ -348,7 +416,7 @@ class Tree:
                     os.close(dfd)
             finally:
                 os.close(sfd)
-            self.on_change([q for q in (src, dst) if not q.startswith(TRASH + "/")])
+            self._tell([q for q in (src, dst) if not q.startswith(TRASH + "/")])
 
     @staticmethod
     def _same_name(sfd, sname, dfd, dname) -> bool:
@@ -358,7 +426,7 @@ class Tree:
         return (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
 
     def remove(self, p: str, recursive: bool = False) -> None:
-        with self.lock:
+        with self._changing():
             pfd, name = self._parent(p)
             try:
                 st = self._lstat(pfd, name)
@@ -377,4 +445,4 @@ class Tree:
             finally:
                 os.close(pfd)
             if not p.startswith(TRASH + "/"):
-                self.on_change([p])
+                self._tell([p])

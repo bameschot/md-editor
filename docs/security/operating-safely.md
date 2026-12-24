@@ -64,7 +64,7 @@ With `ProtectHome=true`, keep the code and data outside `/home`, as above. Then 
 | Sessions per account | 20 | Logging in once more ends the session used longest ago. |
 | Live connections per account | 4 | A fifth page takes over the oldest page's connection. |
 | Logins and registrations | 10 a minute per address | Answered with "too many attempts". |
-| Open connections | `max_connections` (128) requests in progress, as many open pages' event streams | The next 16 connections get 503 with `Retry-After`; past those they are dropped. |
+| Open connections | `max_connections` (512) requests in progress, as many open pages' event streams | The next 16 connections get 503 with `Retry-After`; past those they are dropped. |
 | Request sizes | pages 5 MiB, pictures 20 MiB, others `max_body` (1 MiB) | Refused. |
 
 Once a day, while an editor is away, their working copy gets git housekeeping: its own objects are packed, and unreachable ones older than two weeks (old saved versions, abandoned drafts) are dropped. The shared mirror is never pruned, because working copies borrow its objects.

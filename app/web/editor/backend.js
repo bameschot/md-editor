@@ -68,29 +68,53 @@ addEventListener('pagehide', () => { flushStore(true); });
 /* ---------- The working copy, as directory handles ---------- */
 // One listing of the whole tree, reused by a scan's many entries() calls and by every save; our own
 // changes update it in place. Changes made elsewhere (another page, an update) are announced on the
-// server's event stream, whose handlers call forgetListing() before looking again; LIST_TTL is only
-// the safety net for when that stream is down.
-const LIST_TTL = 30000;
-let list = null, listAt = 0, listing = null, kids = null;
+// server's event stream, whose handlers call forgetListing() before looking again. While that stream
+// is heard, a listing holds for LIST_LONG; without it, or in local mode (where any program may change
+// the files), for LIST_TTL.
+const LIST_TTL = 30000, LIST_LONG = 600000, HEARD_FOR = 50000;
+let list = null, listAt = 0, listing = null, kids = null;   // listing: the request on its way
+let mark = 0, listMark = 0, changedMark = 0;   // the order things happened in: looks at the files, and changes made elsewhere (or that may have been)
+let ours = 0;   // how often this page itself changed the list
+let heardAt = 0, streaming = false;
+export function streamHeard() {
+  heardAt = Date.now();
+  if (!streaming) { streaming = true; forgetListing(); }   // what changed before it was there went unheard
+}
+export function streamDown() { streaming = false; }
+const hearing = () => config.mode !== 'local' && streaming && Date.now() - heardAt < HEARD_FOR;
+// Taken when a look at the files begins; whether that look still holds, as far as this page would have heard.
+export const filesMark = () => ++mark;
+export const filesKnown = m => hearing() && m > changedMark;
+// The first listing brings the pages' texts too, so that opening the editor is not a request per page.
+const texts = new Map();   // path -> { m, blob, text }, until the page is read
 
 async function tree() {
-  if (list && Date.now() - listAt < LIST_TTL) return list;
-  if (!listing) {
-    const old = list;
-    listing = callJSON('GET', '/api/fs/tree').then(d => {
+  if (list && leaving()) return list;   // the page is closing: what is typed must be on its way now
+  if (list && Date.now() - listAt < (filesKnown(listMark) ? LIST_LONG : LIST_TTL)) return list;
+  if (!listing || listing.stale) {
+    const old = list, me = { stale: false, p: null }, began = Date.now(), seen = filesMark(), was = ours;
+    listing = me;
+    me.p = callJSON('GET', '/api/fs/tree' + (old ? '' : '?texts=1')).then(d => {
+      if (me.stale && old) return tree();   // the files changed elsewhere meanwhile: look again (the first, big one is used, and followed by another)
+      for (const e of d.entries) if (e.t !== undefined) { texts.set(e.p, { m: e.m, blob: e.b, text: e.t }); delete e.t; }
       list = new Map(d.entries.map(e => [e.p, { d: e.d, s: e.s, m: e.m }]));
       // Files with changes still waiting keep the entry this page gave them.
       if (old) for (const [p, e] of old) if (offline.waiting(p)) list.set(p, e);
-      listAt = Date.now(); kids = null;
+      listAt = me.stale || ours !== was ? 0 : began;   // our own change may not be in it yet
+      listMark = seen;
+      kids = null;
       return list;
-    }, e => {
-      if (list && offline.isNetError(e)) { listAt = Date.now(); return list; }   // offline: the last listing
+    }).catch(e => {
+      if (list && offline.isNetError(e)) { listAt = Date.now(); changedMark = ++mark; return list; }   // offline: the last listing
       throw e;
-    }).finally(() => { listing = null; });
+    }).finally(() => { if (listing === me) listing = null; });
   }
-  return listing;
+  return listing.p;
 }
-export function forgetListing() { listAt = 0; }
+export function forgetListing() {
+  listAt = 0; changedMark = ++mark;
+  if (listing) listing.stale = true;
+}
 function childrenOf(dir) {
   if (!kids) {
     kids = new Map();
@@ -103,11 +127,13 @@ function childrenOf(dir) {
   return kids.get(dir) || [];
 }
 function noteEntry(p, e) {
+  ours++;
   if (!list) return;
   for (let d = dirOf(p); d && !list.has(d); d = dirOf(d)) list.set(d, { d: true, s: 0, m: Date.now() });
   list.set(p, e); kids = null;
 }
 function dropEntry(p) {
+  ours++;
   if (!list) return;
   for (const k of [...list.keys()]) if (k === p || k.startsWith(p + '/')) list.delete(k);
   kids = null;
@@ -148,8 +174,20 @@ class RemoteFile {
     return new Blob([buf], { type: r.headers.get('X-Type') || 'application/octet-stream' });
   }
   async arrayBuffer() { return (await this.blob()).arrayBuffer(); }
-  async text() { return (await this.blob()).text(); }
+  async text() {
+    const t = texts.get(this.path);
+    texts.delete(this.path);
+    if (t && t.m === this.lastModified && !offline.queued(this.path)) {
+      offline.noteKnown(this.path, t.blob, t.text);
+      return t.text;
+    }
+    return (await this.blob()).text();
+  }
 }
+
+let closing = 0;
+addEventListener('beforeunload', () => { closing = Date.now(); });   // which may still be called off
+const leaving = () => document.visibilityState === 'hidden' || Date.now() - closing < 2000;
 
 class Writable {
   constructor(h) { this.h = h; this.parts = []; }
@@ -165,7 +203,8 @@ class Writable {
     let d;
     noteMine(h.path);   // before sending: the server's event about it can arrive before its answer
     try {
-      d = await callJSON('PUT', enc(h.path), { body, type: 'application/octet-stream' });
+      // The browser finishes a keepalive request even when the page is gone (64 KB at most, all of them together).
+      d = await callJSON('PUT', enc(h.path), { body, type: 'application/octet-stream', keepalive: leaving() && body.size < 60000 });
     } catch (e) {
       if (offline.isNetError(e)) return this.queue(body);
       throw e;

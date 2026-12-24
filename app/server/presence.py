@@ -5,14 +5,22 @@ when it changes and every HEARTBEAT seconds; a page not heard from for EXPIRE se
 What others see is a display name and a page path, nothing else, and only for pages that exist on
 main: a page someone has only in their own draft is not announced, its name included.
 
-Every editor whose event stream is open gets a `presence` event with the people on other pages
-when that list changes (their own pages are left out).
+The list has a number that goes up by one with every change, at most once a second. Every editor
+whose event stream is open gets a `presence` event with that number and what changed since the one
+before: {n, add, gone}, their own pages left out. The whole list goes only to a page that asks with
+another number than the current one (a page just opened, or one that missed an event): sent to
+everyone on every change, it would grow with the square of the number of people.
 """
 
+import logging
 import threading
 import time
 
+log = logging.getLogger("docs-editor")
+
 EXPIRE = 75  # seconds without a heartbeat
+EVERY = 1  # seconds between broadcasts at the least: changes in between go out together
+RECHECK = 10  # seconds after which a heartbeat without news looks again at which pages are on main
 PAGES_PER_ACCOUNT = 8
 MAX_PATH = 512
 
@@ -25,29 +33,39 @@ class Presence:
         self._lock = threading.Lock()
         self._sending = threading.Lock()  # one broadcast at a time, so the last one sent is the newest
         self._pages: dict[tuple[str, str], tuple[str, str | None, float]] = {}  # (account, pid) -> (name, path, at)
-        self._last: dict[str, list] = {}  # account -> the list it was last sent
+        self._shown: list[tuple[str, str, str]] = []  # (path, name, account), sorted: what everyone was told
+        self._n = int(time.time() * 1000)  # its number; not from 0, so that one from before a restart is never current
+        self._sent_at = float("-inf")  # when the last broadcast started
+        self._waiting = False  # a broadcast is scheduled
+        self._main_paths = (None, 0.0)  # (pages on main, looked up at)
 
     @staticmethod
     def valid_pid(pid) -> bool:
         return isinstance(pid, str) and 8 <= len(pid) <= 64 and pid.isalnum()
 
-    def update(self, account: str, name: str, pid: str, path: str | None) -> list:
-        """Record a page's active document (None: none). Returns what this account sees now."""
+    def update(self, account: str, name: str, pid: str, path: str | None, have: int | None = None) -> dict:
+        """Record a page's active document (None: none). Returns {n, people}: what this account sees,
+        without `people` when the page has that already (`have`: the number it is at)."""
         now = time.monotonic()
         with self._lock:
+            before = self._pages.get((account, pid))
             self._pages[(account, pid)] = (name, path, now)
             mine = sorted((at, k) for k, (_, _, at) in self._pages.items() if k[0] == account)
             for _, k in mine[:-PAGES_PER_ACCOUNT]:
                 del self._pages[k]
-        self._broadcast()
+            # A heartbeat that says nothing new only matters because main may have changed since.
+            news = before is None or before[:2] != (name, path) or now - self._sent_at >= RECHECK
+        if news:
+            self._changed()
         with self._lock:
-            return list(self._last.get(account, []))
+            n, shown = self._n, self._shown
+        return {"n": n} if have == n else {"n": n, "people": self._view_for(account, shown)}
 
     def leave(self, account: str, pid: str | None = None) -> None:
         with self._lock:
             for k in [k for k in self._pages if k[0] == account and (pid is None or k[1] == pid)]:
                 del self._pages[k]
-        self._broadcast()
+        self._changed()
 
     def prune(self) -> None:
         cut = time.monotonic() - EXPIRE
@@ -56,43 +74,72 @@ class Presence:
             for k in gone:
                 del self._pages[k]
         if gone:
-            self._broadcast()
+            self._changed()
 
-    def _visible(self) -> dict[str, tuple[str, set]]:
-        """account -> (name, paths open on main)."""
-        out: dict[str, tuple[str, set]] = {}
-        for (account, _), (name, path, _) in self._pages.items():
-            entry = out.setdefault(account, (name, set()))
-            if path:
-                entry[1].add(path)
-        return out
+    def _changed(self) -> None:
+        """Tell the others: at once, or with whatever else changes until EVERY seconds after the
+        last time. One broadcast looks at everyone for everyone, so it must not run per change."""
+        with self._lock:
+            if self._waiting:
+                return
+            now = time.monotonic()
+            wait = min(EVERY, self._sent_at + EVERY - now)
+            if wait > 0:
+                t = threading.Timer(wait, self._late)
+                t.daemon = True
+                t.start()
+                self._waiting = True  # only once it runs: a thread that can't start must not end all updates
+                return
+            self._sent_at = now
+        self._broadcast()
+
+    def _late(self) -> None:
+        with self._lock:
+            self._waiting = False
+            self._sent_at = time.monotonic()
+        try:
+            self._broadcast()
+        except Exception as e:  # nobody's request: the next change tries again
+            log.warning("presence update failed: %s", e.__class__.__name__)
+
+    def _main(self):
+        """The pages on main, looked up at most every EVERY seconds."""
+        paths, at = self._main_paths
+        now = time.monotonic()
+        if paths is None or not 0 <= now - at < EVERY:
+            paths = self.on_main()
+            self._main_paths = (paths, now)
+        return paths
+
+    def _people(self) -> list[tuple[str, str, str]]:
+        """(path, name, account) of every page open and on main, sorted."""
+        with self._lock:
+            pages = {(path, account): name for (account, _), (name, path, _) in self._pages.items() if path}
+        if not pages:
+            return []
+        main = self._main()  # outside the lock: it may read the index
+        return sorted((path, name, account) for (path, account), name in pages.items() if path in main)
 
     @staticmethod
-    def _view_for(account: str, visible) -> list:
-        people = [{"name": name, "path": p} for acct, (name, paths) in visible.items() if acct != account for p in sorted(paths)]
-        return sorted(people, key=lambda x: (x["path"], x["name"]))
+    def _view_for(account: str, people) -> list:
+        return [{"name": name, "path": path} for path, name, acct in people if acct != account]
 
     def _broadcast(self) -> None:
         with self._sending:
             self._broadcast_now()
 
     def _broadcast_now(self) -> None:
+        people = self._people()
         with self._lock:
-            visible = self._visible()
-        # Only pages on main are announced (looked up outside the lock: it may read the index).
-        if any(paths for _, paths in visible.values()):
-            main = self.on_main()
-            for _, paths in visible.values():
-                paths.intersection_update(p for p in list(paths) if p in main)
-        sends = []
-        with self._lock:
-            for account in {a for a, _ in self._pages} | set(self._last):
-                view = self._view_for(account, visible)
-                if view != self._last.get(account):
-                    self._last[account] = view
-                    sends.append((account, view))
-            for account in [a for a in self._last if a not in {k[0] for k in self._pages}]:
-                if not self._last[account]:
-                    del self._last[account]
-        for account, view in sends:
-            self.events.publish(account, "presence", {"people": view})
+            if people == self._shown:
+                return
+            now, was = set(people), set(self._shown)
+            add, gone = sorted(now - was), sorted(was - now)
+            self._shown = people
+            self._n = n = self._n + 1
+            here = {a for a, _ in self._pages}
+        everyone = {"n": n, "add": self._view_for("", add), "gone": self._view_for("", gone)}
+        own = {a for _, _, a in add + gone}  # those who hear it without their own part, but still the number
+        for account in here:
+            self.events.publish(account, "presence", everyone if account not in own else
+                                {"n": n, "add": self._view_for(account, add), "gone": self._view_for(account, gone)})
