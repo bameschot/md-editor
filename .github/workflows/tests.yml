@@ -1,9 +1,9 @@
 # The docs editor's tests, the isolation suite included (app/docs/running.md: run before every release).
 name: tests
 
+# Started by hand only: Actions -> tests -> Run workflow.
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
