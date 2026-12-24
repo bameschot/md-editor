@@ -116,7 +116,7 @@ python3 -m app admin -c docs-editor.toml invite [--hours 72]
 python3 -m unittest discover -s app/tests -t .
 ```
 
-Run it, the isolation suite included, before every release; `.github/workflows/tests.yml` runs it on GitHub when started by hand (Actions → tests → Run workflow).
+Run it, the isolation suite included, before every release; `.github/workflows/tests.yml` runs it on every push and pull request.
 
 The browser tests use Playwright, a test-only dependency, and are skipped when it is missing:
 
