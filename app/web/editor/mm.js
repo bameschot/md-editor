@@ -1501,6 +1501,7 @@ export const MM = (() => {
     const defStyle = classDefs.get('default');
     const nodes = [];
     for (const s of states.values()) {
+      if (s.label === s.id && s.desc.length) s.label = s.desc.shift();   // "A : text" names the state; more of them describe it
       const css = { shape: [], text: [] };
       for (const d of [s.kind === 'state' ? defStyle : null, ...s.classes.map(k => classDefs.get(k))]) if (d) { css.shape.push(...d.shape); css.text.push(...d.text); }
       for (const st of s.style) { const d = cssOf(st); css.shape.push(...d.shape); css.text.push(...d.text); }
@@ -1574,7 +1575,8 @@ export const MM = (() => {
       if (am) { c.ann.push(am[1]); return; }
       let k = '';
       if (/[$*]$/.test(t)) { k = t.endsWith('$') ? 'mm-static' : 'mm-abstract'; t = t.slice(0, -1).trim(); }
-      (t.includes('(') ? c.methods : c.attrs).push({ text: generic(t), k });
+      const vis = t[0] === '~' ? '~' : '';    // package visibility, not the start of a generic
+      (t.includes('(') ? c.methods : c.attrs).push({ text: vis + generic(t.slice(vis.length)), k });
     };
     for (let ln = hi + 1; ln < lines.length; ln++) {
       const t = lines[ln].trim();

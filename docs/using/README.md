@@ -30,4 +30,4 @@ stateDiagram-v2
 | [Exporting, printing and sharing](export-and-print.md) | HTML, PDF, Markdown, rich text, and the whole site as static pages |
 | [Keyboard shortcuts](keyboard-shortcuts.md) | every shortcut in one table |
 
-The editor also has two built-in references, in the ⋯ menu: the **Markdown reference** and the **Mermaid reference**. Every example in them can be inserted into the page you're editing.
+The editor also has two built-in guides, in the ⋯ menu: the **Markdown guide** and the **Mermaid guide**. They cover all the syntax the editor understands, and every example in them can be inserted into the page you're editing.

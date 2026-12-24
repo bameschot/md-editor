@@ -3,7 +3,7 @@ order: 2
 ---
 # Markdown and portability
 
-The docs editor reads standard CommonMark and GitHub-flavoured Markdown, plus a few extras. This page says what renders where, so you can choose what to use. The editor's built-in **Markdown reference** (⋯ menu) has every detail, with examples to insert.
+The docs editor reads standard CommonMark and GitHub-flavoured Markdown, plus a few extras. This page says what renders where, so you can choose what to use. The editor's built-in **Markdown guide** (⋯ menu) shows how to write all of it, with examples to insert.
 
 ## Works everywhere
 

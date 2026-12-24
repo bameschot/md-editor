@@ -61,4 +61,4 @@ Tags need at least one letter (`#2024` isn't one) and aren't read inside code, h
 
 ## Footnotes and more
 
-Footnotes (`[^1]`), callouts, definition lists, a table of contents (`[TOC]`) and the rest are in [Markdown and portability](../repository/markdown.md), and in full in the editor's built-in **Markdown reference**.
+Footnotes (`[^1]`), callouts, definition lists, a table of contents (`[TOC]`) and the rest are in [Markdown and portability](../repository/markdown.md), and in full in the editor's built-in **Markdown guide**.
