@@ -645,7 +645,8 @@ const fileNameOf = (doc, ext) => (titleOf(doc).replace(/…$/, '').replace(/[\\/
 /* =====================================================================
    Saving
    ===================================================================== */
-let saveTimer = 0, saveFailed = false;
+const SAVE_IDLE = 1000, SAVE_MAX = 5000;   // saved after this long without typing, and this often while typing goes on
+let saveTimer = 0, saveBy = 0, saveFailed = false;
 let FS = null;   // the open folder workspace, or null for browser storage (see "Folder workspaces")
 const saveStateEl = $('#saveState');
 function setSaveState(kind) {
@@ -653,7 +654,7 @@ function setSaveState(kind) {
   saveStateEl.textContent = kind === 'pending' ? 'Saving…' : kind === 'error' ? 'Not saved' : 'Saved';
 }
 function saveDocsNow() {
-  clearTimeout(saveTimer); saveTimer = 0;
+  clearTimeout(saveTimer); saveTimer = saveBy = 0;
   if (FS) { fsSchedule(); return true; }        // a folder: written to disk, never to localStorage
   const err = writeJSON(K_DOCS, docs);
   if (err) {
@@ -669,7 +670,12 @@ function saveDocsNow() {
   setSaveState('saved');
   return true;
 }
-function scheduleSave() { setSaveState('pending'); clearTimeout(saveTimer); saveTimer = setTimeout(saveDocsNow, 400); }
+function scheduleSave() {
+  setSaveState('pending');
+  clearTimeout(saveTimer);
+  saveBy ||= Date.now() + SAVE_MAX;
+  saveTimer = setTimeout(saveDocsNow, Math.max(0, Math.min(SAVE_IDLE, saveBy - Date.now())));
+}
 function flushSave() { if (saveTimer) saveDocsNow(); }
 const saveSettings = () => writeJSON(K_SETTINGS, settings);
 
@@ -7998,6 +8004,7 @@ window.addEventListener('drop', e => {
 });
 
 // Keep data safe when leaving, and pick up edits made in another tab.
+window.addEventListener('beforeunload', flushSave);   // the earlier it is on its way, the better
 window.addEventListener('pagehide', () => { flushSave(); histFlush(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { flushSave(); histFlush(); } });
 window.addEventListener('beforeprint', () => { if (active) renderPreview(); });

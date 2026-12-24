@@ -637,9 +637,10 @@ class App:
         # E6: a page's every saved version is stored as a git object, and its id returned: the base
         # a later three-way merge can start from (the offline queue sends it back).
         if (req.arg("path") or "").lower().endswith(".md"):
-            g = self.local_git if self.cfg.mode == "local" else self.git
+            local = self.cfg.mode == "local"  # your own checkout: only git itself writes in its .git
             try:
-                g.out(["hash-object", "-w", "--stdin"], cwd=tree.root, stdin=req.body)
+                if local or not tree.store(req.body):
+                    (self.local_git if local else self.git).out(["hash-object", "-w", "--stdin"], cwd=tree.root, stdin=req.body)
             except (GitError, OSError):
                 with tree.lock:  # a removal under way holds it until the copy is all gone
                     there = os.path.isdir(tree.root)

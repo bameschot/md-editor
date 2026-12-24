@@ -362,6 +362,59 @@ class HostedGitTest(unittest.TestCase):
         self.assertEqual(ev.next("changed")[1], {"paths": ["assets"]})
         ev.close()
 
+    def test_a_save_says_what_changed_without_git(self):
+        self.publish_upstream({"README.md": b"# Home\n"})
+        a = self.register("ann")
+        ev = EventReader(self.run_.port, a.cookie)
+        self.assertEqual(ev.next("status")[1]["pending"], 0)
+        r = self.app.gitsvc.repo(a.account)
+        self.assertEqual(put(a, "a.md", b"# A\n")[0], 200)
+        r.backup_due()
+        with mock.patch.object(type(r.git), "run", side_effect=AssertionError("a save starts no git")):
+            for i, (path, pending) in enumerate((("a.md", 1), ("b.md", 2), ("a.md", 2), ("README.md", 3))):
+                self.assertEqual(put(a, path, f"# {i}\n".encode())[0], 200)
+                r.backup_due()
+                data = ev.next("changed")[1]
+                while data["paths"] != [path] or (i == 0 and data["pending"] is None):
+                    data = ev.next("changed")[1]
+                self.assertEqual(data["pending"], pending)
+        self.assertEqual(r.status()["pending"], 3, "as git counts them")
+        # Deleting one: the pages open are to ask.
+        self.assertEqual(a.post("/api/fs/remove", {"path": "b.md"})[0], 200)
+        self.assertNotIn("pending", ev.next("changed")[1])
+        self.assertEqual(r.status()["pending"], 2)
+        r.commit()
+        self.assertEqual(ev.next("status")[1]["pending"], 0)
+        put(a, "a.md", b"# other\n")
+        self.assertEqual(ev.next("changed")[1]["pending"], 1)
+        # Typed and taken back: nothing to commit, and the pages hear that nothing waits any more.
+        put(a, "a.md", b"# 2\n")
+        self.assertIsNone(r.commit())
+        self.assertEqual(ev.next("status")[1]["pending"], 0)
+        ev.close()
+
+    def test_saved_versions_are_git_objects(self):
+        a = self.register("ann")
+        put(a, "first.md", b"x")
+        r = self.app.gitsvc.repo(a.account)
+        tree = self.app.spaces.tree(a.account)
+        for data in (b"", b"# A\n", "é\r\n".encode() * 5000):
+            self.assertTrue(tree.store(data))
+            self.assertTrue(tree.store(data), "again")
+            oid = r.out(["hash-object", "--stdin"], stdin=data)
+            self.assertEqual(r.g(["cat-file", "blob", oid]).stdout, data)
+            path = os.path.join(tree.objects, oid[:2], oid[2:])
+            self.assertEqual(os.stat(path).st_mode & 0o222, 0, "read-only, as git makes them")
+            os.utime(path, (1, 1))
+            tree.store(data)
+            self.assertGreater(os.stat(path).st_mtime, 1e9, "kept for another while")
+            self.assertFalse([n for n in os.listdir(os.path.dirname(path)) if n.startswith("tmp")])
+        r.g(["fsck", "--strict", "--no-progress"])
+        with mock.patch("app.server.files.os.replace", side_effect=OSError), self.assertRaises(OSError):
+            tree.store(b"no room")
+        r.g(["config", "extensions.objectFormat", "sha1"])
+        self.assertFalse(tree.store(b"whatever is not plainly SHA-1 is left to git"))
+
     def test_logout_ends_the_stream(self):
         a = self.register("ann")
         with mock.patch("app.server.app.EVENT_PING", 0.2):  # the stream checks the session at every ping

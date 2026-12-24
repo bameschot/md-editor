@@ -89,6 +89,7 @@ export const filesKnown = m => hearing() && m > changedMark;
 const texts = new Map();   // path -> { m, blob, text }, until the page is read
 
 async function tree() {
+  if (list && leaving()) return list;   // the page is closing: what is typed must be on its way now
   if (list && Date.now() - listAt < (filesKnown(listMark) ? LIST_LONG : LIST_TTL)) return list;
   if (!listing || listing.stale) {
     const old = list, me = { stale: false, p: null }, began = Date.now(), seen = filesMark(), was = ours;
@@ -184,6 +185,10 @@ class RemoteFile {
   }
 }
 
+let closing = 0;
+addEventListener('beforeunload', () => { closing = Date.now(); });   // which may still be called off
+const leaving = () => document.visibilityState === 'hidden' || Date.now() - closing < 2000;
+
 class Writable {
   constructor(h) { this.h = h; this.parts = []; }
   async write(data) {
@@ -198,7 +203,8 @@ class Writable {
     let d;
     noteMine(h.path);   // before sending: the server's event about it can arrive before its answer
     try {
-      d = await callJSON('PUT', enc(h.path), { body, type: 'application/octet-stream' });
+      // The browser finishes a keepalive request even when the page is gone (64 KB at most, all of them together).
+      d = await callJSON('PUT', enc(h.path), { body, type: 'application/octet-stream', keepalive: leaving() && body.size < 60000 });
     } catch (e) {
       if (offline.isNetError(e)) return this.queue(body);
       throw e;

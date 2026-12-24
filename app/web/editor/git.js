@@ -258,16 +258,23 @@ function connect() {
   es.addEventListener('status', e => { status = JSON.parse(e.data); render(); });
   es.addEventListener('upstream', e => showUpstream(JSON.parse(e.data)));
   // A change made by another page of this user (or ours): look at the files and the status again,
-  // at most every 2 s. This page's own saves need no new look at the files, only the status.
-  let others = false;
+  // at most every 2 s. This page's own saves need no new look at the files; and for a page saved,
+  // here or there, the event says the one thing in the status that changed (d.pending).
+  let others = false, ask = false;
   es.addEventListener('changed', e => {
-    let paths = null;
-    try { paths = JSON.parse(e.data).paths; } catch { /* look anyway */ }
-    if (!ownChange(paths)) { others = true; forgetListing(); }   // the next save or lookup lists again
+    let d = {};
+    try { d = JSON.parse(e.data); } catch { /* look anyway */ }
+    if (!ownChange(d.paths)) { others = true; forgetListing(); }   // the next save or lookup lists again
+    if (status && typeof d.pending === 'number') {
+      if (status.pending !== d.pending) { status.pending = d.pending; render(); }
+    } else ask = true;
+    if (!others && !ask) return;
     clearTimeout(rescanTimer);
     rescanTimer = setTimeout(async () => {
       if (others) { others = false; deps.rescan(); }
-      try { status = await api('GET', '/api/git/status'); render(); } catch { /* the next event brings it */ }
+      if (!ask) return;
+      ask = false;
+      try { status = await api('GET', '/api/git/status'); render(); } catch { ask = true; /* with the next event */ }
     }, 2000);
   });
   es.addEventListener('files', () => { forgetListing(); deps.rescan(); });

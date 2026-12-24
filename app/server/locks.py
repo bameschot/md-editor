@@ -36,11 +36,15 @@ class FileLock:
         self._depth = 0  # how often the thread that has it took it
         self._fd = None
         self.version = object()  # another one after every change to what the lock guards, for caches
+        self.git_version = object()  # the same, but not for files that are only written, moved or deleted
 
-    def changed(self) -> None:
+    def changed(self, files_only: bool = False) -> None:
         """What the lock guards was changed (or may have been): call it after the change and before
-        telling anyone. A cache takes `version` before it looks, and holds while that is the one."""
+        telling anyone. A cache takes `version` before it looks, and holds while that is the one.
+        `files_only`: a working copy's branch and commits are as they were (`git_version` stays)."""
         self.version = object()
+        if not files_only:
+            self.git_version = object()
 
     def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
         end = time.monotonic() + timeout if blocking and timeout >= 0 else None

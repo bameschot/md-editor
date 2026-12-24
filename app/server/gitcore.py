@@ -137,6 +137,7 @@ class UserRepo:
         self.lock = svc.spaces.lock(account)
         self.busy = threading.Lock()  # one background job per working copy at a time
         self._tip_was = None  # see _tip()
+        self._unsaved = (None, set())  # (git_version, paths): what is not committed, as status() last saw it, and saved since
         self.upstream_untold = False  # main moved while no editor was open to hear of it
         self._landing = False  # publishing: a fetch leaves the pull request alone, publish() follows it
         self.state_path = os.path.join(svc.cfg.data_dir, "local-git.json") if local else os.path.join(svc.cfg.data_dir, "users", account, "git.json")
@@ -260,7 +261,24 @@ class UserRepo:
         if self.local:
             self.touched.update(paths)
             self._save()
-        self.svc.events.publish(self.account, "changed", {"paths": list(paths)[:MAX_LISTED]})
+        event = {"paths": list(paths)[:MAX_LISTED]}
+        pending = self._saved(paths)
+        if pending is not None:
+            event["pending"] = pending
+        self.svc.events.publish(self.account, "changed", event)
+
+    def _saved(self, paths) -> int | None:
+        """How many changes wait to be committed after one page was saved, the one thing in status()
+        that changes: with it, no open page has to ask. None (they ask): anything else changed, or
+        there is nothing to count from. Not in a local checkout, which other programs change too."""
+        version, unsaved = self._unsaved
+        if self.local or version is not self.lock.git_version:
+            return None
+        if len(paths) != 1 or not os.path.isfile(os.path.join(self.work, paths[0])):  # moved or deleted
+            self._unsaved = (None, set())
+            return None
+        unsaved.add(paths[0])
+        return len(unsaved)
 
     def commit_due(self) -> bool:
         t = util.now()
@@ -330,6 +348,8 @@ class UserRepo:
                 self.first_change = 0.0
                 self.touched.clear()
                 self._save()
+                if self._unsaved[1]:  # typed and taken back: the pages open were told of a change
+                    self.svc.publish_status(self)
                 return None
             branch = self._ensure_branch()
             msg = self.message(changes)
@@ -387,9 +407,9 @@ class UserRepo:
         return cfg.hosted_repo, {}
 
     def _tip(self) -> tuple[str | None, str | None]:
-        """(branch, head commit), remembered until the copy changes: the background loop asks for
+        """(branch, head commit), remembered until git changes the copy (saving a page changes neither): the background loop asks for
         everyone every TICK. Not in a local checkout, which is also changed by whatever else you use."""
-        version, now = self.lock.version, time.monotonic()  # the version from before looking
+        version, now = self.lock.git_version, time.monotonic()  # the version from before looking
         tip = self._tip_was
         if tip and tip[0] is version and now - tip[1] < TIP_FOR:
             return tip[2]
@@ -1050,13 +1070,16 @@ class UserRepo:
         if not self.local:
             p = self.g(["status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "--untracked-files=all"], check=False)
             if p.returncode == 0:
-                return self._parse_status(p.stdout)
+                branch, head, paths = self._parse_status(p.stdout)
+                self._unsaved = (self.lock.git_version, paths)
+                return branch, head, len(paths)
         return self.current_branch(), self.head(), self._pending_count()
 
     @staticmethod
-    def _parse_status(out: bytes) -> tuple[str | None, str | None, int]:
+    def _parse_status(out: bytes) -> tuple[str | None, str | None, set]:
+        """(branch, head commit, the paths changed)."""
         branch = head = None
-        pending = 0
+        paths = set()
         items = iter(_split_z(out))
         for e in items:
             if e.startswith("# branch.oid "):
@@ -1064,10 +1087,11 @@ class UserRepo:
             elif e.startswith("# branch.head "):
                 branch = e[len("# branch.head "):]
             elif not e.startswith("# "):
-                pending += 1
+                # "? path", or a letter and 7 (changed), 8 (renamed) or 9 (unmerged) fields before the path.
+                paths.add(e.split(" ", {"?": 1, "2": 9, "u": 10}.get(e[0], 8))[-1])
                 if e.startswith("2 "):
                     next(items, None)  # a rename is followed by the old path, as an item of its own
-        return None if branch == "(detached)" else branch, None if head == "(initial)" else head, pending
+        return None if branch == "(detached)" else branch, None if head == "(initial)" else head, paths
 
     def _ahead_behind(self, head: str | None) -> tuple[int, int]:
         """Commits only on the working copy's branch, and only on upstream's base branch."""

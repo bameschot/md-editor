@@ -19,6 +19,7 @@ import os
 import secrets
 import shutil
 import stat
+import zlib
 
 TRASH = ".trash"
 TRASH_NAME = "docs-editor-trash"
@@ -100,6 +101,8 @@ class Tree:
         gd = os.path.realpath(git_dir or os.path.join(root, ".git"))
         self.trash = os.path.join(gd, TRASH_NAME)
         self.tmp = os.path.join(gd, TMP_NAME)  # temp files stay out of the tracked tree
+        self.objects = os.path.join(gd, "objects")
+        self.config = os.path.join(gd, "config")
         self.lock = lock
         self.on_change = on_change or (lambda paths: None)
 
@@ -110,10 +113,10 @@ class Tree:
             try:
                 yield
             finally:
-                self.lock.changed()
+                self.lock.changed(files_only=True)
 
     def _tell(self, paths) -> None:
-        self.lock.changed()  # first: whoever hears of the change may look at once
+        self.lock.changed(files_only=True)  # first: whoever hears of the change may look at once
         self.on_change(paths)
 
     # ---- descriptor walking -------------------------------------------------------------------
@@ -326,6 +329,38 @@ class Tree:
             if not p.startswith(TRASH + "/"):
                 self._tell([p])
             return mtime
+
+    def store(self, data: bytes) -> bool:
+        """Keep these bytes as a git object, as `git hash-object -w` does, without starting git (every
+        save comes here). False: this repository's objects are not SHA-1 ones; ask git."""
+        with open(self.config, "rb") as f:
+            if b"objectformat" in f.read().lower():
+                return False
+        blob = blob_id(data)
+        folder = os.path.join(self.objects, blob[:2])
+        path = os.path.join(folder, blob[2:])
+        try:
+            os.utime(path)  # there already: as good as new, for the housekeeping that drops old ones
+            return True
+        except FileNotFoundError:
+            pass
+        try:
+            os.mkdir(folder)
+        except FileExistsError:
+            pass
+        tmp = os.path.join(folder, f"tmp_obj_{secrets.token_hex(8)}")  # a name git's own cleaning knows
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o444)
+            with os.fdopen(fd, "wb") as f:
+                f.write(zlib.compress(b"blob %d\0" % len(data) + data, 1))
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+        return True
 
     def exists(self, p: str) -> bool:
         with self.lock:
