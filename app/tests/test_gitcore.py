@@ -148,6 +148,19 @@ class HostedGitTest(unittest.TestCase):
         self.assertEqual(r.last_commit["message"], "Add a.md")
         self.assertEqual(r.status()["pending"], 0)
 
+    def test_nothing_waits_uncommitted_for_a_restart(self):
+        a = self.register("ann")
+        put(a, "a.md", b"a")
+        r = self.repo(a)
+        self.assertEqual(r.status()["pending"], 1)
+        self.svc.flush()  # what the server does when it is stopped
+        self.assertEqual((r.status()["pending"], r.last_commit["message"]), (0, "Add a.md"))
+        put(a, "b.md", b"b")
+        self.svc.forget(a.account)  # killed instead: nothing in memory is left
+        r = self.repo(a)
+        self.svc.tick(wait=True)
+        self.assertEqual((r.status()["pending"], r.last_commit["message"]), (0, "Add b.md"))
+
     def test_trash_and_temp_files_are_never_committed(self):
         a = self.register("ann")
         put(a, "a.md", b"a")

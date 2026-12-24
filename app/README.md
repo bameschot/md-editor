@@ -53,7 +53,7 @@ Opening the app shows the repository as a documentation site; **Edit** (or `e`) 
 
 ## How edits become commits
 
-- Saving is automatic: a second after you pause, and every 5 seconds while you keep typing. The editor's changes are committed `commit_interval` seconds (120 by default) after the first of them, with a generated message ("Update guide/setup.md") and the user as author.
+- Saving is automatic: a second after you pause, and every 5 seconds while you keep typing. The editor's changes are committed `commit_interval` seconds (600 by default) after the first of them, with a generated message ("Update guide/setup.md") and the user as author.
 - The first commit starts the user's draft branch, `docs/<login>-<account hash>/<date>` (`-2`, `-3` … when the name is taken), for example `docs/ann-1f3a9c2b/2026-12-23`. It collects the edits until they are published. The hash of the account id keeps two people's branches apart even when their logins look alike once made fit for a branch name (`ann` and `ann-`); nobody can choose it.
 - The draft branch is pushed upstream as a backup at most once a minute, with the user's own token. Everyone with access to the repository can see it there; the editor says so.
 - While the editor is open, upstream is fetched every `fetch_interval` seconds (300 by default), and host access is checked again each time. When `main` moved, a banner names the changed files and their authors, with **Update now**, which merges `main` into the draft branch.

@@ -99,7 +99,7 @@ class ConfigFileTest(unittest.TestCase):
 
     def test_intervals(self):
         cfg = config.load(self.conf())
-        self.assertEqual((cfg.commit_interval, cfg.presence_interval, cfg.fetch_interval), (120, 10, 300))
+        self.assertEqual((cfg.commit_interval, cfg.presence_interval, cfg.fetch_interval), (600, 10, 300))
         cfg = config.load(self.conf("commit_interval = 30\npresence_interval = 2", upstream='kind = "hosted"\nfetch_interval = 60'))
         self.assertEqual((cfg.commit_interval, cfg.presence_interval, cfg.fetch_interval), (30, 2, 60))
 

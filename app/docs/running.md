@@ -149,7 +149,7 @@ It says what the file means (where the server listens, which repository, where a
 | `server.session_idle_hours`, `server.session_max_days` | `72`, `30` | a session ends after this long unused, or this long after login |
 | `server.max_connections` | `2000` | requests in progress at once; more are dropped. Event streams of open pages have as many slots apart from these, and idle kept-alive connections close after 5 s |
 | `server.max_body` | 1 MiB | request size for everything but saving pages (5 MiB) and pictures (20 MiB) |
-| `server.commit_interval` | `120` | an editor's changes are committed this many seconds after the first of them (10 to 600); saving doesn't wait for it |
+| `server.commit_interval` | `600` | an editor's changes are committed this many seconds after the first of them (10 to 600); saving doesn't wait for it |
 | `server.presence_interval` | `10` | seconds between updates about who else has which page open (1 to 60) |
 | `server.open_registration` | `false` | server-hosted repos only: register without an invite code. Anyone who can reach the server becomes an editor |
 | `upstream.kind` | `hosted` | `github`, `gitlab`, `gitea`, `azure`, or `hosted` (a bare repo in `data/repos/docs.git`) |

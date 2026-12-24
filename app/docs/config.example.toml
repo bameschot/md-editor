@@ -34,7 +34,7 @@ max_connections = 2000
 max_body = 1048576
 # An editor's changes are committed this many seconds after the first of them (10 to 600). Saving
 # doesn't wait for it: what someone types is on the server within seconds.
-commit_interval = 120
+commit_interval = 600
 # How often, in seconds, editors hear who else has which page open (1 to 60).
 presence_interval = 10
 

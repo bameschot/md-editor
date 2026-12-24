@@ -8,7 +8,7 @@ tags: [git]
 
 What you type is written to your working copy as you go. Then it is committed:
 
-- **two minutes** after the first change that isn't committed yet, together with everything you changed since (`commit_interval` in [the configuration](../reference/configuration.md#server)),
+- **ten minutes** after the first change that isn't committed yet, together with everything you changed since (`commit_interval` in [the configuration](../reference/configuration.md#server)),
 - or at once with **Commit now** in the branch button.
 
 Each commit gets a generated message, such as *Update guide/setup.md* or *Rename guide/old.md → guide/new.md*, and you as its author. Moves, renames and deletions are commits too, with the links they rewrote in the same commit.
@@ -43,4 +43,4 @@ The branch button in the top bar shows where you are, and opens a panel with:
 
 ## When the server stops
 
-Stopping the server (Ctrl-C, a service stop or any SIGTERM) commits whatever was still waiting first.
+Stopping the server (Ctrl-C, a service stop or any SIGTERM) commits whatever was still waiting first. If the server is killed or loses power, saved text is not lost either: it is in your working copy on disk, and is committed when you next open the editor.

@@ -15,7 +15,7 @@ Press **Edit** at the top of the page, or `e`. The page opens in the editor, at 
 
 ## 3. Let it save
 
-There is no save button to remember. What you type is saved within seconds. Two minutes after your first change, everything you changed is committed with a message like *Update guide/setup.md* and you as the author.
+There is no save button to remember. What you type is saved within seconds. Ten minutes after your first change, everything you changed is committed with a message like *Update guide/setup.md* and you as the author.
 
 The first commit starts your **draft branch**, for example `docs/ann-1f3a9c2b/2026-12-23`. It collects your changes until you publish them. Nobody else sees it in the editor; on a token host it is also pushed to the host as a backup, at most once a minute. See [Saving and draft branches](../git/saving-and-drafts.md).
 

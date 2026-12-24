@@ -42,7 +42,7 @@ class Config:
     max_body: int = 1 << 20
     max_connections: int = 2000
     quota_mb: int = 500  # disk room per editor (working copy, own git objects, trash); 0: no limit
-    commit_interval: int = 120  # an editor's changes are committed this many seconds after the first of them
+    commit_interval: int = 600  # an editor's changes are committed this many seconds after the first of them
     presence_interval: int = 10  # seconds between updates about who has which page open, at the least
     fetch_interval: int = 300  # seconds between background fetches while a user is active
     templates: str = "templates"  # the repo's templates folder, left out of the site's nav
@@ -216,7 +216,7 @@ def load(path: str) -> Config:
         max_body=srv.get("max_body", 1 << 20),
         max_connections=srv.get("max_connections", 2000),
         quota_mb=srv.get("quota_mb", 500),
-        commit_interval=srv.get("commit_interval", 120),
+        commit_interval=srv.get("commit_interval", 600),
         presence_interval=srv.get("presence_interval", 10),
         fetch_interval=up.get("fetch_interval", 300),
         proxy=srv.get("proxy", False),
