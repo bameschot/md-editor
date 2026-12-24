@@ -7,6 +7,8 @@ On a server, the docs editor serves a team over HTTPS. Everyone logs in with the
 
 This page is the short path. The full set of settings is in [Configuration](../reference/configuration.md), and [Operating it safely](../security/operating-safely.md) covers limits, logs, backups and a checklist before going live.
 
+One server with 4 cores handles about 400 people editing at the same time with room to spare: see [How many people it handles](../security/operating-safely.md#how-many-people-it-handles).
+
 ## 1. A user and a folder
 
 Run the server as its own, unprivileged OS user. It refuses to start as root.

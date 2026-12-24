@@ -51,7 +51,7 @@ open_registration = false
 session_idle_hours = 72
 session_max_days = 30
 quota_mb = 500
-max_connections = 512
+max_connections = 2000
 max_body = 1048576
 
 [upstream]
@@ -82,7 +82,7 @@ format = "text"
 | `quota_mb` | `500` | disk room per editor: their working copy, its own git objects, their trash. `0` turns it off. |
 | `session_idle_hours` | `72` | a session ends after this long unused (1 to 8760) |
 | `session_max_days` | `30` | and at the latest this long after login (1 to 3650) |
-| `max_connections` | `512` | requests in progress at once (16 to 10000); more connections are dropped. Open pages' event streams have as many slots again, apart from these, and a connection left idle between requests is closed after 5 seconds. |
+| `max_connections` | `2000` | requests in progress at once (16 to 10000); more connections are dropped. Open pages' event streams have as many slots again, apart from these, and a connection left idle between requests is closed after 5 seconds. It is far above what one server handles on standard Python: see [How many people it handles](../security/operating-safely.md#how-many-people-it-handles). |
 | `max_body` | 1 MiB | request size for everything but saving pages (5 MiB) and pictures (20 MiB); 64 KiB to 64 MiB |
 | `open_registration` | `false` | server-hosted repositories only: register without an invite code. Anyone who can reach the server becomes an editor, so use it on trusted networks only. |
 

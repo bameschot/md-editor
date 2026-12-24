@@ -4,7 +4,7 @@ tags: [security]
 ---
 # Operating it safely
 
-What an administrator does to keep a server safe: how to run it, what it limits, what it logs, what to back up, and a checklist before going live.
+What an administrator does to keep a server safe: how to run it, what it limits, how many people it handles, what it logs, what to back up, and a checklist before going live.
 
 ## Its own user, its own folder
 
@@ -36,6 +36,9 @@ Restart=on-failure
 TimeoutStopSec=60
 # systemctl reload: pick up a renewed certificate now.
 ExecReload=/bin/kill -HUP $MAINPID
+# Each connection is a thread and an open file: room for max_connections (2000) twice, and git.
+LimitNOFILE=8192
+TasksMax=8192
 # Hardening: it needs its own folder, the network and git; nothing else.
 NoNewPrivileges=true
 ProtectSystem=strict
@@ -64,10 +67,31 @@ With `ProtectHome=true`, keep the code and data outside `/home`, as above. Then 
 | Sessions per account | 20 | Logging in once more ends the session used longest ago. |
 | Live connections per account | 4 | A fifth page takes over the oldest page's connection. |
 | Logins and registrations | 10 a minute per address | Answered with "too many attempts". |
-| Open connections | `max_connections` (512) requests in progress, as many open pages' event streams | The next 16 connections get 503 with `Retry-After`; past those they are dropped. |
+| Open connections | `max_connections` (2000) requests in progress, as many open pages' event streams | The next 16 connections get 503 with `Retry-After`; past those they are dropped. |
 | Request sizes | pages 5 MiB, pictures 20 MiB, others `max_body` (1 MiB) | Refused. |
 
 Once a day, while an editor is away, their working copy gets git housekeeping: its own objects are packed, and unreachable ones older than two weeks (old saved versions, abandoned drafts) are dropped. The shared mirror is never pruned, because working copies borrow its objects.
+
+## How many people it handles
+
+Plan for up to about **400 people editing at the same time** on a machine with 4 cores. The table shows how long saving took while everyone was editing: 95 of 100 saves finished within this time.
+
+| People editing at once | Standard Python 3.14 | Free-threaded Python 3.14 |
+|---|---|---|
+| 200 | 11 ms | 7 ms |
+| 300 | 15 ms | 7 ms |
+| 400 | 19 ms | 7 ms |
+| 500 | 55 ms | 12 ms |
+| 700 | 3.2 s: overloaded | 18 ms |
+| 900 | 8.6 s: overloaded | 47 ms |
+
+- **Standard Python** runs one thread of the server's own code at a time, so it stops at about one core, plus the git processes it starts. The limit is somewhere between 500 and 700. More cores don't move it much.
+- **Free-threaded Python** (`python3.14t`, a separate build) uses all cores. 900 was the most tested, not its limit. It needs more memory: 1.9 GB with 900 people, against 0.4 GB. It has had no long-term use with this server, so try it on a test server first.
+- **Every page open in the editor holds one live connection**, also when nobody is typing. `max_connections` allows 2000 of them by default. Each is a thread and an open file, so the service needs room for them: `LimitNOFILE` and `TasksMax` in [the unit above](#a-systemd-service). At start-up the server raises its open-file limit itself as far as it may, and warns if that is not enough.
+- **Publishing takes turns.** Twenty people publishing at the same moment waited 10 to 11 seconds with 900 people connected.
+- **People who only read** cost far less: they hold no live connection.
+
+These are measurements from December 2026, one run of 20 seconds per level: 500 pages, a server-hosted repository, plain HTTP as behind a reverse proxy, and the simulated people on the same 4 cores. Each saved about every 6 seconds without a pause, which is busier than real writing. On a git host, publishing and checking for updates also take as long as the host needs to answer.
 
 ## Logs
 

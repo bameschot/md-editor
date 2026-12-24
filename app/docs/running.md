@@ -147,7 +147,7 @@ It says what the file means (where the server listens, which repository, where a
 | `server.data_dir` | `data` | everything the server keeps (see [Backups](#backups)) |
 | `server.quota_mb` | `500` | disk room per editor: their working copy, its own git objects, their trash; `0` turns it off (see [Limits](#limits)) |
 | `server.session_idle_hours`, `server.session_max_days` | `72`, `30` | a session ends after this long unused, or this long after login |
-| `server.max_connections` | `512` | requests in progress at once; more are dropped. Event streams of open pages have as many slots apart from these, and idle kept-alive connections close after 5 s |
+| `server.max_connections` | `2000` | requests in progress at once; more are dropped. Event streams of open pages have as many slots apart from these, and idle kept-alive connections close after 5 s |
 | `server.max_body` | 1 MiB | request size for everything but saving pages (5 MiB) and pictures (20 MiB) |
 | `server.open_registration` | `false` | server-hosted repos only: register without an invite code. Anyone who can reach the server becomes an editor |
 | `upstream.kind` | `hosted` | `github`, `gitlab`, `gitea`, `azure`, or `hosted` (a bare repo in `data/repos/docs.git`) |
@@ -182,6 +182,9 @@ Restart=on-failure
 TimeoutStopSec=60
 # systemctl reload: pick up a renewed certificate now.
 ExecReload=/bin/kill -HUP $MAINPID
+# Each connection is a thread and an open file: room for max_connections (2000) twice, and git.
+LimitNOFILE=8192
+TasksMax=8192
 # Hardening: it needs its own folder, the network and git; nothing else.
 NoNewPrivileges=true
 ProtectSystem=strict
@@ -232,10 +235,14 @@ sudo -u docs-editor python3 -m app admin -c … invite --hours 72
 | Sessions per account | 20 | Logging in once more ends the session used longest ago. |
 | Live connections per account | 4 | A fifth page takes over the oldest page's connection. |
 | Logins and registrations | 10 a minute per address | Answered with "too many attempts". |
-| Open connections | `server.max_connections` (512) requests in progress, as many open pages' event streams | The next 16 connections get 503 with `Retry-After`; past those they are dropped. An event stream past its slots gets 503 and the page tries again later. |
+| Open connections | `server.max_connections` (2000) requests in progress, as many open pages' event streams | The next 16 connections get 503 with `Retry-After`; past those they are dropped. An event stream past its slots gets 503 and the page tries again later. |
 | Request sizes | pages 5 MiB, pictures 20 MiB, other requests `server.max_body` | Refused. |
 
 Once a day, while an editor is away, their working copy gets git housekeeping. Its own objects are packed, and unreachable ones older than two weeks are dropped (old saved versions, abandoned drafts). So are temporary files left by a crash. The shared mirror is never pruned: working copies borrow its objects.
+
+### How many people it handles
+
+On 4 cores with 500 pages, 95 of 100 saves finished within 55 ms with 500 people editing at once on standard Python 3.14, and within 47 ms with 900 on free-threaded Python (`python3.14t`). Standard Python was overloaded at 700. Plan for about 400 on standard Python. The full table and how it was measured: [Operating it safely](../../docs/security/operating-safely.md#how-many-people-it-handles).
 
 ## Health checks
 
