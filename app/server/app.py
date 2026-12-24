@@ -3,6 +3,7 @@
 import collections
 import hmac
 import ipaddress
+import hashlib
 import json
 import logging
 import os
@@ -94,6 +95,7 @@ class App:
         self.site = SiteService(cfg, self.git, self.local_git, self.mirror, self.spaces, cfg.templates)
         self.presence = Presence(self.events, self.site.main_paths)
         self.gitsvc.on_tick = self.presence.prune
+        self._tags: dict[str, tuple] = {}  # static file -> (which file it was, its ETag)
 
         def purge(account):
             self.events.publish(account, "logout", {"reason": "you were removed from the docs editor"})  # open pages stop at once
@@ -255,7 +257,7 @@ class App:
                     raise HTTPError(403, "missing or wrong CSRF token")
             return fn(req)
         if req.method == "GET" and req.path.startswith("/static/"):
-            return self.static(req.path[len("/static/"):])
+            return self.static(req.path[len("/static/"):], known=req.headers.get("If-None-Match") or "")
         if req.path.startswith("/api/"):
             raise HTTPError(404, "no such API")
         if req.method == "GET" and (req.path.startswith(("/docs/", "/tags/")) or req.path == "/search"):
@@ -270,7 +272,9 @@ class App:
             return self.static("site.html", "text/html; charset=utf-8")  # viewers: the site only
         return self.static("index.html", "text/html; charset=utf-8")
 
-    def static(self, name: str, ctype: str | None = None):
+    def static(self, name: str, ctype: str | None = None, known: str | None = None):
+        """A file of the web app. `known` (the browser's If-None-Match, "" without one): it may keep
+        the file, and asks each time whether it is still this one (304, without the file)."""
         if not _STATIC_NAME.fullmatch(name) or ".." in name:
             raise HTTPError(404, "not found")
         path = os.path.realpath(os.path.join(WEB_DIR, name))
@@ -281,7 +285,20 @@ class App:
         if not ctype:
             raise HTTPError(404, "not found")
         with open(path, "rb") as f:
-            return Response(200, f.read(), ctype)
+            if known is None:
+                return Response(200, f.read(), ctype)
+            st = os.fstat(f.fileno())
+            at = (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+            was, tag = self._tags.get(name, (None, ""))
+            data = None
+            if was != at:
+                data = f.read()
+                tag = f'"{hashlib.sha256(data).hexdigest()[:32]}"'
+                self._tags[name] = (at, tag)
+            tags = [("ETag", tag)]
+            if tag in (t.strip().removeprefix("W/") for t in known.split(",")):
+                return Response(304, b"", ctype, tags)
+            return Response(200, f.read() if data is None else data, ctype, tags)
 
     def _limit(self, req):
         if not self.login_limit.hit(req.client):
@@ -518,6 +535,12 @@ class App:
                     yield sse.encode("logout", {})
                     return
                 yield sse.encode("status", first)
+                if r.upstream_untold and first.get("behind"):
+                    try:
+                        yield sse.encode("upstream", r.upstream_info())
+                        r.upstream_untold = False
+                    except (GitError, OSError):
+                        pass
                 quiet = 0
                 while True:
                     ev = sub.get(min(EVENT_CHECK, EVENT_PING))
@@ -569,7 +592,8 @@ class App:
 
     def api_fs_tree(self, req):
         tree = self._tree(req)
-        return Response.json({"entries": self._fs(tree.tree)})
+        # The editor's first look brings the pages' texts too (texts=1), not a request for each.
+        return Response.json({"entries": self._fs(tree.tree, req.arg("texts") == "1")})
 
     def api_fs_read(self, req):
         tree = self._tree(req)

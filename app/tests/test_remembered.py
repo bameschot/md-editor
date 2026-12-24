@@ -173,6 +173,49 @@ class RememberedTest(unittest.TestCase):
         put(a, "mine.md", b"# Mine 2\n")
         self.assertEqual(sorted(calls()), ["diff", "ls-files", "merge-base", "rev-parse"], "after a save the page of main is still known")
 
+    def test_the_backup_timer_starts_no_git_while_nothing_changes(self):
+        self.publish_upstream({"README.md": b"# Home\n"})
+        c = self.register("ann")
+        put(c, "a.md", b"# A\n")
+        r = self.repo(c)
+        r.commit()
+        r.backup = {}
+        self.assertTrue(r.backup_due())
+        calls, run = [], type(r.git).run
+        with mock.patch.object(type(r.git), "run", lambda git, args, **kw: calls.append(args) or run(git, args, **kw)):
+            for _ in range(20):
+                self.assertTrue(r.backup_due())
+            self.assertEqual(calls, [])
+            r.backup_push()
+            r.backup["at"] = 0
+            self.assertFalse(r.backup_due(), "pushed")
+            calls.clear()
+            self.assertFalse(r.backup_due())
+            self.assertEqual(calls, [])
+        put(c, "a.md", b"# A2\n")
+        r.commit()
+        self.assertTrue(r.backup_due(), "a new commit is seen at once")
+        r.g(["checkout", "-q", "main"])
+        self.assertFalse(r.backup_due(), "and so is another branch")
+
+    def test_someone_reading_hears_of_a_change_on_main_when_the_editor_opens(self):
+        self.publish_upstream({"README.md": b"# Home\n"})
+        c = self.register("ann")
+        self.seen(c)
+        r = self.repo(c)
+        self.publish_upstream({"README.md": b"# Home 2\n"})
+        self.app.mirror.last_try = 0
+        r.fetch()   # in the background, with no event stream open
+
+        def kinds():
+            resp = self.app.api_events(mock.Mock(session=next(s for s in self.app.sessions.all()), cookies={}, gone=lambda: True))
+            out = [next(resp.stream) for _ in range(2)]
+            with mock.patch("app.server.app.EVENT_CHECK", 0.01):
+                out += list(resp.stream)
+            return b"".join(out)
+        self.assertIn(b"event: upstream", kinds())
+        self.assertNotIn(b"event: upstream", kinds(), "once")
+
     def test_nothing_of_a_removed_person_is_kept(self):
         a = self.register("ann")
         put(a, "a.md", b"# A\n")

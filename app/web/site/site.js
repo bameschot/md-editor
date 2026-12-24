@@ -13,6 +13,7 @@ import { diagrams, renderMarkdown } from '../editor/render.js';
 import { diffLines } from '../editor/diff.js';
 import { api, config, logoutNow, session } from '../editor/api.js';
 import { bridge } from '../editor/bridge.js';
+import { waitingCount } from '../editor/queuedb.js';
 
 const root = document.getElementById('site');
 const hasEditor = !!document.getElementById('app');   // the editor's page; viewers get the site alone
@@ -421,7 +422,7 @@ function showMissing() {
 async function route(scroll = true) {
   const u = new URL(location.href);
   if (u.searchParams.has('edit') && isEditor) {
-    setMode('edit');
+    loadEditor().catch(() => {});   // edit() says so
     if (!nav) { try { await loadNav(); } catch { /* the editor opens without a page */ } }   // the URL's page is looked up in it
     await edit(pathForUrl(u.pathname), false);
     return;
@@ -520,12 +521,36 @@ function setMode(mode) {
   document.body.classList.toggle('mode-edit', mode === 'edit');
   document.body.classList.toggle('mode-site', mode === 'site');
 }
+// The editor is loaded when it is first needed: it reads the whole working copy, which someone who
+// only came to read should not have to wait for (nor everyone else on the server).
+let editor = null;
+const loadEditor = () => (editor ||= import('../editor/editor.js'));
+const wantsEdit = () => new URL(location.href).searchParams.has('edit');
+let opening = false;
 async function edit(path = current && current.path, push = true) {
-  if (!isEditor) return;
+  if (!isEditor || opening) return;
+  opening = true;
   if (push) history.pushState(null, '', (path ? urlOf(path) : location.pathname) + '?edit');
-  setMode('edit');
-  await bridge.ready;
-  if (path) bridge.openPath(path);
+  editBtn.disabled = true; editBtn.setAttribute('aria-busy', 'true');
+  try {
+    await loadEditor();
+    if (push) await bridge.ready;   // the page stays readable until then
+    if (!wantsEdit()) return;       // gone back meanwhile
+    setMode('edit');
+    await bridge.ready;
+    if (path && wantsEdit()) bridge.openPath(path);
+  } catch (e) {
+    // No connection, or the server is restarting. A module that failed is not asked for again by the
+    // browser: only loading the page again helps.
+    console.warn('The editor could not be loaded:', e.message || e);
+    setMode('site');
+    if (push) history.back();
+    metaEl.hidden = false;
+    fill(metaEl, el('span', { role: 'alert', text: 'The editor could not be loaded. Check your connection, then ' }), el('button', { type: 'button', class: 'btn', text: 'reload this page', onclick: () => location.reload() }));
+  } finally {
+    opening = false;
+    editBtn.disabled = false; editBtn.removeAttribute('aria-busy');
+  }
 }
 bridge.showSite = async path => {
   if (bridge.flush) await bridge.flush();
@@ -551,4 +576,13 @@ addEventListener('focus', () => {   // pick up what changed while away (other pe
   route(false);
 });
 
+if (isEditor) {
+  // The theme picked in the editor holds for reading too (the editor sets it itself once it is loaded).
+  api('GET', '/api/state').then(s => {
+    const t = JSON.parse((s.items || {})['md-editor:settings'] || '{}').theme;
+    if (!editor && (t === 'dark' || t === 'light')) document.documentElement.dataset.theme = t;
+  }).catch(() => {});
+  // Changes made offline before are sent now, whether or not the editor is opened: that is its job.
+  waitingCount().then(n => { if (n) loadEditor().catch(() => {}); });
+}
 route();

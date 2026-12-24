@@ -11,6 +11,7 @@ ES modules that the server serves as they are, with no build step:
 | `md.js` | the `MD` Markdown parser |
 | `mm.js` | the `MM` Mermaid renderer |
 | `editor.js` | the rest of the app script |
+| `queuedb.js` | where the offline queue is kept (its IndexedDB), apart so that the site can look without the editor |
 | `backend.js` | new: the connection to the server |
 | `git.js`, `git.css` | new: the branch button and panel, the upstream banner, the event stream |
 | `api.js` | new: the session and API calls, shared with the site (`backend.js` adds the working copy). An answer for another account (`X-Account`) reloads the page; a stale CSRF token of the same account is renewed once |
@@ -35,7 +36,11 @@ Run from the repo root, it would overwrite these files, so it is a record now: c
   uses (`entries`, `getDirectoryHandle`, `getFileHandle`, `getFile`, `createWritable`, `move`,
   `removeEntry`), backed by `/api/fs/*`. md-editor's disk code (`fsSync`, `fsScan`, …) runs on it
   unchanged. A scan asks for the whole tree once (`/api/fs/tree`, reused for a second), and
-  file contents are fetched only when read (`RemoteFile`).
+  file contents are fetched only when read (`RemoteFile`). The first listing asks for the pages'
+  texts too (`?texts=1`), so opening the editor is one request instead of one per page.
+- **Loaded when needed.** An editor's page starts as the site alone: `site.js` imports `editor.js` on
+  the first Edit (or an address with `?edit`, or when changes made offline still wait to be sent).
+  Whatever the site needs of an editor must therefore not live in the editor's modules.
 - **Settings and workspace metadata** (`md-editor:settings`, `md-editor:ws:repo`, collapsed pictures,
   allowed remote pictures) go to `store`, which is kept per user on the server (`/api/state`).
   `localStorage` is shared by everyone who uses the browser, so the editor never uses it.

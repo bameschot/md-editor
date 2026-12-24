@@ -36,6 +36,7 @@ import posixpath
 import re
 import stat
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
@@ -52,6 +53,7 @@ COMMIT_MAX = 60
 BACKUP_EVERY = 60
 ACTIVE_FOR = 900
 TICK = 2
+TIP_FOR = 60  # seconds a copy's branch and head are remembered at most, should anything but this server change it
 MAX_LISTED = 50
 FALLBACK_IDENTITY = ("Docs Editor", "docs-editor@localhost")
 TITLE_MAX = 120
@@ -134,6 +136,8 @@ class UserRepo:
         self.git = svc.local_git if local else svc.git
         self.lock = svc.spaces.lock(account)
         self.busy = threading.Lock()  # one background job per working copy at a time
+        self._tip_was = None  # see _tip()
+        self.upstream_untold = False  # main moved while no editor was open to hear of it
         self._landing = False  # publishing: a fetch leaves the pull request alone, publish() follows it
         self.state_path = os.path.join(svc.cfg.data_dir, "local-git.json") if local else os.path.join(svc.cfg.data_dir, "users", account, "git.json")
         st = util.read_json(self.state_path) or {}
@@ -382,12 +386,24 @@ class UserRepo:
             return cfg.upstream(), {"token": token, "username": user, "host": self.svc.mirror.host}
         return cfg.hosted_repo, {}
 
-    def backup_due(self) -> bool:
+    def _tip(self) -> tuple[str | None, str | None]:
+        """(branch, head commit), remembered until the copy changes: the background loop asks for
+        everyone every TICK. Not in a local checkout, which is also changed by whatever else you use."""
+        version, now = self.lock.version, time.monotonic()  # the version from before looking
+        tip = self._tip_was
+        if tip and tip[0] is version and now - tip[1] < TIP_FOR:
+            return tip[2]
         branch = self.current_branch()
-        if not self.on_bundle(branch):
+        found = branch, self.head() if self.on_bundle(branch) else None  # nothing asks for main's
+        if not self.local:
+            self._tip_was = (version, now, found)
+        return found
+
+    def backup_due(self) -> bool:
+        if util.now() - self.backup.get("at", 0) < BACKUP_EVERY:
             return False
-        head = self.head()
-        return bool(head) and head != self.backup.get("pushed") and util.now() - self.backup.get("at", 0) >= BACKUP_EVERY
+        branch, head = self._tip()
+        return self.on_bundle(branch) and bool(head) and head != self.backup.get("pushed")
 
     def backup_push(self) -> bool:
         branch = self.current_branch()
@@ -445,6 +461,7 @@ class UserRepo:
             self.upstream_seen = up
             with self.lock:
                 self._save()
+            self.upstream_untold = not self.svc.events.listening(self.account)  # reading: told when the editor opens
             self.svc.events.publish(self.account, "upstream", info)
         self.fetched_refs = refs  # only now: a fetch that failed on the way is done again
         self.svc.publish_status(self)

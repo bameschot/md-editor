@@ -22,7 +22,7 @@ from collections import OrderedDict
 from urllib.parse import quote
 
 from . import mdindex
-from .files import IMAGE_TYPES, FileError, check_path, ext_of, image_type
+from .files import IMAGE_TYPES, FileError, blob_id, check_path, ext_of, image_type
 
 PARSE_CACHE = 20000
 MAX_RESULTS = 50
@@ -32,11 +32,6 @@ TEXT_CACHE = 32 << 20  # bytes of page text kept, by blob id
 OVERLAY_CACHE = 1000  # editors whose changes to main are remembered
 OVERLAY_FOR = 60  # seconds at most, should anything but this server change a working copy
 DOC_EXT = ".md"
-
-
-def blob_id(data: bytes) -> str:
-    """The git blob id of some bytes (SHA-1, as git computes it)."""
-    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
 def doc_url(path: str) -> str:

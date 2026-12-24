@@ -72,12 +72,15 @@ addEventListener('pagehide', () => { flushStore(true); });
 // the safety net for when that stream is down.
 const LIST_TTL = 30000;
 let list = null, listAt = 0, listing = null, kids = null;
+// The first listing brings the pages' texts too, so that opening the editor is not a request per page.
+const texts = new Map();   // path -> { m, blob, text }, until the page is read
 
 async function tree() {
   if (list && Date.now() - listAt < LIST_TTL) return list;
   if (!listing) {
     const old = list;
-    listing = callJSON('GET', '/api/fs/tree').then(d => {
+    listing = callJSON('GET', '/api/fs/tree' + (old ? '' : '?texts=1')).then(d => {
+      for (const e of d.entries) if (e.t !== undefined) { texts.set(e.p, { m: e.m, blob: e.b, text: e.t }); delete e.t; }
       list = new Map(d.entries.map(e => [e.p, { d: e.d, s: e.s, m: e.m }]));
       // Files with changes still waiting keep the entry this page gave them.
       if (old) for (const [p, e] of old) if (offline.waiting(p)) list.set(p, e);
@@ -148,7 +151,15 @@ class RemoteFile {
     return new Blob([buf], { type: r.headers.get('X-Type') || 'application/octet-stream' });
   }
   async arrayBuffer() { return (await this.blob()).arrayBuffer(); }
-  async text() { return (await this.blob()).text(); }
+  async text() {
+    const t = texts.get(this.path);
+    texts.delete(this.path);
+    if (t && t.m === this.lastModified && !offline.queued(this.path)) {
+      offline.noteKnown(this.path, t.blob, t.text);
+      return t.text;
+    }
+    return (await this.blob()).text();
+  }
 }
 
 class Writable {

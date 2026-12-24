@@ -14,6 +14,7 @@ and private to this working copy.
 
 import contextlib
 import errno
+import hashlib
 import os
 import secrets
 import shutil
@@ -28,6 +29,7 @@ MAX_DEPTH = 24
 MAX_MD = 5 << 20
 MAX_IMAGE = 20 << 20
 MAX_READ = 50 << 20
+MAX_TEXTS = 32 << 20  # page text sent along with a listing
 
 DOC_EXT = (".md",)
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif"}
@@ -61,6 +63,11 @@ def check_path(p) -> list[str]:
     if _norm(parts[0]) == ".docs-editor":
         raise FileError("the editor's own files can't be changed here", 403)
     return parts
+
+
+def blob_id(data: bytes) -> str:
+    """The git blob id of some bytes (SHA-1, as git computes it)."""
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
 def image_type(data: bytes) -> str | None:
@@ -165,24 +172,27 @@ class Tree:
 
     # ---- listing ----------------------------------------------------------------------------------
 
-    def tree(self) -> list[dict]:
-        """Folders, Markdown files and pictures: [{p, d, s, m}] (path, is folder, size, mtime ms)."""
+    def tree(self, texts: bool = False) -> list[dict]:
+        """Folders, Markdown files and pictures: [{p, d, s, m}] (path, is folder, size, mtime ms).
+        `texts`: documents come with their text and version too (t, b: the blob id), up to MAX_TEXTS
+        bytes in all; one without them is to be read on its own."""
         out = []
+        left = [MAX_TEXTS] if texts else None
         with self.lock:
             fd = os.open(self.root, _O_DIR)
             try:
-                self._list(fd, "", 0, out, top=True)
+                self._list(fd, "", 0, out, True, left)
                 tfd = self._trash_fd()
                 try:
                     out.append({"p": TRASH, "d": True, "s": 0, "m": 0})
-                    self._list(tfd, TRASH, 1, out, top=False)
+                    self._list(tfd, TRASH, 1, out, False, left)
                 finally:
                     os.close(tfd)
             finally:
                 os.close(fd)
         return out
 
-    def _list(self, fd, prefix, depth, out, top):
+    def _list(self, fd, prefix, depth, out, top, left=None):
         if depth > MAX_DEPTH:
             return
         with os.scandir(fd) as it:
@@ -205,13 +215,29 @@ class Tree:
                 except OSError:
                     continue
                 try:
-                    self._list(sub, p, depth + 1, out, False)
+                    self._list(sub, p, depth + 1, out, False, left)
                 finally:
                     os.close(sub)
             elif stat.S_ISREG(st.st_mode):
                 ext = ext_of(name)
                 if ext in DOC_EXT or ext in IMAGE_TYPES or ext in LISTED_ONLY:
-                    out.append({"p": p, "d": False, "s": st.st_size, "m": st.st_mtime_ns // 1_000_000})
+                    e = {"p": p, "d": False, "s": st.st_size, "m": st.st_mtime_ns // 1_000_000}
+                    if left and ext in DOC_EXT and st.st_size <= min(left[0], MAX_MD):
+                        self._add_text(fd, name, e, left)
+                    out.append(e)
+
+    @staticmethod
+    def _add_text(fd, name, e, left) -> None:
+        try:
+            f = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0), dir_fd=fd)
+            with os.fdopen(f, "rb") as f:
+                data = f.read(e["s"] + 1)
+            if len(data) != e["s"] or data.startswith(b"\xef\xbb\xbf"):  # changed just now; or a browser reads it otherwise
+                return
+            e["t"], e["b"] = data.decode("utf-8"), blob_id(data)
+            left[0] -= len(data)
+        except (OSError, UnicodeDecodeError):
+            pass
 
     # ---- files ------------------------------------------------------------------------------------
 

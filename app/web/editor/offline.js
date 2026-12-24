@@ -13,11 +13,11 @@
    when anything is still waiting. Its text is stored unencrypted in this browser (S12).
    Everything shown reaches the page through textContent. */
 
-import { call, httpError, session } from './api.js';
+import { call, httpError } from './api.js';
 import { mergeBlocks } from './diff.js';
 import { openMerge } from './merge.js';
+import { db, STORE } from './queuedb.js';
 
-const DB = 'docs-editor-queue:' + session.user.account, STORE = 'writes';
 const isMd = p => /\.md$/i.test(p);
 const enc = p => '/api/fs/file?path=' + encodeURIComponent(p);
 
@@ -27,17 +27,6 @@ let deps = { toast: () => {}, rescan: () => {} };
 let offline = !navigator.onLine, syncing = null, retryTimer = 0, retryDelay = 5000, failed = false, lastError = '';
 
 /* ---------- IndexedDB ---------- */
-let dbp = null;
-function db() {
-  if (!dbp) dbp = new Promise((res, rej) => {
-    if (!window.indexedDB) { rej(new Error('IndexedDB unavailable')); return; }
-    const r = indexedDB.open(DB, 1);
-    r.onupgradeneeded = () => r.result.createObjectStore(STORE, { keyPath: 'path' });
-    r.onsuccess = () => res(r.result);
-    r.onerror = () => rej(r.error);
-  });
-  return dbp;
-}
 async function tx(mode, fn) {
   const d = await db();
   return new Promise((res, rej) => {

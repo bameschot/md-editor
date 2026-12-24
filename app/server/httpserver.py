@@ -350,9 +350,10 @@ class Handler(BaseHTTPRequestHandler):
                         self.wfile.write(chunk)
                         self.wfile.flush()
                 return
-            self.send_header("Content-Length", str(len(resp.body)))
+            if resp.status != 304:  # which has no body, and says nothing about the one the browser has
+                self.send_header("Content-Length", str(len(resp.body)))
             self.end_headers()
-            if method != "HEAD":
+            if method != "HEAD" and resp.status != 304:
                 self.wfile.write(resp.body)
             log.info("%s %s %s %s %s", ip, method, path, resp.status, who)
         except (ConnectionError, TimeoutError, ssl.SSLError):
