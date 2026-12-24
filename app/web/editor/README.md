@@ -6,7 +6,7 @@ ES modules that the server serves as they are, with no build step:
 | File | From md-editor |
 | --- | --- |
 | `editor.css` | the `<style>` block |
-| `../editor.html` | the `<body>` markup and the two Markdown references (`<script type="text/markdown">`) |
+| `../editor.html` | the `<body>` markup and the Markdown and Mermaid guides (`<script type="text/markdown">`) |
 | `util.js` | `esc()` |
 | `md.js` | the `MD` Markdown parser |
 | `mm.js` | the `MM` Mermaid renderer |

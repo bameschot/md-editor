@@ -794,12 +794,29 @@ class FeatureUITest(BrowserTest):
         publish(self.run_, self.tmp.name, {"talk.md": SLIDES, "guide.md": GUIDE})
         _, ctx = self.login_as("ann")
         p = self.open("talk", "Kickoff")
-        self.command("Markdown reference")
-        expect(p.locator("#refDialog")).to_be_visible()
-        p.keyboard.press("Escape")
-        self.command("Mermaid reference")
-        expect(p.locator("#refDialog")).to_be_visible()
-        p.keyboard.press("Escape")
+        # The guides: every example has its result, and every diagram draws without an error.
+        for name, kind, least in (("Markdown guide", "md", 30), ("Mermaid guide", "mermaid", 60)):
+            self.command(name)
+            expect(p.locator("#refTitle")).to_have_text(name)
+            box = p.locator(f'#refBody > [data-kind="{kind}"]')
+            expect(box).to_be_visible()
+            made = box.locator(".ref-ex").count()
+            self.assertGreaterEqual(made, least)
+            self.assertEqual(box.locator(".ref-ex").filter(has=p.locator(".ref-out > *, .mmd svg.mm-svg")).count(), made)
+            self.assertEqual(box.locator(".mmd").count(), box.locator(".mmd svg.mm-svg").count())
+            self.assertEqual(box.locator(".mmd-err").all_inner_texts(), [])
+            if kind == "mermaid":   # a link to a section goes there
+                p.locator('#refBody a[href="#er-diagram"]').click()
+                expect(p.locator("#h-er-diagram")).to_be_in_viewport()
+            p.keyboard.press("Escape")
+            expect(p.locator("#refDialog")).not_to_be_visible()
+        # "A : text" names a state and the next one describes it; ~ marks a class member as package-visible.
+        texts = p.evaluate("""async () => {
+            const { MM } = await import('/static/editor/mm.js');
+            const read = src => [...new DOMParser().parseFromString(MM.render(src).svg, 'image/svg+xml').querySelectorAll('text')].map(t => t.textContent);
+            return [read('stateDiagram-v2\\n A : Long name'), read('stateDiagram-v2\\n A : Name\\n A : More'), read('classDiagram\\n A : ~load() List~int~')];
+        }""")
+        self.assertEqual(texts, [["Long name"], ["Name", "More"], ["A", "~load() List<int>"]])
         self.more("Link graph")
         expect(p.locator("#graphDialog")).to_be_visible()
         expect(p.locator("#graphDialog svg")).to_have_count(1)

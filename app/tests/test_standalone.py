@@ -49,7 +49,7 @@ class BuildTest(unittest.TestCase):
         self.assertIn('http-equiv="Content-Security-Policy"', html)
         self.assertIn("script-src 'self';", html)
         self.assertNotIn('id="site"', html)
-        # No inline script may run under that policy: only data blocks (the references) are inline.
+        # No inline script may run under that policy: only data blocks (the guides) are inline.
         for tag in re.findall(r"<script\b[^>]*>", html):
             self.assertTrue('src="' in tag or 'type="text/markdown"' in tag, tag)
 

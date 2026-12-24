@@ -5452,8 +5452,8 @@ const COMMANDS = () => [
   { label: 'Change theme', icon: 'auto', run: cycleTheme },
   { label: 'Toggle sidebar', icon: 'sidebar', run: toggleSidebar },
   { label: 'Keyboard shortcuts', icon: 'keyboard', run: showShortcuts },
-  { label: 'Markdown reference', icon: 'file', run: showMarkdownRef },
-  { label: 'Mermaid reference', icon: 'diagram', run: showMermaidRef },
+  { label: 'Markdown guide (syntax reference)', icon: 'file', run: showMarkdownRef },
+  { label: 'Mermaid guide (diagram syntax reference)', icon: 'diagram', run: showMermaidRef },
 ].filter(Boolean);
 // Every word must appear; earlier and word-start matches in the title rank higher.
 function qsScore(title, extra, terms) {
@@ -6733,8 +6733,8 @@ function insertBlock(block, caret) {
   editor.focus();
 }
 
-/* ---------- References (Markdown, Mermaid): read-only pages, every example with Insert / Copy ---------- */
-const REFS = { md: { title: 'Markdown reference', src: 'mdRefSrc' }, mermaid: { title: 'Mermaid reference', src: 'mmRefSrc' } };
+/* ---------- Guides (Markdown, Mermaid): read-only pages, every example with Insert / Copy ---------- */
+const REFS = { md: { title: 'Markdown guide', src: 'mdRefSrc' }, mermaid: { title: 'Mermaid guide', src: 'mmRefSrc' } };
 const refDlg = $('#refDialog'), refBody = $('#refBody');
 // Markdown source coloured like the editor overlay (same line states: fences, tables, setext headings).
 function hlMarkdown(text) {
@@ -6814,10 +6814,11 @@ refBody.addEventListener('click', e => {
   const mb = e.target.closest('[data-mm]');
   if (mb) { mmAction(mb.dataset.mm, mb.closest('.mmd').querySelector('svg.mm-svg')); return; }
   const a = e.target.closest('a[href^="#"], a.wikilink');
-  if (a) {   // #ref-md / #ref-mermaid switch references; other in-page and document links stay put
+  if (a) {   // #ref-md / #ref-mermaid switch guides, #section scrolls to it; links in examples stay put
     e.preventDefault();
-    const k = (a.getAttribute('href') || '').match(/^#ref-(md|mermaid)$/);
+    const h = a.getAttribute('href') || '', k = h.match(/^#ref-(md|mermaid)$/);
     if (k) showRef(k[1]);
+    else if (!a.closest('.ref-ex')) $$(':scope > div:not([hidden]) > article > [id]', refBody).find(x => x.id === 'h-' + h.slice(1))?.scrollIntoView({ block: 'start' });
     return;
   }
   const rb = e.target.closest('[data-ref]');
@@ -7276,7 +7277,7 @@ $('#toolbar').addEventListener('click', e => {
       { label: 'ER diagram', icon: 'diagram', action: () => insertDiagram('er') },
       { label: 'Pie chart', icon: 'diagram', action: () => insertDiagram('pie') },
       '-',
-      { label: 'Mermaid reference', icon: 'search', action: showMermaidRef },
+      { label: 'Mermaid guide', icon: 'search', action: showMermaidRef },
     ]);
     return;
   }
@@ -7898,8 +7899,8 @@ $('#moreBtn').addEventListener('click', e => {
     '-',
     { label: 'Go to… / commands', icon: 'search', hint: combo('mod', 'P'), action: () => openSwitcher('') },
     { label: 'Keyboard shortcuts', icon: 'keyboard', action: showShortcuts },
-    { label: 'Markdown reference', icon: 'file', action: showMarkdownRef },
-    { label: 'Mermaid reference', icon: 'diagram', action: showMermaidRef },
+    { label: 'Markdown guide', icon: 'file', action: showMarkdownRef },
+    { label: 'Mermaid guide', icon: 'diagram', action: showMermaidRef },
     mdBoot.installPrompt && { label: 'Install app', icon: 'install', action: async () => { const p = mdBoot.installPrompt; mdBoot.installPrompt = null; p.prompt(); try { await p.userChoice; } catch {} } },
     standalone && { label: 'Install status', icon: 'install', action: showInstallStatus },
     '-',

@@ -20,7 +20,7 @@ flowchart LR
 
 ## What it draws
 
-Flowcharts, sequence diagrams, state diagrams, class diagrams, entity-relationship diagrams and pie charts. The editor's **Mermaid reference** (⋯ menu) lists the syntax of each, with examples you can insert, and the few things that aren't supported.
+Flowcharts, sequence diagrams, state diagrams, class diagrams, entity-relationship diagrams and pie charts. The editor's **Mermaid guide** (⋯ menu, or the toolbar's diagram button) shows how to write each of them: every option with an example you can insert, and the few things that aren't supported.
 
 ```mermaid
 sequenceDiagram

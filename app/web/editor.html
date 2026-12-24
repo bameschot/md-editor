@@ -384,19 +384,20 @@
 
 <dialog id="refDialog" class="hist-dlg ref-dlg" aria-labelledby="refTitle">
   <div class="dlg-head">
-    <h2 id="refTitle">Mermaid reference</h2>
+    <h2 id="refTitle">Mermaid guide</h2>
     <nav class="ref-nav" id="refNav" aria-label="Sections"></nav>
     <button class="icon-btn" type="button" id="refClose" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
   </div>
   <div class="ref-body" id="refBody"></div>
 </dialog>
 
-<!-- The Mermaid reference (Markdown), shown read-only by showMermaidRef(). Every ```mermaid
-     example must render without an error. #ref-md / #ref-mermaid links switch references. -->
+<!-- The Mermaid guide (Markdown), shown read-only by showMermaidRef(). Every ```mermaid example must
+     draw without an error, and every option mm.js reads must be in it (app/tests/test_guides.py).
+     #ref-md / #ref-mermaid links switch guides, other # links go to a section. -->
 <script type="text/markdown" id="mmRefSrc">
-# Mermaid reference
+# Mermaid guide
 
-Diagrams are written as text in a fenced code block whose language is `mermaid`. The preview draws them, and in the Edit view a floating preview follows the caret while it is inside a diagram. In that floating preview, **Ctrl + wheel** (**⌘ + wheel**) or a pinch zooms, dragging moves the diagram, and the **+ − ⟲** buttons in its bottom-right corner zoom or show the whole diagram again (so does a double-click). The view stays put while you edit that diagram.
+Diagrams are written as text in a fenced code block whose language is `mermaid`. This guide shows how to write each type of diagram the editor draws, with an example for every option it supports.
 
 ````text
 ```mermaid
@@ -405,44 +406,67 @@ flowchart LR
 ```
 ````
 
-Every example below shows its source next to the drawing. **Insert** puts it into the open document at the caret (one undo step); **Copy** copies the source. Hover a drawing for **SVG** (copy), **PNG** (download) and **⤢** (zoom and pan).
+Every example below shows its source next to the drawing. **Insert** puts it into the open document at the caret (one undo step); **Copy** copies the source. The diagrams are drawn by the editor itself, offline, and follow Mermaid's syntax, so they also draw on GitHub and GitLab. What is not supported is listed at the end of each type.
 
-In the document preview, **Ctrl + wheel** (**⌘ + wheel**) or a pinch zooms a diagram inside its box, and the **+ − ⟲** buttons in its hover bar zoom or return it to normal size. Once a diagram is zoomed, drag it to move it; a double-click returns it to normal size (at normal size, a double-click opens the viewer). Each diagram keeps its zoom while the document is open; printing and exports always show whole diagrams.
+## Start here
 
-The diagram types this editor draws are flowcharts, sequence, state, class and ER diagrams, and pie charts. They are drawn by the editor itself, offline, and follow Mermaid's syntax; the few things that are not supported are listed per type.
+1. Type `/` at the start of a line and pick a diagram, use the toolbar's diagram button, or **Insert** an example from this guide.
+2. The first line names the type of diagram. Each line after it adds one thing: a node, a link, a message, a slice.
+3. Change it and watch the drawing: in the Split view it is in the preview, in the Edit view it floats beside the caret.
 
-While you type a diagram, the editor helps:
+| To show                                        | Use                                       | First line        |
+| ---------------------------------------------- | ----------------------------------------- | ----------------- |
+| Steps, decisions, or how parts connect         | [Flowchart](#flowchart)                   | `flowchart TD`    |
+| Who sends what to whom, in order               | [Sequence diagram](#sequence-diagram)     | `sequenceDiagram` |
+| The states of one thing, and what changes them | [State diagram](#state-diagram)           | `stateDiagram-v2` |
+| Classes, their members and relationships       | [Class diagram](#class-diagram)           | `classDiagram`    |
+| Tables or records and how they relate          | [ER diagram](#er-diagram)                 | `erDiagram`       |
+| Parts of a whole                               | [Pie chart](#pie-chart)                   | `pie`             |
 
-- **Colours** follow the diagram type: keywords, node and participant names, labels, arrows and styles each get their own colour.
-- **Errors**: shortly after you stop typing, the line a diagram fails on gets a wavy red underline.
-- **Brackets**: with the caret next to a bracket, it and its partner are highlighted; a bracket without a partner turns red.
-- **Suggestions** appear as you type a word, as you type a symbol that starts something, or with **Ctrl+Space** (on a Mac **⌥Space**, since macOS uses Ctrl+Space to switch the input source; **Alt+Esc** / ⌥Esc also works). They cover what the diagrams here can draw, and every one renders:
-  - **Keywords** that fit the spot, each with what it does, and the names already in the diagram. Block keywords insert their closing line too: `subgraph`, `loop`, `alt` (with `else`), `par` (with `and`), `critical` (with `option`), `opt`, `break`, `rect` and `box` add `end`; `namespace`, `class … { }`, `state … { }` and an ER entity's `{` add `}`. Their name or condition is selected so you can type over it. `else`, `and`, `option` and `end` are offered only inside a block that takes them.
-  - **Line types** open as soon as you start one after a name (`A -`, `Alice-`, `Animal <`, `CUSTOMER }`), each with what it draws (`-.->` dotted arrow, `<|--` inheritance, `}o--||` zero or more to exactly one); the next characters narrow the list. A labelled link (`-->|text|`) selects `text`.
-  - **Node shapes:** `[` `(` `{` `>` right after a node id lists the shapes that start with it (`A((` → circle, double circle). `A@` offers `@{ shape: … }`, then every shape name and alias, then `label:` after a comma. Typing `"` right after a shape's opener offers plain or Markdown text, and `<` inside a label offers `<br>`, bold and italic.
-  - **Styles:** after `style`, `classDef` and `linkStyle`, the properties and ready-made styles in eight colours: a *tint* (a see-through fill that suits the light and the dark theme) or *solid* (a strong fill with white text), and for `linkStyle` coloured lines. After `fill:`, `stroke:` or `color:`, the colours themselves (with a swatch; type a colour's name, e.g. `blue`, to find it); after the others, their values (widths, dash patterns, weights, opacity). `linkStyle` lists `default` and the link numbers, each with its link, then `interpolate` and the line styles.
-  - **Per diagram:** `click` → `href`, the address, a tooltip and `_blank` / `_self` / `_parent` / `_top`. Sequence: `participant X@` → the participant symbols, `as`, `link` / `links` with their format, `autonumber off`, and see-through colours after `box` and `rect` that shade the region on either theme (after `rect` or `box` and a space the list opens by itself; for a box without a colour, press Esc and type its title). State: `[*]`, `<<fork>>` / `<<join>>` / `<<choice>>`, `state "…" as id`, multi-line notes, and a `: label` after a transition. Class: visibility `+ - # ~`, member types, return types, `$` static and `*` abstract, `<<interface>>` and the other annotations, multiplicities on `"`, and a `: label` after a relation. ER: attribute types, `PK` / `FK` / `UK`, a `"comment"`, an alias on `[`, and a `: label`. Pie: a `"Label" : 42` slice.
-  - **Everywhere:** `accTitle:`, `accDescr:` and `accDescr { … }`; `%` → a comment or a `%%{init}%%` line that sets the line style; and before the diagram type, `---` front matter, whose `config:` and `curve:` are suggested too.
-  - **Tab** or **Enter** accepts the selected one, **Shift+Enter** closes the list and starts a new line, **Esc** closes it. A word typed in full that needs nothing more closes the list, so Enter after it starts a new line.
-- **Format document** (**Shift+Alt+F**, ⇧⌥F on a Mac, or the toolbar's wand) also tidies diagrams: 4 spaces of indentation per level (inside `subgraph`, `loop`, `alt`, `{ … }` and the like; `else` lines up with its `alt`), one space around arrows, `A ->> B: text` in sequence and state transitions, `A ||--o{ B : text` in class and ER diagrams and pie slices, and at most one blank line in a row. Names, labels and quoted text stay as you wrote them. A diagram is only changed if it draws exactly the same afterwards; a diagram with an error, or of a type the editor does not draw, is left alone.
+Other Mermaid types (Gantt charts, mind maps, timelines, git graphs and so on) are not drawn; the preview says so under the block.
 
-## Basics
+When something is wrong, the preview shows **Line N:** and what it could not read, and the line gets a wavy red underline. The last good drawing stays visible, dimmed, while you fix it.
 
-- The first line names the type: `flowchart`, `graph`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram`, `erDiagram` or `pie`.
-- `%%` starts a comment line.
-- A title can go in front matter, before the first line:
+## In every diagram
+
+### Comments, blank lines and indentation
+
+A line that starts with `%%` is a comment. Blank lines and indentation are free: indent to make the text easy to read.
+
+```mermaid
+flowchart LR
+    %% This line is not drawn
+
+    Cart --> Checkout
+        Checkout --> Paid
+```
+
+### Title
+
+Every type can have a title in front matter: a block between `---` lines before the first line. Sequence diagrams and pie charts can also set it with a `title` line.
 
 ```mermaid
 ---
 title: Order flow
 ---
 flowchart LR
-    %% a comment
     Cart --> Checkout --> Paid
 ```
 
-- Use `<br>` for a line break in a label, and put a label in quotes when it contains brackets or other symbols: `A["Total (EUR)"]`. `<b>` / `<i>` make text bold or italic.
-- Flowchart labels can be Markdown strings, in quotes and backticks: `**bold**`, `_italic_`, and a new line where the text breaks (the string may run over several lines). Font Awesome codes (`fa:fa-car`) are left out, since icons are not loaded.
+### Text in labels
+
+- `<br>` breaks a line, `<b>` makes text bold, `<i>` italic. Long labels wrap by themselves.
+- Put a label in quotes when it holds brackets or other symbols: `A["Total (EUR)"]`.
+- `#quot;` is a quote inside quotes, `#35;` a `#`; any character's number works (`#9829;` is ♥), and so do `#amp;`, `#lt;`, `#gt;`, `#semi;`, `#colon;`, `#apos;`, `#hash;` and `#nbsp;`.
+
+```mermaid
+flowchart LR
+    A["Total (EUR)"] --> B["First line<br>second line"]
+    B --> C["<b>Bold</b> and <i>italic</i>"]
+    C --> D["Say #quot;hi#quot; #9829;"]
+```
+
+A label in quotes **and** backticks is a Markdown string: `**bold**` or `__bold__`, `*italic*` or `_italic_`, and a new line in the source is a new line in the label.
 
 ```mermaid
 flowchart LR
@@ -450,16 +474,15 @@ flowchart LR
     **Line** two`"]
 ```
 
-- A mistake shows **Line N:** and what is wrong under the diagram; while you fix it, the last good drawing stays visible (dimmed).
-- Styles (`style`, `classDef`, `linkStyle`) accept `fill`, `stroke`, `stroke-width`, `stroke-dasharray`, `opacity`, `fill-opacity`, `stroke-opacity`, and for text `color`, `font-weight` and `font-style`. Anything else is ignored.
-- Links (`click`, `link`) open web addresses only; JavaScript callbacks are never run.
-- `accTitle: …` names the drawing for screen readers (and titles the full-screen viewer), `accDescr: …` or a multi-line `accDescr { … }` describes it. Both work in every diagram type.
-- Lines in flowcharts, state, class and ER diagrams are smooth curves, or turn at right angles. **Diagram lines** in the ⋯ menu or the command palette sets this for every diagram; a diagram can choose its own with `curve:` under `config` in its front matter (`config: flowchart: curve:` works too), or `%%{init: {"flowchart": {"curve": "step"}}}%%`. `step`, `stepBefore` and `stepAfter` give right angles; any other curve (`basis`, `linear`, …) gives smooth lines. The line button in a diagram's hover bar, in the floating preview and in the viewer switches only that diagram: it writes `config: flowchart: curve:` (or `state:`, `class:`, `er:`) into the diagram's front matter, or takes it out again when the diagram goes back to the app's setting.
+### Line style
+
+Lines in flowcharts, state, class and ER diagrams are smooth curves, or turn at right angles. **Diagram lines** in the ⋯ menu sets this for every diagram, and the line button in a diagram's hover bar for just that one. In the text, it is `curve:` under `config:`. `step`, `stepBefore` and `stepAfter` give right angles; any other name (`basis`, `linear`, …) gives smooth lines.
 
 ```mermaid
 ---
 config:
-  curve: step
+  flowchart:
+    curve: step
 ---
 flowchart TD
     A[Order] --> B{Paid?}
@@ -469,9 +492,66 @@ flowchart TD
     C --> E[Done]
 ```
 
+The section under `config:` can be `flowchart:`, `state:`, `class:` or `er:`, or left out (`config:` then `curve: step`). The older form, a line of its own, works too:
+
+```mermaid
+%%{init: {"flowchart": {"curve": "step"}}}%%
+flowchart LR
+    A --> B
+    A --> C
+```
+
+Other settings (`theme`, `look`, `layout` and so on) are accepted and ignored: diagrams follow the editor's own light or dark theme.
+
+### Descriptions for screen readers
+
+`accTitle:` names the drawing, `accDescr:` describes it in one line, and `accDescr { … }` in several. They are not drawn, and work in every type.
+
+```mermaid
+flowchart LR
+    accTitle: How a page is published
+    accDescr {
+        A draft is reviewed,
+        then merged into the main branch.
+    }
+    Draft --> Review --> Merged
+```
+
+### Colours and styles
+
+Flowcharts, state, class and ER diagrams can be coloured, for one shape with `style` or for many with `classDef` and a class. All of them take the same properties, separated by commas:
+
+| Property | What it sets | Example |
+| -------- | ------------ | ------- |
+| `fill` | the background | `fill:#3b82f626` (the last two digits make it see-through) |
+| `stroke` | the border or line | `stroke:#3b82f6` |
+| `stroke-width` | how thick it is | `stroke-width:3px` |
+| `stroke-dasharray` | dashes and gaps | `stroke-dasharray:5 3` |
+| `opacity` | the whole shape | `opacity:0.6` |
+| `fill-opacity` | the background only | `fill-opacity:0.2` |
+| `stroke-opacity` | the border only | `stroke-opacity:0.5` |
+| `color` | the text | `color:#fff` |
+| `font-weight` | the text | `font-weight:bold` |
+| `font-style` | the text | `font-style:italic` |
+
+Colours are names (`tomato`), `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()` or `hsla()`. See-through fills suit both the light and the dark theme. Any other property is ignored.
+
+```mermaid
+flowchart LR
+    A[fill and stroke] --> B[thick] --> C[dashed] --> D[faded]
+    E[text] --> F[see-through fill] --> G[faint border]
+    style A fill:#3b82f626,stroke:#3b82f6
+    style B stroke:tomato,stroke-width:4px
+    style C stroke:#f59e0b,stroke-dasharray:5 3
+    style D opacity:0.5
+    style E fill:#1d4ed8,color:#fff,font-weight:bold,font-style:italic
+    style F fill:rgb(34, 197, 94),fill-opacity:0.2
+    style G stroke:hsl(270, 80%, 60%),stroke-width:3px,stroke-opacity:0.4
+```
+
 ## Flowchart
 
-Start with `flowchart` (or `graph`) and a direction: `TD` or `TB` (top down), `BT` (bottom up), `LR` (left to right) or `RL` (right to left).
+Nodes joined by links. The first line is `flowchart` (or `graph`, which means the same) and a direction. A node is an id you make up, with its label in brackets. Write the label once; after that, the id is enough.
 
 ```mermaid
 flowchart TD
@@ -481,179 +561,422 @@ flowchart TD
     D --> B
 ```
 
+### Direction
+
+`TD` or `TB` runs from top to bottom (also when you leave it out), `BT` from bottom to top, `LR` from left to right, `RL` from right to left. The symbols `>`, `<`, `^` and `v` work too.
+
+```mermaid
+flowchart LR
+    A --> B --> C
+```
+
+```mermaid
+flowchart BT
+    A --> B
+    A --> C
+```
+
+```mermaid
+flowchart RL
+    A --> B --> C
+```
+
+### Node ids
+
+An id holds letters, digits and `_`, with `.` and `-` inside it: `step1`, `api.users`, `sign-in`. Without a shape, the id is the label. Several statements can share a line, separated by `;`.
+
+```mermaid
+flowchart LR
+    api.users --> sign-in; sign-in --> step_2
+```
+
 ### Node shapes
 
-A node is an id, optionally followed by its label in a shape. Once declared, use the id alone.
+There are fourteen shapes. Each can be written with brackets, or by name as `A@{ shape: name, label: "Text" }`.
 
-| Syntax           | Shape                    |
-| ---------------- | ------------------------ |
-| `A[Text]`        | Rectangle                |
-| `A(Text)`        | Rounded rectangle        |
-| `A([Text])`      | Stadium                  |
-| `A[[Text]]`      | Subroutine               |
-| `A[(Text)]`      | Database (cylinder)      |
-| `A((Text))`      | Circle                   |
-| `A(((Text)))`    | Double circle            |
-| `A{Text}`        | Diamond (decision)       |
-| `A{{Text}}`      | Hexagon                  |
-| `A[/Text/]`      | Parallelogram            |
-| `A[\Text\]`      | Parallelogram, the other way |
-| `A[/Text\]`      | Trapezoid                |
-| `A[\Text/]`      | Trapezoid, upside down   |
-| `A>Text]`        | Flag                     |
+| Shape | Brackets | Names for `@{ shape: … }` |
+| ----- | -------- | ------------------------- |
+| Rectangle | `A[Text]` | `rect`, `rectangle`, `proc`, `process` |
+| Rounded rectangle | `A(Text)` | `rounded`, `round`, `event` |
+| Stadium | `A([Text])` | `stadium`, `pill`, `terminal` |
+| Subroutine | `A[[Text]]` | `subroutine`, `subproc`, `framed`, `fr-rect` |
+| Database | `A[(Text)]` | `cyl`, `cylinder`, `db`, `database` |
+| Circle | `A((Text))` | `circle`, `circ` |
+| Double circle | `A(((Text)))` | `dbl-circ`, `double-circle` |
+| Diamond | `A{Text}` | `diamond`, `diam`, `decision`, `question` |
+| Hexagon | `A{{Text}}` | `hex`, `hexagon`, `prepare` |
+| Parallelogram, leaning right | `A[/Text/]` | `lean-r`, `lean-right`, `in-out` |
+| Parallelogram, leaning left | `A[\Text\]` | `lean-l`, `lean-left`, `out-in` |
+| Trapezoid | `A[/Text\]` | `trap-b`, `trapezoid-bottom`, `priority` |
+| Trapezoid, upside down | `A[\Text/]` | `trap-t`, `trapezoid-top`, `manual` |
+| Flag | `A>Text]` | `odd` |
 
 ```mermaid
 flowchart LR
-    a[Rectangle] --- b(Rounded) --- c([Stadium]) --- d[[Subroutine]]
-    e[(Database)] --- f((Circle)) --- g(((Double))) --- h{Diamond}
-    i{{Hexagon}} --- j[/Lean right/] --- k[\Lean left\] --- l>Flag]
+    a[Rectangle] --- b(Rounded) --- c([Stadium]) --- d[[Subroutine]] --- e[(Database)]
+    f((Circle)) --- g(((Double circle))) --- h{Diamond} --- i{{Hexagon}}
+    j[/Leaning right/] --- k[\Leaning left\] --- l[/Trapezoid\] --- m[\Upside down/] --- n>Flag]
 ```
 
-The newer form `A@{ shape: name, label: "Text" }` takes these shape names: `rect` (`process`), `rounded` (`event`), `stadium` (`terminal`, `pill`), `subroutine` (`subproc`, `framed`), `cyl` (`database`, `db`), `circle`, `dbl-circ`, `diamond` (`decision`, `question`), `hex` (`prepare`), `lean-r` (`in-out`), `lean-l` (`out-in`), `trap-b` (`priority`), `trap-t` (`manual`) and `odd`.
-
 ```mermaid
 flowchart LR
-    s@{ shape: terminal, label: "Start" } --> p@{ shape: process, label: "Work" }
-    p --> d@{ shape: database, label: "Store" }
+    a@{ shape: rect, label: "rect" } --- b@{ shape: rounded, label: "rounded" } --- c@{ shape: stadium, label: "stadium" } --- d@{ shape: subroutine, label: "subroutine" } --- e@{ shape: cyl, label: "cyl" }
+    f@{ shape: circle, label: "circle" } --- g@{ shape: dbl-circ, label: "dbl-circ" } --- h@{ shape: diamond, label: "diamond" } --- i@{ shape: hex, label: "hex" }
+    j@{ shape: lean-r, label: "lean-r" } --- k@{ shape: lean-l, label: "lean-l" } --- l@{ shape: trap-b, label: "trap-b" } --- m@{ shape: trap-t, label: "trap-t" } --- n@{ shape: odd, label: "odd" }
 ```
 
-### Links
+### Link types
 
-| Syntax   | Link                       |
-| -------- | -------------------------- |
-| `A --> B`  | Arrow                    |
-| `A --- B`  | Line, no arrow           |
-| `A -.-> B` | Dotted arrow             |
-| `A -.- B`  | Dotted line              |
-| `A ==> B`  | Thick arrow              |
-| `A === B`  | Thick line               |
-| `A --o B`  | Circle end               |
-| `A --x B`  | Cross end                |
-| `A <--> B` | Arrows at both ends (also `o--o`, `x--x`) |
-| `A ~~~ B`  | Invisible (only for layout) |
+The middle of a link is its line, the ends are its heads. Each line type takes each head.
 
-- Text on a link: `A -->|text| B` or `A -- text --> B` (also `-. text .->` and `== text ==>`).
-- Longer links span more ranks: add dashes (`--->`, `---->`), dots (`-..->`) or equals signs (`===>`).
-- Chains and groups: `A --> B --> C`, and `A & B --> C & D` links every pair.
+| Head | Solid | Dotted | Thick |
+| ---- | ----- | ------ | ----- |
+| None | `A --- B` | `A -.- B` | `A === B` |
+| Arrow | `A --> B` | `A -.-> B` | `A ==> B` |
+| Circle | `A --o B` | `A -.-o B` | `A ==o B` |
+| Cross | `A --x B` | `A -.-x B` | `A ==x B` |
+| Arrow at both ends | `A <--> B` | `A <-.-> B` | `A <==> B` |
+| Circle at both ends | `A o--o B` | `A o-.-o B` | `A o==o B` |
+| Cross at both ends | `A x--x B` | `A x-.-x B` | `A x==x B` |
 
 ```mermaid
 flowchart LR
-    A -->|arrow| B
-    A -.->|dotted| C
-    A ==>|thick| D
-    B --o E
-    C --x E
-    D <--> E
-    A & B --> F
+    b1[arrow] --> b2[solid]
+    b1 -.-> b3[dotted]
+    b1 ==> b4[thick]
+    c1[circle] --o c2[solid]
+    c1 -.-o c3[dotted]
+    c1 ==o c4[thick]
+    d1[cross] --x d2[solid]
+    d1 -.-x d3[dotted]
+    d1 ==x d4[thick]
+```
+
+```mermaid
+flowchart LR
+    a[both ends] <--> b[arrow]
+    a <-.-> c[dotted]
+    a <==> d[thick]
+    a o--o e[circle]
+    a x--x f[cross]
+    g[no heads] --- h[solid]
+    g -.- i[dotted]
+    g === j[thick]
+```
+
+> [!TIP]
+> `A---oB` and `A---xB` give a circle or cross end. To link to a node whose name starts with `o` or `x`, put a space after the link: `A--- oB`.
+
+### Text on a link
+
+Between pipes after the link, or in the middle of it. Text with symbols goes in quotes.
+
+```mermaid
+flowchart LR
+    A -->|in pipes| B
+    A -- in the middle --> C
+    A -. dotted .-> D
+    A == thick ==> E
+    A -- no head --- F
+    A -->|"with (symbols)"| G
+```
+
+### Longer and invisible links
+
+Each extra dash, dot or equals sign makes a link span one more rank: `--->`, `-..->`, `===>`. `~~~` is an invisible link: it only places the nodes.
+
+```mermaid
+flowchart TD
+    A --> B
+    A ---> C[one rank further]
+    A -...-> D[two ranks further]
+    B ~~~ E[placed below B]
+```
+
+### Chains and groups
+
+`A --> B --> C` links in a row. `&` links every node on the left with every node on the right.
+
+```mermaid
+flowchart LR
+    A --> B --> C
+    C & D --> E & F
+```
+
+A node can link to itself:
+
+```mermaid
+flowchart LR
+    A[Retry] -->|again| A
+    A --> B[Done]
 ```
 
 ### Subgraphs
 
-`subgraph id [Title]` (or `subgraph "Title"`, or `subgraph Title`) up to `end` groups nodes in a box. Subgraphs nest, can be linked to like nodes, and can set their own `direction` (which is honoured when no link crosses the subgraph's border, as in Mermaid).
+`subgraph` to `end` draws a box around nodes. There are four ways to name one:
+
+| Written as | The box |
+| ---------- | ------- |
+| `subgraph api [Public API]` | has the id `api` and the title "Public API" |
+| `subgraph api` | has the id and title "api" |
+| `subgraph "Public API"` | has a title only |
+| `subgraph` | has neither |
+
+With an id, a subgraph can be linked to like a node. Subgraphs nest.
 
 ```mermaid
 flowchart TB
-    subgraph api [API]
-        direction LR
-        r[Router] --> h[Handlers]
-    end
-    subgraph data [Data]
-        db[(Postgres)]
-        c[(Cache)]
-    end
     client[Client] --> api
-    api --> data
+    subgraph api [Public API]
+        r[Router] --> h[Handlers]
+        subgraph "Helpers"
+            log[Log]
+        end
+        h --> log
+    end
+    subgraph storage
+        db[(Postgres)]
+    end
+    subgraph
+        note1[In a box without a title]
+    end
+    api --> storage
 ```
 
-### Styling and links
+A subgraph can run in its own `direction`, as long as no link crosses its border (links to the subgraph itself are fine):
 
-- `classDef name fill:#3b82f626,stroke:#3b82f6` defines a class; `classDef default …` applies to every node.
-- `class A,B name` or `A:::name` gives nodes a class.
-- `style A fill:#dc2626,stroke:#b91c1c,color:#fff` styles one node.
-- `linkStyle 0 stroke:#ef4444,stroke-width:2px` styles links by number (counting from 0, in the order they are written), or `linkStyle default …`. `linkStyle 0,2 interpolate step` draws those links at right angles (`interpolate basis` smooth), whatever the diagram's line style.
-- `click A "https://example.com" "Tooltip"` (or `click A href "…"`) turns a node into a link.
+```mermaid
+flowchart TB
+    subgraph one [Left to right]
+        direction LR
+        a --> b --> c
+    end
+    subgraph two [Right to left]
+        direction RL
+        d --> e --> f
+    end
+    one --> two
+```
+
+### Styling nodes, subgraphs and links
+
+- `style A fill:…` styles one node or subgraph.
+- `classDef name fill:…` defines a class; `classDef one,two …` defines two alike, and `classDef default …` styles every node.
+- `class A,B name` gives nodes a class, and so does `A:::name` where the node is written.
+- `linkStyle 0 stroke:…` styles a link by its number: they count from 0, in the order they are written. `linkStyle 0,2 …` takes several, `linkStyle default …` the rest.
+- `linkStyle 1 interpolate step` gives a link right angles, `interpolate basis` smooth curves.
+
+The properties are listed under [Colours and styles](#colours-and-styles).
 
 ```mermaid
 flowchart LR
+    classDef default stroke:#64748b
     classDef hot fill:#ef444426,stroke:#ef4444
-    A[Normal] --> B[Hot]:::hot
-    B --> C[Styled]
-    style C fill:#2563eb,stroke:#1d4ed8,color:#fff
-    linkStyle 1 stroke:#3b82f6,stroke-width:2px
-    click A "https://mermaid.js.org" "Mermaid website"
+    classDef cold,cool fill:#3b82f626,stroke:#3b82f6
+    A[default] --> B[hot]:::hot
+    B --> C[cold]
+    C --> D[cool]
+    subgraph box [A styled box]
+        D
+    end
+    A --> E[one of a kind]
+    class C cold
+    class D cool
+    style E fill:#1d4ed8,stroke:#1e3a8a,color:#fff
+    style box fill:#22c55e1a,stroke:#22c55e,stroke-dasharray:4 3
+    linkStyle default stroke:#94a3b8
+    linkStyle 0,1 stroke:#ef4444,stroke-width:3px
+    linkStyle 3 interpolate step
 ```
 
-- `A---oB` and `A---xB` give a circle or cross end, as in Mermaid: to link to a node whose name starts with o or x, put a space after the link.
+### Nodes that open a page
 
-**Not supported:** JavaScript `click` callbacks, the extended `@{ shape: … }` shapes added in Mermaid 11.3 (such as `doc` and `delay`), icons and images in nodes (the label is shown), and edge ids/animation.
+`click A "https://…"` or `click A href "https://…"` makes a node a link, with an optional tooltip after it. It opens in a new tab.
+
+```mermaid
+flowchart LR
+    A[Docs] --> B[Source]
+    click A "https://mermaid.js.org" "Mermaid's website"
+    click B href "https://github.com/mermaid-js/mermaid"
+```
+
+**Not supported in flowcharts:** the shapes Mermaid 11.3 added beyond these fourteen (such as `doc` and `delay`), icons and pictures in nodes (the label is drawn without them), ids on links and their animation, JavaScript `click` callbacks (never run), and classes on a subgraph (use `style`).
 
 ## Sequence diagram
 
-```mermaid
-sequenceDiagram
-    participant A as Alice
-    actor B as Bob
-    A ->>+ B: Hello Bob, how are you?
-    B -->>- A: Great, thanks!
-```
-
-- `participant A` or `actor A` declares a participant in the order you want them; `as` gives a display name. Undeclared ones appear as they are first used. Names may contain spaces: `John Doe->>Bob: Hi`.
-- `participant A@{ "type": "database" }` draws a symbol: `boundary`, `control`, `entity`, `database`, `collections` or `queue`.
-- `link A: Docs @ https://…` (one per line) or `links A: {"Docs": "https://…", "Wiki": "https://…"}` puts links on a participant: a click on it opens the link, or a menu when there are several.
+Messages between participants, from top to bottom. `sequenceDiagram` is the first line; after it, `A->>B: text` sends a message from A to B.
 
 ```mermaid
 sequenceDiagram
-    participant W@{ "type": "boundary" } as Web
-    participant S@{ "type": "control" } as Service
-    participant D@{ "type": "database" } as Store
-    participant Q@{ "type": "queue" } as Jobs
-    W ->> S: Save
-    S ->> D: Write
-    S -) Q: Notify
-    link D: Mermaid docs @ https://mermaid.js.org
+    Alice ->> Bob: Hello Bob, how are you?
+    Bob -->> Alice: Great, thanks!
 ```
-- `title Text` adds a title.
 
-### Messages
+### Participants
 
-| Syntax         | Message                        |
-| -------------- | ------------------------------ |
-| `A->B: text`   | Solid line, no arrow           |
-| `A-->B: text`  | Dotted line, no arrow          |
-| `A->>B: text`  | Solid line, arrow              |
-| `A-->>B: text` | Dotted line, arrow             |
-| `A-xB: text`   | Solid line, cross              |
-| `A--xB: text`  | Dotted line, cross             |
-| `A-)B: text`   | Solid line, open arrow (async) |
-| `A--)B: text`  | Dotted line, open arrow        |
-| `A<<->>B: text` | Arrows both ways (also `<<-->>`) |
+Participants appear in the order they are first used. Declare them to choose the order, and `as` gives a longer name. `actor` draws a person. Names may hold spaces.
 
-A message to the same participant draws a loop back to itself.
+```mermaid
+sequenceDiagram
+    participant S as Web server<br>(EU)
+    actor U as User
+    participant Order desk
+    U ->> S: Open the page
+    S ->> Order desk: New order
+```
 
-### Activations, notes and numbering
+`participant A@{ "type": "database" }` draws a symbol. There are six:
 
-- `activate A` / `deactivate A`, or the shorthand `+` / `-` before the target: `A->>+B: call`, `B-->>-A: return`. Activations can nest.
-- `Note right of A: text`, `Note left of A: text`, `Note over A: text`, `Note over A,B: text`.
-- `autonumber` numbers the messages; `autonumber 10 5` starts at 10 in steps of 5; `autonumber off` stops.
+```mermaid
+sequenceDiagram
+    participant A@{ "type": "boundary" } as boundary
+    participant B@{ "type": "control" } as control
+    participant C@{ "type": "entity" } as entity
+    participant D@{ "type": "database" } as database
+    participant E@{ "type": "collections" } as collections
+    participant F@{ "type": "queue" } as queue
+    A ->> F: each is a participant
+```
+
+### Message arrows
+
+| Written as | Line | Head |
+| ---------- | ---- | ---- |
+| `A->B: text` | solid | none |
+| `A-->B: text` | dotted | none |
+| `A->>B: text` | solid | arrow |
+| `A-->>B: text` | dotted | arrow |
+| `A<<->>B: text` | solid | arrows at both ends |
+| `A<<-->>B: text` | dotted | arrows at both ends |
+| `A-xB: text` | solid | cross (lost) |
+| `A--xB: text` | dotted | cross |
+| `A-)B: text` | solid | open arrow (does not wait) |
+| `A--)B: text` | dotted | open arrow |
+
+The text is optional, and `<br>` breaks its line. A message to the same participant loops back.
+
+```mermaid
+sequenceDiagram
+    A->B: ->
+    A-->B: -->
+    A->>B: ->>
+    A-->>B: -->>
+    A<<->>B: <<->>
+    A<<-->>B: <<-->>
+    A-xB: -x
+    A--xB: --x
+    A-)B: -)
+    A--)B: --)
+    A->>A: to itself
+```
+
+### Activations
+
+A bar on the lifeline shows that a participant is busy. `activate A` starts one and `deactivate A` ends it. Shorter: `+` after the arrow starts one on the receiver, `-` ends the one on the sender. They can nest.
+
+```mermaid
+sequenceDiagram
+    Client ->>+ Server: Request
+    Server ->>+ Server: Look it up
+    Server -->>- Server: Found
+    Server -->>- Client: Response
+    activate Client
+    Client ->> Client: Draw
+    deactivate Client
+```
+
+### Notes
+
+`right of`, `left of`, or `over` one participant or two.
+
+```mermaid
+sequenceDiagram
+    participant A
+    participant B
+    Note left of A: left of A
+    Note right of B: right of B
+    Note over A: over A
+    Note over A,B: over A,B<br>on two lines
+    A ->> B: Hi
+```
+
+### Numbering
+
+`autonumber` numbers the messages from 1. `autonumber 10 5` starts at 10 and counts in steps of 5. `autonumber off` stops.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant C as Client
-    participant S as Server
-    C ->>+ S: GET /items
-    Note right of S: checks the cache
-    S ->> S: load
-    S -->>- C: 200 OK
-    Note over C,S: done
+    A ->> B: one
+    B -->> A: two
+    autonumber 10 5
+    A ->> B: ten
+    B -->> A: fifteen
+    autonumber off
+    A ->> B: no number
 ```
 
-### Blocks and boxes
+### Loops, choices and other blocks
 
-- `loop text`, `opt text`, `break text` … `end`.
-- `alt text` … `else text` … `end`; `par text` … `and text` … `end`; `critical text` … `option text` … `end`.
-- `rect rgba(59, 130, 246, 0.14)` … `end` shades a region.
-- `box Color Title` … `end` groups participants (put their `participant` lines inside).
+Each block runs to its `end`, and blocks can hold other blocks. The text after the word is shown in brackets.
+
+| Block | Meaning | Divided by |
+| ----- | ------- | ---------- |
+| `loop text` | happens more than once | |
+| `opt text` | happens only if | |
+| `alt text` | one of several | `else text` |
+| `par text` | at the same time | `and text` |
+| `critical text` | must happen, with fallbacks | `option text` |
+| `break text` | stops the rest | |
+| `rect color` | shades the background | |
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant W as Web
+    participant D as Database
+    U ->> W: Log in
+    alt valid password
+        W -->> U: Welcome
+    else wrong password
+        W -->> U: Try again
+    end
+    loop every minute
+        W ->> D: Heartbeat
+        opt nothing changed
+            D -->> W: Skip
+        end
+    end
+```
+
+```mermaid
+sequenceDiagram
+    participant A as App
+    participant M as Mail
+    participant D as Database
+    par send the mail
+        A ->> M: Send
+    and store the order
+        A ->> D: Save
+    end
+    critical connect to the database
+        A ->> D: Connect
+    option timed out
+        A ->> A: Log the error
+    option refused
+        A ->> A: Ask for a password
+    end
+    break no space left
+        D -->> A: Stop
+    end
+    rect rgba(245, 158, 11, 0.14)
+        A -) M: Goodbye
+    end
+```
+
+### Boxes around participants
+
+`box Color Title` to `end` groups the participants declared inside it. The colour and the title are both optional; `transparent` gives a box without a colour, which is handy when the title itself starts with the name of a colour.
 
 ```mermaid
 sequenceDiagram
@@ -661,41 +984,49 @@ sequenceDiagram
         participant U as User
         participant W as Web
     end
-    participant D as Database
-    U ->> W: Log in
-    alt valid password
-        W ->> D: load profile
-        D -->> W: profile
-        W -->> U: Welcome
-    else wrong password
-        W -->> U: Try again
+    box transparent Back end
+        participant S as Server
     end
-    loop every minute
-        W ->> D: heartbeat
-    end
-    rect rgba(245, 158, 11, 0.14)
-        U -) W: Log out
-    end
+    U ->> W: Click
+    W ->> S: Save
 ```
 
 ### Creating and destroying participants
 
-`create participant B` (or `create actor B`) just before the message that creates it draws B's box there. `destroy B` ends B's lifeline with a cross at the next message to or from B.
+`create participant B` (or `create actor B`), just before the message that creates it, draws its box there. `destroy B` ends its lifeline with a cross at the next message to or from it.
 
 ```mermaid
 sequenceDiagram
     participant A as App
-    A ->> A: start
+    A ->> A: Start
     create participant W as Worker
-    A ->> W: spawn
-    W -->> A: result
+    A ->> W: Spawn
+    create actor O as Operator
+    W ->> O: Call
+    W -->> A: Result
     destroy W
-    A -x W: stop
+    A -x W: Stop
 ```
 
-**Not supported:** `links`/`link` menus and `properties`/`details` (accepted and ignored).
+### Title and links
+
+`title Text` (or `title: Text`) puts a title on top. `link A: Name @ https://…` puts a link on a participant, `links A: {"Name": "https://…"}` several at once: a click on the participant opens the link, or a menu when there are more.
+
+```mermaid
+sequenceDiagram
+    title Placing an order
+    participant S as Shop
+    participant D as Store
+    S ->> D: Save
+    link S: Mermaid docs @ https://mermaid.js.org
+    links D: {"Docs": "https://mermaid.js.org", "Source": "https://github.com/mermaid-js/mermaid"}
+```
+
+**Not supported in sequence diagrams:** `properties` and `details` lines (accepted and ignored), `par_over`, and half arrows (such as `-|\`).
 
 ## State diagram
+
+The states something can be in, and what moves it from one to another. Start with `stateDiagram-v2` (or `stateDiagram`). `[*]` is the start when it is left of the arrow, and the end when it is right of it.
 
 ```mermaid
 stateDiagram-v2
@@ -706,47 +1037,58 @@ stateDiagram-v2
     Failed --> [*]
 ```
 
-- `stateDiagram-v2` (or `stateDiagram`). `direction LR` (TB, BT, RL) changes the direction.
-- `[*]` is the start (on the left of `-->`) or the end (on the right).
-- `A --> B : text` is a transition with a label.
-- `state "Long name" as A` or `A : Long name` names a state; a second `A : text` adds a description below the name.
-- Composite states nest: `state Name {` … `}`, each with its own `[*]` and optionally `direction`.
+### States and transitions
+
+- A state is an id: letters, digits, `_`, `.` and `-`. `state Name`, or just `Name` on a line, declares one.
+- `A : Text` or `state "Text" as A` gives it a longer name. Another `A : Text` adds a description under the name.
+- `A --> B` is a transition, `A --> B : text` one with a label. A state can go to itself.
+
+```mermaid
+stateDiagram-v2
+    state Draft
+    state "Waiting for review" as Waiting
+    Done : Published
+    Done : Everyone can read it
+    Draft --> Waiting: send
+    Waiting --> Waiting: remind
+    Waiting --> Done: approve
+```
+
+### Direction
+
+`direction` followed by `TB` (or `TD`, the default), `BT`, `LR` or `RL`.
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> Open
+    Open --> Closed
+    Closed --> [*]
+```
+
+### States inside a state
+
+`state Name {` to `}` holds other states, with a start, an end and a `direction` of its own. They nest, and `state "Text" as Name {` gives a title.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Active
-    state Active {
+    state "Being edited" as Active {
         direction LR
         [*] --> Typing
         Typing --> Saving: pause
-        Saving --> Typing
+        state Saving {
+            Writing --> Syncing
+        }
+        Saving --> [*]
     }
     Active --> Closed: close
     Closed --> [*]
 ```
 
-### Forks, choices and concurrency
+### Things that happen at the same time
 
-- `state f <<fork>>` and `state j <<join>>` are bars that split and merge.
-- `state c <<choice>>` is a decision diamond.
-- Inside a composite, `--` separates regions that run concurrently.
-
-```mermaid
-stateDiagram-v2
-    state check <<choice>>
-    [*] --> check
-    check --> Small: n < 10
-    check --> Large: n >= 10
-    state fork_state <<fork>>
-    Large --> fork_state
-    fork_state --> Left
-    fork_state --> Right
-    state join_state <<join>>
-    Left --> join_state
-    Right --> join_state
-    join_state --> [*]
-    Small --> [*]
-```
+Inside a state, `--` on a line of its own starts another region next to the first.
 
 ```mermaid
 stateDiagram-v2
@@ -762,29 +1104,66 @@ stateDiagram-v2
     }
 ```
 
-### Notes and styling
+### Choices, forks and joins
 
-- `note right of A : text` (or `left of`), or several lines ending with `end note`. A note can also go next to a composite state.
-- `note "text" as N` is a floating note.
-- `classDef name fill:…`, then `class A name` or `A:::name`; `style A fill:…`.
+- `state c <<choice>>` is a decision diamond.
+- `state f <<fork>>` is a bar that splits into several paths, `state j <<join>>` one that brings them together.
+- `[[choice]]`, `[[fork]]` and `[[join]]` mean the same.
 
 ```mermaid
 stateDiagram-v2
-    direction LR
-    classDef bad fill:#ef444426,stroke:#ef4444
-    [*] --> Draft
+    state check <<choice>>
+    state split <<fork>>
+    state together <<join>>
+    [*] --> check
+    check --> Small: n < 10
+    check --> Large: n >= 10
+    Small --> [*]
+    Large --> split
+    split --> Pack
+    split --> Invoice
+    Pack --> together
+    Invoice --> together
+    together --> [*]
+```
+
+### Notes
+
+`note right of A : text` or `left of`, on one line or several up to `end note`. A note can sit next to a state that holds others. `note "text" as N` floats on its own.
+
+```mermaid
+stateDiagram-v2
     Draft --> Review
-    Review --> Rejected:::bad
     note right of Draft : anyone can edit
     note left of Review
         two approvals
         needed
     end note
+    note "Floating note" as N1
 ```
 
-**Not supported:** `hide empty description` and `scale` are accepted and ignored.
+### Styling
+
+`classDef name fill:…` defines a class (`default` for every state). Give it with `class A,B name` or `A:::name`. `style A fill:…` styles one state. The properties are listed under [Colours and styles](#colours-and-styles).
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    classDef default stroke:#64748b
+    classDef bad fill:#ef444426,stroke:#ef4444
+    classDef good fill:#22c55e26,stroke:#22c55e
+    [*] --> Draft
+    Draft --> Approved
+    Draft --> Rejected:::bad
+    class Approved good
+    style Draft fill:#1d4ed8,color:#fff
+```
+
+**Not supported in state diagrams:** links on states (`click`) and `linkStyle`. `hide empty description` and `scale` are accepted and ignored.
 
 ## Class diagram
+
+Classes with their members, and how they relate. Start with `classDiagram`.
 
 ```mermaid
 classDiagram
@@ -804,79 +1183,180 @@ classDiagram
 
 ### Classes and members
 
-- `class Name { … }` with one member per line, or `Name : member` one at a time. A member with `(` is a method and goes in the lower compartment.
-- Visibility: `+` public, `-` private, `#` protected, `~` package.
-- `$` after a member makes it static (underlined), `*` abstract (italic): `+count()$`, `+draw()*`.
-- Generics use tildes: `class List~T~`, `List~int~ items`.
-- Annotations: `<<interface>>` inside the body, `<<abstract>> Name`, or `class Name <<enum>>`.
-- `class Id["Display name"]` gives a class a label.
+- `class Name { … }` holds one member per line. `Name : member` adds one from outside. `class Name` makes an empty one.
+- A member with `(` is a method and goes in the lower part; the others go in the upper part.
+- The type can go first or last: `+int age`, `+age int`, `+area() double`.
+- `class Id["A longer name"]` shows another name. A name with spaces goes in backticks: `` class `Shopping cart` ``.
+
+```mermaid
+classDiagram
+    class Cart["Shopping cart"] {
+        +List items
+        +total() double
+    }
+    class `Gift card`
+    class Item
+    Item : +String name
+    Item : +price() double
+```
+
+### Visibility, static and abstract
+
+| Mark | Meaning | Example |
+| ---- | ------- | ------- |
+| `+` before | public | `+name` |
+| `-` before | private | `-secret` |
+| `#` before | protected | `#update()` |
+| `~` before | package | `~reload()` |
+| `$` after | static (underlined) | `+count()$` |
+| `*` after | abstract (italic) | `+draw()*` |
 
 ```mermaid
 classDiagram
     class Shape {
-        <<abstract>>
         +String name
-        +area()* double
-        +count()$ int
+        -int cache
+        #update()
+        ~reload()
+        +count()$
+        +draw()*
     }
+```
+
+### Generics
+
+Types between tildes, on a class or in a member: `Repository~T~`, `List~int~ ids`.
+
+```mermaid
+classDiagram
     class Repository~T~ {
-        <<interface>>
+        +List~T~ items
         +findAll() List~T~
         +save(T item)
     }
-    Shape <|-- Circle
-    Circle : -double radius
+    Repository~T~ <|-- UserRepository
+```
+
+### Annotations
+
+A word between `<<` and `>>` above the name: `interface`, `abstract`, `service`, `enumeration`, or any other. Write it inside the class, after its name, or on a line of its own.
+
+```mermaid
+classDiagram
+    class Drawable {
+        <<interface>>
+        +draw()
+    }
+    class Colour <<enumeration>> {
+        RED
+        GREEN
+    }
+    class Shape
+    <<abstract>> Shape
+    Drawable <|.. Shape
+    Shape --> Colour
 ```
 
 ### Relationships
 
-| Syntax       | Relationship                  |
-| ------------ | ----------------------------- |
-| `A <\|-- B`  | Inheritance (B extends A)     |
-| `A *-- B`    | Composition                   |
-| `A o-- B`    | Aggregation                   |
-| `A <-- B`    | Association                   |
-| `A -- B`     | Link (solid)                  |
-| `A ..> B`    | Dependency                    |
-| `A ..\|> B`  | Realization                   |
-| `A .. B`     | Link (dashed)                 |
-| `A ()-- B`   | Lollipop (interface)          |
+| Written as | Relationship | Meaning |
+| ---------- | ------------ | ------- |
+| `A <\|-- B` | inheritance | B is an A |
+| `A *-- B` | composition | A is made of B |
+| `A o-- B` | aggregation | A has a B |
+| `A <-- B` | association | B knows A |
+| `A -- B` | link | they are connected |
+| `A ()-- B` | lollipop | A is an interface B offers |
+| `A <\|.. B` | realization | B implements A |
+| `A <.. B` | dependency | B uses A |
+| `A .. B` | dashed link | they are loosely connected |
 
-- Ends can be combined for two-way relations: `A <|--|> B`, `A *--o B`.
-- Label: `A --> B : uses`. Multiplicity in quotes at either end: `A "1" --> "*" B`.
+Every end works on either side (`A --|> B`, `A --* B`, `A --o B`, `A --> B`, `A --() B`), with `--` solid or `..` dashed, and both ends can have one (`A <|--|> B`, `A *--o B`).
 
 ```mermaid
 classDiagram
     direction LR
-    Customer "1" --> "*" Order : places
-    Order *-- "1..*" LineItem
-    Order o-- Address
-    Order ..> Payment : uses
-    PayPal ..|> Payment
+    A1 <|-- B1 : inheritance
+    A2 *-- B2 : composition
+    A3 o-- B3 : aggregation
+    A4 <-- B4 : association
+    A5 -- B5 : link
+    A6 ()-- B6 : lollipop
+    A7 <|.. B7 : realization
+    A8 <.. B8 : dependency
+    A9 .. B9 : dashed link
+    A10 <|--|> B10 : both ends
 ```
 
-### Namespaces, notes and styling
-
-- `namespace Name { … }` groups classes in a box.
-- `note "text"` is a floating note; `note for A "text"` sits beside A (`\n` breaks the line).
-- `direction LR` (TB, BT, RL).
-- `classDef name …` with `cssClass "A,B" name`, `class A:::name` or `A:::name`; `style A fill:…`.
-- `click A href "https://…"` or `link A "https://…"` makes a class a link.
+Text after `:` is the label. Text in quotes next to a class says how many take part:
 
 ```mermaid
 classDiagram
-    namespace Shop {
-        class Cart
-        class Item
-    }
-    Cart o-- Item
-    note for Cart "holds items\nuntil checkout"
-    style Item fill:#3b82f626,stroke:#3b82f6
+    direction LR
+    Customer "1" --> "0..*" Order : places
+    Order "1" *-- "1..*" LineItem : contains
+    Employee --> Employee : manages
 ```
 
-**Not supported:** `callback` and click callbacks (ignored).
+### Namespaces
+
+`namespace Name { … }` draws a box around classes. They nest.
+
+```mermaid
+classDiagram
+    direction LR
+    namespace Shop {
+        class Cart
+        class Item {
+            +double price
+        }
+    }
+    namespace Billing {
+        class Invoice
+    }
+    Cart o-- Item
+    Item --> Invoice : billed on
+```
+
+### Notes and direction
+
+`note "text"` floats, `note for A "text"` sits beside A; `\n` or `<br>` breaks a line. `direction` takes `TB` (or `TD`, the default), `BT`, `LR` or `RL`.
+
+```mermaid
+classDiagram
+    direction LR
+    Cart --> Item
+    note for Cart "holds items\nuntil checkout"
+    note "A note on its own"
+```
+
+### Styling and links
+
+- `classDef name fill:…` defines a class of styles (`default` for all). Give it with `cssClass "A,B" name`, `class A:::name`, or use `style A fill:…` for one.
+- `click A href "https://…"` or `link A "https://…"` opens a page, with an optional tooltip after it.
+
+```mermaid
+classDiagram
+    direction LR
+    classDef default stroke:#64748b
+    classDef hot fill:#ef444426,stroke:#ef4444
+    class Cart:::hot
+    class Item
+    class Order
+    class Invoice
+    Cart --> Item
+    Order --> Invoice
+    cssClass "Item,Order" hot
+    style Invoice fill:#1d4ed8,color:#fff
+    link Cart "https://mermaid.js.org" "Mermaid's website"
+    click Item href "https://github.com/mermaid-js/mermaid"
+```
+
+**Not supported in class diagrams:** `callback` and `click … call` (never run), and `linkStyle`.
 
 ## ER diagram
+
+Entities (tables, records) and how many of each belong together. Start with `erDiagram`.
 
 ```mermaid
 erDiagram
@@ -894,79 +1374,175 @@ erDiagram
 
 ### Relationships
 
-A relationship is `A <left end><line><right end> B : label`. Each end says how many of that entity take part:
+A relationship is `A`, how many of A, a line, how many of B, `B`, and a label after `:` (in quotes when it holds symbols). Read `CUSTOMER ||--o{ ORDER` as: one customer has zero or more orders.
 
-| Left   | Right  | Meaning      |
-| ------ | ------ | ------------ |
-| `\|o`  | `o\|`  | Zero or one  |
-| `\|\|` | `\|\|` | Exactly one  |
-| `}o`   | `o{`   | Zero or more |
-| `}\|`  | `\|{`  | One or more  |
+| Left | Right | In words | How many |
+| ---- | ----- | -------- | -------- |
+| `\|o` | `o\|` | `zero or one`, `one or zero` | zero or one |
+| `\|\|` | `\|\|` | `only one`, `1` | exactly one |
+| `}o` | `o{` | `zero or more`, `zero or many`, `many(0)`, `0+` | zero or more |
+| `}\|` | `\|{` | `one or more`, `one or many`, `many(1)`, `1+` | one or more |
 
-- `--` is identifying (solid line), `..` non-identifying (dashed).
-- Words work too: `CUSTOMER only one to zero or more ORDER : places` (`one or zero`, `zero or one`, `one or more`, `one or many`, `many(1)`, `1+`, `zero or more`, `zero or many`, `many(0)`, `0+`, `only one`, `1`), with `to` (solid) or `optionally to` (dashed).
-- The label can be quoted: `: "is billed to"`.
-
-### Attributes
-
-Inside `NAME { … }`, one attribute per line: `type name`, then optional keys `PK`, `FK`, `UK` (comma separated) and an optional `"comment"`.
+The line is `--` when B cannot exist without A (solid), or `..` when it can (dashed). In words, that is `to` and `optionally to`.
 
 ```mermaid
 erDiagram
     direction LR
-    p[Person] {
+    PERSON |o--o| PASSPORT : "zero or one"
+    COUNTRY ||--|| CAPITAL : "exactly one"
+    TEAM }o--o{ PLAYER : "zero or more"
+    BOOK }|--|{ AUTHOR : "one or more"
+    CAR ||..o{ TRIP : "dashed line"
+```
+
+```mermaid
+erDiagram
+    direction LR
+    CUSTOMER only one to zero or more ORDER : places
+    ORDER 1 to 1+ LINE : contains
+    ORDER many(0) optionally to zero or one COUPON : uses
+```
+
+### Entities and attributes
+
+- `NAME { … }` holds one attribute per line: `type name`. After it can come keys (`PK` primary, `FK` foreign, `UK` unique; several with commas) and a comment in quotes.
+- A type can have brackets: `varchar(20)`, `string[]`.
+- `NAME` on a line of its own makes an entity without attributes. A name with spaces goes in quotes.
+- `p[Person]` or `p["Person (staff)"]` shows another name than the id.
+
+```mermaid
+erDiagram
+    p["Person (staff)"] {
         int id PK
         string email UK "login name"
         int team_id FK
+        int office_id FK, UK
+        varchar(20) phone
+        string[] tags "free text"
     }
-    t["Team"] {
-        int id PK
-        string name
+    "Team member" {
+        int id PK, FK
     }
-    t ||--o{ p : has
-    p }o..o{ t : "follows"
+    OFFICE
+    p ||--o{ "Team member" : is
+    OFFICE ||--o{ p : houses
 ```
 
-- `alias[Display name]` shows another name for an entity.
-- `direction LR` (TB, BT, RL).
-- `classDef`, `class A name`, `A:::name` and `style A …` style entities.
+### Direction and styling
+
+`direction` takes `TB` (or `TD`, the default), `BT`, `LR` or `RL`. `classDef`, `class A,B name`, `A:::name` and `style A …` work as in a flowchart; the properties are listed under [Colours and styles](#colours-and-styles).
+
+```mermaid
+erDiagram
+    direction LR
+    classDef default stroke:#64748b
+    classDef hot fill:#ef444426,stroke:#ef4444
+    CART:::hot {
+        int id PK
+    }
+    CART ||--o{ ITEM : holds
+    ITEM }o--|| PRODUCT : is
+    class ITEM hot
+    style PRODUCT fill:#3b82f626,stroke:#3b82f6
+```
+
+**Not supported in ER diagrams:** links on entities (`click`) and `linkStyle`.
 
 ## Pie chart
 
+One slice per line: a label in quotes, a colon and a number. The slices show their share of the total.
+
 ```mermaid
-pie showData title Pets adopted
+pie
     "Dogs" : 386
     "Cats" : 85
     "Rabbits" : 15
 ```
 
-- `pie`, optionally followed by `showData` (show the values) and `title Text`; both can also be lines of their own.
-- One slice per line: `"Label" : value`. Values must be zero or more.
+`title Text` adds a title and `showData` puts the values in the legend, both after `pie` or on lines of their own. Numbers can have decimals, but not be negative; a label that comes twice counts once.
+
+```mermaid
+pie showData title Hours per week
+    "Writing" : 12.5
+    "Reviewing" : 6
+    "Meetings" : 4.25
+```
+
+```mermaid
+pie
+    title Traffic by source
+    showData
+    "Search" : 62
+    "Links" : 25
+    "Direct" : 13
+```
+
+**Not supported in pie charts:** choosing the colours; the slices take ten in turn.
+
+## Help from the editor
+
+### Looking at a diagram
+
+- In the preview, **Ctrl + wheel** (**⌘ + wheel**) or a pinch zooms a diagram inside its box, and so do the **+ − ⟲** buttons in its hover bar. Drag a zoomed diagram to move it; a double-click returns it to normal size (at normal size, it opens the viewer). Each diagram keeps its zoom while the document is open.
+- Hover a drawing for **SVG** (copy), **PNG** (download) and **⤢** (full screen, with zoom and pan).
+- In the Edit view, a floating preview follows the caret while it is inside a diagram. It zooms and moves the same way, and stays put while you edit that diagram.
+- Printing and exports always show whole diagrams.
+
+### Suggestions
+
+They appear as you type a word or a symbol that starts something, or with **Ctrl+Space** (**⌥Space** on a Mac; **Alt+Esc** / ⌥Esc also works). They only offer what the diagrams here can draw.
+
+- **Keywords** that fit the spot, each with what it does, and the names already in the diagram. A block's keyword adds its closing line too: `end` after `subgraph`, `loop`, `alt`, `par`, `critical`, `opt`, `break`, `rect` and `box`; `}` after `namespace`, `class … {`, `state … {` and an entity's `{`.
+- **Line types** as soon as you start one after a name (`A -`, `Animal <`, `CUSTOMER }`), each with what it draws.
+- **Node shapes** after `[`, `(`, `{` or `>` right behind a node's id, and after `A@`.
+- **Styles** after `style`, `classDef` and `linkStyle`: ready-made ones in eight colours, then the properties, colours and values.
+- **What each diagram adds:** participant symbols, block colours, `<<fork>>` and the like, member visibility, annotations, multiplicities, keys, slices.
+- **Tab** or **Enter** accepts, **Shift+Enter** closes the list and starts a new line, **Esc** closes it.
+
+### Colours, brackets and errors
+
+- Keywords, names, labels, arrows and styles each get their own colour.
+- With the caret next to a bracket, it and its partner are highlighted; a bracket without a partner turns red.
+- Shortly after you stop typing, the line a diagram fails on gets a wavy red underline.
+
+### Tidying up
+
+**Format document** (**Shift+Alt+F**, ⇧⌥F on a Mac, or the toolbar's wand) also tidies diagrams: 4 spaces of indentation per level, one space around arrows, and at most one blank line in a row. Names, labels and quoted text stay as you wrote them. A diagram is only changed if it draws exactly the same afterwards; one with an error is left alone.
 </script>
 
-<!-- The Markdown reference, shown read-only by showMarkdownRef(). A ```example block is shown as
+<!-- The Markdown guide, shown read-only by showMarkdownRef(). A ```example block is shown as
      its source beside what it renders to (use more backticks around one that holds a fence). -->
 <script type="text/markdown" id="mdRefSrc">
-# Markdown reference
+# Markdown guide
 
-Everything this editor's Markdown understands, with what each piece turns into. Every example shows its source next to the result: **Insert** puts it into the open document at the caret (one undo step), **Copy** copies it.
+How to write everything this editor's Markdown understands. Every example shows its source next to the result: **Insert** puts it into the open document at the caret (one undo step), **Copy** copies it.
 
-Most of it is standard [CommonMark](https://commonmark.org/help/) and GitHub-style Markdown; links between documents, tags, highlights, callouts, a table of contents and diagrams are extras. For diagrams see the [Mermaid reference](#ref-mermaid).
+Most of it is standard [CommonMark](https://commonmark.org/help/) and GitHub-style Markdown. Links between documents by title, embeds, tags, highlights, folding callouts, definition lists and the table of contents are extras of this editor: other tools show them as plain text. For diagrams, see the [Mermaid guide](#ref-mermaid).
 
-**Suggestions while you type.** You don't need to remember all of this: the editor offers it where it fits.
+## Start here
 
-- **/** at the start of a line, after a list or quote marker, or after a space opens the commands: headings, lists, quote, divider, table, code block, a diagram of each type, link, image, front matter, table of contents, callouts (also foldable), a definition list, bold, italic, strikethrough, inline code, highlight, today's date, now, and a link to a document. Type to narrow it (`/tab`, `/h2`, `/note`); formats select their `text` so you can type over it.
-- At the start of a line, `#` offers the heading levels, `-` `*` `+` bullets, tasks and dividers, `>` quotes and callouts (also folded ones), `|` a header row, then the separator and rows that fit the table above, and `` ` `` a code block or diagram (`~` a code block).
-- After an opening fence (```` ``` ````), the languages: picking one closes an unclosed fence, and `mermaid` adds a first line.
-- **Ctrl+Space** (**⌥Space** on a Mac; **Alt+Esc** / ⌥Esc also works) shows the commands that fit at the caret. **Tab** or **Enter** accepts the selected one, **Shift+Enter** closes the list and starts a new line, **Esc** closes it. There are no suggestions in code, inline code or front matter. In a diagram, see the [diagram reference](#ref-mermaid) for what is suggested.
+| To get | Write |
+| ------ | ----- |
+| A heading | `# Title`, `## Section`, `### Sub-section` |
+| **Bold**, *italic*, ~~struck~~, ==marked== | `**bold**`, `*italic*`, `~~struck~~`, `==marked==` |
+| `Code` in a sentence | `` `code` `` |
+| A bullet, a number, a task | `- item`, `1. item`, `- [ ] task` |
+| A link | `[text](https://example.com)` |
+| A link to another document | `[[` and its title |
+| A picture | `![description](picture.png)`, or paste one |
+| A quote | `> text` |
+| A coloured box | `> [!NOTE]`, then `> text` |
+| A block of code | three backticks, the code, three backticks |
+| A table | rows of `\| cell \| cell \|` |
+| A divider | `---` with a blank line above |
 
-**Pasting.** Text copied from a web page, Google Docs or Word comes in as Markdown: headings, paragraphs, bold, italic, strikethrough, links, images, lists (nested, numbered and tasks), quotes, code and tables. Plain text, Markdown source (such as a raw `.md` file open in a browser) and code copied from a code editor paste as they are. **Ctrl+Shift+V** (⌥⇧⌘V on a Mac) always pastes plain text, and so does pasting into code, a diagram or front matter.
+You don't need to remember it: type `/` at the start of a line, or after a space, and pick from the list. [Help from the editor](#help-from-the-editor) says what else is offered.
 
-**Folding.** Hover a heading, an opening code fence or a list item with nested items, and click the arrow in the margin (or press **Ctrl+Shift+[**, ⌘⌥[ on a Mac) to hide its section behind a single *⋯ N lines* line. Click that line, or press **Ctrl+Shift+]** (⌘⌥]), to show it again. Folding only hides text in the editor: the preview, search, saving and links always use all of it. **Fold all sections** and **Unfold all** are in the command palette, Find opens every fold, and copying a folded section copies its text.
+## Text
 
-## Paragraphs and line breaks
+### Paragraphs and line breaks
 
-Text separated by a blank line makes paragraphs. A single line break inside a paragraph is kept as a space; end a line with two spaces or a backslash to force a break.
+A blank line starts a new paragraph. A single line break is kept as a space; end a line with two spaces or a backslash to force a break.
 
 ```example
 First paragraph, written
@@ -977,25 +1553,72 @@ with a forced break.\
 And another.
 ```
 
-- A backslash before a punctuation character shows it as is: `\*not italic\*`, `\#not-a-tag`, `\[not a link\]`.
-- HTML is never rendered: `<b>tags</b>` show as text, so pasted HTML cannot run anything.
+### Bold, italic and other emphasis
 
 ```example
-\*not italic\* and \#not-a-tag
+*italic* or _italic_
 
+**bold** or __bold__
+
+***bold and italic***
+
+~~strikethrough~~
+
+==highlight==
+
+They **combine, *like* ~~this~~ ==one==**.
+```
+
+Underscores inside a word do nothing, so `snake_case_name` stays as it is; asterisks work there too.
+
+```example
+snake_case_name and un*believ*able
+```
+
+### Inline code
+
+Text between backticks is shown exactly as typed. To show a backtick, use more of them around it.
+
+```example
+Run `npm install`, not `**bold**`.
+
+A `` ` `` needs two around it.
+```
+
+### Showing a symbol as it is
+
+A backslash before a punctuation character takes away its meaning. (Backticks are the exception: put them in [inline code](#inline-code).)
+
+```example
+\*not italic\*, \#not-a-tag, \[not a link\]
+
+\- not a bullet
+
+1\. not a numbered list
+```
+
+HTML is never run. It shows as text, so a pasted page cannot carry a script along.
+
+```example
 <b>shown as text</b>
 ```
 
 ## Headings
 
-`#` to `######` at the start of a line, followed by a space. A line underlined with `===` or `---` is a level 1 or 2 heading too. Headings feed the outline, the table of contents and the document title (the first line, unless front matter sets a `title`).
+One to six `#` and a space. Closing `#`s are optional. Headings feed the outline and the table of contents, and the first line is the document's title (unless [front matter](#front-matter) sets one).
 
 ```example
 # Heading 1
 ## Heading 2
 ### Heading 3
 #### Heading 4
+##### Heading 5
+###### Heading 6 ######
+```
 
+A line underlined with `===` is a level 1 heading too, and with `---` a level 2 heading.
+
+```example
 Also a heading 1
 ================
 
@@ -1005,75 +1628,146 @@ Also a heading 2
 
 The toolbar's **H** button cycles a line through levels 1–3; `Ctrl+Alt+1`–`3` (`⌘⌥1`–`3` on a Mac) sets one.
 
-## Emphasis
-
-```example
-*italic* or _italic_
-
-**bold** or __bold__
-
-***bold italic***
-
-~~strikethrough~~
-
-==highlight==
-
-`inline code`
-```
-
-- Underscores inside words do not italicise: `snake_case_name` stays as it is.
-- To show backticks inside inline code, use more backticks around it: ``` `` a `tick` here `` ```.
-
 ## Lists
 
-Bullets start with `-`, `*` or `+`; numbered items with `1.` or `1)`. A list starts at its first number. Indent an item to nest it: **Tab** / **Shift+Tab**, **Ctrl+]** / **Ctrl+[** (⌘] / ⌘[ on a Mac) or the toolbar's Indent and Outdent buttons move it one level, under the previous item's text (3 spaces under `1. `, 2 under `- `) or back to its parent, and its nested items go with it. Other lines move 2 spaces. A blank line between items makes a list with more space between them.
+### Bullets
+
+`-`, `*` or `+` and a space. Changing the symbol starts a new list.
+
+```example
+- Apples
+- Pears
+
+* Another list
+* With stars
+
++ And one
++ With pluses
+```
+
+### Numbers
+
+`1.` or `1)`. A list starts at its first number.
+
+```example
+1. First
+2. Second
+
+3) Starts at three
+4) Then four
+```
+
+Pressing Enter continues a list, and numbered lists renumber themselves as you edit.
+
+### Lists in lists
+
+Indent an item under the text of the one above: 2 spaces under `- `, 3 under `1. `. **Tab** and **Shift+Tab** do it for you, and so do **Ctrl+]** / **Ctrl+[** (⌘] / ⌘[ on a Mac) and the toolbar's Indent and Outdent buttons.
 
 ```example
 - Fruit
   - Apples
+    - Red ones
   - Pears
-- Vegetables
-
-3. Third
-4. Fourth
-   1. Nested
-   2. Numbers
+- Steps
+  1. Wash
+  2. Cut
 ```
 
-Pressing Enter in a list continues it, and numbered lists renumber themselves as you edit.
+### Tasks
 
-### Task lists
-
-`- [ ]` is an open task, `- [x]` a done one. Click a checkbox in the preview, or press `Ctrl+Enter` (`⌘Enter`) on the line, to tick it; the source changes with it.
+`- [ ]` is an open task and `- [x]` a done one; numbered items can be tasks as well. Click a box in the preview, or press `Ctrl+Enter` (`⌘Enter`) on its line, to tick it.
 
 ```example
 - [x] Write the outline
 - [ ] Fill in the sections
   - [ ] Examples
-- [ ] Proofread
+
+1. [x] First
+2. [ ] Then this
 ```
+
+### More than one line in an item
+
+A blank line between items sets them further apart. Paragraphs, code and other lists belong to an item when they are indented like its text.
+
+````example
+1. Install it:
+
+   ```sh
+   npm install
+   ```
+
+2. Start it.
+
+   It listens on port 8000.
+
+   > [!TIP]
+   > Quotes and callouts fit in too.
+````
 
 ## Links
 
+### To a web page or an address
+
 ```example
 [Inline link](https://example.com)
-[With a title](https://example.com "Shown on hover")
+
+[With a title](https://example.com "Shown on hover") or [this](https://example.com 'the same')
+
 <https://example.com> and <someone@example.com>
+
 Bare addresses link too: https://example.com and www.example.com
-
-[Reference link][docs] and [shortcut reference].
-
-[docs]: https://commonmark.org "CommonMark"
-[shortcut reference]: https://example.com
 ```
 
-- Reference definitions (`[id]: url "title"`) can be anywhere in the document and are not shown.
-- Only web, mail and relative addresses work: `javascript:` and similar links are dropped.
-- `Ctrl+K` (`⌘K`) turns the selection into a link.
+`Ctrl+K` (`⌘K`) turns the selection into a link. Only web, mail and relative addresses work: `javascript:` and similar links are dropped.
+
+### To a file or a section
+
+A relative path links to another file; put one with spaces between `<` and `>`. `#` and a heading, in small letters with dashes for spaces, links to that section.
+
+```example
+[Setup](guide/setup.md), [its first step](guide/setup.md#first-step)
+
+[A name with spaces](<my notes.md>)
+
+[A section on this page](#lists)
+```
+
+### With the address somewhere else
+
+Give the address once, anywhere in the document, and refer to it by name. The definitions are not shown.
+
+```example
+[Read the manual][docs], or [docs][] or just [docs].
+
+[docs]: https://commonmark.org "CommonMark"
+```
+
+### To another document by its title
+
+- `[[Title]]` links to the document with that title, ignoring case. `[[Title|text]]` shows other text.
+- `[[Title#Heading]]` links to a section of it, `[[#Heading]]` to one in this document.
+- A link to a title that does not exist yet is dashed; clicking it creates the document.
+
+```example
+See [[Welcome]], [[Welcome|the welcome page]], [[Welcome#First steps]] and [[#Lists]].
+```
+
+Typing `[[` suggests titles, and `#` inside it that document's headings. Clicking a link opens its document in a new tab, Ctrl/⌘-click or a middle click in the background. When a document is renamed, the links to it change along.
+
+### Showing a document inside another
+
+`![[Title]]` on a line of its own shows that document here, and `![[Title#Heading]]` just that section. Embeds are read-only, have a link to their document on top, and can hold embeds of their own (three levels deep).
+
+```text
+![[Meeting notes]]
+
+![[Meeting notes#Decisions]]
+```
 
 ### Footnotes
 
-`[^id]` marks a note; `[^id]: text` anywhere in the document defines it. Notes are numbered in the order they are first used and listed at the end, each with a link back. Indent further lines of a note by four spaces.
+`[^name]` marks a note, `[^name]: text` anywhere in the document holds it. Notes are numbered in the order they are used and listed at the end. Indent further lines of a note by four spaces.
 
 ```example
 Markdown was created in 2004.[^1] Footnotes are an extension.[^ext]
@@ -1081,71 +1775,90 @@ Markdown was created in 2004.[^1] Footnotes are an extension.[^ext]
 [^1]: By John Gruber, with Aaron Swartz.
 [^ext]: Supported here,
     with more than one line.
+
+    And more than one paragraph.
 ```
 
-## Links between documents and tags
+### Tags
 
-- `[[Title]]` links to the document with that title (its first line or front matter `title`, ignoring case); `[[Title|text]]` shows other text. A link to a title that does not exist yet is shown dashed; clicking it creates the document. Typing `[[` in the editor suggests titles.
-- `[[Title#Heading]]` links to a section of another document, `[[#Heading]]` to one in this document. Typing `#` inside `[[…]]` suggests that document's headings.
-- `![[Title]]` on a line of its own shows that whole document inside this one in the preview, `![[Title#Heading]]` just that section. Embeds are read-only, have a link to their document on top and can hold embeds of their own (three levels deep); a document that would end up inside itself is not shown again.
-- Clicking a link opens its document in a new tab right after this one (or switches to its tab when it is already open); Ctrl/⌘-click or a middle click opens it in the background.
-- Renaming a document (changing its title) updates the links and embeds that point to it in other documents, with an Undo.
-- `#word` anywhere in the text is a tag. Tags need at least one letter (`#2024` is not one) and are not read inside code, headings or link addresses. Click a tag to list the documents that have it.
+`#word` anywhere in the text is a tag, and `/` makes a nested one. A tag needs at least one letter (`#2024` is not one). Tags are not read inside code, headings or link addresses. Click one to list the documents that have it.
 
 ```example
-See [[Welcome to Docs Editor]], [[Meeting notes|last week's notes]] and [[#Images]] below.
-
-Filed under #project and #ideas/later.
+Filed under #project and #ideas/later, not #2024.
 ```
 
 ## Images
 
-```text
-![Alt text](https://example.com/photo.jpg)
-![Alt text](https://example.com/photo.jpg "Title")
-![Alt text][logo]
+`!` before a link shows the picture. The text in brackets describes it for people who cannot see it.
 
-[logo]: https://example.com/logo.png
+```example
+![A mountain lake](https://example.com/lake.jpg)
+
+![With a title](https://example.com/lake.jpg "Shown on hover")
+
+![With the address elsewhere][lake]
+
+[lake]: https://example.com/lake.jpg
 ```
 
-Paste, drop or upload an image (the toolbar's image button) to keep it with the document: it is saved at full size and quality, exactly as pasted, as a file in the `assets/` folder beside the document, and written as a relative link such as `![name](assets/name.png)`. A name that is already taken gets `-2`, `-3`. Those images work offline, show on GitHub and in other editors too, and are included in HTML exports and Markdown (.zip) exports.
+Pictures from other websites, as here, stay blocked until you allow them, because loading one tells that website that the document was opened. **Load remote images** above the preview loads them for that document; **Block remote images** in the ⋯ menu undoes it.
 
-Images from other websites are blocked until you allow them, because loading one tells that site that the document was opened, when, and from which network address. A bar above the preview counts them. **Load remote images** loads them for that document, and this browser remembers the choice. **Block remote images** in the ⋯ menu or the command palette undoes it. While they are blocked, HTML exports and rich-text copies show them as links.
+### Your own pictures
 
-To fold an image away in the preview, hover it and click the arrow in its corner: it becomes a one-line bar with its name and size, and clicking the bar shows it again. **Collapse all images** and **Expand all images** are in the ⋯ menu and the command palette. This browser remembers which images of each document are collapsed; the Markdown does not change, and printing and HTML export show every image.
+Paste, drop or upload one (the toolbar's image button): it is saved in the `assets/` folder beside the document and linked for you. You can also write the path to a file yourself:
 
-Images with a transparent background can vanish into the theme (dark line art in dark mode, light art in light mode). The half-filled circle next to the arrow, also in the image viewer, the ⋯ menu and the command palette, flips the background behind every image: white in dark mode, black in light mode. Click it again to follow the theme. Only the background changes, and printing and HTML export are unaffected.
+```text
+![Chart](assets/chart.png)           beside the document
+![Chart](../images/chart.png)        one folder up
+![Chart](/images/chart.png)          from the top folder
+![Shot](<My screenshot.png>)         a name with spaces
+![Shot](My screenshot.png)           works too
+```
 
-Click an image in the preview to open it full screen (diagrams open there from their ⤢ button). Zoom with **Ctrl + wheel** (**⌘ + wheel**), a pinch or + / −, drag, scroll or use the ↑ ↓ arrow keys to move around, and double-click or press 0 to fit it to the window. ← / → step through the document's images. Copy and Download take the image at full size. An image that is a link opens the link instead.
+### Size
 
-When you work in a folder on disk (Chrome or Edge on a computer: the switcher at the top of the sidebar), a pasted image is saved as a file in the folder's `assets/` subfolder instead, and linked with a relative path such as `![name](../assets/name.png)`. Links to the folder's own pictures (PNG, JPEG, GIF, WebP, AVIF, SVG, BMP, ICO) work too:
+The `![[…]]` form shows a picture by its file name and can set its size, in pixels:
 
-- a path relative to the document, `![chart](images/chart.png)`, or from the folder's top, `![chart](/images/chart.png)`;
-- a file name with spaces, `![shot](My screenshot.png)` or `![shot](<My screenshot.png>)`;
-- Obsidian's `![[chart.png]]`, with a width `![[chart.png|300]]`, a size `![[chart.png|300x200]]` or alt text `![[chart.png|A chart|300]]`.
+```text
+![[chart.png]]                       as it is
+![[chart.png|300]]                   300 wide
+![[chart.png|300x200]]               300 wide, 200 high
+![[chart.png|A chart|300]]           with a description
+```
 
-A link whose file is not where it points (another letter case, or a document moved away from its pictures) still finds the folder's picture with that name, the one nearest to the document first. A picture added or changed on disk shows up in the preview by itself (at the latest when you come back to the window). HEIC and TIFF photos cannot be shown by the browser: convert them to JPEG or PNG.
+A picture whose file is not where the link points (another letter case, or a document that moved) is still found by its name, the nearest one first. PNG, JPEG, GIF, WebP, AVIF, SVG, BMP and ICO work; HEIC and TIFF photos cannot be shown by a browser, so convert them first.
 
-## Blockquotes and callouts
+### Looking at pictures
 
-Start lines with `>`. Quotes can hold any other Markdown and can be nested.
+- Click one in the preview to open it full screen. **Ctrl + wheel** (**⌘ + wheel**), a pinch or `+` / `−` zooms, dragging moves it, `0` fits it, and `←` / `→` step through the document's pictures.
+- Hover one for an arrow that folds it to one line, and a half-filled circle that changes the background behind see-through pictures. Neither changes the document, and printing and exports show every picture.
+
+## Quotes and callouts
+
+### Quotes
+
+`>` before each line. Quotes can hold any other Markdown, and other quotes.
 
 ```example
 > Quoted text can span
 > several lines.
 >
-> > And be nested,
+> - And hold a list
+>
+> > Or another quote,
 > > with **formatting**.
 ```
 
-A quote whose first line is `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]` becomes a callout; text after it replaces the title.
+### Callouts
+
+A quote whose first line is one of these five becomes a coloured box. Text after it replaces the title.
 
 ```example
 > [!NOTE]
 > Useful information.
 
-> [!TIP] Shortcut
-> `Ctrl+Shift+P` opens the commands.
+> [!TIP]
+> Something that helps.
 
 > [!IMPORTANT]
 > Key information.
@@ -1153,11 +1866,13 @@ A quote whose first line is `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` or
 > [!WARNING]
 > Needs attention.
 
-> [!CAUTION]
+> [!CAUTION] Your own title
 > Risky consequences.
 ```
 
-Add `-` after the type for a callout that folds and starts closed, or `+` for one that starts open; click its title to open or close it. Printing shows folded callouts open.
+### Callouts that fold
+
+`-` after the type starts it closed, `+` starts it open. Click the title to open or close it. Printing shows them open.
 
 ```example
 > [!TIP]- Click to show the answer
@@ -1167,22 +1882,11 @@ Add `-` after the type for a callout that folds and starts closed, or `+` for on
 > Click the title to fold it.
 ```
 
-## Definition lists
-
-A term on its own line, then its definition on a line starting with `: `. A term can have several definitions, and a blank line may separate the entries.
-
-```example
-Markdown
-: A plain-text format that reads well as it is.
-
-Callout
-: A highlighted box for a note or warning.
-: It can fold, too.
-```
-
 ## Code
 
-Inline code goes between backticks. A block goes between lines of three backticks (or `~~~`), with an optional language after the opening fence; four spaces of indentation also make a block (without highlighting).
+### Blocks
+
+Between lines of three backticks or three tildes, with the language after the opening ones for colours.
 
 ````example
 ```js
@@ -1191,29 +1895,112 @@ function greet(name) {
 }
 ```
 
-    indented code
-    is shown as is
+~~~
+no language, no colours
+~~~
 ````
 
-Highlighted languages: JavaScript and TypeScript (`js`, `ts`, `jsx`, `tsx`), `json`, Python (`py`), shell (`sh`, `bash`, `zsh`), `css` (`scss`, `less`), HTML and XML (`html`, `xml`, `svg`, `vue`), `sql`, `yaml`, `diff`, and the C family: `c`, `cpp`, `java`, `cs`, `go`, `rust`, `swift`, `kotlin`, `php`, `dart`, `scala`. Other languages are shown without colours. `mermaid` blocks become [diagrams](#ref-mermaid).
+Use more backticks around a block that holds a fence itself:
+
+`````example
+````
+```js
+shown with its fence
+```
+````
+`````
+
+Lines indented by four spaces are a block of code as well.
+
+```example
+A paragraph, then:
+
+    indented code
+    is shown as is
+```
+
+### Languages with colours
+
+| Language | Names |
+| -------- | ----- |
+| JavaScript, TypeScript | `js`, `javascript`, `jsx`, `mjs`, `cjs`, `node`, `ts`, `typescript`, `tsx` |
+| JSON | `json`, `jsonc`, `json5` |
+| Python | `py`, `python`, `python3` |
+| Shell | `sh`, `bash`, `shell`, `zsh`, `console`, `shellscript` |
+| CSS | `css`, `scss`, `less` |
+| HTML, XML | `html`, `htm`, `xml`, `svg`, `vue`, `svelte` |
+| SQL | `sql` |
+| YAML | `yaml`, `yml` |
+| Changes | `diff`, `patch` |
+| C, C++ | `c`, `h`, `cpp`, `c++`, `cc`, `hpp` |
+| Java, Kotlin, Scala | `java`, `kotlin`, `kt`, `scala` |
+| C#, Go, Rust, Swift | `cs`, `csharp`, `go`, `golang`, `rust`, `rs`, `swift` |
+| PHP, Dart | `php`, `dart` |
+| Diagrams | `mermaid` (drawn, see [Diagrams](#diagrams)) |
+
+Any other name is shown on the block, without colours.
+
+````example
+```py
+def area(r: float) -> float:
+    return 3.14 * r ** 2  # a circle
+```
+
+```sql
+SELECT name, count(*) FROM orders WHERE paid = 1 GROUP BY name;
+```
+
+```yaml
+server:
+  port: 8000   # the default
+```
+
+```diff
+- the old line
++ the new line
+```
+````
 
 ## Tables
 
-A header row, a delimiter row of dashes, then the rows. Colons in the delimiter row align a column: `:--` left, `:-:` centre, `--:` right. Cells can hold inline formatting; write `\|` for a pipe inside a cell.
+A header row, a row of dashes, then the rows. Colons in the row of dashes align a column: `:--` left, `:-:` centre, `--:` right.
 
 ```example
 | Item     | Qty | Price |
 | :------- | :-: | ----: |
 | Apples   |  3  | €1.20 |
 | **Pears**|  2  | €0.90 |
-| a \| b   |  1  | €0.10 |
+| [Plums](https://example.com) | 1 | `free` |
 ```
 
-The outer pipes are optional. `Tab` moves between cells, the toolbar's table button inserts a table, and `Ctrl+Alt+T` (`⌘⌥T`) or **Format document** (`Shift+Alt+F`) aligns the columns.
+Cells can hold emphasis, code, links and pictures, on one line. Write `\|` for a pipe inside a cell. The outer pipes are optional.
+
+```example
+Command | Does
+--- | ---
+`a \| b` | sends the output of a to b
+x \| y | shows a pipe
+```
+
+`Tab` moves between cells, the toolbar's table button inserts a table, and `Ctrl+Alt+T` (`⌘⌥T`) lines the columns up.
+
+## Definition lists
+
+A term on a line, then its definition on a line that starts with `: `. Terms can share a definition (up to three), and a term can have several.
+
+```example
+Markdown
+: A plain-text format that reads well as it is.
+
+Callout
+Admonition
+: A highlighted box for a note or warning.
+: It can fold, too.
+```
 
 ## Dividers
 
-Three or more `-`, `*` or `_` on a line of their own (with a blank line above a `---`, or it underlines a heading).
+Three or more `-`, `*` or `_` on a line of their own. Keep a blank line above `---`, or it makes the line above a heading.
 
 ```example
 Above
@@ -1222,12 +2009,16 @@ Above
 
 ***
 
+___
+
 Below
 ```
 
+Dividers also cut a document into slides when you present it (**Present** in the toolbar). Without any, each `#` and `##` heading starts a slide.
+
 ## Table of contents
 
-`[TOC]` on a line of its own is replaced by a list of the document's headings, linked to them.
+`[TOC]` on a line of its own becomes a list of the document's headings, with links.
 
 ```example
 [TOC]
@@ -1240,7 +2031,7 @@ Below
 
 ## Diagrams
 
-A fenced block with the language `mermaid` is drawn as a diagram: flowcharts, sequence, state, class and ER diagrams, and pie charts. See the [Mermaid reference](#ref-mermaid) for the syntax.
+A block of code with the language `mermaid` is drawn: flowcharts, sequence, state, class and ER diagrams, and pie charts. The [Mermaid guide](#ref-mermaid) shows how to write each of them.
 
 ````example
 ```mermaid
@@ -1251,7 +2042,7 @@ flowchart LR
 
 ## Front matter
 
-A block of YAML between `---` lines at the very top of a document (closed by `---` or `...`) is metadata: it is kept in the text (and in Markdown downloads), dimmed in the editor, and left out of the preview, HTML export, printing, search and the sidebar snippet. A `title:` in it becomes the document's title (quotes are optional); without one, or when it is empty, the title is the first line of the document as usual.
+Settings between `---` lines at the very top of a document (closed by `---` or `...`). They are not shown in the preview, exports or printing. `title:` is the document's title, instead of its first line; `tags:` gives it tags on the docs site. Other keys are kept as they are.
 
 ```example
 ---
@@ -1265,8 +2056,30 @@ The visible document starts here.
 
 ## Not supported
 
-- HTML tags (shown as text), including `<details>` (use a foldable callout instead), `<br>` and comments `<!-- -->`.
-- Maths (`$…$`), sub- and superscript, emoji shortcodes (`:smile:`) and custom heading ids (`{#id}`).
+- HTML tags and comments (`<details>`, `<br>`, `<!-- -->`): shown as text. A foldable callout does what `<details>` does.
+- HTML codes such as `&copy;`: type the character itself (©).
+- Maths (`$…$`), sub- and superscript (`H~2~O`, `x^2^`), emoji shortcodes (`:smile:`; type the emoji 🙂 itself) and custom heading ids (`{#id}`).
+
+## Help from the editor
+
+### Suggestions while you type
+
+- **/** at the start of a line, after a list or quote marker, or after a space opens the commands: headings, lists, quote, divider, table, code block, a diagram of each type, link, image, front matter, table of contents, callouts, a definition list, bold, italic, strikethrough, inline code, highlight, today's date, now, and a link to a document. Type to narrow it (`/tab`, `/h2`, `/note`).
+- At the start of a line, `#` offers the heading levels, `-` `*` `+` bullets, tasks and dividers, `>` quotes and callouts, `|` the rows of a table, and `` ` `` a code block or diagram (`~` a code block).
+- After an opening fence, the languages: picking one closes the fence.
+- **Ctrl+Space** (**⌥Space** on a Mac; **Alt+Esc** / ⌥Esc also works) shows what fits at the caret. **Tab** or **Enter** accepts, **Shift+Enter** closes the list and starts a new line, **Esc** closes it.
+
+### Pasting
+
+Text copied from a web page, Google Docs or Word comes in as Markdown: headings, paragraphs, emphasis, links, images, lists, quotes, code and tables. Plain text, Markdown and code paste as they are. **Ctrl+Shift+V** (⌥⇧⌘V on a Mac) always pastes plain text, and so does pasting into code, a diagram or front matter.
+
+### Folding
+
+Hover a heading, an opening code fence or a list item with nested items, and click the arrow in the margin (or press **Ctrl+Shift+[**, ⌘⌥[ on a Mac) to hide its section behind a single *⋯ N lines* line. Click that line, or press **Ctrl+Shift+]** (⌘⌥]), to show it again. Folding only hides text in the editor: the preview, search, saving and links always use all of it.
+
+### Tidying up
+
+**Format document** (**Shift+Alt+F**, ⇧⌥F on a Mac, or the toolbar's wand) lines up tables and tidies the spacing and the diagrams.
 </script>
 
 </body>
