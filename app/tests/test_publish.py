@@ -159,6 +159,16 @@ class HostedPublishTest(unittest.TestCase):
         for i in range(len(people)):
             self.assertEqual(show(self.cfg.hosted_repo, "main", f"page-{i}.md"), f"# Page {i}")
 
+    def test_the_draft_is_committed_before_waiting_for_others(self):
+        a = self.register("ann")
+        put(a, "a.md", b"# A\n")
+        r = self.repo(a)
+        with self.app.gitsvc.publish_lock, mock.patch("app.server.gitcore.PUBLISH_WAIT", 0.05):
+            st, _, body = a.post("/api/git/publish", {"title": "A"})
+        self.assertEqual(st, 409, body)
+        self.assertEqual((r.status()["pending"], r.status()["ahead"]), (0, 1))
+        self.assertEqual(a.post("/api/git/publish", {"title": "A"})[0], 200, "and the next try goes through")
+
     def test_a_push_that_lost_a_race_is_tried_again(self):
         # What git says when two pushes to the same branch meet (both seen in practice), and hosts.
         for err in (" ! [rejected]        abc -> main (non-fast-forward)",

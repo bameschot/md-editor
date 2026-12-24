@@ -12,6 +12,7 @@ folder and SUMMARY.md are left out of the nav; `.docs-editor/` never appears any
 """
 
 import hashlib
+import json
 import posixpath
 import re
 import threading
@@ -23,6 +24,7 @@ from .files import IMAGE_TYPES, FileError, check_path, ext_of, image_type
 
 PARSE_CACHE = 20000
 MAX_RESULTS = 50
+NAV_CACHE = 4  # commits whose finished nav is kept
 DOC_EXT = ".md"
 
 
@@ -42,12 +44,13 @@ def doc_url(path: str) -> str:
 class View:
     """What one user sees: {path: entry} for documents and other files, and where they come from."""
 
-    def __init__(self, base: str | None, docs: dict, files: dict, drafts: set, source):
+    def __init__(self, base: str | None, docs: dict, files: dict, drafts: set, source, plain: bool = False):
         self.base = base
         self.docs = docs  # path -> mdindex.Doc
         self.files = files  # path -> size, for non-document files (pictures, downloads)
         self.drafts = drafts  # paths that differ from main (editors only)
         self.source = source
+        self.plain = plain  # exactly the base commit: nothing added, changed or deleted on top
 
 
 class SiteService:
@@ -60,7 +63,9 @@ class SiteService:
         self.templates = templates
         self._parsed: OrderedDict = OrderedDict()  # (blob id, path) -> Doc
         self._bases: OrderedDict = OrderedDict()  # (git dir, commit) -> (docs, files)
+        self._navs: OrderedDict = OrderedDict()  # commit -> its nav as JSON
         self._lock = threading.Lock()
+        self._nav_lock = threading.Lock()  # one nav is built at a time: the others asking for it wait
 
     # ---- parsing with the shared cache ---------------------------------------------------------
 
@@ -167,7 +172,12 @@ class SiteService:
         if not head:
             return View(None, {}, {}, set(), ("mirror", self.mirror.dir))
         docs, files = self._base_index(head, self.mirror.dir, None, False)
-        return View(head, dict(docs), dict(files), set(), ("mirror", self.mirror.dir))
+        return View(head, dict(docs), dict(files), set(), ("mirror", self.mirror.dir), plain=True)
+
+    def main_paths(self):
+        """The paths of the pages on main (read only: it is the shared index itself)."""
+        head = self.mirror.head()
+        return self._base_index(head, self.mirror.dir, None, False)[0] if head else {}
 
     def _editor_view(self, tree) -> View:
         head = self.mirror.head()
@@ -203,9 +213,11 @@ class SiteService:
         untracked = g.run(["ls-files", "-z", "--others", "--exclude-standard"], cwd=work).stdout.decode("utf-8", "replace").split("\0")
         changes += [("A", p) for p in untracked if p]
         drafts = set()
+        plain = base is not None
         for code, path in changes:
             if not self._public(path):
                 continue
+            plain = False
             if code == "D":
                 docs.pop(path, None)
                 files.pop(path, None)
@@ -219,7 +231,7 @@ class SiteService:
             else:
                 files[path] = 0
             drafts.add(path)
-        return View(base, docs, files, drafts, ("work", tree))
+        return View(base, docs, files, drafts, ("work", tree), plain)
 
     # ---- what the API returns -------------------------------------------------------------------
 
@@ -233,6 +245,21 @@ class SiteService:
             tree = self._folder_tree(v)
         downloads = sorted(p for p in v.files if ext_of(p) not in IMAGE_TYPES and self.in_nav(p))
         return {"pages": pages, "tree": tree, "downloads": downloads, "base": v.base, "summary": summary is not None}
+
+    def nav_json(self, v: View) -> str:
+        """nav() as JSON. Everyone who sees a commit as it is (viewers, and editors without drafts)
+        gets the same one, built once per commit."""
+        if not v.plain or not v.base:
+            return json.dumps(self.nav(v), ensure_ascii=False)
+        with self._nav_lock:
+            text = self._navs.get(v.base)
+            if text is None:
+                text = self._navs[v.base] = json.dumps(self.nav(v), ensure_ascii=False)
+                while len(self._navs) > NAV_CACHE:
+                    self._navs.popitem(last=False)
+            else:
+                self._navs.move_to_end(v.base)
+            return text
 
     def _summary_tree(self, v: View) -> list:
         text = self._read(v, "SUMMARY.md").decode("utf-8", "replace")

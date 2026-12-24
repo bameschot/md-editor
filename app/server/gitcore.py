@@ -122,6 +122,7 @@ class UserRepo:
         self.first_change = 0.0
         self.changed_at = 0.0
         self.fetched_at = 0.0
+        self.fetched_refs = None  # what upstream looked like at the last fetch (see _mirror_refs)
         self.fetch_error = ""
         self.token_state = "ok"
         if self._pending_count():
@@ -387,10 +388,19 @@ class UserRepo:
         self.svc.auth.drop_token(self.account)
         self.svc.events.publish(self.account, "token", {"state": "rejected"})
 
+    def _mirror_refs(self) -> bytes:
+        """Where the mirror has the branches this copy follows: the base branch, and this editor's
+        own drafts (backups; a new draft's name must not be one of them)."""
+        return self.git.run(["for-each-ref", "--format=%(objectname) %(refname)", f"refs/heads/{self.base_branch()}",
+                             "refs/heads/" + self.bundle_prefix().rstrip("/")], git_dir=self.svc.mirror.dir).stdout
+
     def fetch(self, force: bool = False) -> dict | None:
         """Fetch upstream (through the mirror in server mode). Returns the upstream info.
-        `force`: refresh the shared mirror even if another user's fetch just did (an explicit request)."""
+        `force`: refresh the shared mirror even if another user's fetch just did (an explicit request).
+        Without it (the background fetch, every editor's every fetch_interval), a copy whose branches
+        did not move upstream is left alone, and the answer is None. Access is checked either way."""
         cfg = self.svc.cfg
+        refs = None
         self.fetched_at = util.now()
         try:
             if self.local:
@@ -412,7 +422,9 @@ class UserRepo:
                 self.svc.auth.reconcile()
                 if not os.path.isdir(self.work):  # removed by reconcile
                     return None
-                self.g(["fetch", "-q", "--prune", "--no-tags", "origin"])
+                refs = self._mirror_refs()  # read before fetching: a move in between is seen next time
+                if force or refs != self.fetched_refs:
+                    self.g(["fetch", "-q", "--prune", "--no-tags", "origin"])
             self.fetch_error = ""
             self.token_state = "ok"
         except GitError as e:
@@ -423,6 +435,9 @@ class UserRepo:
             return None
         if self.pr and not self.local and cfg.token_host:
             self._check_pr()
+        if refs is not None and refs == self.fetched_refs and not force:
+            self.svc.publish_status(self)  # when it was last looked at
+            return None
         info = self.upstream_info()
         up = info.get("sha") if info else None
         if up and up != self.upstream_seen and info["behind"]:
@@ -430,6 +445,7 @@ class UserRepo:
             with self.lock:
                 self._save()
             self.svc.events.publish(self.account, "upstream", info)
+        self.fetched_refs = refs  # only now: a fetch that failed on the way is done again
         self.svc.publish_status(self)
         return info
 
@@ -681,6 +697,7 @@ class UserRepo:
                 self.review = review
                 with self.lock:
                     self._save()
+            self.commit()  # before the queue: nobody has to wait for it
             # One publish at a time per server: they all go to the same main, so racing only makes
             # the losers merge and push again (and after PUBLISH_TRIES, give up). Queued, each one
             # merges the newest main once and gets through. Pushes from outside are still retried.
@@ -695,7 +712,6 @@ class UserRepo:
             self.svc.publish_status(self)
 
     def _publish(self, title, description, review) -> dict:
-        self.commit()
         for attempt in range(PUBLISH_TRIES):
             last = attempt == PUBLISH_TRIES - 1
             if self.has_origin():

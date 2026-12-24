@@ -161,6 +161,24 @@ class HostedSiteTest(unittest.TestCase):
         self.assertEqual(a.get("/api/site/search?q=" + quote("deploy fridays"))[2]["results"][0]["path"], "b.md")
         self.assertEqual(a.get("/api/site/search?q=" + "x" * 300)[0], 400)
 
+    def test_the_nav_of_a_commit_is_built_once_and_never_holds_drafts(self):
+        self.publish_upstream({"a.md": b"# A\n", "b.md": b"# B \xc3\xa9\n"})
+        a, b, c = self.register("ann"), self.register("bo"), self.register("cy")
+        site = self.app.site
+        with mock.patch.object(site, "nav", wraps=site.nav) as built:
+            first = self.nav(a)
+            self.assertEqual(self.nav(b), first)
+            self.assertEqual(built.call_count, 1)
+            self.assertEqual((first["pages"]["b.md"]["title"], first["synced"]), ("B \u00e9", self.app.mirror.last_fetch))
+            put(a, "secret.md", b"# Secret\n")
+            b.post("/api/fs/remove", {"path": "a.md"})
+            self.assertIn("secret.md", self.nav(a)["pages"])
+            self.assertNotIn("a.md", self.nav(b)["pages"], "a deleted page is a change too")
+            self.assertEqual(self.nav(c), first, "the shared nav has neither")
+        self.publish_upstream({"new.md": b"# New\n"})
+        self.app.mirror.refresh(force=True)
+        self.assertIn("new.md", self.nav(c)["pages"], "another commit, another nav")
+
     def test_drafts_are_only_the_users_own(self):
         self.publish_upstream({"shared.md": b"# Shared\n\nOld text.\n", "keep.md": b"# Keep\n"})
         a, b = self.register("ann"), self.register("bo")

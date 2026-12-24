@@ -1,6 +1,7 @@
 """Phase 7 on the server: presence (who has which page open, shown only for pages on main) and
 the conditional writes the offline queue sends (only onto the version they were made from)."""
 
+import time
 import unittest
 from unittest import mock
 from urllib.parse import quote
@@ -13,6 +14,71 @@ from app.tests.test_gitcore import EventReader, put
 
 def pres(c, path, pid="page0000ann1", **kw):
     return c.post("/api/presence", {"pid": pid, "path": path, **kw})
+
+
+class PresenceRateTest(unittest.TestCase):
+    """Broadcasts are grouped: their number doesn't grow with the number of people."""
+
+    def setUp(self):
+        self.sent = []
+        self.lookups = 0
+
+        class Events:
+            publish = staticmethod(lambda account, kind, data: self.sent.append((account, data["people"])))
+
+        def on_main():
+            self.lookups += 1
+            return {"a.md", "b.md"}
+
+        self.p = presence_mod.Presence(Events, on_main)
+
+    def wait_for(self, account, people):
+        end = time.monotonic() + 5
+        while time.monotonic() < end:
+            last = [v for a, v in list(self.sent) if a == account][-1:]
+            if last == [people]:
+                return
+            time.sleep(0.01)
+        self.fail(f"{account} was never told {people}: {self.sent}")
+
+    def test_a_crowd_arriving(self):
+        with mock.patch.object(presence_mod, "EVERY", 0.3), mock.patch.object(self.p, "_broadcast", wraps=self.p._broadcast) as b:
+            t = time.monotonic()
+            for i in range(200):
+                self.p.update(f"u{i:03}", f"U{i:03}", "page00000001", "a.md")
+            took = time.monotonic() - t
+            self.wait_for("u000", [{"name": f"U{i:03}", "path": "a.md"} for i in range(1, 200)])
+            self.assertLessEqual(b.call_count, 2 + took / 0.3)
+            self.assertLessEqual(self.lookups, 2 + took / 0.3)
+
+    def test_the_last_change_always_arrives(self):
+        with mock.patch.object(presence_mod, "EVERY", 0.2):
+            self.p.update("ann", "Ann", "page00000001", None)
+            self.p.update("bo", "Bo", "page00000002", "a.md")
+            self.assertEqual(self.p.update("ann", "Ann", "page00000001", "b.md"), [{"name": "Bo", "path": "a.md"}], "the answer never waits")
+            self.p.update("bo", "Bo", "page00000002", "b.md")
+            self.wait_for("ann", [{"name": "Bo", "path": "b.md"}])
+            self.p.leave("bo")
+            self.wait_for("ann", [])
+
+    def test_heartbeats_without_news_are_quiet(self):
+        with mock.patch.object(presence_mod, "EVERY", 0):
+            self.p.update("ann", "Ann", "page00000001", "a.md")
+            with mock.patch.object(self.p, "_broadcast") as b:
+                self.p.update("ann", "Ann", "page00000001", "a.md")
+                b.assert_not_called()
+                with mock.patch.object(presence_mod, "RECHECK", 0):  # now and then main is looked at again
+                    self.p.update("ann", "Ann", "page00000001", "a.md")
+                b.assert_called_once()
+
+    def test_a_failed_broadcast_does_not_stop_the_next(self):
+        with mock.patch.object(presence_mod, "EVERY", 0.05):
+            self.p.update("ann", "Ann", "page00000001", None)
+            with mock.patch.object(self.p, "_broadcast_now", side_effect=OSError), self.assertLogs("docs-editor", "WARNING"):
+                self.p.leave("nobody")
+                time.sleep(0.3)
+            self.p.update("bo", "Bo", "page00000002", "a.md")
+            self.wait_for("ann", [{"name": "Bo", "path": "a.md"}])
 
 
 class PresenceTest(unittest.TestCase):

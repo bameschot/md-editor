@@ -3,6 +3,7 @@
 import collections
 import hmac
 import ipaddress
+import json
 import logging
 import os
 import posixpath
@@ -89,7 +90,7 @@ class App:
         self.gitsvc = GitService(cfg, self.git, self.local_git, self.mirror, self.auth, self.events, self.spaces)
         self.spaces.on_change = self.gitsvc.note_change
         self.site = SiteService(cfg, self.git, self.local_git, self.mirror, self.spaces, cfg.templates)
-        self.presence = Presence(self.events, lambda: self.site._main_view().docs)
+        self.presence = Presence(self.events, self.site.main_paths)
         self.gitsvc.on_tick = self.presence.prune
 
         def purge(account):
@@ -451,7 +452,8 @@ class App:
 
     def api_site_nav(self, req):
         v = self._view(req)
-        return Response.json({**self.site.nav(v), "synced": self.mirror.last_fetch or None})
+        nav = self.site.nav_json(v)  # a JSON object, shared between requests: `synced` goes in front
+        return Response(200, f'{{"synced": {json.dumps(self.mirror.last_fetch or None)}, {nav[1:]}', "application/json; charset=utf-8")
 
     def api_site_page(self, req):
         v = self._view(req)

@@ -186,6 +186,36 @@ class HostedGitTest(unittest.TestCase):
         self.assertEqual(git("--git-dir", self.cfg.hosted_repo, "rev-parse", branch), r.head())
         self.assertNotEqual(git("--git-dir", self.cfg.hosted_repo, "rev-parse", "main"), r.head(), "main is never pushed")
 
+    def test_background_fetch_leaves_a_copy_alone_when_nothing_moved(self):
+        self.publish_upstream({"README.md": b"# Docs\n"})
+        a = self.register("ann")
+        put(a, "a.md", b"a")
+        r = self.repo(a)
+        r.commit()
+
+        def fetches():
+            self.app.mirror.last_try = 0  # ask upstream now, not once per FETCH_EVERY
+            with mock.patch.object(r.git, "run", wraps=r.git.run) as run:
+                info = r.fetch()
+            return info, sum(1 for c in run.call_args_list if c.args[0][0] == "fetch" and c.kwargs.get("cwd") == r.work)
+
+        self.assertEqual(fetches()[1], 1, "the first one since the server started")
+        before = r.fetched_at
+        with later(5):
+            self.assertEqual(fetches(), (None, 0))
+        self.assertGreater(r.status()["fetched_at"], before, "it was still looked at")
+        self.publish_upstream({"up.md": b"# Up\n"})
+        info, n = fetches()
+        self.assertEqual((n, info["behind"], info["files"]), (1, 1, ["up.md"]))
+        self.assertTrue(r.backup_push())
+        self.assertEqual(fetches()[1], 1, "its own draft branch moved upstream")
+        self.assertEqual(fetches()[1], 0)
+        # A fetch that failed after git's part is not taken for done.
+        self.publish_upstream({"up2.md": b"# Up\n"})
+        with mock.patch.object(r, "upstream_info", side_effect=OSError), self.assertRaises(OSError):
+            fetches()
+        self.assertEqual(fetches()[0]["files"], ["up.md", "up2.md"])
+
     def test_edits_stay_in_their_own_copy_until_pushed(self):
         a = self.register("ann")
         b = self.register("bo")
