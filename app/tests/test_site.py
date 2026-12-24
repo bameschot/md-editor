@@ -179,6 +179,17 @@ class HostedSiteTest(unittest.TestCase):
         self.app.mirror.refresh(force=True)
         self.assertIn("new.md", self.nav(c)["pages"], "another commit, another nav")
 
+    def test_reading_drafts_takes_the_lock_once(self):
+        self.publish_upstream({"main.md": b"# Main\n"})
+        a = self.register("ann")
+        for i in range(6):
+            put(a, f"d{i}.md", f"# D{i}\n".encode())
+        lock = self.app.spaces.lock(a.account)
+        with mock.patch.object(lock, "_lock_file", wraps=lock._lock_file) as taken:
+            self.assertEqual(self.page(a, "main.md")[0], 200)
+        self.assertLessEqual(taken.call_count, 2, "however many drafts there are")
+        self.assertEqual(len([p for p in self.nav(a)["pages"].values() if p["draft"]]), 6)
+
     def test_drafts_are_only_the_users_own(self):
         self.publish_upstream({"shared.md": b"# Shared\n\nOld text.\n", "keep.md": b"# Keep\n"})
         a, b = self.register("ann"), self.register("bo")

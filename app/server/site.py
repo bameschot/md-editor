@@ -213,25 +213,37 @@ class SiteService:
         untracked = g.run(["ls-files", "-z", "--others", "--exclude-standard"], cwd=work).stdout.decode("utf-8", "replace").split("\0")
         changes += [("A", p) for p in untracked if p]
         drafts = set()
-        plain = base is not None
+        changes = [(code, path) for code, path in changes if self._public(path)]
+        plain = base is not None and not changes
+        texts = self._read_drafts(tree, [p for code, p in changes if code != "D" and p.lower().endswith(DOC_EXT)])
         for code, path in changes:
-            if not self._public(path):
-                continue
-            plain = False
             if code == "D":
                 docs.pop(path, None)
                 files.pop(path, None)
                 continue
             if path.lower().endswith(DOC_EXT):
-                try:
-                    data, _, _ = tree.read(path)
-                except FileError:
+                data = texts.get(path)
+                if data is None:
                     continue
                 docs[path] = self._parse(blob_id(data), path, data)
             else:
                 files[path] = 0
             drafts.add(path)
         return View(base, docs, files, drafts, ("work", tree), plain)
+
+    @staticmethod
+    def _read_drafts(tree, paths) -> dict:
+        """{path: bytes} of the files that can be read. Under the lock once for all of them: taking
+        it for each made a page view slower with every draft someone has."""
+        out = {}
+        if paths:
+            with tree.lock:
+                for p in paths:
+                    try:
+                        out[p] = tree.read(p)[0]
+                    except FileError:
+                        pass
+        return out
 
     # ---- what the API returns -------------------------------------------------------------------
 
@@ -430,15 +442,12 @@ class SiteService:
     def _read_many(self, v: View, paths: list) -> dict:
         """{path: bytes}: drafts from the working copy, the rest from the base in one git call."""
         kind, src = v.source
-        out, base = {}, []
-        for p in paths:
-            if kind == "work" and (p in v.drafts or v.base is None):
-                try:
-                    out[p] = src.read(p)[0]
-                except FileError:
-                    out[p] = b""
-            else:
-                base.append(p)
+        out, base = {}, paths
+        if kind == "work":
+            mine = [p for p in paths if p in v.drafts or v.base is None]
+            read = self._read_drafts(src, mine)
+            out = {p: read.get(p, b"") for p in mine}
+            base = [p for p in paths if p not in out]
         if base and v.base:
             g = self.local_git if self.cfg.mode == "local" else self.git
             loc = {"git_dir": src} if kind == "mirror" else ({"cwd": src.root} if self.cfg.mode == "local" else {"git_dir": self.mirror.dir})
