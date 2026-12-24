@@ -149,12 +149,14 @@ It says what the file means (where the server listens, which repository, where a
 | `server.session_idle_hours`, `server.session_max_days` | `72`, `30` | a session ends after this long unused, or this long after login |
 | `server.max_connections` | `2000` | requests in progress at once; more are dropped. Event streams of open pages have as many slots apart from these, and idle kept-alive connections close after 5 s |
 | `server.max_body` | 1 MiB | request size for everything but saving pages (5 MiB) and pictures (20 MiB) |
+| `server.commit_interval` | `600` | an editor's changes are committed this many seconds after the first of them (10 to 600); saving doesn't wait for it |
+| `server.presence_interval` | `10` | seconds between updates about who else has which page open (1 to 60) |
 | `server.open_registration` | `false` | server-hosted repos only: register without an invite code. Anyone who can reach the server becomes an editor |
 | `upstream.kind` | `hosted` | `github`, `gitlab`, `gitea`, `azure`, or `hosted` (a bare repo in `data/repos/docs.git`) |
 | `upstream.url` | | the repo's https URL (token hosts) |
 | `upstream.api` | from `url` | the host's API, where logins' tokens are sent; by default on the repository's own host (`/api/v3` for GitHub Enterprise Server) |
 | `upstream.branch` | `main` | the published branch |
-| `upstream.fetch_interval` | `120` | seconds between fetches while someone has the editor open (30 at least) |
+| `upstream.fetch_interval` | `300` | seconds between fetches while someone has the editor open (30 at least) |
 | `site.templates` | `templates` | the repo folder holding page templates |
 | `log.level`, `log.format` | `info`, `text` | `debug`, `info`, `warning` or `error`; `text`, or `json` (one object per line, for log collectors) |
 
@@ -242,7 +244,7 @@ Once a day, while an editor is away, their working copy gets git housekeeping. I
 
 ### How many people it handles
 
-On 4 cores with 500 pages, 95 of 100 saves finished within 55 ms with 500 people editing at once on standard Python 3.14, and within 47 ms with 900 on free-threaded Python (`python3.14t`). Standard Python was overloaded at 700. Plan for about 400 on standard Python. The full table and how it was measured: [Operating it safely](../../docs/security/operating-safely.md#how-many-people-it-handles).
+On 4 cores with 500 pages, 95 of 100 saves finished within 55 ms with 500 people saving every 6 seconds on standard Python 3.14, and within 47 ms with 900 on free-threaded Python (`python3.14t`). Standard Python was overloaded at 700. In normal use, with 1000 people online and about 230 typing, standard Python finished 95 of 100 saves within 25 ms. Plan for about 1000 online and 400 typing at once on standard Python. The full table and how it was measured: [Operating it safely](../../docs/security/operating-safely.md#how-many-people-it-handles).
 
 ## Health checks
 

@@ -18,6 +18,13 @@ except ImportError:  # pragma: no cover
 HOSTILE = '"><img src=x onerror="window.__pwned=1">'
 
 
+def type_page(p, text):
+    """Replace what the editor holds. A page just opened gets its cursor in the next frame, after its
+    title shows: that would undo fill()'s selection, and the text would go behind the old one."""
+    p.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r())))")
+    p.locator("#editor").fill(text)
+
+
 class BrowserTest(unittest.TestCase):
     """A browser and a running server per test; no tests of its own."""
 
@@ -149,7 +156,7 @@ class EditorUITest(BrowserTest):
         _, ann = self.login_as("ann")
         p = self.page
         p.locator("#emptyNew").click()
-        p.locator("#editor").fill("# Setup guide\n\nHello **world**.\n\n```mermaid\nflowchart LR\n  A --> B\n```\n")
+        type_page(p, "# Setup guide\n\nHello **world**.\n\n```mermaid\nflowchart LR\n  A --> B\n```\n")
         expect(p.locator("#preview svg.mm-svg")).to_have_count(1)
         path = os.path.join(self.work("ann"), "setup-guide.md")
         for _ in range(100):
@@ -173,7 +180,7 @@ class EditorUITest(BrowserTest):
         c, ctx = self.login_as("ann")
         p = self.page
         p.locator("#emptyNew").click()
-        p.locator("#editor").fill("# Quiet\n\nOne.\n")
+        type_page(p, "# Quiet\n\nOne.\n")
         path = os.path.join(self.work("ann"), "quiet.md")
         for _ in range(100):
             if os.path.exists(path):
@@ -226,7 +233,7 @@ class EditorUITest(BrowserTest):
         _, ctx = self.login_as("ann")
         p = self.page
         p.locator("#emptyNew").click()
-        p.locator("#editor").fill("# Setup guide\n\nHello.\n")
+        type_page(p, "# Setup guide\n\nHello.\n")
         p.locator("#gitBtn").click()
         p.get_by_role("button", name="Commit now").click(timeout=15000)
         expect(p.locator("#gitLabel")).to_have_text("Draft · 1 commit")
@@ -525,7 +532,7 @@ class PresenceOfflineUITest(BrowserTest):
 
         c.refresh_csrf()
         ctx.set_offline(True)
-        p.locator("#editor").fill(GUIDE.decode().replace("Step one.", "Step one, written offline."))
+        type_page(p, GUIDE.decode().replace("Step one.", "Step one, written offline."))
         expect(p.locator("#netBadge")).to_have_text("Offline · 1 change waiting")
         self.assertNotIn("offline", self.file("ann"))
         # Meanwhile another window of Ann's saves a change to another part of the page.
@@ -567,7 +574,7 @@ class PresenceOfflineUITest(BrowserTest):
         publish(self.run_, self.tmp.name, {"guide.md": GUIDE})
         ann, ctx, p = self.open_guide("ann")
         ctx.set_offline(True)
-        p.locator("#editor").fill(GUIDE.decode().replace("Step one.", "Step one, ANN-OFFLINE."))
+        type_page(p, GUIDE.decode().replace("Step one.", "Step one, ANN-OFFLINE."))
         expect(p.locator("#netBadge")).to_have_text("Offline · 1 change waiting")
         # Bo logs in, in the same browser: the cookie is his now, Ann's page is still open.
         bo = self.run_.client()
@@ -607,7 +614,7 @@ class PresenceOfflineUITest(BrowserTest):
         publish(self.run_, self.tmp.name, {"guide.md": GUIDE})
         ann, ctx, p = self.open_guide("ann")
         ctx.set_offline(True)
-        p.locator("#editor").fill(GUIDE.decode().replace("Step one.", "Step one, kept."))
+        type_page(p, GUIDE.decode().replace("Step one.", "Step one, kept."))
         expect(p.locator("#netBadge")).to_have_text("Offline · 1 change waiting")
         app = self.run_.app
         old = next(s for s in app.sessions.all() if s.role == "editor" and s.info.get("login") == "ann")
@@ -627,7 +634,7 @@ class PresenceOfflineUITest(BrowserTest):
 
         c.refresh_csrf()
         ctx.set_offline(True)
-        p.locator("#editor").fill(GUIDE.decode().replace("Step one.", "Step one, offline."))
+        type_page(p, GUIDE.decode().replace("Step one.", "Step one, offline."))
         expect(p.locator("#netBadge")).to_have_text("Offline · 1 change waiting")
         put(c, "guide.md", GUIDE.replace(b"Step one.", b"Step one, other window."))
         ctx.set_offline(False)
@@ -818,7 +825,7 @@ class QuotaUITest(BrowserTest):
         p = self.page
         p.goto(self.base + "/docs/guide?edit")
         expect(p.locator("#docName")).to_have_text("Guide")
-        p.locator("#editor").fill(GUIDE.decode() + "\n" + ("Lorem ipsum dolor sit amet. " * 40000))  # ~1.1 MB
+        type_page(p, GUIDE.decode() + "\n" + ("Lorem ipsum dolor sit amet. " * 40000))  # ~1.1 MB
         expect(p.locator(".toast").last).to_contain_text("MB limit")
         expect(p.locator("#netBadge")).to_be_hidden()  # not taken for being offline
         with open(os.path.join(self.work("ann"), "guide.md"), "rb") as f:

@@ -17,7 +17,7 @@ flowchart LR
     draft -- "Publish…:<br>one squash commit" --> main
 ```
 
-1. **Save.** What you type is written to your working copy a second after you pause (every 5 seconds while you keep typing), and committed after about 10 seconds without typing. See [Saving and draft branches](saving-and-drafts.md).
+1. **Save.** What you type is written to your working copy a second after you pause (every 5 seconds while you keep typing), and committed ten minutes after the first change. See [Saving and draft branches](saving-and-drafts.md).
 2. **Draft branch.** Your first commit starts a branch of your own that collects your changes until you publish them. On a host, it is pushed as a backup.
 3. **Stay up to date.** The editor fetches `main` in the background and tells you when it moved. **Update now** merges it into your draft; when the same part of a page changed on both sides, you choose what to keep. See [Updates and conflicts](updates-and-conflicts.md).
 4. **Publish.** Your draft becomes one commit on `main`, through a pull request on hosts that have them. See [Publishing](publishing.md).

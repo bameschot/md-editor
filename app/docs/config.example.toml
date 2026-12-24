@@ -32,6 +32,11 @@ quota_mb = 500
 # and the size of requests other than saving pages and pictures (64 KiB to 64 MiB).
 max_connections = 2000
 max_body = 1048576
+# An editor's changes are committed this many seconds after the first of them (10 to 600). Saving
+# doesn't wait for it: what someone types is on the server within seconds.
+commit_interval = 600
+# How often, in seconds, editors hear who else has which page open (1 to 60).
+presence_interval = 10
 
 [upstream]
 # github | gitlab | gitea | azure  (users log in with their own token for that host)
@@ -45,7 +50,7 @@ url = "https://github.com/acme/docs.git"
 branch = "main"
 # While an editor has the app open, upstream is fetched this often (seconds, at least 30), and
 # their host access is checked again each time.
-fetch_interval = 120
+fetch_interval = 300
 
 [site]
 # The repo folder holding templates for new documents. It is left out of the site's navigation.

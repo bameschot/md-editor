@@ -3689,7 +3689,7 @@ const wordsOf = t => (t.match(/[\p{L}\p{N}][\p{L}\p{N}'’_-]*/gu) || []).length
 function renderHistList() {
   if (!histItems.length) {
     $('#histList').innerHTML = `<li class="hist-empty">${standalone ? 'No earlier versions yet. Versions are saved in this browser as you write.'
-      : active && active._path ? 'No versions yet. Edits become a version (a commit) a few seconds after you stop typing.' : 'Not saved yet.'}</li>`;
+      : active && active._path ? 'No versions yet. Edits become a version (a commit) automatically after a while, or at once with Commit now.' : 'Not saved yet.'}</li>`;
     return;
   }
   const cur = active ? active.content : '';

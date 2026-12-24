@@ -6,7 +6,7 @@ tags: [git]
 
 ## Hearing about changes on `main`
 
-While you have the editor open, it fetches the upstream repository in the background, every two minutes by default (`fetch_interval`). On a server, the fetch also checks again what your token may do on the host. When `main` moved, a banner below the top bar names the changed files and who changed them, with **Update now**.
+While you have the editor open, it fetches the upstream repository in the background, every five minutes by default (`fetch_interval`). On a server, the fetch also checks again what your token may do on the host. When `main` moved, a banner below the top bar names the changed files and who changed them, with **Update now**.
 
 When a page you have open changed on `main`, the editor says so. **Check for updates** in the branch button fetches right away.
 

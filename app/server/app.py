@@ -93,7 +93,7 @@ class App:
         self.gitsvc = GitService(cfg, self.git, self.local_git, self.mirror, self.auth, self.events, self.spaces)
         self.spaces.on_change = self.gitsvc.note_change
         self.site = SiteService(cfg, self.git, self.local_git, self.mirror, self.spaces, cfg.templates)
-        self.presence = Presence(self.events, self.site.main_paths)
+        self.presence = Presence(self.events, self.site.main_paths, cfg.presence_interval)
         self.gitsvc.on_tick = self.presence.prune
         self._tags: dict[str, tuple] = {}  # static file -> (which file it was, its ETag)
 

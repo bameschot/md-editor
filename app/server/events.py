@@ -68,8 +68,19 @@ class EventBus:
                 sub.lost = True
 
 
+class Shared(dict):
+    """Data that is written out already (`encoded`: what encode() would make of it), not again by
+    every stream it goes to."""
+
+    def __init__(self, data: dict, encoded: bytes):
+        super().__init__(data)
+        self.encoded = encoded
+
+
 def encode(kind: str, data) -> bytes:
     """One SSE message. JSON never holds a raw newline, so one data line is enough."""
+    if isinstance(data, Shared):
+        return data.encoded
     if not kind.replace("-", "").isalnum():
         raise ValueError("bad event name")
     return f"event: {kind}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode("utf-8")

@@ -15,7 +15,7 @@ Press **Edit** at the top of the page, or `e`. The page opens in the editor, at 
 
 ## 3. Let it save
 
-There is no save button to remember. About 10 seconds after you stop typing (and at most a minute after the first change), your change is committed with a message like *Update guide/setup.md* and you as the author.
+There is no save button to remember. What you type is saved within seconds. Ten minutes after your first change, everything you changed is committed with a message like *Update guide/setup.md* and you as the author.
 
 The first commit starts your **draft branch**, for example `docs/ann-1f3a9c2b/2026-12-23`. It collects your changes until you publish them. Nobody else sees it in the editor; on a token host it is also pushed to the host as a backup, at most once a minute. See [Saving and draft branches](../git/saving-and-drafts.md).
 
@@ -39,4 +39,4 @@ The draft branch is then removed, and your next edit starts a new one. See [Publ
 
 ## If someone else changed the same page
 
-While you work, the editor checks `main` every two minutes. When it moved, a banner names the changed files and who changed them, with **Update now**. If you and someone else changed the same part of a page, a conflict view shows both versions side by side, rendered, and asks which to keep. Publishing does the same check first. See [Updates and conflicts](../git/updates-and-conflicts.md).
+While you work, the editor checks `main` every five minutes. When it moved, a banner names the changed files and who changed them, with **Update now**. If you and someone else changed the same part of a page, a conflict view shows both versions side by side, rendered, and asks which to keep. Publishing does the same check first. See [Updates and conflicts](../git/updates-and-conflicts.md).

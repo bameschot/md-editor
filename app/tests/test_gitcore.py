@@ -12,7 +12,7 @@ from unittest import mock
 from urllib.parse import quote
 
 from app.server import config, util
-from app.server.gitcore import COMMIT_IDLE, UserRepo
+from app.server.gitcore import UserRepo
 from app.tests.support import Running, bare_repo_with_users, make_config, tempdir
 from app.tests.test_server import fake_github
 
@@ -133,16 +133,33 @@ class HostedGitTest(unittest.TestCase):
         st = a.get("/api/git/status")[2]
         self.assertEqual((st["branch"], st["bundle"], st["pending"], st["ahead"]), (f"{prefix(a, 'ann')}{TODAY}", True, 0, 2))
 
-    def test_autocommit_waits_for_a_pause(self):
+    def test_autocommit_waits_for_the_interval(self):
         a = self.register("ann")
         put(a, "a.md", b"a")
         r = self.repo(a)
         self.svc.tick(wait=True)
-        self.assertEqual((r.status()["pending"], r.last_commit), (1, None), "not yet: the user may still be typing")
-        with later(COMMIT_IDLE + 1):
+        self.assertEqual((r.status()["pending"], r.last_commit), (1, None), "not yet: more may follow")
+        with later(self.cfg.commit_interval - 5):
+            put(a, "a.md", b"a, longer")
+            self.svc.tick(wait=True)
+        self.assertIsNone(r.last_commit, "not before the interval is over")
+        with later(self.cfg.commit_interval + 1):  # counted from the first change, not the last
             self.svc.tick(wait=True)
         self.assertEqual(r.last_commit["message"], "Add a.md")
         self.assertEqual(r.status()["pending"], 0)
+
+    def test_nothing_waits_uncommitted_for_a_restart(self):
+        a = self.register("ann")
+        put(a, "a.md", b"a")
+        r = self.repo(a)
+        self.assertEqual(r.status()["pending"], 1)
+        self.svc.flush()  # what the server does when it is stopped
+        self.assertEqual((r.status()["pending"], r.last_commit["message"]), (0, "Add a.md"))
+        put(a, "b.md", b"b")
+        self.svc.forget(a.account)  # killed instead: nothing in memory is left
+        r = self.repo(a)
+        self.svc.tick(wait=True)
+        self.assertEqual((r.status()["pending"], r.last_commit["message"]), (0, "Add b.md"))
 
     def test_trash_and_temp_files_are_never_committed(self):
         a = self.register("ann")

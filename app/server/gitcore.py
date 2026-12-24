@@ -1,9 +1,9 @@
 """Git for each editor's working copy (phase 3).
 
-- Autocommit: every change the editor makes is committed after a short idle (COMMIT_IDLE seconds
-  after the last change, at most COMMIT_MAX after the first), with a generated message and the
-  user as author and committer. The first commit on the base branch (main) starts a bundle branch,
-  docs/<login>/<date>, that collects the edits until they are published (phase 6).
+- Autocommit: the editor's changes are committed commit_interval seconds after the first of them,
+  so at most that often, with a generated message and the user as author and committer. The first
+  commit on the base branch (main) starts a bundle branch, docs/<login>/<date>, that collects the
+  edits until they are published (phase 6).
 - Backup push: a bundle branch is pushed upstream at most once every BACKUP_EVERY seconds, with
   the user's own token (S5: the UI says these drafts are visible on the host).
 - Background fetch: while the user is active, upstream is fetched every fetch_interval seconds
@@ -48,8 +48,6 @@ from .locks import FileLock, lock_at
 
 log = logging.getLogger("docs-editor")
 
-COMMIT_IDLE = 10
-COMMIT_MAX = 60
 BACKUP_EVERY = 60
 ACTIVE_FOR = 900
 TICK = 2
@@ -152,13 +150,12 @@ class UserRepo:
         self.review = st.get("review") is True  # the last choice in the publish dialog
         self.gc_at = st.get("gc_at") if isinstance(st.get("gc_at"), (int, float)) else util.now()
         self.first_change = 0.0
-        self.changed_at = 0.0
         self.fetched_at = 0.0
         self.fetched_refs = None  # what upstream looked like at the last fetch (see _mirror_refs)
         self.fetch_error = ""
         self.token_state = "ok"
         if self._pending_count():
-            self.first_change = self.changed_at = util.now() - COMMIT_IDLE  # changes from before a restart
+            self.first_change = util.now() - svc.cfg.commit_interval  # changes from before a restart
 
     # ---- small helpers ---------------------------------------------------------------------
 
@@ -255,9 +252,7 @@ class UserRepo:
 
     def note_change(self, paths) -> None:
         """Called by the file layer (under the lock) after a write, move or delete."""
-        t = util.now()
-        self.changed_at = t
-        self.first_change = self.first_change or t
+        self.first_change = self.first_change or util.now()
         if self.local:
             self.touched.update(paths)
             self._save()
@@ -281,8 +276,7 @@ class UserRepo:
         return len(unsaved)
 
     def commit_due(self) -> bool:
-        t = util.now()
-        return bool(self.first_change) and (t - self.changed_at >= COMMIT_IDLE or t - self.first_change >= COMMIT_MAX)
+        return bool(self.first_change) and util.now() - self.first_change >= self.svc.cfg.commit_interval
 
     def _pending_count(self) -> int:
         if self.local:
@@ -337,8 +331,8 @@ class UserRepo:
     def commit(self) -> dict | None:
         """Commit the editor's changes now. Returns {sha, message, branch} or None (nothing to commit)."""
         with self.lock:
-            # A failure leaves the changes pending and tries again after the next idle period.
-            self.changed_at = util.now()
+            # A failure leaves the changes pending and tries again after the next interval.
+            self.first_change = util.now()
             paths = self._stage()
             if paths == []:
                 self.first_change = 0.0

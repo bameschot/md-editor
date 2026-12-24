@@ -5,29 +5,37 @@ when it changes and every HEARTBEAT seconds; a page not heard from for EXPIRE se
 What others see is a display name and a page path, nothing else, and only for pages that exist on
 main: a page someone has only in their own draft is not announced, its name included.
 
-The list has a number that goes up by one with every change, at most once a second. Every editor
+The list has a number that goes up by one with every change, at most once
+every `presence_interval` seconds. Every editor
 whose event stream is open gets a `presence` event with that number and what changed since the one
 before: {n, add, gone}, their own pages left out. The whole list goes only to a page that asks with
 another number than the current one (a page just opened, or one that missed an event): sent to
 everyone on every change, it would grow with the square of the number of people.
 """
 
+import json
 import logging
 import threading
 import time
 
+from .events import Shared
+
 log = logging.getLogger("docs-editor")
 
 EXPIRE = 75  # seconds without a heartbeat
-EVERY = 1  # seconds between broadcasts at the least: changes in between go out together
+MAIN_FOR = 1  # seconds the pages on main are remembered
+BATCH = 20  # editors told at once, then a PAUSE: every stream is a thread, and all of them woken together
+PAUSE = 0.02  # hold up everyone else's requests (a thousand editors hear it within a second)
 RECHECK = 10  # seconds after which a heartbeat without news looks again at which pages are on main
 PAGES_PER_ACCOUNT = 8
 MAX_PATH = 512
 
 
 class Presence:
-    def __init__(self, events, on_main):
-        """`on_main() -> container of paths`: the pages on main (only those may be announced)."""
+    def __init__(self, events, on_main, every: float):
+        """`on_main() -> container of paths`: the pages on main (only those may be announced).
+        `every`: seconds between broadcasts at the least; changes in between go out together."""
+        self.every = every
         self.events = events
         self.on_main = on_main
         self._lock = threading.Lock()
@@ -77,15 +85,16 @@ class Presence:
             self._changed()
 
     def _changed(self) -> None:
-        """Tell the others: at once, or with whatever else changes until EVERY seconds after the
+        """Tell the others: now, or with whatever else changes until `every` seconds after the
         last time. One broadcast looks at everyone for everyone, so it must not run per change."""
         with self._lock:
             if self._waiting:
                 return
             now = time.monotonic()
-            wait = min(EVERY, self._sent_at + EVERY - now)
-            if wait > 0:
-                t = threading.Timer(wait, self._late)
+            wait = min(self.every, self._sent_at + self.every - now)
+            # To many people it takes a moment: not in the request that brought the change.
+            if wait > 0 or len(self._pages) > BATCH:
+                t = threading.Timer(max(wait, 0), self._late)
                 t.daemon = True
                 t.start()
                 self._waiting = True  # only once it runs: a thread that can't start must not end all updates
@@ -103,10 +112,10 @@ class Presence:
             log.warning("presence update failed: %s", e.__class__.__name__)
 
     def _main(self):
-        """The pages on main, looked up at most every EVERY seconds."""
+        """The pages on main, looked up at most every MAIN_FOR seconds."""
         paths, at = self._main_paths
         now = time.monotonic()
-        if paths is None or not 0 <= now - at < EVERY:
+        if paths is None or not 0 <= now - at < MAIN_FOR:
             paths = self.on_main()
             self._main_paths = (paths, now)
         return paths
@@ -138,8 +147,36 @@ class Presence:
             self._shown = people
             self._n = n = self._n + 1
             here = {a for a, _ in self._pages}
-        everyone = {"n": n, "add": self._view_for("", add), "gone": self._view_for("", gone)}
-        own = {a for _, _, a in add + gone}  # those who hear it without their own part, but still the number
-        for account in here:
-            self.events.publish(account, "presence", everyone if account not in own else
-                                {"n": n, "add": self._view_for(account, add), "gone": self._view_for(account, gone)})
+        add, gone = _Part(add), _Part(gone)
+        everyone = self._event(n, add, gone, None)  # the others hear it without their own part, but still the number
+        for i, account in enumerate(here):
+            if i and i % BATCH == 0:
+                time.sleep(PAUSE)
+            self.events.publish(account, "presence", self._event(n, add, gone, account) if account in add.at or account in gone.at else everyone)
+
+    @staticmethod
+    def _event(n: int, add: "_Part", gone: "_Part", account: str | None) -> Shared:
+        (a, a_text), (g, g_text) = add.without(account), gone.without(account)
+        return Shared({"n": n, "add": a, "gone": g}, _written(n, a_text, g_text))
+
+
+def _written(n: int, add: str, gone: str) -> bytes:
+    return f'event: presence\ndata: {{"n": {n}, "add": [{add}], "gone": [{gone}]}}\n\n'.encode("utf-8")
+
+
+class _Part:
+    """People in an event, each written out once. After a restart everyone is in it and everyone
+    gets it without themselves: written out for each of them, that grows with the square."""
+
+    def __init__(self, people):
+        self.views = Presence._view_for("", people)
+        self.texts = [json.dumps(v, ensure_ascii=False) for v in self.views]
+        self.at: dict[str, list[int]] = {}  # account -> where it is
+        for i, (_, _, account) in enumerate(people):
+            self.at.setdefault(account, []).append(i)
+
+    def without(self, account: str | None) -> tuple[list, str]:
+        views, texts = self.views[:], self.texts[:]
+        for i in reversed(self.at.get(account, ())):
+            del views[i], texts[i]
+        return views, ", ".join(texts)

@@ -42,7 +42,9 @@ class Config:
     max_body: int = 1 << 20
     max_connections: int = 2000
     quota_mb: int = 500  # disk room per editor (working copy, own git objects, trash); 0: no limit
-    fetch_interval: int = 120  # seconds between background fetches while a user is active
+    commit_interval: int = 600  # an editor's changes are committed this many seconds after the first of them
+    presence_interval: int = 10  # seconds between updates about who has which page open, at the least
+    fetch_interval: int = 300  # seconds between background fetches while a user is active
     templates: str = "templates"  # the repo's templates folder, left out of the site's nav
     local_checkout: str | None = None
     proxy: bool = False  # behind a reverse proxy that serves HTTPS (and may end TLS itself)
@@ -121,6 +123,8 @@ SCHEMA = {
         "max_body": (int, _range(64 * 1024, 64 << 20)),
         "max_connections": (int, _range(16, 10000)),
         "quota_mb": (int, _range(0)),
+        "commit_interval": (int, _range(10, 600)),  # below auth.LIVE_FOR: the backup after it needs the token
+        "presence_interval": (int, _range(1, 60)),
         "proxy": (bool, None),
         "trusted_proxies": (list, None),
     },
@@ -212,7 +216,9 @@ def load(path: str) -> Config:
         max_body=srv.get("max_body", 1 << 20),
         max_connections=srv.get("max_connections", 2000),
         quota_mb=srv.get("quota_mb", 500),
-        fetch_interval=up.get("fetch_interval", 120),
+        commit_interval=srv.get("commit_interval", 600),
+        presence_interval=srv.get("presence_interval", 10),
+        fetch_interval=up.get("fetch_interval", 300),
         proxy=srv.get("proxy", False),
         trusted_proxies=srv.get("trusted_proxies", []),
         templates=raw.get("site", {}).get("templates", "templates"),
