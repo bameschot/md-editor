@@ -14,9 +14,9 @@ What an administrator does to keep a server safe: how to run it, what it limits,
 
 ## TLS
 
-The server speaks HTTPS itself, TLS 1.2 or newer. It listens on 8443 by default so it never needs root; forward 443 to it if you want the plain address. A renewed certificate is picked up within a minute, or at once on `systemctl reload` (SIGHUP), without a restart; a pair that doesn't load is logged and the old one stays.
+The server speaks HTTPS itself, TLS 1.2 or newer. It listens on 8443 by default so it never needs root; for the plain address, forward 443 to it, or set `port = 443` and give the service that one right ([the unit](#a-systemd-service) has the lines). A renewed certificate is picked up within a minute, or at once on `systemctl reload` (SIGHUP), without a restart; a pair that doesn't load is logged and the old one stays.
 
-Or put it behind a reverse proxy that serves HTTPS (`proxy = true`). Then only the `trusted_proxies` may connect, only requests the proxy received over HTTPS pass, and the client address comes from `X-Forwarded-For`, counted from the proxy's end so a client can't choose it. Set the proxy to replace that header rather than add to it. The browser still sees HTTPS, so the cookie keeps `__Host-` and `Secure`. [Running it](../reference/configuration.md#server) has the settings; `app/docs/running.md` has nginx and Caddy examples.
+Or put it behind a reverse proxy that serves HTTPS (`proxy = true`). Then only the `trusted_proxies` may connect, only requests the proxy received over HTTPS pass, and the client address comes from `X-Forwarded-For`, counted from the proxy's end so a client can't choose it. Set the proxy to replace that header rather than add to it. The browser still sees HTTPS, so the cookie keeps `__Host-` and `Secure`. [HTTPS, proxies and networks](../operations/https-and-networks.md#behind-a-reverse-proxy) has examples for nginx, Caddy, Apache and others.
 
 ### Reachable from the whole internet
 
@@ -27,18 +27,21 @@ The server doesn't limit how many connections one address may have, because ever
 
 ## A systemd service
 
-`/etc/systemd/system/docs-editor.service`:
+`deploy/systemd/docs-editor.service` in the source, to copy to `/etc/systemd/system/`:
 
 ```ini
+# The docs editor as a systemd service: see docs/operations/setting-up.md.
+# Copy it to /etc/systemd/system/, then: systemctl daemon-reload && systemctl enable --now docs-editor
 [Unit]
 Description=Docs editor
+Wants=network-online.target
 After=network-online.target
 
 [Service]
 User=docs-editor
 WorkingDirectory=/srv/docs-editor/app-src
-ExecStart=/usr/bin/python3 -m app serve -c /srv/docs-editor/docs-editor.toml
-# The same with several workers: the server starts and watches them itself.
+# Python 3.14 or newer: what `command -v python3.14` prints.
+ExecStart=/usr/local/bin/python3.14 -m app serve -c /srv/docs-editor/docs-editor.toml
 Restart=on-failure
 # On stop (SIGTERM) it commits what was waiting first; give it time to.
 TimeoutStopSec=180
@@ -47,6 +50,9 @@ ExecReload=/bin/kill -HUP $MAINPID
 # Each connection is a thread and an open file: room for max_connections (2000) twice, and git.
 LimitNOFILE=8192
 TasksMax=8192
+# To serve on port 443 itself (server.port = 443), without being root: take the # off these two.
+#AmbientCapabilities=CAP_NET_BIND_SERVICE
+#CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 # Hardening: it needs its own folder, the network and git; nothing else.
 NoNewPrivileges=true
 ProtectSystem=strict
@@ -228,24 +234,29 @@ journalctl -u docs-editor -f | grep docs-editor.audit
 
 For a look at how the server, its workers and the editors are doing right now, there is [the dashboard](../reference/dashboard.md).
 
+The logs need a limit, or they fill the disk in time: `compose.yaml` sets one for Docker, and the journal has one of its own. See [Logs that can't fill the disk](backups-and-alerts.md#5-logs-that-cant-fill-the-disk).
+
 ## Backups
+
+`admin backup` makes one while the server runs, and `admin restore` puts it back. [Set up backups, logs and alerts](backups-and-alerts.md) takes you through it, with a backup every night and a message when something goes wrong.
+
+What the data folder holds, and what losing it means:
 
 | In `data_dir` | Holds | If lost |
 |---|---|---|
 | `repos/docs.git` | a server-hosted repository: **the repository itself** | everything published. Back it up. |
 | `users/<account>/work` | each editor's working copy: **unpublished drafts** | drafts not yet backed up to the host (token hosts back them up every minute) |
-| `secrets/` | the server key, access-key and secret hashes, the token store's server shares | every session ends; on a server-hosted repository everyone needs new invites; on token hosts people log in again |
-| `sessions/` | sessions | people log in again |
+| `secrets/` | sessions, the server key, access-key and secret hashes, the token store's server shares | every session ends; on a server-hosted repository everyone needs new invites; on token hosts people log in again |
 | `mirror.git` | the shared copy of the host | nothing: it is fetched again |
 
-Copy `data_dir` while the service is stopped, or from a filesystem snapshot. A server-hosted repository can be bundled while the server runs: `git -C data/repos/docs.git bundle create backup.bundle --all`. Backups hold the secrets folder, so keep them as private as the server.
+With a tool of your own, copy `data_dir` while the service is stopped, or from a filesystem snapshot: files copied one by one from a running server may not fit together. Such a copy holds the whole `secrets/` folder, sessions included, so keep it as private as the server.
 
 ## Upgrading
 
-Stop the service (it commits what was waiting), update the code, start it again. Sessions, drafts and settings carry over. Run the test suite of the new version, isolation tests included, before you do:
+Stop the service (it commits what was waiting), update the code, start it again. Sessions, drafts and settings carry over. [Updating](../operations/day-to-day.md#updating) has the commands, and the way back. Run the test suite of the new version, isolation tests included, before you do:
 
 ```sh
-python3 -m unittest discover -s app/tests -t .
+python3.14 -m unittest discover -s app/tests -t .
 ```
 
 ## Before going live
@@ -256,6 +267,7 @@ python3 -m unittest discover -s app/tests -t .
 - [ ] Only the HTTPS port is reachable from outside (behind a proxy: only the proxy reaches the server).
 - [ ] If anyone on the internet can reach it, [something in front](#reachable-from-the-whole-internet) limits connections per address.
 - [ ] [The dashboard](../reference/dashboard.md) is off, or its password is known only to those who run the server.
-- [ ] `data_dir` is backed up, secrets included, and the backups are as private as the server.
+- [ ] [A backup is made every night](backups-and-alerts.md), a copy goes to another machine, and you have tried one with `restore --test`.
+- [ ] You get a message when [something is wrong](backups-and-alerts.md#6-a-message-when-something-is-wrong): you have seen a test message arrive.
 - [ ] People on shared computers know to log out: changes made offline wait in the browser, unencrypted, until they are sent.
 - [ ] People use tokens limited to this repository, with an expiry.

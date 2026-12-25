@@ -10,7 +10,7 @@ A page for whoever runs the server, at `https://<your server>/admin/`. It shows 
 It is off until you make a password for it:
 
 ```sh
-sudo -u docs-editor python3 -m app admin -c docs-editor.toml dashboard-password
+sudo -u docs-editor python3.14 -m app admin -c docs-editor.toml dashboard-password
 ```
 
 This prints the user (`admin`) and a random password, once. Open the address and enter them. It works at once, without a restart.
@@ -23,7 +23,7 @@ The browser remembers the password until you close it: there is no logout button
 
 ## What it shows
 
-A yellow box at the top names what needs attention: a worker that doesn't answer or was started again in the last hour, requests that failed, a failed fetch or backup, tokens the git host refused, little disk room left (under 10%), or a certificate that expires within 14 days.
+A yellow box at the top names what needs attention: a worker that doesn't answer or was started again in the last hour, requests that failed, a failed fetch or backup, tokens the git host refused, little disk room left (under 10%), or a certificate that expires within 14 days. To be told without looking, set up [alerts](../security/backups-and-alerts.md#6-a-message-when-something-is-wrong).
 
 **The server:** how long it has run, how many people have the editor open, the last fetch, free disk room, the machine's load, the certificate, and the main settings.
 

@@ -49,3 +49,4 @@ flowchart TB
 | [How tokens are kept](token-store.md) | the token store: what is stored where, the threat model and its limits |
 | [In the browser](in-the-browser.md) | content security policy, cookies, CSRF, uploads, offline data, exports |
 | [Operating it safely](operating-safely.md) | the OS user, TLS, a hardened systemd unit, limits, how many people it handles, logs, backups, a checklist |
+| [Set up backups, logs and alerts](backups-and-alerts.md) | step by step: a backup every night, putting one back, log limits, a message when something is wrong |

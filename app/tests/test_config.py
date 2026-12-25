@@ -8,6 +8,7 @@ import io
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import socket
@@ -15,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
 import unittest
 from unittest import mock
 
@@ -535,6 +537,28 @@ class StopTest(unittest.TestCase):
                 p.wait()
             p.stdout.close()
             p.stderr.close()
+
+
+class DeployTest(unittest.TestCase):
+    """What the guides tell an administrator to copy."""
+
+    def read(self, *path):
+        with open(os.path.join(ROOT, *path), encoding="utf-8") as f:
+            return f.read()
+
+    def test_the_unit_in_the_guide_is_the_shipped_one(self):
+        self.assertIn("```ini\n" + self.read("deploy", "systemd", "docs-editor.service") + "```\n", self.read("docs", "security", "operating-safely.md"))
+
+    def test_the_settings_in_the_operations_guide_exist(self):
+        seen = 0
+        for page in ("setting-up.md", "https-and-networks.md"):
+            for block in re.findall(r"^ *```toml\n(.*?)^ *```$", self.read("docs", "operations", page), re.S | re.M):
+                for section, settings in tomllib.loads(block).items():
+                    known = config.SCHEMA[section] if isinstance(settings, dict) else config.SCHEMA["server"]
+                    for name in settings if isinstance(settings, dict) else [section]:
+                        self.assertIn(name, known, page)
+                        seen += 1
+        self.assertGreater(seen, 15)
 
 
 if __name__ == "__main__":

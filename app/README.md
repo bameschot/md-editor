@@ -14,7 +14,7 @@ Status: **all eight phases of the plan are done**: the server, login, self-regis
 
 - Linux or macOS (on Windows: WSL, or the `Dockerfile` at the repository's top)
 - Python 3.14 or newer (the start-up check refuses older versions); the free-threaded build, `python3.14t`, works too
-- `git` on the `PATH`
+- `git` 2.38 or newer on the `PATH`
 - For a server: a TLS certificate and key
 
 ## Run on your machine

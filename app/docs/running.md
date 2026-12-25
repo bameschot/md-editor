@@ -28,6 +28,8 @@ The server binds to `127.0.0.1` only, prints a link that works once, for one min
 
 ## On a server
 
+For administrators there is the [setup and operations guide](../../docs/operations/README.md), with a recipe for each way to deploy it. This page is the technical one.
+
 ### 1. A user and a folder
 
 Run the server as its own, unprivileged OS user. It refuses to start as root.
@@ -171,42 +173,7 @@ python3 -m app serve -c /srv/docs-editor/docs-editor.toml
 
 To run it in a container, there is a `Dockerfile` at the repository's top, and a compose file in `deploy/docker/`: see [Run it with Docker](../../docs/getting-started/run-with-docker.md).
 
-As a systemd service, `/etc/systemd/system/docs-editor.service`:
-
-```ini
-[Unit]
-Description=Docs editor
-After=network-online.target
-
-[Service]
-User=docs-editor
-WorkingDirectory=/srv/docs-editor/app-src
-ExecStart=/usr/bin/python3 -m app serve -c /srv/docs-editor/docs-editor.toml
-Restart=on-failure
-# On stop (SIGTERM) it commits what was waiting first; give it time to.
-TimeoutStopSec=180
-# systemctl reload: pick up a renewed certificate now.
-ExecReload=/bin/kill -HUP $MAINPID
-# Each connection is a thread and an open file: room for max_connections (2000) twice, and git.
-LimitNOFILE=8192
-TasksMax=8192
-# Hardening: it needs its own folder, the network and git; nothing else.
-NoNewPrivileges=true
-ProtectSystem=strict
-ProtectHome=true
-ReadWritePaths=/srv/docs-editor/data
-PrivateTmp=true
-PrivateDevices=true
-ProtectKernelTunables=true
-ProtectKernelModules=true
-ProtectControlGroups=true
-RestrictSUIDSGID=true
-LockPersonality=true
-UMask=0077
-
-[Install]
-WantedBy=multi-user.target
-```
+As a systemd service, start from [`deploy/systemd/docs-editor.service`](../../deploy/systemd/docs-editor.service): a hardened unit, with a comment for each setting that needs one. The same text is in [Operating it safely](../../docs/security/operating-safely.md#a-systemd-service) (a test keeps the two equal).
 
 With `ProtectHome=true`, keep the code and data outside `/home`, as above. Then run `sudo systemctl enable --now docs-editor`.
 
@@ -302,14 +269,15 @@ What `data_dir` holds, and what losing it means:
 |---|---|---|
 | `repos/docs.git` | server-hosted repos: **the repository itself** | everything published. Back it up. |
 | `users/<account>/work` | each editor's working copy: **unpublished drafts** | drafts not yet backed up upstream (token hosts back up every minute; server-hosted repos keep them only here and in `repos/docs.git`) |
-| `secrets/` | the server key, access-key and secret hashes, the token store's server shares | every session ends; on server-hosted repos everyone needs new invites; on token hosts people just log in again |
-| `sessions/` | sessions | people log in again |
+| `secrets/` | sessions, the server key, access-key and secret hashes, the token store's server shares | every session ends; on server-hosted repos everyone needs new invites; on token hosts people just log in again |
 | `mirror.git` | the shared copy of upstream | nothing: it is fetched again |
 | `locks/` | empty files that keep the server, its workers and the admin commands out of each other's way, and a second server off the same data | nothing: they are made again |
 
 Keep `data_dir` on a local disk. On a network file system without file locks the server still runs (and logs a warning), but then stop it before `admin` commands that change something.
 
-Copy `data_dir` while the service is stopped, or from a filesystem snapshot. For the hosted repository on its own, `git -C data/repos/docs.git bundle create backup.bundle --all` works while it runs. Backups hold the secrets folder, so keep them as private as the server.
+`python3 -m app admin -c … backup <folder>` writes a backup while the server runs, `restore <file>` puts one back (`--test`: only tries it), and `check` tells what needs attention, for cron or a monitoring service. How a backup of a data folder in use is right, and what is left out of it on purpose, is in `app/server/backup.py`; how to set it all up is in [Set up backups, logs and alerts](../../docs/security/backups-and-alerts.md). When a later version keeps something new in `data_dir`, decide there whether a backup should hold it (it does, unless it is left out by name).
+
+With other tools, copy `data_dir` while the service is stopped, or from a filesystem snapshot. Such a copy holds the secrets folder with the sessions, so keep it as private as the server.
 
 ## Upgrading
 
@@ -326,5 +294,5 @@ python3 -m unittest discover -s app/tests -t .
 - [ ] `public_hosts` lists exactly the names people use.
 - [ ] `open_registration` is off, unless everyone who can reach the server may edit.
 - [ ] Only the HTTPS port is reachable from outside (behind a proxy: only the proxy reaches the server).
-- [ ] `data_dir` is backed up, the secrets included, and the backups are as private as the server.
+- [ ] Backups are made every night, a copy goes to another machine, one was tried with `restore --test`, and alerts arrive.
 - [ ] People on shared computers know to log out: changes made offline wait in the browser, unencrypted, until they are sent.
