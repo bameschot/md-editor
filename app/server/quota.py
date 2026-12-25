@@ -71,6 +71,11 @@ class Quota:
             self._counting.add(account)
         return self._count(account)
 
+    def known(self, account: str) -> int | None:
+        """What usage() last found, without counting. None: not counted since the server started."""
+        with self._lock:
+            return self._used[account][0] if account in self._used else None
+
     def _count(self, account: str) -> int:
         try:
             used = folder_size(self.dir_for(account))

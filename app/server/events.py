@@ -72,6 +72,11 @@ class EventBus:
         with self._lock:
             return bool(self._subs.get(account))
 
+    def counts(self) -> dict[str, int]:
+        """How many pages each account has open."""
+        with self._lock:
+            return {account: len(subs) for account, subs in self._subs.items()}
+
     def publish(self, account: str, kind: str, data=None) -> None:
         with self._lock:
             subs = list(self._subs.get(account, []))

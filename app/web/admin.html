@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Dashboard · Docs editor</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/admin/admin.css">
+<script type="module" src="/static/admin/admin.js"></script>
+</head>
+<body>
+<main class="dash">
+  <header>
+    <h1>Docs editor</h1>
+    <p id="fresh" class="muted small" role="status">Loading…</p>
+  </header>
+  <ul id="attention" tabindex="0" aria-label="Needs attention" hidden></ul>
+  <dl id="server"></dl>
+  <section>
+    <h2>Processes</h2>
+    <div class="scroll" tabindex="0" role="region" aria-label="Processes"><table id="workers"></table></div>
+  </section>
+  <section>
+    <div class="bar">
+      <h2>Editors <span id="count" class="muted small"></span></h2>
+      <input id="find" type="search" placeholder="Find a name or account" aria-label="Find an editor">
+    </div>
+    <div class="scroll" tabindex="0" role="region" aria-label="Editors"><table id="editors"></table></div>
+  </section>
+  <section>
+    <h2>Git running now</h2>
+    <div class="scroll" tabindex="0" role="region" aria-label="Git running now"><table id="git"></table></div>
+  </section>
+</main>
+</body>
+</html>

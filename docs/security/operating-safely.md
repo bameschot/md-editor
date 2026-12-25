@@ -217,6 +217,8 @@ Logs never contain tokens, access keys, secrets, invite codes, cookies, CSRF tok
 journalctl -u docs-editor -f | grep docs-editor.audit
 ```
 
+For a look at how the server, its workers and the editors are doing right now, there is [the dashboard](../reference/dashboard.md).
+
 ## Backups
 
 | In `data_dir` | Holds | If lost |
@@ -243,6 +245,7 @@ python3 -m unittest discover -s app/tests -t .
 - [ ] `public_hosts` lists exactly the names people use.
 - [ ] `open_registration` is off, unless everyone who can reach the server may edit.
 - [ ] Only the HTTPS port is reachable from outside (behind a proxy: only the proxy reaches the server).
+- [ ] [The dashboard](../reference/dashboard.md) is off, or its password is known only to those who run the server.
 - [ ] `data_dir` is backed up, secrets included, and the backups are as private as the server.
 - [ ] People on shared computers know to log out: changes made offline wait in the browser, unencrypted, until they are sent.
 - [ ] People use tokens limited to this repository, with an expiry.

@@ -18,6 +18,8 @@ sudo -u docs-editor python3 -m app admin -c docs-editor.toml <command>
 | `end-sessions <account>` | ends all of an account's sessions |
 | `remove-user <account>` | removes the account's sessions, stored token, logins and working copy on this server |
 | `invite [--hours 72]` | prints an invite code for a server-hosted repository, valid for 72 hours unless set otherwise |
+| `dashboard-password` | turns [the dashboard](dashboard.md) on, with a new password that it prints once |
+| `dashboard-password --off` | turns the dashboard off |
 
 ## Removing a user on a token host
 

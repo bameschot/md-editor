@@ -229,6 +229,11 @@ class Mirror:
         when git can't read it."""
         return self._file().users
 
+    def remembered(self) -> list[User]:
+        """users() as last read, without asking git: for the dashboard."""
+        f = self._cache[1]
+        return f.users if f else []
+
     def _file(self) -> UsersFile:
         """The users file on upstream main (cached per commit)."""
         head = self.head()

@@ -244,6 +244,13 @@ def admin(cfg, args) -> int:
             print("The record was removed from .docs-editor/users.json upstream.")
         elif cfg.token_host and not token:
             print("Remove the record from .docs-editor/users.json on the host too (or set DE_ADMIN_TOKEN to an editor's token and run this again), or the user can log in again.")
+    elif args.cmd == "dashboard-password":
+        password = app.dashboard.password
+        if args.off:
+            print("the dashboard is off" if password.off() else "the dashboard was off already")
+            return 0
+        print(f"The dashboard is on, at https://{cfg.public_hosts[0]}/admin/ (add the port people use, if it isn't 443).\n"
+              f"Shown once; a password from before no longer works:\n  user:     admin\n  password: {password.create()}")
     elif args.cmd == "invite":
         if cfg.kind != "hosted":
             print("invite codes are only for server-hosted repositories; token hosts register with their host token", file=sys.stderr)
@@ -309,6 +316,8 @@ def main(argv=None) -> int:
     e.add_argument("account")
     e = asub.add_parser("invite", help="create a one-time invite code (server-hosted repos)")
     e.add_argument("--hours", type=int, default=72)
+    e = asub.add_parser("dashboard-password", help="turn the dashboard at /admin/ on, with a new password")
+    e.add_argument("--off", action="store_true", help="turn it off")
 
     args = p.parse_args(argv)
     setup_logging()

@@ -230,6 +230,7 @@ sudo -u docs-editor python3 -m app admin -c … sessions
 sudo -u docs-editor python3 -m app admin -c … end-sessions <account>
 sudo -u docs-editor python3 -m app admin -c … remove-user <account>   # DE_ADMIN_TOKEN=… on token hosts
 sudo -u docs-editor python3 -m app admin -c … invite --hours 72
+sudo -u docs-editor python3 -m app admin -c … dashboard-password   # the status page at /admin/; --off turns it off
 ```
 
 ## Limits
@@ -267,6 +268,12 @@ When changing the server, keep to these: anything in memory about an account may
 ## Health checks
 
 `GET /healthz` answers `{"ok": true}` (200) while the server runs, and 503 while it stops. It answers whatever host name it is asked by, so a load balancer or monitor can use the IP address, and it says nothing else.
+
+## Dashboard
+
+`/admin/` shows how the server, its workers and the editors are doing, and changes nothing. It is off until `admin dashboard-password` makes a password for it (HTTP basic auth, user `admin`). What is on it: [The dashboard](../../docs/reference/dashboard.md).
+
+`app/server/dashboard.py` has all of it but the page (`app/web/admin.html`, `app/web/admin/`). `GET /admin/status` is the page's JSON, for your own monitoring too; its fields may change. When adding to it, keep to its two rules: only what is in memory already (no git command, no walk over a folder: a dashboard left open asks every 5 seconds), and nothing that says what anyone writes (no page names, no commit or error messages).
 
 ## Logs
 

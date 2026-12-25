@@ -19,6 +19,7 @@ every git process when a thousand pages are connected.
 import os
 import shutil
 import subprocess
+import time
 
 from . import util
 
@@ -77,6 +78,7 @@ class Git:
         if not exe:
             raise GitError("git is not installed or not on PATH")
         self.exe = os.path.realpath(exe)
+        self.running = {}  # what runs now: (command, folder, since when), for the dashboard
         self.data_dir = os.path.realpath(data_dir)
         self.home = util.ensure_dir(os.path.join(data_dir, "git-home"))
         bindir = util.ensure_dir(os.path.join(data_dir, "bin"))
@@ -126,10 +128,14 @@ class Git:
         if git_dir:
             cmd += ["--git-dir", git_dir]
         cmd += args
+        me = object()
+        self.running[me] = (args[2] if args[0] == "-c" else args[0], cwd or git_dir or self.home, time.monotonic())
         try:
             p = subprocess.run(cmd, cwd=cwd or self.home, env=e, input=stdin, capture_output=True, timeout=timeout, close_fds=False)
         except subprocess.TimeoutExpired:
             raise GitError(f"git {args[0]} timed out") from None
+        finally:
+            del self.running[me]
         if check and p.returncode != 0:
             err = p.stderr.decode("utf-8", "replace").strip()
             raise GitError(f"git {args[0]} failed", err[-2000:], p.returncode)
