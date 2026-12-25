@@ -26,6 +26,8 @@ services:
     ulimits:
       nofile: 8192
     pids_limit: 8192   # threads count too
+    # So that it can never take the whole machine's memory. Raise it for many workers or people.
+    mem_limit: 2g
 
 volumes:
   data:
