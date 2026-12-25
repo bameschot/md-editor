@@ -286,21 +286,25 @@ class LiveTest(WorkersBase):
         first.save("open.md", "# Open\n")
         first.json("POST", "/api/git/publish", {"title": "A page"})
         shown = [per[w][0] for w in range(N)]
-        for p in shown:
-            p.json("POST", "/api/presence", {"pid": p.name * 3, "path": "open.md"})
+        lists = {p: p.json("POST", "/api/presence", {"pid": p.name * 3, "path": "open.md"}) for p in shown}
         for p in shown:
             want = {q.name.title() for q in shown if q is not p}
             end = time.monotonic() + 20
             while (seen := {x["name"] for x in p.json("POST", "/api/presence", {"pid": p.name * 3, "path": "open.md"})["people"]}) != want:
                 self.assertLess(time.monotonic(), end, (p.name, seen, want))
                 time.sleep(0.2)
-            seen, s = set(), streams[p][0]
+            # And as the editor does it: the first answer's list, then the changes since, by their numbers.
+            at, seen = lists[p]["n"], {x["name"] for x in lists[p]["people"]}
             while seen != want:
-                d = s.next("presence")[1]
-                seen = (seen | {x["name"] for x in d["add"]}) - {x["name"] for x in d["gone"]}
+                d = streams[p][0].next("presence")[1]
+                if d["n"] > at:
+                    self.assertEqual(d["n"], at + 1, "none is missing")
+                    at, seen = d["n"], (seen - {x["name"] for x in d["gone"]}) | {x["name"] for x in d["add"]}
+            lists[p] = {"n": at}
         # A draft nobody else has is announced to nobody.
         shown[1].json("POST", "/api/presence", {"pid": shown[1].name * 3, "path": f"{shown[1].name}.md"})
-        d = streams[shown[2]][0].next("presence")[1]
+        while (d := streams[shown[2]][0].next("presence")[1])["n"] <= lists[shown[2]]["n"]:
+            pass
         self.assertEqual((d["add"], [x["name"] for x in d["gone"]]), ([], [shown[1].name.title()]))
         # A fifth page takes over from the first one, whichever workers they came in at.
         p = per[1][1]
