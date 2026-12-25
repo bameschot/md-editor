@@ -1,5 +1,6 @@
-# The documentation site (docs/), built with the docs editor's own static HTML export, and the
-# standalone editor (an installable web app, at app/), published to GitHub Pages.
+# The documentation site (docs/), built with the docs editor's own static HTML export, the
+# standalone editor (an installable web app, at app/) and the feature site (features/), published
+# to GitHub Pages.
 # Turn it on once: Settings -> Pages -> Source: GitHub Actions.
 name: docs site
 
@@ -11,8 +12,11 @@ on:
       - "app/server/**"
       - "app/web/**"
       - "app/standalone/**"
+      - "app/features/**"
       - "app/tools/build_pages.py"
       - "app/tools/build_standalone.py"
+      - "app/tools/build_features.py"
+      - "app/tools/feature_shots.py"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -37,7 +41,7 @@ jobs:
         run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium
-      - name: Build the site with the docs editor's export, and the standalone editor
+      - name: Build the site with the docs editor's export, the standalone editor and the feature site
         run: python app/tools/build_pages.py --out _site
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

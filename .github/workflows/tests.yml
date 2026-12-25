@@ -46,7 +46,7 @@ jobs:
         if: matrix.python == '3.14t'
         run: python -c "import sys, playwright.sync_api; assert not sys._is_gil_enabled()"
       - name: Browser tests
-        run: python -m unittest app.tests.test_browser app.tests.test_standalone
+        run: python -m unittest app.tests.test_browser app.tests.test_standalone app.tests.test_features
 
   docker:
     runs-on: ubuntu-latest

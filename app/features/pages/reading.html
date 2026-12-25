@@ -1,0 +1,67 @@
+title: Reading with Docs editor
+nav: Reading
+description: The repository as a documentation site, with search, history, a list of what changed, pages to follow, owners, review dates and a health page.
+---
+<div class="f-top"><div class="f-wrap">
+  <h1>A site that keeps itself in order</h1>
+  <p class="f-lead">People open the address and read. There is no second copy to keep up to date. The site tells them what changed, and tells you which pages need attention.</p>
+  <ul class="f-jump"><li><a href="#site">The site</a></li><li><a href="#new">What’s new</a></li><li><a href="#health">Owners and health</a></li><li><a href="#history">History</a></li><li><a href="#addresses">Addresses</a></li></ul>
+</div></div>
+
+<section class="f-part" id="site"><div class="f-wrap">
+  <div class="f-intro"><h2>Everything in its place</h2><p>Folders become the navigation, and each folder’s <code>README.md</code> is its first page. Nothing has to be generated or deployed after a change.</p></div>
+  {{shot:page|A page on the site: navigation on the left, contents on the right, and a notice that the page is due for a review}}
+  <div class="f-grid" style="margin-top:36px">
+    <div><h3>Search</h3><p>Press <kbd>/</kbd> and type. It looks in titles, headings, tags and the text of every page, and shows the passage it found.</p></div>
+    <div><h3>On this page</h3><p>The headings stand beside the text, and the one you are reading is marked.</p></div>
+    <div><h3>Pages that link here</h3><p>Each page lists the pages that point to it, so you find your way back and onward.</p></div>
+    <div><h3>Tags</h3><p>Write <code>#onboarding</code> anywhere in a page, and it joins a list of all pages with that tag.</p></div>
+    <div><h3>Your own order</h3><p>Pages sort by title until you give them an order, or write one contents file for the whole site.</p></div>
+    <div><h3>Phone and dark mode</h3><p>The site fits small screens and follows your system’s light or dark setting.</p></div>
+  </div>
+  <p class="f-fine"><a class="f-more" href="../using/reading-the-site.html">Reading the site, in the documentation</a></p>
+</div></section>
+
+<section class="f-part side" id="new"><div class="f-wrap f-row">
+  <div class="f-say">
+    <h2>What changed while you were away</h2>
+    <p>What’s new lists every published change: who, when, why, and which pages are new, changed, moved or deleted.</p>
+    <ul class="f-points">
+      <li>{{icon:bell}}<span>Follow a page, a folder or everything</span></li>
+      <li>{{icon:target}}<span>A number shows how many pages you follow were changed by others since you last looked</span></li>
+      <li>{{icon:folder}}<span>A page that moves is still followed</span></li>
+    </ul>
+  </div>
+  {{shot:news|What’s new: a list of published changes with their author, date and pages}}
+</div></section>
+
+<section class="f-part" id="health"><div class="f-wrap f-row flip">
+  <div class="f-say">
+    <h2>Pages with an owner and a date</h2>
+    <p>Documentation goes stale quietly. Two lines at the top of a page prevent that:</p>
+    <pre class="f-code"><code>owner: Mika
+review: 2027-06</code></pre>
+    <p>The page shows who looks after it. After the date, it tells readers that it may be out of date.</p>
+    <p>Documentation health collects those pages with broken links, missing pictures and pages nothing links to, for everyone or for one owner.</p>
+    <a class="f-more" href="../repository/folders-and-navigation.html">Front matter, in the documentation</a>
+  </div>
+  {{shot:health|Documentation health: a page due for a review, a page with a broken link and a page nothing links to}}
+</div></section>
+
+<section class="f-part side" id="history"><div class="f-wrap f-row">
+  <div class="f-say">
+    <h2>Every version, with its reason</h2>
+    <p>A page’s history goes back to its first line, also when it had another name or place. Open any version as a finished page, or see what changed since.</p>
+    <p>In the editor, one click brings an old version back.</p>
+    <a class="f-more" href="../git/history.html">Page history, in the documentation</a>
+  </div>
+  {{shot:history|The history of a page: two versions, and the lines added since the older one}}
+</div></section>
+
+<section class="f-part" id="addresses"><div class="f-wrap">
+  <div class="f-intro">
+    <h2>Links people saved keep working</h2>
+    <p class="f-move"><code class="was">/docs/guide/laptop</code>{{icon:down}}<code>/docs/start/setup</code></p>
+    <p>When a page or a folder moves, its old address leads to the new one, even after several moves. This works from the repository’s history, so there are no redirects to maintain. The address of a deleted page says who deleted it, and when.</p>
+  </div>
+</div></section>

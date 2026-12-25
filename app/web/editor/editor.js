@@ -3853,10 +3853,26 @@ function linksOf(doc) {
   linkCache.set(doc.id, { content: doc.content, links });
   return links;
 }
+// The repo paths a document links to with ordinary relative links ([text](../guide/setup.md)).
+const pathLinkCache = new Map();
+function pathLinksOf(doc) {
+  const c = pathLinkCache.get(doc.id);
+  if (c && c.content === doc.content && c.path === doc._path) return c.paths;
+  const paths = new Set();
+  if (doc.content.includes('](')) {
+    const lines = doc.content.split('\n'), code = MD.codeLines(lines);
+    const text = lines.filter((_, i) => !code[i]).join('\n').replace(/(`+)[^`\n][\s\S]*?\1/g, '');
+    for (const m of text.matchAll(/\]\([ \t]*(?:<([^<>\n]*)>|([^\s<>()]+))/g)) { const p = linkTarget(doc, m[1] ?? m[2]); if (p) paths.add(p); }
+  }
+  pathLinkCache.set(doc.id, { content: doc.content, path: doc._path, paths });
+  return paths;
+}
+// The paths that lead to a document: its own, and its folder's when it is that folder's page.
+const pathsTo = d => (!d._path ? [] : /^(readme|index)\.md$/i.test(pBase(d._path)) && pDir(d._path) ? [d._path, pDir(d._path)] : [d._path]);
 function backlinksHtml(doc) {
   const k = titleFull(doc).toLowerCase();
-  if (docByTitle(k) !== doc) return '';            // another doc with the same title takes the links
-  const from = sortedDocs().filter(d => d !== doc && linksOf(d).has(k));
+  const named = docByTitle(k) === doc, at = pathsTo(doc);   // another doc with the same title takes the [[links]]
+  const from = sortedDocs().filter(d => d !== doc && ((named && linksOf(d).has(k)) || at.some(p => pathLinksOf(d).has(p))));
   if (!from.length) return '';
   return `<aside class="backlinks"><h4>Linked from</h4><ul>${from.map(d => `<li><button type="button" data-open="${esc(d.id)}">${esc(titleOf(d))}` +
     `${folderOf(d) ? `<small>${esc(folderPath(d.folder))}</small>` : ''}</button></li>`).join('')}</ul></aside>`;
@@ -5781,8 +5797,8 @@ const themeDark = () => document.documentElement.dataset.theme === 'dark' || (se
 function graphBuild() {
   const tf = templatesFolder(), pool = liveDocs().filter(d => !isTemplate(d, tf)), ids = new Set(pool.map(d => d.id));
   const all = [], seen = new Set(), idx = titleIndex();
-  for (const d of pool) for (const t of linksOf(d)) {
-    const to = idx.get(t.trim().toLowerCase());
+  const byPath = new Map(pool.flatMap(d => pathsTo(d).map(p => [p, d])));
+  for (const d of pool) for (const to of [...[...linksOf(d)].map(t => idx.get(t.trim().toLowerCase())), ...[...pathLinksOf(d)].map(p => byPath.get(p))]) {
     if (to && to !== d && ids.has(to.id) && !seen.has(d.id + '>' + to.id)) { seen.add(d.id + '>' + to.id); all.push([d.id, to.id]); }
   }
   let keep = new Set(ids);
@@ -5809,7 +5825,7 @@ function graphBuild() {
   G.alpha = 1; G.autoFit = true;
   gCanvas.setAttribute('aria-label', `Link graph: ${G.nodes.length} documents, ${G.edges.length} links. Use the List view for a text version.`);
   $('#graphEmpty').hidden = !!G.nodes.length;
-  $('#graphEmpty').textContent = 'No documents to show. Link documents with [[Title]] to see them connected.';
+  $('#graphEmpty').textContent = 'No documents to show. Link documents to see them connected: type [[ and pick a title.';
   renderGraphLegend();
   if (G.view === 'list') renderGraphList(); else graphKick();
   void w; void h;

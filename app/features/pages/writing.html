@@ -1,0 +1,89 @@
+title: Writing in Docs editor
+nav: Writing
+description: Suggestions while you type, diagrams drawn as you write them, paste from Word and Google Docs, links that survive renames, slides and exports.
+---
+<div class="f-top"><div class="f-wrap">
+  <h1>Write the page. The editor minds the Markdown.</h1>
+  <p class="f-lead">You write plain text that stays readable anywhere. The editor suggests what fits, colours it, tidies it and shows the finished page beside it.</p>
+  <ul class="f-jump"><li><a href="#suggestions">Suggestions</a></li><li><a href="#diagrams">Diagrams</a></li><li><a href="#everyday">Everyday work</a></li><li><a href="#links">Links</a></li><li><a href="#slides">Slides</a></li><li><a href="#sharing">Sharing</a></li></ul>
+</div></div>
+
+<section class="f-part" id="suggestions"><div class="f-wrap f-row">
+  <div class="f-say">
+    <h2>Suggestions where you need them</h2>
+    <p>Nobody has to learn Markdown first. The editor offers what fits the spot you are at.</p>
+    <ul class="f-points">
+      <li>{{icon:command}}<span><kbd>/</kbd> opens everything you can insert: headings, lists, tables, code, callouts, pictures, a diagram of each type. Keep typing to narrow it.</span></li>
+      <li>{{icon:link}}<span><kbd>[[</kbd> finds a page by its title and writes an ordinary link to it.</span></li>
+      <li>{{icon:code}}<span>After an opening code fence, the languages. Pick one and the fence closes itself.</span></li>
+      <li>{{icon:auto}}<span>Brackets and quotes close themselves, and wrap what you have selected.</span></li>
+    </ul>
+    <a class="f-more" href="../using/writing.html">Writing, in the documentation</a>
+  </div>
+  {{shot:commands|Typing /ta in a page: a small list offers a task list, a table and a table of contents}}
+</div></section>
+
+<section class="f-part side" id="diagrams"><div class="f-wrap f-row flip">
+  <div class="f-say">
+    <h2>Diagrams you can change next year</h2>
+    <p>A diagram is a few lines of Mermaid text in the page. It has a history like the rest of the page, and nobody has to find the file it was drawn in.</p>
+    <ul class="f-points">
+      <li>{{icon:graph}}<span>Flowcharts, sequence, state, class and entity-relationship diagrams, and pie charts</span></li>
+      <li>{{icon:auto}}<span>A floating preview follows the caret, and the line with a mistake is underlined</span></li>
+      <li>{{icon:download}}<span>Copy one as SVG, download it as PNG, or open it full screen</span></li>
+      <li>{{icon:check}}<span>Drawn by the editor itself, with no internet. The same text also draws on GitHub and GitLab.</span></li>
+    </ul>
+    <a class="f-more" href="../using/diagrams.html">Diagrams, in the documentation</a>
+  </div>
+  {{shot:diagram|A state diagram being written, with its drawing in a floating preview}}
+</div></section>
+
+<section class="f-part" id="everyday"><div class="f-wrap">
+  <div class="f-intro"><h2>Everyday work, made short</h2></div>
+  <div class="f-grid">
+    <div><h3>Paste from anywhere</h3><p>Text from Word, Google Docs or a web page arrives as clean Markdown, with its headings, lists and tables.</p></div>
+    <div><h3>Pictures</h3><p>Paste or drop one. It is saved in a folder beside the page and linked. Click it in the preview to zoom.</p></div>
+    <div><h3>Tables</h3><p><kbd>Tab</kbd> moves between cells, and one shortcut lines up the columns.</p></div>
+    <div><h3>Tidy the page</h3><p>Format document cleans up the whole page, diagrams included.</p></div>
+    <div><h3>Templates</h3><p>Start meeting notes, decisions or how-tos from a page in the templates folder. Save any page as a new one.</p></div>
+    <div><h3>Today’s note</h3><p>One shortcut opens the page for today, from your own template.</p></div>
+    <div><h3>Go to anything</h3><p><kbd>Ctrl+P</kbd> jumps to a page, a heading or a command by name.</p></div>
+    <div><h3>Find and replace</h3><p>In the page, with whole words, capitals or regular expressions. The sidebar searches every page.</p></div>
+    <div><h3>Tabs and outline</h3><p>Keep several pages open, see a page’s headings beside it, and fold the sections you are not working on.</p></div>
+    <div><h3>Focus mode</h3><p>Hides everything but the page, and dims all but the paragraph you are writing.</p></div>
+    <div><h3>Word goal</h3><p>Set a length and watch your progress. Words and reading time are always in the status line.</p></div>
+    <div><h3>Your keys</h3><p>There are shortcuts for formatting, moving lines, tasks and more, all listed in the editor.</p></div>
+  </div>
+</div></section>
+
+<section class="f-part side" id="links"><div class="f-wrap f-row">
+  <div class="f-say">
+    <h2>Links that survive a tidy-up</h2>
+    <p>Rename a page or move a whole folder, and every link to it is rewritten in the same commit. So are the moved page’s own links and pictures.</p>
+    <p>The link graph shows how the pages hang together, and which ones stand alone. It also comes as a list.</p>
+    <a class="f-more" href="../using/links-pictures-and-tags.html">Links, pictures and tags, in the documentation</a>
+  </div>
+  {{shot:graph|The link graph: pages as dots, the links between them as lines, one page on its own}}
+</div></section>
+
+<section class="f-part" id="slides"><div class="f-wrap f-row flip">
+  <div class="f-say">
+    <h2>The page is also the presentation</h2>
+    <p>Press Present and the page becomes slides: one for each main heading, or wherever you put a dividing line. Diagrams, tables and code come along, and long ones run on over the next slide.</p>
+    <p>There is no second version to keep up to date.</p>
+    <a class="f-more" href="../using/presenting-and-focus.html">Presenting, in the documentation</a>
+  </div>
+  {{shot:slides|The same page as a slide: The pipeline, with its flowchart large on the screen}}
+</div></section>
+
+<section class="f-part side" id="sharing"><div class="f-wrap">
+  <div class="f-intro"><h2>For people who don’t have the editor</h2><p>Take a page, a few pages or everything with you.</p></div>
+  <div class="f-grid">
+    <div><h3>One HTML file</h3><p>The page with its pictures and diagrams inside it, a table of contents, search, and a light and dark theme.</p></div>
+    <div><h3>PDF and paper</h3><p>Printing lays the page out for paper, with whole diagrams and folded parts open.</p></div>
+    <div><h3>Into an email</h3><p>Copy as rich text, and paste it into a message, Word or Google Docs with its formatting.</p></div>
+    <div><h3>Markdown</h3><p>Download one page as <code>.md</code>, or all of them in their folders as a <code>.zip</code>.</p></div>
+    <div><h3>The whole site</h3><p>Every page as static HTML with navigation and search. Put it on any web server, or open it from disk. <a href="../index.html">This documentation</a> is made that way.</p></div>
+  </div>
+  <p class="f-fine"><a class="f-more" href="../using/export-and-print.html">Exporting and printing, in the documentation</a></p>
+</div></section>

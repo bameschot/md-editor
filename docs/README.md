@@ -36,6 +36,8 @@ flowchart LR
 
 The server is Python's standard library and `git`, nothing else: no packages to install, no database, no build step.
 
+For a tour with pictures, and a piece to try, see **[what it does](https://bameschot.github.io/md-editor/features/)**.
+
 Or skip the server: **[the editor in your browser](getting-started/in-your-browser.md)** keeps pages in the browser or in a folder on your disk, with no git and nothing to install. It installs as an app and works offline.
 
 ## Where to go next

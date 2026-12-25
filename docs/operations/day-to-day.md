@@ -22,6 +22,7 @@ In this page, `admin` stands for:
 | Every hour, by itself | `admin check`, which sends a message if something needs attention |
 | When a message comes | [When something is wrong](troubleshooting.md) |
 | Every month | [update](#updating) the editor, Python, git and the system; look at [the dashboard](../reference/dashboard.md) and `admin usage` |
+| Every month, the writers | go through [Documentation health](../using/reading-the-site.md#documentation-health) for pages due for a review and broken links |
 | Every three months | try a backup with `restore --test`; send yourself a test message; go through `admin users` for people who left |
 | Every year | put a backup back on another machine, for practice; read [Before going live](../security/operating-safely.md#before-going-live) again |
 

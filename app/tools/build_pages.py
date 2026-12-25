@@ -23,6 +23,10 @@ reaches the published site. --allow-broken builds anyway.
 The standalone editor (build_standalone.py: the editor with no server, an installable web app that
 keeps pages in the browser or a folder on disk) is built into app/ beside the pages, so the site
 publishes it at <site>/app/. --no-app leaves it out.
+
+The feature site (build_features.py: what the docs editor does, for people who are looking for one)
+goes into features/, with pictures of the app taken here. Only for the editor's own documentation:
+with another --src, or without the app it takes files from, it is left out, and with --no-features.
 """
 
 import argparse
@@ -39,7 +43,8 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import build_standalone  # noqa: E402  (beside this file)
+import build_features  # noqa: E402  (beside this file)
+import build_standalone  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 BROKEN = ('title="Not part of this export"', "(picture not found)")
@@ -165,6 +170,7 @@ def main() -> None:
     ap.add_argument("--locale", default="en-GB", help="the language dates are written in")
     ap.add_argument("--allow-broken", action="store_true", help="build even with links or pictures that go nowhere")
     ap.add_argument("--no-app", action="store_true", help="leave out the standalone editor (app/)")
+    ap.add_argument("--no-features", action="store_true", help="leave out the feature site (features/)")
     args = ap.parse_args()
     if "/" in args.name or args.name.startswith("."):
         raise SystemExit("--name can't contain / or start with a dot")
@@ -201,6 +207,10 @@ def main() -> None:
         print("\n".join(broken), file=sys.stderr)
         if not args.allow_broken:
             raise SystemExit(f"{len(broken)} broken links or pictures (--allow-broken builds anyway)")
+    if not (args.no_app or args.no_features) and args.src.resolve() == ROOT / "docs":
+        if (out / "features").exists():
+            raise SystemExit("the documentation has its own features/ folder, where the feature site goes: rename it or use --no-features")
+        print(f"Built the feature site ({len(build_features.build(out, start_server))} pages) into {out / 'features'}")
 
 
 if __name__ == "__main__":

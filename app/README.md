@@ -10,6 +10,8 @@ Status: **all eight phases of the plan are done**: the server, login, self-regis
 
 **[The standalone editor](standalone/README.md)** is the same editor with no server: an installable web app that keeps pages in the browser (a folder of files in IndexedDB) or in a folder on disk, with no git, login or site. `tools/build_standalone.py` builds it as static files; the Pages build publishes it at `app/` beside the documentation.
 
+**The feature site** (`features/`) shows what the editor does to people who are looking for one. `tools/build_features.py` builds it, with pictures of the app taken by `tools/feature_shots.py`; see [Publish this site](../docs/reference/publish-this-site.md).
+
 ## Requirements
 
 - Linux or macOS (on Windows: WSL, or the `Dockerfile` at the repository's top)
@@ -126,7 +128,7 @@ The browser tests use Playwright, a test-only dependency, and are skipped when i
 
 ```sh
 python3 -m venv .venv-test && .venv-test/bin/pip install playwright && .venv-test/bin/playwright install chromium
-.venv-test/bin/python -m unittest app.tests.test_browser app.tests.test_standalone
+.venv-test/bin/python -m unittest app.tests.test_browser app.tests.test_standalone app.tests.test_features
 ```
 
 ### At scale
@@ -146,9 +148,10 @@ DE_SCALE=huge python3 -m unittest -v app.tests.test_scale # 60 editors, 20,000 p
 - `server/`: the Python server: `app.py` (routes and request rules), `httpserver.py` (the hardened HTTP/TLS layer), `auth.py` (login and registration), `hosts.py` (host adapters: identity, role, pull requests), `tokenstore.py`, `sessions.py`, `accounts.py` (invites, keys, secrets), `users.py` (mirror and users file), `gitrun.py` (safe git calls), `cli.py`
 - `server/files.py` (the guarded file layer), `server/workspace.py` (working copies and per-user editor state), `server/gitcore.py` (autocommits, branches, backup pushes, fetches, updates, conflicts, publishing) and `server/events.py` (each user's event stream)
 - `server/presence.py` (who has which page open), `server/quota.py` (disk room per editor)
-- `server/site.py` (the site's nav, pages, search, backlinks and the data for the HTML export: one index of main, shared, with each editor's drafts laid over it), `server/mdindex.py` (what the index reads from a page) and `server/relink.py` (link rewriting on moves)
+- `server/site.py` (the site's nav, pages, search, backlinks and the data for the HTML export: one index of main, shared, with each editor's drafts laid over it), `server/mdindex.py` (what the index reads from a page), `server/upkeep.py` (documentation health, what changed on main, and where moved pages went, from the front matter and git's history) and `server/relink.py` (link rewriting on moves)
 - `web/`: the browser side (ES modules, no build step): `app.js` (login), `site/` (the documentation site; `site/export.js` its static HTML export), `editor/` (the ported editor, see [its README](web/editor/README.md)); `editor.html` holds both the site and the editor (whose modules are loaded on the first **Edit**), `site.html` is the viewers' page
 - `standalone/`: the editor without a server: stand-ins for the modules that talk to it (`backend.js`, `api.js`, `git.js`, `presence.js`, `offline.js`), browser storage (`idbfs.js`), and the files that make it installable (`boot.js`, `sw.js`, `manifest.json`, icons)
+- `features/`: the feature site's pages, template and styles, and the handbook on its pictures (`demo/`).
 - `tools/port_editor.py`: the record of how md-editor was ported; `tools/build_pages.py`: builds the documentation site (`docs/`) with the editor's own export, for GitHub Pages (needs Playwright, like the browser tests), and the standalone editor beside it; `tools/build_standalone.py`: builds the standalone editor alone (standard library only)
 - `tests/`: unit, integration and browser tests
 - `docs/`: [running it](docs/running.md), the configuration example and security notes

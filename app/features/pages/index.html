@@ -1,0 +1,129 @@
+title: Docs editor: features
+nav: Overview
+description: Docs editor turns a git repository of Markdown files into a site your team reads and an editor everyone can use. It saves, merges and publishes for you.
+---
+<div class="f-top"><div class="f-wrap">
+  <h1>Team documentation in git, without anyone typing git</h1>
+  <p class="f-lead">Docs editor turns a repository of Markdown files into a site your team reads and an editor everyone can use. Saving, merging and publishing are taken care of.</p>
+  <div class="f-acts"><a class="btn primary" href="../app/index.html">Try the editor in your browser</a><a class="btn" href="../index.html">Read the documentation</a></div>
+  <p class="f-fine">Free and open source. Nothing to sign up for.</p>
+</div></div>
+<div class="f-hero"><div class="f-wrap">{{shot:editor|The editor in split view: Markdown on the left, the finished page with a flowchart on the right, the repository’s pages in the sidebar}}</div></div>
+
+<section class="f-part side" id="try"><div class="f-wrap">
+  <div class="f-intro">
+    <h2>Try it here: type, and watch the page change</h2>
+    <p>This is the editor’s own Markdown and diagram code, running on this page. The full editor adds suggestions, colours, tables, templates and much more.</p>
+  </div>
+  <div class="f-try">
+    <div class="f-try-bar"><div class="seg" role="group" aria-label="Example">
+      <button type="button" data-example="page" aria-pressed="true" disabled>A page</button>
+      <button type="button" data-example="sequence" aria-pressed="false" disabled>Sequence diagram</button>
+      <button type="button" data-example="table" aria-pressed="false" disabled>Table</button>
+      <button type="button" data-example="code" aria-pressed="false" disabled>Code</button>
+    </div></div>
+    <textarea id="tryText" aria-label="Markdown" spellcheck="false" autocomplete="off"># Releasing
+
+We release on weekdays, **before three o'clock**.
+Then somebody is around if it goes wrong.
+
+```mermaid
+flowchart LR
+    merge([Merge]) --> build[Build]
+    build --> tests{Tests pass?}
+    tests -- yes --> live([Live])
+    tests -- no --> fix[Fix it first]
+```
+
+- [x] Somebody else has looked at it
+- [ ] The on-call person knows
+
+> [!TIP]
+> Rolling back takes about a minute.
+</textarea>
+    <div class="f-try-out" tabindex="0" role="region" aria-label="The page"><div class="md" id="tryOut"><p>The page appears here when scripts can run.</p></div></div>
+  </div>
+</div></section>
+
+<section class="f-part"><div class="f-wrap f-row">
+  <div class="f-say">
+    <h2>Writing that helps you along</h2>
+    <p>You write plain Markdown, and never have to remember its syntax.</p>
+    <ul class="f-points">
+      <li>{{icon:command}}<span>Type <kbd>/</kbd> for tables, callouts, code and diagrams</span></li>
+      <li>{{icon:graph}}<span>Six kinds of diagram, drawn while you type</span></li>
+      <li>{{icon:image}}<span>Paste from Word, Google Docs or a web page, pictures included</span></li>
+      <li>{{icon:present}}<span>Show any page as slides</span></li>
+    </ul>
+    <a class="f-more" href="writing.html">All about writing</a>
+  </div>
+  {{shot:diagram|Writing a state diagram: the drawing floats beside the text and follows every change}}
+</div></section>
+
+<section class="f-part side"><div class="f-wrap f-row flip">
+  <div class="f-say">
+    <h2>A site people like to read</h2>
+    <p>The repository is the site. Folders are the navigation, and there is nothing to generate or deploy.</p>
+    <ul class="f-points">
+      <li>{{icon:search}}<span>Search in every page, tags, and the pages that link to each one</span></li>
+      <li>{{icon:bell}}<span>What’s new, and pages you follow</span></li>
+      <li>{{icon:check}}<span>Owners, review dates and a list of what needs attention</span></li>
+      <li>{{icon:link}}<span>Old addresses that keep working when a page moves</span></li>
+    </ul>
+    <a class="f-more" href="reading.html">All about reading</a>
+  </div>
+  {{shot:page|A page on the site, with navigation, a table of contents, a sequence diagram and a notice that its review is due}}
+</div></section>
+
+<section class="f-part"><div class="f-wrap f-row">
+  <div class="f-say">
+    <h2>Git does its work, unseen</h2>
+    <p>Everyone has a draft of their own. When two people change the same paragraph, they see both versions as finished pages and pick.</p>
+    <ul class="f-points">
+      <li>{{icon:auto}}<span>Commits by itself, on a draft branch per person</span></li>
+      <li>{{icon:branch}}<span>Publishes through a pull request, under your host’s rules</span></li>
+      <li>{{icon:history}}<span>Every version of every page, to compare and restore</span></li>
+      <li>{{icon:restore}}<span>Keeps going when the connection drops</span></li>
+    </ul>
+    <a class="f-more" href="teamwork.html">All about working together</a>
+  </div>
+  {{shot:conflict|Two versions of a flowchart side by side, yours and the one on main, with buttons to use either or both}}
+</div></section>
+
+<section class="f-part side"><div class="f-wrap">
+  <div class="f-intro">
+    <h2>Three ways to use it</h2>
+    <p>It is the same editor each time, and the same plain files. You can start with one and move to another.</p>
+  </div>
+  <div class="f-tablebox f-stack"><table>
+    <thead><tr><td></td><th scope="col">In your browser</th><th scope="col">On your machine</th><th scope="col">On a server</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">For</th><td data-l="In your browser">trying it, and notes of your own</td><td data-l="On your machine">you, on a repository you already have</td><td data-l="On a server">a team</td></tr>
+      <tr><th scope="row">Pages are kept in</th><td data-l="In your browser">the browser, or a folder on your disk</td><td data-l="On your machine">your git checkout</td><td data-l="On a server">GitHub, GitLab, Gitea, Forgejo, Azure DevOps, or the server itself</td></tr>
+      <tr><th scope="row">Git</th><td data-l="In your browser">no</td><td data-l="On your machine">as you, with your own credentials</td><td data-l="On a server">as each person, with their own token</td></tr>
+      <tr><th scope="row">Site to read</th><td data-l="In your browser">no</td><td data-l="On your machine">yes, for you</td><td data-l="On a server">yes, for everyone who may read</td></tr>
+      <tr><th scope="row">Needs</th><td data-l="In your browser">a browser</td><td data-l="On your machine">Python 3.14 and git</td><td data-l="On a server">Python 3.14 and git, or Docker</td></tr>
+    </tbody>
+  </table></div>
+  <p class="f-fine"><a class="f-more" href="running.html">What it takes to run it</a></p>
+</div></section>
+
+<section class="f-part"><div class="f-wrap f-row">
+  <div class="f-say">
+    <h2>Your pages never depend on it</h2>
+    <p>What you get is folders of ordinary <code>.md</code> files and pictures. They read just as well on GitHub or GitLab, open in any other editor, and carry nothing that only this one understands unless you choose to use it.</p>
+    <p>If you ever stop using Docs editor, there is nothing to export: clone the repository and carry on.</p>
+  </div>
+  <pre class="f-code" aria-label="A documentation repository"><code>handbook/
+├── README.md              the start page
+├── start/
+│   ├── README.md          the folder's own page
+│   ├── first-week.md
+│   ├── setup.md
+│   └── assets/
+│       └── screenshot.png
+├── ops/
+│   ├── releasing.md
+│   └── on-call.md
+└── templates/             pages to start from</code></pre>
+</div></section>
