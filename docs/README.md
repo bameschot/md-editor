@@ -45,6 +45,7 @@ Or skip the server: **[the editor in your browser](getting-started/in-your-brows
 | try it on a repository you have | [Run it on your machine](getting-started/run-on-your-machine.md) |
 | try the editor with nothing to install | [Use it in your browser](getting-started/in-your-browser.md) |
 | set it up for a team | [Run a server](getting-started/run-a-server.md) |
+| set it up and look after it, in any situation | [Setup and operations guide](operations/README.md) |
 | learn the editor | [Using the editor](using/README.md) |
 | organise a documentation repository | [The documentation repository](repository/README.md) |
 | understand what happens in git | [Working with git](git/README.md) |

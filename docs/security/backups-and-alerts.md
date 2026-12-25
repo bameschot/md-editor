@@ -41,7 +41,7 @@ The server keeps running. While someone's folder is read, that person's saves wa
 
 ```sh
 cd /srv/docs-editor/app-src
-sudo -u docs-editor python3 -m app admin -c /srv/docs-editor/docs-editor.toml backup /srv/docs-editor/backups
+sudo -u docs-editor python3.14 -m app admin -c /srv/docs-editor/docs-editor.toml backup /srv/docs-editor/backups
 ```
 
 **Docker**
@@ -55,7 +55,7 @@ It prints the name of the file, such as `docs-editor-20261225-021700.tar.gz`. No
 **systemd**
 
 ```sh
-sudo -u docs-editor python3 -m app admin -c /srv/docs-editor/docs-editor.toml restore /srv/docs-editor/backups/docs-editor-20261225-021700.tar.gz --test
+sudo -u docs-editor python3.14 -m app admin -c /srv/docs-editor/docs-editor.toml restore /srv/docs-editor/backups/docs-editor-20261225-021700.tar.gz --test
 ```
 
 **Docker**
@@ -84,10 +84,13 @@ This keeps the last 14 backups. A backup is as large as the data folder or a lit
 
 ```text
 MAILTO=you@example.com
-17 2 * * * docs-editor cd /srv/docs-editor/app-src && python3 -m app admin -c /srv/docs-editor/docs-editor.toml backup /srv/docs-editor/backups --keep 14 --quiet
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+17 2 * * * docs-editor cd /srv/docs-editor/app-src && python3.14 -m app admin -c /srv/docs-editor/docs-editor.toml backup /srv/docs-editor/backups --keep 14 --quiet
 ```
 
-**Docker**: the same file, with this line instead:
+(Without the `PATH` line cron looks only in `/usr/bin` and `/bin`, and may not find Python 3.14.)
+
+**Docker**: the same file, with this as its last line instead:
 
 ```text
 17 2 * * * root cd /srv/md-editor/deploy/docker && docker compose exec -T docs-editor python -m app admin -c /config/docs-editor.toml backup /backups --keep 14 --quiet
@@ -132,7 +135,7 @@ It ends with exit code 1 if there is anything. Try it by hand first; it should s
 **systemd**
 
 ```text
-5 * * * * docs-editor cd /srv/docs-editor/app-src && python3 -m app admin -c /srv/docs-editor/docs-editor.toml check --backups /srv/docs-editor/backups --quiet
+5 * * * * docs-editor cd /srv/docs-editor/app-src && python3.14 -m app admin -c /srv/docs-editor/docs-editor.toml check --backups /srv/docs-editor/backups --quiet
 ```
 
 **Docker**
@@ -152,7 +155,7 @@ out=$("$@" 2>&1) && exit 0
 curl -fsS --max-time 20 --data-binary "docs editor: ${out:-the check failed}" https://ntfy.example.com/docs-editor
 ```
 
-Make it executable (`sudo chmod 755 /usr/local/bin/docs-editor-alert`), and put its full path before the command in both cron lines, right after the `&&`: `&& /usr/local/bin/docs-editor-alert python3 -m app …`. The messages hold no page text, names or secrets. Try it:
+Make it executable (`sudo chmod 755 /usr/local/bin/docs-editor-alert`), and put its full path before the command in both cron lines, right after the `&&`: `&& /usr/local/bin/docs-editor-alert python3.14 -m app …`. The messages hold no page text, names or secrets. Try it:
 
 ```sh
 docs-editor-alert sh -c "echo a test; exit 1"
@@ -177,7 +180,7 @@ The server must be stopped, and what it has now is kept: `--replace` moves it in
 ```sh
 sudo systemctl stop docs-editor
 cd /srv/docs-editor/app-src
-sudo -u docs-editor python3 -m app admin -c /srv/docs-editor/docs-editor.toml restore /srv/docs-editor/backups/docs-editor-20261225-021700.tar.gz --replace
+sudo -u docs-editor python3.14 -m app admin -c /srv/docs-editor/docs-editor.toml restore /srv/docs-editor/backups/docs-editor-20261225-021700.tar.gz --replace
 sudo systemctl start docs-editor
 ```
 

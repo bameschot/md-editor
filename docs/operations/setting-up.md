@@ -1,0 +1,381 @@
+---
+order: 1
+tags: [operations]
+---
+# Set it up
+
+One recipe for each situation. `docs.example.com` stands for your host name, and `<you>` for the account or organisation that has the docs editor's source.
+
+## On your own machine
+
+For yourself, on a checkout you already have. You need Python 3.14, git, and Linux, macOS or WSL.
+
+```sh
+git clone https://github.com/<you>/md-editor.git
+cd md-editor
+python3.14 -m app local ~/path/to/docs-checkout
+```
+
+It opens your browser with a link that works once, for one minute. Ctrl-C stops it, after committing what was waiting. Nobody else can reach it, git runs as you, and there is nothing to back up but your own checkout. More: [Run it on your machine](../getting-started/run-on-your-machine.md).
+
+**On Windows**, install WSL, then do the same in its terminal. Keep the checkout inside WSL (`~/docs`), not under `/mnt/c`, where git is slow.
+
+### On another machine, through SSH
+
+The checkout is on a development machine you reach with SSH. Start the editor there on a fixed port:
+
+```sh
+python3.14 -m app local ~/docs --port 52817 --no-browser
+```
+
+On your own computer, forward **the same** port number, because the editor accepts only addresses with its own port:
+
+```sh
+ssh -N -L 52817:127.0.0.1:52817 you@devmachine
+```
+
+Set up the tunnel first, then start the editor and open the link it prints within a minute.
+
+## In the browser, without a server
+
+The editor alone, with no git: pages stay in the browser or in a folder on the person's own disk. People can use [the public copy](https://bameschot.github.io/md-editor/app/), or one of your own:
+
+```sh
+python3.14 app/tools/build_standalone.py --out /var/www/docs-editor-app
+```
+
+Any web server that serves these files over HTTPS will do. With nginx, inside its `server` block:
+
+```nginx
+root /var/www/docs-editor-app;
+location / {
+    add_header Cache-Control no-cache;   # so that a new version is seen at the next start
+}
+```
+
+To update it, build it again into the same folder. There is nothing to back up on the server, because no page ever reaches it. Tell people that **their pages are only on their own device**: clearing the browser's data deletes them. More: [Use it in your browser](../getting-started/in-your-browser.md).
+
+## A Linux server for a team
+
+### 1. Python and git
+
+```sh
+git --version          # 2.38 or newer
+python3.14 --version
+```
+
+If your system has Python 3.14, install it from there. Ubuntu 24.04 and Debian 13, for example, come with an older one. Then put 3.14 beside it with [uv](https://docs.astral.sh/uv/); the system's own Python stays as it is:
+
+```sh
+sudo env UV_PYTHON_INSTALL_DIR=/opt/python uv python install --no-bin 3.14
+sudo ln -s /opt/python/cpython-3.14-linux-x86_64-gnu/bin/python3.14 /usr/local/bin/python3.14
+```
+
+(On ARM machines the folder has `aarch64` in its name: see `ls /opt/python`.)
+
+### 2. A user and its folders
+
+```sh
+sudo useradd --system --create-home --home-dir /srv/docs-editor docs-editor
+sudo chmod 755 /srv/docs-editor
+sudo -u docs-editor git clone https://github.com/<you>/md-editor.git /srv/docs-editor/app-src
+sudo install -d -o docs-editor -g docs-editor -m 700 /srv/docs-editor/data /srv/docs-editor/certs /srv/docs-editor/backups
+```
+
+### 3. The configuration
+
+Put one of these in `/srv/docs-editor/docs-editor.toml`.
+
+**A repository on a git host:**
+
+```toml
+[server]
+public_hosts = ["docs.example.com"]
+tls_cert = "certs/fullchain.pem"
+tls_key = "certs/privkey.pem"
+data_dir = "data"
+
+[upstream]
+kind = "github"        # or gitlab, gitea (also Forgejo), azure
+url = "https://github.com/acme/handbook.git"
+branch = "main"
+```
+
+**A repository the server keeps itself:** the same, with this instead of `[upstream]` above:
+
+```toml
+[upstream]
+kind = "hosted"
+```
+
+If a reverse proxy serves HTTPS, leave out the two `tls_` lines and add the ones from [Behind a reverse proxy](https-and-networks.md#behind-a-reverse-proxy). All settings are in [Configuration](../reference/configuration.md).
+
+### 4. The certificate
+
+Put the certificate and its key in `/srv/docs-editor/certs`. [HTTPS, proxies and networks](https-and-networks.md#the-server-serves-https-itself) shows how to get one that renews itself. Then see what the configuration means:
+
+```sh
+cd /srv/docs-editor/app-src
+sudo -u docs-editor python3.14 -m app check-config -c /srv/docs-editor/docs-editor.toml
+```
+
+### 5. Start it
+
+The source has [a hardened unit file](../security/operating-safely.md#a-systemd-service). Check that the path of Python in it is what `command -v python3.14` prints.
+
+```sh
+sudo cp /srv/docs-editor/app-src/deploy/systemd/docs-editor.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now docs-editor
+systemctl status docs-editor
+```
+
+The server listens on port 8443. For the usual port 443, choose one:
+
+- a reverse proxy in front;
+- `port = 443` in the configuration, and the two `CAP_NET_BIND_SERVICE` lines in the unit switched on. The server still isn't root.
+
+Open that one port in the firewall and nothing else, then ask from another machine:
+
+```sh
+curl https://docs.example.com/healthz      # {"ok": true}
+```
+
+### 6. The repository
+
+**On a git host:**
+
+- The repository must exist, with at least one commit on `main`.
+- Publishing uses a pull request that is **squash-merged**, so squash merging must be allowed in the repository's settings.
+- Protecting `main` is fine. If it needs reviews, people tick **Leave the pull request open for review** when they publish, and it is merged on the host. An editor's first login adds them to `.docs-editor/users.json` on `main`; that then needs a merged pull request as well.
+- Give people write access to edit, or read access to read.
+
+**Kept by the server:** it starts empty. To bring pages along, do it **before the first start**, or with the server stopped and an empty `data/repos`. On your own computer:
+
+```sh
+git -C ~/handbook bundle create docs.bundle main
+```
+
+Copy `docs.bundle` to `/srv/docs-editor/`, then on the server:
+
+```sh
+cd /srv/docs-editor
+sudo -u docs-editor sh -c 'umask 077; mkdir -p data/repos; git clone --bare --branch main docs.bundle data/repos/docs.git'
+```
+
+### 7. Let people in, and finish
+
+- **On a git host**, send people the address, and [the rights their token needs](../git/hosts.md#tokens-each-host-needs).
+- **Kept by the server**, make an invite code for each person. It works once, for 72 hours:
+
+  ```sh
+  cd /srv/docs-editor/app-src
+  sudo -u docs-editor python3.14 -m app admin -c /srv/docs-editor/docs-editor.toml invite
+  ```
+
+Log in yourself, change a page and publish it. Then [set up backups, logs and alerts](../security/backups-and-alerts.md), and go through the list [before going live](../security/operating-safely.md#before-going-live).
+
+## Docker
+
+[Run it with Docker](../getting-started/run-with-docker.md) has the steps: edit `docs-editor.toml`, put the certificate in `certs/`, make the `backups` folder, and run `docker compose up -d --build` in `deploy/docker`. What to know besides:
+
+- **Your own changes** to the Compose file belong in `compose.override.yaml` beside it. Docker reads it by itself, and `git pull` never touches it.
+- **Ports go around the firewall.** A port that Docker publishes is reachable from outside even when `ufw` blocks it. To keep it on the machine, publish it as `127.0.0.1:8443:8443`.
+- **To bring a repository along**, before the first start, with `docs.bundle` made as above and put in `backups/`, readable for everyone:
+
+  ```sh
+  docker compose run --rm --entrypoint sh docs-editor -c 'umask 077; mkdir -p /data/repos; git clone --bare --branch main /backups/docs.bundle /data/repos/docs.git'
+  ```
+
+- **Your data in a folder** instead of a volume: `/srv/docs-data:/data`. The folder itself must belong to user 10001 (`sudo install -d -o 10001 -g 10001 -m 700 /srv/docs-data`).
+
+### Docker with Caddy, which gets the certificate itself
+
+The machine must be reachable from the internet on ports 80 and 443. Put this in `deploy/docker/compose.override.yaml`:
+
+```yaml
+services:
+  docs-editor:
+    ports: !reset []        # only Caddy reaches it
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+volumes:
+  caddy:
+```
+
+`deploy/docker/Caddyfile`:
+
+```text
+docs.example.com {
+    request_body {
+        max_size 25MB
+    }
+    reverse_proxy docs-editor:8443
+}
+```
+
+In `docs-editor.toml`, remove `tls_cert` and `tls_key`, and add under `[server]`:
+
+```toml
+proxy = true
+trusted_proxies = ["172.30.0.0/24"]
+```
+
+### Behind a proxy that runs on the machine itself
+
+`compose.override.yaml`:
+
+```yaml
+services:
+  docs-editor:
+    ports: !override ["127.0.0.1:8443:8443"]
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+```
+
+The configuration is the same as with Caddy above: the container sees the machine's proxy as the first address of that network. The proxy passes everything on to `http://127.0.0.1:8443`.
+
+## Kubernetes
+
+It is one pod with one volume. This manifest runs it behind your ingress, which serves HTTPS:
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: docs-editor
+data:
+  docs-editor.toml: |
+    [server]
+    public_hosts = ["docs.example.com"]
+    proxy = true
+    trusted_proxies = ["10.0.0.0/8"]   # the network your ingress pods are in
+    data_dir = "/data/editor"          # a folder in the volume, not the volume itself
+    [upstream]
+    kind = "github"
+    url = "https://github.com/acme/handbook.git"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: docs-editor
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 50Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: docs-editor
+spec:
+  replicas: 1                # never more: one server per data folder
+  strategy:
+    type: Recreate           # the old pod stops before the new one starts
+  selector:
+    matchLabels: {app: docs-editor}
+  template:
+    metadata:
+      labels: {app: docs-editor}
+    spec:
+      terminationGracePeriodSeconds: 180   # on stop it commits what was waiting
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: docs-editor
+          image: registry.example.com/docs-editor:2026-12-25
+          ports:
+            - containerPort: 8443
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8443}
+          livenessProbe:
+            httpGet: {path: /healthz, port: 8443}
+            initialDelaySeconds: 60
+            timeoutSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests: {cpu: 500m, memory: 512Mi}
+            limits: {memory: 2Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: docs-editor}
+        - name: config
+          configMap: {name: docs-editor}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: docs-editor
+spec:
+  selector: {app: docs-editor}
+  ports:
+    - port: 80
+      targetPort: 8443
+```
+
+- **The image:** there is no published one. Build it from the `Dockerfile` in the source and push it to your own registry.
+- **The volume:** block storage (`ReadWriteOnce`), not NFS.
+- **`trusted_proxies`** has to cover the ingress pods' addresses. If it doesn't, everyone gets "this server is reached through its proxy".
+- **The ingress** needs what [any proxy](https-and-networks.md#any-other-proxy) needs. With ingress-nginx, these annotations: `nginx.ingress.kubernetes.io/proxy-body-size: 25m`, `proxy-read-timeout: "3600"` and `proxy-buffering: "off"` (with the same beginning).
+- **A network policy** that lets only the ingress reach the pod is a good second lock.
+- **Admin commands:** `kubectl exec deploy/docs-editor -- python -m app admin -c /config/docs-editor.toml invite`
+- **A changed configuration** needs a new start: `kubectl rollout restart deploy/docs-editor`.
+- **Backups:** mount a second volume at `/backups`, writable for group 10001, and run `admin backup /backups --keep 14 --quiet` every night with `kubectl exec` from a scheduler you have. A snapshot of the data volume works too, because it holds everything as it was at one moment, but keep it as private as the server.
+
+## Without internet
+
+The server needs the internet only to reach a git host. In a closed network, use `kind = "hosted"`, or a GitLab, Gitea or Forgejo that is inside it. The editor loads nothing from elsewhere: diagrams, icons and fonts come from the server. Only pictures that a page links to on another site don't show.
+
+- **Bring in** the source (as a `git bundle`), Python 3.14 and git. With Docker, build the image where there is internet, `docker save docs-editor | gzip > docs-editor.tar.gz`, and `docker load` it inside.
+- **The certificate** comes from [your own authority](https-and-networks.md#only-on-a-private-network).
+- **Alerts** go to a mail server or a chat inside the network.
+- **Updates** don't come by themselves: agree on who carries them in, and how often.
+
+## Several repositories
+
+One server serves one repository. For another one, run a second server beside it with its own data folder, configuration, port (`port = 8444`), backups and **host name**. Don't tell them apart by port only: browsers share cookies between the ports of a name, so logging in to one would log you out of the other.
+
+- **Linux:** a second user and home folder (`/srv/handbook-editor`) and a copy of the unit file with the new paths. That also keeps the two apart if something goes wrong in one of them.
+- **Docker:** a second copy of `deploy/docker`, with `docker compose -p handbook …` in every command.
+
+A reverse proxy in front lets them share port 443, with one block for each name.
+
+## Only for reading
+
+- **People with read access on the git host** can log in as viewers and read the site from `main`, always up to date.
+- **For everyone else**, make static pages. Any editor can press **Download as HTML** and unzip the result on a web server. To do it by itself after every change, let your CI build them. This needs Playwright on the build machine:
+
+  ```sh
+  python3.14 app/tools/build_pages.py --src ~/handbook --out ~/handbook-site --name Handbook --no-app
+  ```
+
+  The result is plain files with search included. They have no login: whoever can open the web server can read them. See [Publish this site](../reference/publish-this-site.md).

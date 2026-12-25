@@ -6,7 +6,7 @@ order: 2
 The admin commands work on the server's data folder directly, so run them as the service's user. The server can keep running.
 
 ```sh
-sudo -u docs-editor python3 -m app admin -c docs-editor.toml <command>
+sudo -u docs-editor python3.14 -m app admin -c docs-editor.toml <command>
 ```
 
 | Command | Does |

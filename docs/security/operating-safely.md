@@ -14,9 +14,9 @@ What an administrator does to keep a server safe: how to run it, what it limits,
 
 ## TLS
 
-The server speaks HTTPS itself, TLS 1.2 or newer. It listens on 8443 by default so it never needs root; forward 443 to it if you want the plain address. A renewed certificate is picked up within a minute, or at once on `systemctl reload` (SIGHUP), without a restart; a pair that doesn't load is logged and the old one stays.
+The server speaks HTTPS itself, TLS 1.2 or newer. It listens on 8443 by default so it never needs root; for the plain address, forward 443 to it, or set `port = 443` and give the service that one right ([the unit](#a-systemd-service) has the lines). A renewed certificate is picked up within a minute, or at once on `systemctl reload` (SIGHUP), without a restart; a pair that doesn't load is logged and the old one stays.
 
-Or put it behind a reverse proxy that serves HTTPS (`proxy = true`). Then only the `trusted_proxies` may connect, only requests the proxy received over HTTPS pass, and the client address comes from `X-Forwarded-For`, counted from the proxy's end so a client can't choose it. Set the proxy to replace that header rather than add to it. The browser still sees HTTPS, so the cookie keeps `__Host-` and `Secure`. [Running it](../reference/configuration.md#server) has the settings; `app/docs/running.md` has nginx and Caddy examples.
+Or put it behind a reverse proxy that serves HTTPS (`proxy = true`). Then only the `trusted_proxies` may connect, only requests the proxy received over HTTPS pass, and the client address comes from `X-Forwarded-For`, counted from the proxy's end so a client can't choose it. Set the proxy to replace that header rather than add to it. The browser still sees HTTPS, so the cookie keeps `__Host-` and `Secure`. [HTTPS, proxies and networks](../operations/https-and-networks.md#behind-a-reverse-proxy) has examples for nginx, Caddy, Apache and others.
 
 ### Reachable from the whole internet
 
@@ -27,18 +27,21 @@ The server doesn't limit how many connections one address may have, because ever
 
 ## A systemd service
 
-`/etc/systemd/system/docs-editor.service`:
+`deploy/systemd/docs-editor.service` in the source, to copy to `/etc/systemd/system/`:
 
 ```ini
+# The docs editor as a systemd service: see docs/operations/setting-up.md.
+# Copy it to /etc/systemd/system/, then: systemctl daemon-reload && systemctl enable --now docs-editor
 [Unit]
 Description=Docs editor
+Wants=network-online.target
 After=network-online.target
 
 [Service]
 User=docs-editor
 WorkingDirectory=/srv/docs-editor/app-src
-ExecStart=/usr/bin/python3 -m app serve -c /srv/docs-editor/docs-editor.toml
-# The same with several workers: the server starts and watches them itself.
+# Python 3.14 or newer: what `command -v python3.14` prints.
+ExecStart=/usr/local/bin/python3.14 -m app serve -c /srv/docs-editor/docs-editor.toml
 Restart=on-failure
 # On stop (SIGTERM) it commits what was waiting first; give it time to.
 TimeoutStopSec=180
@@ -47,6 +50,9 @@ ExecReload=/bin/kill -HUP $MAINPID
 # Each connection is a thread and an open file: room for max_connections (2000) twice, and git.
 LimitNOFILE=8192
 TasksMax=8192
+# To serve on port 443 itself (server.port = 443), without being root: take the # off these two.
+#AmbientCapabilities=CAP_NET_BIND_SERVICE
+#CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 # Hardening: it needs its own folder, the network and git; nothing else.
 NoNewPrivileges=true
 ProtectSystem=strict
@@ -247,10 +253,10 @@ With a tool of your own, copy `data_dir` while the service is stopped, or from a
 
 ## Upgrading
 
-Stop the service (it commits what was waiting), update the code, start it again. Sessions, drafts and settings carry over. Run the test suite of the new version, isolation tests included, before you do:
+Stop the service (it commits what was waiting), update the code, start it again. Sessions, drafts and settings carry over. [Updating](../operations/day-to-day.md#updating) has the commands, and the way back. Run the test suite of the new version, isolation tests included, before you do:
 
 ```sh
-python3 -m unittest discover -s app/tests -t .
+python3.14 -m unittest discover -s app/tests -t .
 ```
 
 ## Before going live

@@ -119,5 +119,5 @@ format = "text"
 
 - Linux or macOS. On Windows, use WSL or [Docker](../getting-started/run-with-docker.md).
 - Python 3.14 or newer, with `hashlib.scrypt` (every normal build has it). The free-threaded build, `python3.14t`, works too and handles [more people at once](../security/operating-safely.md#python-without-the-gil).
-- `git` on the `PATH`.
+- `git` 2.38 or newer on the `PATH`.
 - For a server: a TLS certificate and key, or a reverse proxy that serves HTTPS.

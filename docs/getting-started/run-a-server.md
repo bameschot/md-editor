@@ -5,7 +5,7 @@ order: 2
 
 On a server, the docs editor serves a team over HTTPS. Everyone logs in with their own credentials, and every editor works in a working copy of their own on the server, so nobody sees anyone else's changes before they are published.
 
-This page is the short path. The full set of settings is in [Configuration](../reference/configuration.md), and [Operating it safely](../security/operating-safely.md) covers limits, logs and a checklist before going live. When it runs, [set up backups, logs and alerts](../security/backups-and-alerts.md).
+This page is the short path. For every step in full, and for other situations (a reverse proxy, a private network, Kubernetes, no internet), see the [setup and operations guide](../operations/README.md). The full set of settings is in [Configuration](../reference/configuration.md), and [Operating it safely](../security/operating-safely.md) covers limits, logs and a checklist before going live. When it runs, [set up backups, logs and alerts](../security/backups-and-alerts.md).
 
 One server with 4 cores handles about 1000 people with the editor open, up to about 400 of them typing at the same time: see [How many people it handles](../security/operating-safely.md#how-many-people-it-handles). For more people typing at once, give it [several workers](../security/operating-safely.md#several-workers).
 
@@ -17,7 +17,9 @@ Run the server as its own, unprivileged OS user. It refuses to start as root.
 
 ```sh
 sudo useradd --system --create-home --home-dir /srv/docs-editor docs-editor
+sudo chmod 755 /srv/docs-editor
 sudo -u docs-editor git clone https://github.com/<you>/md-editor.git /srv/docs-editor/app-src
+sudo install -d -o docs-editor -g docs-editor -m 700 /srv/docs-editor/data /srv/docs-editor/certs
 ```
 
 Everything the server writes goes into its data folder, private to that user: files are `0600` and folders `0700`. A data folder that others can open is closed at start-up, with a warning.
@@ -27,10 +29,10 @@ Everything the server writes goes into its data folder, private to that user: fi
 The server speaks HTTPS itself (TLS 1.2 or newer), so it needs a certificate for the host name people use, and its key:
 
 ```sh
-sudo install -o docs-editor -m 600 fullchain.pem privkey.pem /srv/docs-editor/certs/
+sudo install -o docs-editor -g docs-editor -m 600 fullchain.pem privkey.pem /srv/docs-editor/certs/
 ```
 
-The default port is 8443, so the server never needs root. To serve on 443, forward the port (for example with nftables) and list the plain host name in `public_hosts`.
+The default port is 8443, so the server never needs root. To serve on 443, see [Start it](../operations/setting-up.md#5-start-it) in the guide, and list the plain host name in `public_hosts`.
 
 ## 3. Choose where the documentation lives
 
@@ -64,8 +66,10 @@ branch = "main"
 
 ## 5. Start it
 
+From the source folder, `/srv/docs-editor/app-src`:
+
 ```sh
-python3 -m app serve -c /srv/docs-editor/docs-editor.toml
+sudo -u docs-editor python3.14 -m app serve -c /srv/docs-editor/docs-editor.toml
 ```
 
 For production, run it as a systemd service: [Operating it safely](../security/operating-safely.md#a-systemd-service) has a hardened unit file.
@@ -76,7 +80,7 @@ For production, run it as a systemd service: [Operating it safely](../security/o
 - **On a server-hosted repository**, make an invite code for each person:
 
   ```sh
-  sudo -u docs-editor python3 -m app admin -c /srv/docs-editor/docs-editor.toml invite
+  sudo -u docs-editor python3.14 -m app admin -c /srv/docs-editor/docs-editor.toml invite
   ```
 
   They register with it and choose between an access key the server makes for them and a secret of their own.

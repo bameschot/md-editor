@@ -32,7 +32,7 @@ sudo install -o 10001 -g 10001 -m 600 fullchain.pem privkey.pem certs/
 
 A renewed pair, copied there the same way, is picked up within a minute.
 
-**Behind a reverse proxy** that serves HTTPS, leave the certificate out instead: remove `tls_cert` and `tls_key`, set `proxy = true` and `trusted_proxies` to the network the proxy reaches the container from, and publish the port to the proxy only.
+**Behind a reverse proxy** that serves HTTPS, leave the certificate out instead: remove `tls_cert` and `tls_key`, set `proxy = true` and `trusted_proxies` to the network the proxy reaches the container from, and publish the port to the proxy only. The guide has [ready files for this](../operations/setting-up.md#docker-with-caddy-which-gets-the-certificate-itself), with Caddy or with a proxy on the machine itself.
 
 ## 3. Start it
 

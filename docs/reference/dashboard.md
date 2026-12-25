@@ -10,7 +10,7 @@ A page for whoever runs the server, at `https://<your server>/admin/`. It shows 
 It is off until you make a password for it:
 
 ```sh
-sudo -u docs-editor python3 -m app admin -c docs-editor.toml dashboard-password
+sudo -u docs-editor python3.14 -m app admin -c docs-editor.toml dashboard-password
 ```
 
 This prints the user (`admin`) and a random password, once. Open the address and enter them. It works at once, without a restart.

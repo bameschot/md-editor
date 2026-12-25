@@ -28,6 +28,8 @@ The server binds to `127.0.0.1` only, prints a link that works once, for one min
 
 ## On a server
 
+For administrators there is the [setup and operations guide](../../docs/operations/README.md), with a recipe for each way to deploy it. This page is the technical one.
+
 ### 1. A user and a folder
 
 Run the server as its own, unprivileged OS user. It refuses to start as root.
@@ -171,42 +173,7 @@ python3 -m app serve -c /srv/docs-editor/docs-editor.toml
 
 To run it in a container, there is a `Dockerfile` at the repository's top, and a compose file in `deploy/docker/`: see [Run it with Docker](../../docs/getting-started/run-with-docker.md).
 
-As a systemd service, `/etc/systemd/system/docs-editor.service`:
-
-```ini
-[Unit]
-Description=Docs editor
-After=network-online.target
-
-[Service]
-User=docs-editor
-WorkingDirectory=/srv/docs-editor/app-src
-ExecStart=/usr/bin/python3 -m app serve -c /srv/docs-editor/docs-editor.toml
-Restart=on-failure
-# On stop (SIGTERM) it commits what was waiting first; give it time to.
-TimeoutStopSec=180
-# systemctl reload: pick up a renewed certificate now.
-ExecReload=/bin/kill -HUP $MAINPID
-# Each connection is a thread and an open file: room for max_connections (2000) twice, and git.
-LimitNOFILE=8192
-TasksMax=8192
-# Hardening: it needs its own folder, the network and git; nothing else.
-NoNewPrivileges=true
-ProtectSystem=strict
-ProtectHome=true
-ReadWritePaths=/srv/docs-editor/data
-PrivateTmp=true
-PrivateDevices=true
-ProtectKernelTunables=true
-ProtectKernelModules=true
-ProtectControlGroups=true
-RestrictSUIDSGID=true
-LockPersonality=true
-UMask=0077
-
-[Install]
-WantedBy=multi-user.target
-```
+As a systemd service, start from [`deploy/systemd/docs-editor.service`](../../deploy/systemd/docs-editor.service): a hardened unit, with a comment for each setting that needs one. The same text is in [Operating it safely](../../docs/security/operating-safely.md#a-systemd-service) (a test keeps the two equal).
 
 With `ProtectHome=true`, keep the code and data outside `/home`, as above. Then run `sudo systemctl enable --now docs-editor`.
 
