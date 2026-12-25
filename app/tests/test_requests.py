@@ -4,12 +4,13 @@ from nobody in particular, requests that never end, names and texts nothing can 
 import logging
 import os
 import socket
+import threading
 import time
 import unittest
 from unittest import mock
 
 from app.server import httpserver
-from app.server.app import RateLimit, client_network
+from app.server.app import RateLimit, WrongLogins, client_network
 from app.server.mdindex import SUMMARY_DEPTH, parse_summary
 from app.server.quota import ENTRY, folder_size
 from app.server.users import valid_email
@@ -187,6 +188,31 @@ class CountingTest(unittest.TestCase):
         limit = RateLimit(3, 60)
         self.assertEqual([limit.hit(f"2001:db8::{i}") for i in range(4)], [True] * 3 + [False])
         self.assertEqual([limit.hit(f"192.0.2.{i}") for i in range(4)], [True] * 4)
+
+    def test_wrong_logins_tried_all_at_once_dont_get_past_the_limit(self):
+        limit, checked = WrongLogins(3, 60), []
+
+        def login(wrong):
+            place = limit.enter("192.0.2.1")
+            if place is not None:
+                time.sleep(0.02)
+                checked.append(wrong)
+                limit.leave("192.0.2.1", place, wrong)
+
+        def all_at_once(wrong, n):
+            threads = [threading.Thread(target=login, args=(wrong,)) for _ in range(n)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(20)
+
+        all_at_once(False, 12)
+        self.assertEqual(len(checked), 12, "right ones wait for each other, and all get in")
+        all_at_once(True, 12)
+        self.assertEqual(checked.count(True), 3)
+        self.assertIsNone(limit.enter("192.0.2.1"))
+        self.assertIsNotNone(limit.enter("192.0.2.2"), "another address has its own")
+        self.assertEqual(dict(limit.checking), {"192.0.2.2": 1})
 
 
 if __name__ == "__main__":

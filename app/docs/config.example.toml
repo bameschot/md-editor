@@ -28,6 +28,9 @@ session_max_days = 30
 # Disk room per editor, in MB: their working copy, its own git objects and their trash. Saving
 # something larger is refused once it is used up; deleting always works. 0: no limit.
 quota_mb = 500
+# Logins and registrations a minute from one network address (1 to 1000), right ones included.
+# Raise it when many people share an address, such as an office; at most 10 may be wrong anyway.
+login_limit = 10
 # Requests in progress at once (16 to 10000; open pages' event streams get as many slots again),
 # and the size of requests other than saving pages and pictures (64 KiB to 64 MiB).
 max_connections = 2000

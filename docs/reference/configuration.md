@@ -50,6 +50,7 @@ data_dir = "data"
 open_registration = false
 session_idle_hours = 72
 session_max_days = 30
+login_limit = 10
 quota_mb = 500
 max_connections = 2000
 workers = 1
@@ -85,6 +86,7 @@ format = "text"
 | `quota_mb` | `500` | disk room per editor: their working copy, its own git objects, their trash. `0` turns it off. |
 | `session_idle_hours` | `72` | a session ends after this long unused (1 to 8760) |
 | `session_max_days` | `30` | and at the latest this long after login (1 to 3650) |
+| `login_limit` | `10` | logins and registrations a minute from one network address, right ones included (1 to 1000). Raise it when many people share one address, such as an office. However high it is, no more than 10 of them may be wrong. |
 | `max_connections` | `2000` | requests in progress at once (16 to 10000); more connections are dropped. Open pages' event streams have as many slots again, apart from these, and a connection left idle between requests is closed after 5 seconds. It is far above what one server handles on standard Python: see [How many people it handles](../security/operating-safely.md#how-many-people-it-handles). |
 | `workers` | `1` | processes that share the work (1 to 32), for more people typing at once than one can handle. `max_connections` is divided between them. See [Several workers](../security/operating-safely.md#several-workers). |
 | `max_body` | 1 MiB | request size for everything but saving pages (5 MiB) and pictures (20 MiB); 64 KiB to 64 MiB |

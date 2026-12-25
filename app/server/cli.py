@@ -14,7 +14,7 @@ import webbrowser
 
 from . import backup, check, workers
 from . import config as config_mod
-from .app import App
+from .app import WRONG_LOGINS, App
 from .gitrun import GitError, keep_files_private
 from .httpserver import CertReloader, Server, ssl_context
 from .users import UsersError
@@ -305,6 +305,7 @@ def describe(cfg) -> list[str]:
         f"data in {cfg.data_dir}",
         f"sessions end after {cfg.session_idle_hours} h unused or {cfg.session_max_days} days; "
         f"{cfg.max_connections} connections at once; {cfg.quota_mb or 'no'} MB per editor",
+        f"{cfg.login_limit} logins a minute from one address, at most {min(cfg.login_limit, WRONG_LOGINS)} of them wrong",
         f"{cfg.workers} worker processes" if cfg.workers > 1 else "one process (server.workers)",
         f"commits every {cfg.commit_interval} s, who is here every {cfg.presence_interval} s, fetches every {cfg.fetch_interval} s",
         f"logs: {cfg.log_level} and up, as {cfg.log_format}, to standard error",

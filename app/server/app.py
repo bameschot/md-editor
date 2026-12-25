@@ -59,6 +59,13 @@ def client_network(ip: str) -> str:
     return str(a) if a.version == 4 else str(ipaddress.ip_network((a, 64), strict=False))
 
 
+# Wrong logins a minute from one address, however many right ones `login_limit` allows: what keeps
+# someone from guessing. Wrong is a login, secret, token, invite code or registration that isn't
+# valid; not a mistake in the form, and not a host that can't be reached.
+WRONG_LOGINS = 10
+WRONG = (401, 403, 410)
+
+
 class RateLimit:
     """At most `n` hits per `window` seconds per client address (client_network)."""
 
@@ -69,20 +76,53 @@ class RateLimit:
         self.pruned = 0.0
 
     def hit(self, client: str) -> bool:
-        key = client_network(client)
-        t = time.monotonic()
         with self.lock:
-            q = self.hits[key]
-            while q and q[0] < t - self.window:
-                q.popleft()
-            if len(q) >= self.n:
-                return False
-            q.append(t)
-            if len(self.hits) > 10000 and t - self.pruned > self.window / 4:  # forget idle clients
-                self.pruned = t
-                for k in [k for k, v in self.hits.items() if not v or v[-1] < t - self.window]:
-                    del self.hits[k]
-            return True
+            return self._hit(client_network(client), time.monotonic())
+
+    def _hit(self, key: str, t: float) -> bool:
+        q = self.hits[key]
+        while q and q[0] < t - self.window:
+            q.popleft()
+        if len(q) >= self.n:
+            return False
+        q.append(t)
+        if len(self.hits) > 10000 and t - self.pruned > self.window / 4:  # forget idle clients
+            self.pruned = t
+            for k in [k for k, v in self.hits.items() if not v or v[-1] < t - self.window]:
+                del self.hits[k]
+        return True
+
+
+class WrongLogins(RateLimit):
+    """At most `n` wrong logins per window and address, also when many are tried at once: each takes
+    its place before it is checked, and gives it back when it wasn't wrong. While others are still
+    being checked (a git host may take a second), one that finds no place waits for theirs."""
+
+    def __init__(self, n: int, window: int, wait: float = 10):
+        super().__init__(n, window)
+        self.wait, self.checking = wait, collections.Counter()
+        self.changed = threading.Condition(self.lock)
+
+    def enter(self, client: str) -> float | None:
+        """A place (for `leave`), or None: too many were wrong."""
+        key, end = client_network(client), time.monotonic() + self.wait
+        with self.changed:
+            while not self._hit(key, place := time.monotonic()):
+                if not self.checking[key] or place >= end:
+                    return None
+                self.changed.wait(end - place)
+            self.checking[key] += 1
+            return place
+
+    def leave(self, client: str, place: float, wrong: bool) -> None:
+        key = client_network(client)
+        with self.changed:
+            self.checking[key] -= 1
+            if not self.checking[key]:
+                del self.checking[key]
+            if not wrong and place in self.hits.get(key, ()):
+                self.hits[key].remove(place)
+            self.changed.notify_all()
 
 
 class EventStream:
@@ -158,7 +198,8 @@ class App:
             self.on_forget(account)
 
         self.auth.on_purge = purge
-        self.login_limit = RateLimit(10, 60)
+        self.login_limit = RateLimit(cfg.login_limit, 60)
+        self.wrong_logins = WrongLogins(WRONG_LOGINS, 60)
         self.dashboard = Dashboard(self, RateLimit(10, 60))
         self.gitsvc.on_tick = self._tick
         self._proxy_nets = [ipaddress.ip_network(p, strict=False) for p in cfg.trusted_proxies]
@@ -404,8 +445,25 @@ class App:
 
     def _limit(self, req):
         if not self.login_limit.hit(req.client):
-            audit.warning("too many login attempts from %s", req.client)
-            raise HTTPError(429, "too many attempts; wait a minute")
+            self._too_many("login attempts", req)
+
+    @staticmethod
+    def _too_many(what, req):
+        audit.warning("too many %s from %s", what, req.client)
+        raise HTTPError(429, "too many attempts; wait a minute")
+
+    def _login(self, req, what, fn, *a):
+        """_auth for logins and registrations, which counts the wrong ones."""
+        place, wrong = self.wrong_logins.enter(req.client), False
+        if place is None:
+            self._too_many("wrong logins", req)
+        try:
+            return self._auth(req, what, fn, *a)
+        except HTTPError as e:
+            wrong = e.status in WRONG
+            raise
+        finally:
+            self.wrong_logins.leave(req.client, place, wrong)
 
     def _started(self, st: Started, extra=None):
         body = {"ok": True, "user": self._me(st.session), "warnings": st.warnings}
@@ -458,27 +516,27 @@ class App:
 
     def api_login_token(self, req):
         self._limit(req)
-        res = self._auth(req, "login with a host token", self.auth.login_token, req.json().get("token"))
+        res = self._login(req, "login with a host token", self.auth.login_token, req.json().get("token"))
         return Response.json(res) if isinstance(res, dict) else self._started(res)
 
     def api_register_token(self, req):
         self._limit(req)
         d = req.json()
-        return self._started(self._auth(req, "registration with a host token", self.auth.register_token, d.get("ticket"), d.get("name"), d.get("email")))
+        return self._started(self._login(req, "registration with a host token", self.auth.register_token, d.get("ticket"), d.get("name"), d.get("email")))
 
     def api_login_key(self, req):
         self._limit(req)
-        return self._started(self._auth(req, "login with an access key", self.auth.login_key, req.json().get("key")))
+        return self._started(self._login(req, "login with an access key", self.auth.login_key, req.json().get("key")))
 
     def api_login_secret(self, req):
         self._limit(req)
         d = req.json()
-        return self._started(self._auth(req, "login with a secret", self.auth.login_secret, d.get("login"), d.get("secret")))
+        return self._started(self._login(req, "login with a secret", self.auth.login_secret, d.get("login"), d.get("secret")))
 
     def api_register(self, req):
         self._limit(req)
         d = req.json()
-        return self._started(self._auth(req, "registration", self.auth.register_local_account, d.get("invite"), d.get("login"), d.get("name"), d.get("email"), d.get("method"), d.get("secret")))
+        return self._started(self._login(req, "registration", self.auth.register_local_account, d.get("invite"), d.get("login"), d.get("name"), d.get("email"), d.get("method"), d.get("secret")))
 
     # ---- the editor's files and state --------------------------------------------------------
 
