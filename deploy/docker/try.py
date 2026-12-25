@@ -63,7 +63,7 @@ def main() -> None:
         os.mkdir(f"{tmp}/certs")
         os.mkdir(f"{tmp}/backups")
         os.chmod(f"{tmp}/backups", 0o777)  # the container's user writes there
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=docs.test",
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "30", "-subj", "/CN=docs.test",
                         "-keyout", f"{tmp}/certs/privkey.pem", "-out", f"{tmp}/certs/fullchain.pem"], check=True, capture_output=True)
         os.chmod(f"{tmp}/certs/privkey.pem", 0o644)  # a throwaway one, that the container's user can read
         with open(os.path.join(HERE, "docs-editor.toml")) as f:
