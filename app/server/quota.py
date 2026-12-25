@@ -2,7 +2,8 @@
 
 What counts is everything kept for one account under data/users/<account>: the working copy, its
 own git objects (drafts, autocommits, the stored versions of saved pages; the objects borrowed
-from the shared mirror don't count), the trash, and the editor state. The total is counted by
+from the shared mirror don't count), the trash, and the editor state. Every file and folder counts
+ENTRY bytes more than what is in it: an empty one takes room on the disk too. The total is counted by
 walking the folder about once a minute, and estimated from the writes and deletions in between; before
 a write is refused it is counted again.
 
@@ -16,6 +17,7 @@ import os
 import threading
 import time
 
+ENTRY = 1024  # bytes a file or folder counts for by being there
 RECOUNT = 60  # seconds a counted total is trusted for (plus the writes since)
 REFUSE = 5  # the same for saying no: someone may just have made room
 
@@ -25,7 +27,8 @@ class QuotaError(Exception):
 
 
 def folder_size(path: str) -> int:
-    """Bytes in the files under `path`. Links are not followed; a file gone meanwhile counts 0."""
+    """Bytes in the files under `path`, and ENTRY for each file and folder. Links are not followed; a
+    file gone meanwhile counts 0."""
     total = 0
     stack = [path]
     while stack:
@@ -33,6 +36,7 @@ def folder_size(path: str) -> int:
         try:
             with os.scandir(d) as it:
                 for e in it:
+                    total += ENTRY
                     try:
                         if e.is_dir(follow_symlinks=False):
                             stack.append(e.path)

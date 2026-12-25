@@ -329,6 +329,9 @@ def parse(path: str, text: str) -> Doc:
     return Doc(path, title.strip()[:300], headings[:200], order, desc[:500], tags[:50], list(dict.fromkeys(resolved)), list(dict.fromkeys(wiki)), body[:MAX_TEXT])
 
 
+SUMMARY_DEPTH = 50  # levels of chapters; deeper ones go into the deepest (what reads the tree recurses)
+
+
 def parse_summary(text: str) -> list:
     """SUMMARY.md (mdBook style) as a tree: [{title, path, children}] ("# Part" lines start groups)."""
     root: list = []
@@ -350,7 +353,7 @@ def parse_summary(text: str) -> list:
         first = links(m.group(2).strip())[:1]
         title, dest = (first[0][2], first[0][3]) if first and first[0][0] == 0 else (m.group(2), "")
         node = {"title": plain(title), "path": resolve("SUMMARY.md", dest) if dest.strip() else None, "children": []}
-        while len(stack) > 1 and stack[-1][0] >= indent:
+        while len(stack) > 1 and (stack[-1][0] >= indent or len(stack) > SUMMARY_DEPTH):
             stack.pop()
         stack[-1][1].append(node)
         stack.append((indent, node["children"]))

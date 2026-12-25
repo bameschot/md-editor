@@ -1,4 +1,4 @@
-"""Build the image and try it the way compose.yaml runs it (read-only, no capabilities), with three
+"""Build the image and try it the way compose.yaml runs it (read-only, no capabilities, its limits), with three
 workers: people register and save over HTTPS, and everything is there again in a new container.
 
     python3 deploy/docker/try.py        # needs docker and openssl; removes what it made
@@ -36,7 +36,7 @@ def ask(port, method, path, body=None, who=None):
 
 def start(tmp) -> int:
     docker("run", "-d", "--name", NAME, "--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
-           "--ulimit", "nofile=8192", "-p", "127.0.0.1::8443", "-v", f"{tmp}/c.toml:{CONFIG}:ro", "-v", f"{tmp}/certs:/certs:ro", "-v", f"{NAME}:/data", IMAGE)
+           "--ulimit", "nofile=8192", "--pids-limit", "8192", "--memory", "2g", "-p", "127.0.0.1::8443", "-v", f"{tmp}/c.toml:{CONFIG}:ro", "-v", f"{tmp}/certs:/certs:ro", "-v", f"{NAME}:/data", IMAGE)
     end = time.monotonic() + 60
     while (state := docker("inspect", "-f", "{{.State.Health.Status}} {{.State.Running}}", NAME)) != "healthy true":
         if time.monotonic() > end or not state.endswith("true"):

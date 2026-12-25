@@ -63,7 +63,7 @@ def clean_text(v, n: int) -> str:
 
 
 def valid_email(v) -> bool:
-    return isinstance(v, str) and bool(_EMAIL.fullmatch(v))
+    return isinstance(v, str) and v.isprintable() and bool(_EMAIL.fullmatch(v))
 
 
 @dataclass

@@ -237,12 +237,13 @@ sudo -u docs-editor python3 -m app admin -c … dashboard-password   # the statu
 
 | What | Limit | When it's reached |
 |---|---|---|
-| Disk room per editor | `server.quota_mb` (500 MB) | Saving something larger is refused, and the editor says so; making things smaller, deleting and moving always work. The total is counted at most once a minute, in the background (saves are checked against the last count plus what was written since). |
+| Disk room per editor | `server.quota_mb` (500 MB) | Saving something larger is refused, and the editor says so; making things smaller, deleting and moving always work. The total is counted at most once a minute, in the background (saves are checked against the last count plus what was written since). Every file and folder counts for 1 KB (`quota.ENTRY`) more than what is in it. |
 | Sessions per account | 20 | Logging in once more ends the session used longest ago. |
 | Live connections per account | 4 | A fifth page takes over the oldest page's connection. |
-| Logins and registrations | 10 a minute per address | Answered with "too many attempts". |
+| Logins and registrations | 10 a minute per address (IPv6: per /64) | Answered with "too many attempts". |
 | Open connections | `server.max_connections` (2000) requests in progress, as many open pages' event streams | The next 16 connections get 503 with `Retry-After`; past those they are dropped. An event stream past its slots gets 503 and the page tries again later. |
-| Request sizes | pages 5 MiB, pictures 20 MiB, other requests `server.max_body` | Refused. |
+| Request sizes | pages 5 MiB, pictures 20 MiB, other requests `server.max_body`; 80 KiB of headers | Refused. Without a session, 64 KiB: the rest is read and dropped, and the answer is 401. |
+| Time for a request | headers 30 s, bodies and answers 30 s + 1 s per 20 KiB | The connection is closed (`httpserver.Inbound`). |
 
 Once a day, while an editor is away, their working copy gets git housekeeping. Its own objects are packed, and unreachable ones older than two weeks are dropped (old saved versions, abandoned drafts). So are temporary files left by a crash. The shared mirror is never pruned: working copies borrow its objects.
 

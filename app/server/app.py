@@ -23,9 +23,9 @@ from .files import IMAGE_TYPES, MAX_IMAGE, MAX_MD, TRASH, FileError, ext_of, ima
 from .gitcore import GitCoreError, GitService
 from .gitrun import Git, GitError, LocalGit
 from .hosts import adapter_for
-from .httpserver import HTTPError, Response
+from .httpserver import HTTPError, Response, parse_cookies
 from .presence import MAX_PATH, Presence
-from .quota import Quota, QuotaError
+from .quota import ENTRY, Quota, QuotaError
 from .sessions import SessionStore
 from .site import SiteService, blob_id
 from .tokenstore import TokenStore, load_server_key
@@ -49,15 +49,26 @@ CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 
        "frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 
+def client_network(ip: str) -> str:
+    """Whom a client address stands for. With IPv6 anyone has a whole /64 of them, so that counts as one."""
+    try:
+        a = ipaddress.ip_address(ip.split("%", 1)[0])
+    except ValueError:
+        return ip
+    return str(a) if a.version == 4 else str(ipaddress.ip_network((a, 64), strict=False))
+
+
 class RateLimit:
-    """At most `n` hits per `window` seconds per key (client address)."""
+    """At most `n` hits per `window` seconds per client address (client_network)."""
 
     def __init__(self, n: int, window: int):
         self.n, self.window = n, window
         self.hits = collections.defaultdict(collections.deque)
         self.lock = threading.Lock()
+        self.pruned = 0.0
 
-    def hit(self, key: str) -> bool:
+    def hit(self, client: str) -> bool:
+        key = client_network(client)
         t = time.monotonic()
         with self.lock:
             q = self.hits[key]
@@ -66,7 +77,8 @@ class RateLimit:
             if len(q) >= self.n:
                 return False
             q.append(t)
-            if len(self.hits) > 10000:  # forget idle clients
+            if len(self.hits) > 10000 and t - self.pruned > self.window / 4:  # forget idle clients
+                self.pruned = t
                 for k in [k for k, v in self.hits.items() if not v or v[-1] < t - self.window]:
                     del self.hits[k]
             return True
@@ -213,6 +225,12 @@ class App:
         if method == "POST" and path == "/api/git/resolve":
             return 2 * MAX_MD + 64 * 1024  # the resolved pages, as text
         return self.cfg.max_body
+
+    def may_send(self, headers) -> bool:
+        """Whether a request with these headers may have a large body: only an editor's. (Which worker
+        the account belongs to doesn't matter here; the request itself is checked as any other.)"""
+        s = self.sessions.lookup(parse_cookies(headers.get("Cookie", "")).get(self.cookie_name))
+        return s is not None and s.role == "editor"
 
     # ---- request-level rules ---------------------------------------------------------------
 
@@ -674,14 +692,18 @@ class App:
             ("X-Mtime", str(mtime)), ("X-Type", ctype), ("X-Blob", blob_id(data)), ("Content-Disposition", "attachment"),
             ("Content-Security-Policy", "sandbox; default-src 'none'")])
 
+    def _room(self, account: str, old: int, new: int) -> None:
+        try:
+            self.quota.check(account, old, new)
+        except QuotaError as e:
+            raise HTTPError(e.status, str(e)) from None
+
     def api_fs_write(self, req):
         tree = self._tree(req)
         account = req.session.account
         old = tree.size(req.arg("path") or "")
-        try:
-            self.quota.check(account, old, len(req.body))
-        except QuotaError as e:
-            raise HTTPError(e.status, str(e)) from None
+        entry = 0 if self._fs(tree.exists, req.arg("path")) else ENTRY
+        self._room(account, old, len(req.body) + entry)
         base = req.arg("base")
         if base is not None:
             # A write queued offline (Q15): only onto the version it was made from ("none": onto
@@ -718,7 +740,7 @@ class App:
             if not local:
                 self.gitsvc.stored(account, req.arg("path"), blob_id(req.body))
         # A page's stored version costs about its size again (until the next count, which sees what git compressed).
-        self.quota.note(account, len(req.body) - old + (len(req.body) if (req.arg("path") or "").lower().endswith(".md") else 0))
+        self.quota.note(account, entry + len(req.body) - old + (ENTRY + len(req.body) if (req.arg("path") or "").lower().endswith(".md") else 0))
         # The id the conditional write above compares with (git's SHA-1 blob id, whatever the repo's format).
         return Response.json({"mtime": mtime, "blob": blob_id(req.body)})
 
@@ -741,7 +763,14 @@ class App:
         tree = self._tree(req)
         path = req.json().get("path")
         new = not self._fs(tree.exists, path) if isinstance(path, str) else False
+        if new:  # the folders above it are made too, up to hundreds in one request
+            parts = path.split("/")
+            there = next((i for i in range(len(parts)) if not self._fs(tree.exists, "/".join(parts[:i + 1]))), len(parts))
+            size = ENTRY * (len(parts) - there)
+            self._room(req.session.account, 0, size)
         self._fs(tree.mkdir, path)
+        if new:
+            self.quota.note(req.session.account, size)
         if new:  # no file changed, so nothing else tells this person's other windows
             self.events.publish(req.session.account, "changed", {"paths": [path]})
         # git keeps no empty folders: a new one gets a README.md titled after it (its landing page).

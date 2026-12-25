@@ -18,6 +18,13 @@ The server speaks HTTPS itself, TLS 1.2 or newer. It listens on 8443 by default 
 
 Or put it behind a reverse proxy that serves HTTPS (`proxy = true`). Then only the `trusted_proxies` may connect, only requests the proxy received over HTTPS pass, and the client address comes from `X-Forwarded-For`, counted from the proxy's end so a client can't choose it. Set the proxy to replace that header rather than add to it. The browser still sees HTTPS, so the cookie keeps `__Host-` and `Secure`. [Running it](../reference/configuration.md#server) has the settings; `app/docs/running.md` has nginx and Caddy examples.
 
+### Reachable from the whole internet
+
+The server doesn't limit how many connections one address may have, because everyone in an office may share one. Someone with many machines, or one patient machine, can therefore still take up all `max_connections` for a while. Nobody's data is at risk then, but people can't work. For a server that anyone can reach:
+
+- put it behind a reverse proxy or a firewall that limits connections per address (`limit_conn` in nginx), or
+- let only your network or VPN reach it, which is the better choice where it is possible.
+
 ## A systemd service
 
 `/etc/systemd/system/docs-editor.service`:
@@ -66,12 +73,14 @@ To run it in a container instead, see [Run it with Docker](../getting-started/ru
 
 | What | Limit | When it's reached |
 |---|---|---|
-| Disk room per editor | `quota_mb` (500 MB) | Saving something larger is refused, and the editor says so; making things smaller, deleting and moving always work. |
+| Disk room per editor | `quota_mb` (500 MB) | Saving something larger is refused, and the editor says so; making things smaller, deleting and moving always work. Every file and folder counts for 1 KB more than what is in it. |
 | Sessions per account | 20 | Logging in once more ends the session used longest ago. |
 | Live connections per account | 4 | A fifth page takes over the oldest page's connection. |
-| Logins and registrations | 10 a minute per address | Answered with "too many attempts". |
+| Logins and registrations | 10 a minute per address (with IPv6: per /64 network) | Answered with "too many attempts". |
 | Open connections | `max_connections` (2000) requests in progress, as many open pages' event streams | The next 16 connections get 503 with `Retry-After`; past those they are dropped. |
-| Request sizes | pages 5 MiB, pictures 20 MiB, others `max_body` (1 MiB) | Refused. |
+| Request sizes | pages 5 MiB, pictures 20 MiB, others `max_body` (1 MiB); all headers together 80 KiB | Refused. |
+| Request sizes before login | 64 KiB | Read and dropped, never kept in memory; answered with "not logged in". |
+| Time for one request | 30 seconds for its headers; for a body, 30 seconds and 1 more for every 20 KiB | The connection is closed. |
 
 Once a day, while an editor is away, their working copy gets git housekeeping: its own objects are packed, and unreachable ones older than two weeks (old saved versions, abandoned drafts) are dropped. The shared mirror is never pruned, because working copies borrow its objects.
 
@@ -245,6 +254,7 @@ python3 -m unittest discover -s app/tests -t .
 - [ ] `public_hosts` lists exactly the names people use.
 - [ ] `open_registration` is off, unless everyone who can reach the server may edit.
 - [ ] Only the HTTPS port is reachable from outside (behind a proxy: only the proxy reaches the server).
+- [ ] If anyone on the internet can reach it, [something in front](#reachable-from-the-whole-internet) limits connections per address.
 - [ ] [The dashboard](../reference/dashboard.md) is off, or its password is known only to those who run the server.
 - [ ] `data_dir` is backed up, secrets included, and the backups are as private as the server.
 - [ ] People on shared computers know to log out: changes made offline wait in the browser, unencrypted, until they are sent.

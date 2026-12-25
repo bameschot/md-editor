@@ -6,7 +6,11 @@ Python documents http.server as not production-hardened, so this layer adds (S8)
 - a cap on concurrent connections, with event streams counted apart (each open page holds one
   for as long as it is open), and idle keep-alive connections closed after a few seconds, so
   browsers holding connections open don't use the cap up;
-- limits on URL, header and body sizes, no chunked request bodies;
+- limits on URL, header and body sizes, no chunked request bodies, and one way only to say how long
+  a body is: a proxy in front and this server must never disagree on where a request ends;
+- time limits on a whole request (Inbound), so a client that sends a byte now and then can't hold
+  a connection for as long as it likes;
+- a large body is only kept in memory for someone who is logged in (App.may_send);
 - Host checks against the configured names (DNS rebinding) and Origin checks on every request
   that changes state;
 - security headers on every response, and request logs without query strings or bodies: one line
@@ -14,10 +18,13 @@ Python documents http.server as not production-hardened, so this layer adds (S8)
   query can hold a launch token; bodies hold page text, keys and tokens).
 """
 
+import http.client
+import io
 import ipaddress
 import json
 import logging
 import os
+import re
 import select
 import socket
 import ssl
@@ -25,6 +32,7 @@ import sys
 import threading
 import time
 import traceback
+from email import errors
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -34,6 +42,12 @@ MAX_URL = 8192
 HEALTH = "/healthz"
 HANDSHAKE_TIMEOUT = 10
 KEEP_ALIVE_IDLE = 5  # seconds a kept-alive connection may wait for its next request
+HEAD_TIME = 30  # seconds a request's line and headers may take, from their first byte
+HEAD_SIZE = 80 << 10  # bytes they may have together (one line: 64 KiB, the standard library's limit)
+SLOWEST = 20 << 10  # bytes a second: how slow a body or an answer may go, on top of STALL seconds
+STALL = 30
+CHUNK = 64 << 10
+OPEN_BODY = 64 << 10  # the largest body kept in memory before anyone looked who sends it
 OVERFLOW = 16  # connections past the cap that still get a 503 (the rest are dropped)
 OVERFLOW_TIMEOUT = 5
 BUSY = (b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json; charset=utf-8\r\n"
@@ -82,7 +96,10 @@ class Request:
             raise HTTPError(415, "send JSON")
         try:
             data = json.loads(self.body or b"{}")
-        except ValueError:
+            if b"\\ud" in self.body.lower() or b"\xed" in self.body:
+                # Half a surrogate pair is no character: nothing could store, hash or send it back.
+                json.dumps(data, ensure_ascii=False).encode("utf-8")  # a UnicodeEncodeError is a ValueError
+        except (ValueError, RecursionError):  # RecursionError: thousands of brackets in each other
             raise HTTPError(400, "malformed JSON") from None
         if not isinstance(data, dict):
             raise HTTPError(400, "expected a JSON object")
@@ -176,14 +193,15 @@ class Server(ThreadingHTTPServer):
 
     def _busy(self, request):
         """Answer 503 and close: read the request head first (closing with it unread can reset the
-        connection before the answer arrives), all within OVERFLOW_TIMEOUT."""
+        connection before the answer arrives), all within OVERFLOW_TIMEOUT or so."""
         conn = request
+        until = time.monotonic() + OVERFLOW_TIMEOUT
         try:
             request.settimeout(OVERFLOW_TIMEOUT)
             if self.ssl_ctx:
                 conn = self.ssl_ctx.wrap_socket(request, server_side=True)
             head = b""
-            while b"\r\n\r\n" not in head and len(head) < 16384:
+            while b"\r\n\r\n" not in head and len(head) < 16384 and time.monotonic() < until:
                 chunk = conn.recv(4096)
                 if not chunk:
                     break
@@ -240,26 +258,106 @@ def peer_address(client_address) -> str:
     return str(a.ipv4_mapped) if getattr(a, "ipv4_mapped", None) else ip
 
 
+def printable(path: str) -> str:
+    """For the log: control characters, which could move the cursor or colour a terminal, spelled out."""
+    return "".join(c if c.isprintable() else f"\\x{ord(c):02x}" for c in path)
+
+
+class Inbound(io.RawIOBase):
+    """What a client sends, within a time limit for all of it. (The socket's own timeout starts again
+    with every byte that arrives.)"""
+
+    def __init__(self, sock):
+        self.sock = sock
+        self.await_head(STALL)
+
+    def readable(self) -> bool:
+        return True
+
+    def await_head(self, idle: float) -> None:
+        """A request's line and headers: they begin within `idle` seconds."""
+        self.until, self.then, self.room = time.monotonic() + idle, HEAD_TIME, HEAD_SIZE
+
+    def await_body(self, n: int) -> None:
+        self.until, self.then, self.room = time.monotonic() + STALL + n / SLOWEST, None, None
+
+    def readinto(self, buf) -> int:
+        if self.room is not None and self.room <= 0:
+            raise http.client.LineTooLong("request head")  # answered with 431
+        left = self.until - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("the request took too long")
+        self.sock.settimeout(min(left, STALL))
+        n = self.sock.recv_into(buf)
+        if self.room is not None:
+            self.room -= n
+        if self.then is not None:
+            self.until, self.then = time.monotonic() + self.then, None
+        return n
+
+
+class Lines(io.BufferedReader):
+    def readline(self, size=-1) -> bytes:
+        """A line of a request's head. A carriage return inside one is refused: Python's header parser
+        ends the line there, a proxy in front may not."""
+        line = super().readline(size)
+        if b"\r" in line.removesuffix(b"\n").removesuffix(b"\r"):
+            raise http.client.HTTPException("a carriage return in a header")
+        return line
+
+
+def body_size(headers, method: str) -> int:
+    """How long the body is. Said once and plainly, or the request is refused: read differently here
+    than by a proxy in front, the rest of a body would be taken for the next request, which may be
+    someone else's on that connection (request smuggling)."""
+    if any(isinstance(d, (errors.MissingHeaderBodySeparatorDefect, errors.InvalidHeaderDefect, errors.FirstHeaderLineIsContinuationDefect))
+           for d in headers.defects):
+        raise HTTPError(400, "malformed headers")
+    if len(headers.get_all("Host") or []) > 1:
+        raise HTTPError(400, "more than one Host")
+    if headers.get("Transfer-Encoding") is not None:
+        raise HTTPError(411, "send a Content-Length")
+    sizes = headers.get_all("Content-Length") or []
+    if len(sizes) > 1 or (sizes and not re.fullmatch(r"[0-9]{1,18}", sizes[0].strip(" \t"))):
+        raise HTTPError(400, "bad Content-Length")
+    n = int(sizes[0]) if sizes else 0
+    if n and method not in STATE_CHANGING:
+        raise HTTPError(400, f"a {method} request has no body")
+    return n
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "docs-editor"
     sys_version = ""
     protocol_version = "HTTP/1.1"
-    timeout = 30  # socket timeout per connection
+    timeout = STALL  # socket timeout per connection
     # Headers and body are written apart; with Nagle's algorithm the body waits for the client's
     # delayed ACK, some 40 ms per small answer on a kept-alive connection.
     disable_nagle_algorithm = True
+
+    def setup(self):
+        super().setup()
+        self.rfile.close()
+        self.inbound = Inbound(self.connection)
+        self.rfile = Lines(self.inbound)
 
     def log_message(self, fmt, *args):  # the default logs the full path, query and launch token included
         pass
 
     def handle(self):
         # As the standard library does, but between requests a connection may only sit idle for
-        # KEEP_ALIVE_IDLE seconds; each request then gets the full timeout again (_handle).
+        # KEEP_ALIVE_IDLE seconds; each request then gets its full time again (Inbound).
         self.close_connection = True
-        self.handle_one_request()
-        while not self.close_connection:
-            self.connection.settimeout(KEEP_ALIVE_IDLE)
-            self.handle_one_request()
+        idle = STALL
+        while True:
+            self.inbound.await_head(idle)
+            try:
+                self.handle_one_request()
+            except http.client.HTTPException:  # in the request line; in the headers: a 431 from the standard library
+                return
+            if self.close_connection:
+                return
+            idle = KEEP_ALIVE_IDLE
 
     def do_GET(self):
         self._handle("GET")
@@ -303,13 +401,43 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             return True
 
+    def _read_body(self, n: int, keep: bool = True) -> bytes:
+        """The request's body. `keep` False: read and dropped, so that the client hears the answer
+        (one that is still sending when the connection closes may only see it break off)."""
+        self.inbound.await_body(n)
+        try:
+            if keep:
+                body = self.rfile.read(n)
+                n -= len(body)
+            else:
+                body = b""
+                while n and (some := self.rfile.read(min(n, CHUNK))):
+                    n -= len(some)
+        except TimeoutError:
+            raise HTTPError(408, "the request took too long") from None
+        except OSError:  # it hung up
+            n = 1
+        finally:
+            self.connection.settimeout(self.timeout)
+        if n:
+            raise HTTPError(400, "incomplete body")
+        return body
+
+    def _write(self, data: bytes) -> None:
+        """An answer's body, piece by piece: a slow client gets the time it needs, up to a point."""
+        until = time.monotonic() + STALL + len(data) / SLOWEST
+        for i in range(0, len(data), CHUNK):
+            if time.monotonic() > until:
+                raise TimeoutError("the client is too slow")
+            self.wfile.write(data[i:i + CHUNK])
+
     def _handle(self, method):
         self.connection.settimeout(self.timeout)
         self.client_ip = peer_address(self.client_address)  # behind a proxy: the real client, once known
         app = self.server.app
         path = "?"
         req = began = None
-        consumed = method not in STATE_CHANGING  # a body left unread must not be parsed as the next request
+        consumed = False  # a body left unread must not be parsed as the next request
         try:
             if len(self.path) > MAX_URL:
                 raise HTTPError(414, "address too long")
@@ -317,6 +445,8 @@ class Handler(BaseHTTPRequestHandler):
             path = parts.path
             if not path.startswith("/") or "\\" in path or "\0" in path:
                 raise HTTPError(400, "bad path")
+            size = body_size(self.headers, method)
+            consumed = not size
             if path == HEALTH and method in ("GET", "HEAD"):
                 # For load balancers and monitors, which often ask by IP address: no Host check,
                 # no session, and nothing in the answer but whether the server is up.
@@ -327,28 +457,23 @@ class Handler(BaseHTTPRequestHandler):
             body = b""
             if method in STATE_CHANGING:
                 app.check_origin(self.headers)
-                if self.headers.get("Transfer-Encoding"):
-                    raise HTTPError(411, "send a Content-Length")
-                try:
-                    n = int(self.headers.get("Content-Length") or 0)
-                except ValueError:
-                    raise HTTPError(400, "bad Content-Length") from None
-                if n < 0 or n > app.body_limit(method, path):
+                if size > app.body_limit(method, path):
                     raise HTTPError(413, "request too large")
-                body = self.rfile.read(n) if n else b""
-                if len(body) != n:
-                    raise HTTPError(400, "incomplete body")
+                keep = size <= OPEN_BODY or app.may_send(self.headers)
+                body = self._read_body(size, keep) if size else b""
                 consumed = True
+                if not keep:
+                    raise HTTPError(401, "not logged in")
             req = Request("GET" if method == "HEAD" else method, path, parse_qs(parts.query, max_num_fields=50), self.headers, body, self.client_ip)
             req.gone = self._peer_gone
             began = time.monotonic()
             resp = app.serve(req, method == "HEAD")
         except HTTPError as e:
             resp = Response.json({"error": e.message or "error"}, e.status)
-            if not consumed or e.status in (400, 411, 413, 414):
+            if not consumed or e.status in (400, 408, 411, 413, 414):
                 self.close_connection = True
         except Exception:
-            log.error("error handling %s %s:\n%s", method, path, traceback.format_exc(limit=8))
+            log.error("error handling %s %s:\n%s", method, printable(path), traceback.format_exc(limit=8))
             resp = Response.json({"error": "internal error"}, 500)
             self.close_connection = not consumed
         if began is not None and not resp.quiet:
@@ -358,6 +483,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, method, path, resp, app, who="-"):
         ip = getattr(self, "client_ip", None) or peer_address(self.client_address)
+        shown = printable(path)
         if resp.stream is not None and method != "HEAD" and not self.server.become_stream():
             if hasattr(resp.stream, "close"):
                 resp.stream.close()
@@ -377,7 +503,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 self.send_header("Connection", "close")
                 self.end_headers()
-                log.info("%s %s %s %s %s (stream)", ip, method, path, resp.status, who)
+                log.info("%s %s %s %s %s (stream)", ip, method, shown, resp.status, who)
                 if method != "HEAD":
                     for chunk in resp.stream:
                         self.wfile.write(chunk)
@@ -387,8 +513,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(resp.body)))
             self.end_headers()
             if method != "HEAD" and resp.status != 304:
-                self.wfile.write(resp.body)
-            log.log(logging.DEBUG if resp.quiet else logging.INFO, "%s %s %s %s %s", ip, method, path, resp.status, who)
+                self._write(resp.body)
+            log.log(logging.DEBUG if resp.quiet else logging.INFO, "%s %s %s %s %s", ip, method, shown, resp.status, who)
         except (ConnectionError, TimeoutError, ssl.SSLError):
             self.close_connection = True
         finally:

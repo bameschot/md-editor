@@ -65,7 +65,16 @@ The other [admin commands](../reference/admin-commands.md) work the same way.
 - **Data.** Everything the server keeps is in the volume `data`, mounted at `/data`. Containers can be thrown away; this can't. What to back up: [Backups](../security/operating-safely.md#backups).
 - **One container.** Never run two containers on the same volume: the second one refuses to start. For more people, raise `workers` instead: see [Several workers](../security/operating-safely.md#several-workers).
 - **Stopping.** The server commits what was waiting first, so give it time: `compose.yaml` allows 3 minutes, a plain `docker stop` only 10 seconds (use `docker stop -t 180`).
-- **Updating.** `git pull`, then `docker compose up -d --build`. Sessions, drafts and settings carry over.
-- **Hardening.** `compose.yaml` runs it with a read-only file system, without capabilities, and without a way to gain privileges.
+- **Updating.** Sessions, drafts and settings carry over:
+
+  ```sh
+  git pull
+  docker compose build --pull --no-cache
+  docker compose up -d
+  ```
+
+  Do this regularly, also when the editor itself hasn't changed: a running container gets no security updates for Python, git or the system. `--pull` fetches the newest base image, and `--no-cache` installs git anew; without them Docker may use the old ones it has.
+- **Memory.** `compose.yaml` allows the container 2 GB (`mem_limit`), so that it can never take all of the machine's. One process needed about 0.3 GB with 1000 people in normal use, and git some more. If `docker stats` shows it close to the limit, raise it.
+- **Hardening.** `compose.yaml` runs it with a read-only file system, without capabilities and without a way to gain privileges, and with a limit on memory, processes and open files.
 
 `python3 deploy/docker/try.py` builds the image and tries all of this: people register and save over HTTPS on three workers, and find their pages again in a new container. GitHub runs it on every push.
