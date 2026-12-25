@@ -1,11 +1,14 @@
 """What the site needs to know about a Markdown document, without rendering it: title, headings,
-front matter (title, order, tags, description), outgoing links, tags and plain text for search.
+front matter (title, order, tags, description, owner and review date), outgoing links, pictures,
+tags and plain text for search.
 
 The browser renders pages with the editor's own parser; this is only for nav, search, backlinks
 and tags, so it follows the same rules where they matter (fences, front matter, tags) and is
 forgiving elsewhere.
 """
 
+import calendar
+import datetime
 import math
 import posixpath
 import re
@@ -18,10 +21,15 @@ MAX_TEXT = 200_000
 RE_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 RE_ATX = re.compile(r"^ {0,3}(#{1,6})(?=[ \t]|$)(.*)$")
 RE_LINK = re.compile(r"(?<!!)\[((?:[^\[\]]|\[[^\]]*\])*)\]\(\s*(<[^>]*>|[^)\s]+)(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)")
-RE_REFDEF = re.compile(r"^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)>?")
+RE_REFDEF = re.compile(r"^ {0,3}\[(?!\^)[^\]]+\]:\s*<?([^\s>]+)>?")  # not a [^footnote]: that is text
 RE_TAG = re.compile(r"(?<![\w&/#\]])#([\w/-]*[^\W\d_][\w/-]*)")
 RE_SCHEME = re.compile(r"^[a-zA-Z][\w+.-]*:|^//")
 RE_SPACES = re.compile(r"\s*")
+RE_ITEM = re.compile(r"^\s*(?:[-*+]|\d{1,9}[.)]|:)\s|^ {0,3}\[\^")  # what indented lines after it belong to: a list item, a definition, a footnote
+RE_EMBED = re.compile(r"^!\[\[([^\[\]|#\n]+)(?:[#|][^\[\]\n]*)?\]\]\s*$")
+RE_DATE = re.compile(r"^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?(?:\s+#.*)?$")
+MAX_PICTURES = 1000  # of a page whose files are looked for, and how long a destination may be
+MAX_DEST = 1000
 
 # A page is whatever someone typed or pasted, up to 5 MB, on one line if they like. A regular
 # expression that looks for an end which isn't there does so again from every possible beginning:
@@ -129,6 +137,26 @@ def pictures(line: str) -> list[tuple[int, int, str]]:
     return out
 
 
+def picture_files(line: str) -> list[str]:
+    """The destinations of the ![alt](destination "title") pictures of a line."""
+    out = []
+    for start, _, alt in pictures(line)[:MAX_PICTURES]:
+        rest = line[start + len(alt) + 4:start + len(alt) + 4 + MAX_DEST].lstrip()
+        if rest.startswith("<"):
+            dest = rest[1:].partition(">")[0]
+        else:
+            depth = 0  # a file's name may have (brackets) of its own
+            for i, c in enumerate(rest):
+                depth += (c == "(") - (c == ")")
+                if depth < 0:
+                    rest = rest[:i]
+                    break
+            dest = re.split(r"(?<!\s)\s+[\"']", rest, maxsplit=1)[0].strip()
+        if dest:
+            out.append(dest)
+    return out
+
+
 def code_spans(line: str) -> list[tuple[int, int]]:
     """The `code spans` of a line as (start, end): some backticks, something, as many backticks. With
     no match for all the backticks there are, for as many of them as there is one."""
@@ -192,6 +220,13 @@ class Doc:
     links: list = field(default_factory=list)  # repo paths this document links to (resolved, may not exist)
     wiki: list = field(default_factory=list)  # [[titles]]
     text: str = ""  # plain text for search
+    pictures: list = field(default_factory=list)  # repo paths of the pictures it shows (may not exist)
+    embeds: list = field(default_factory=list)  # ![[titles]]
+    outside: list = field(default_factory=list)  # targets that lead out of the repository, as written
+    owners: list = field(default_factory=list)  # who looks after it, as written
+    review: str = ""  # when it is to be looked at again, YYYY-MM-DD
+    reviewed: str = ""  # when somebody last did
+    odd_dates: list = field(default_factory=list)  # `review: soon`: what can't be read as a date
 
 
 def front_matter(lines: list[str]) -> tuple[dict, int]:
@@ -238,6 +273,24 @@ def parse_yaml(lines: list[str]) -> dict:
     return out
 
 
+def date_of(v) -> str | None:
+    """A date in front matter as YYYY-MM-DD: 2027-06-30, or 2027-06 for the end of that month."""
+    m = RE_DATE.match(v) if isinstance(v, str) else None
+    if not m:
+        return None
+    y, mo, d = int(m[1]), int(m[2]), m[3]
+    try:
+        return datetime.date(y, mo, int(d) if d else calendar.monthrange(y, mo)[1]).isoformat()
+    except (ValueError, calendar.IllegalMonthError):
+        return None
+
+
+def _names(v) -> list[str]:
+    """`owner: Ann`, `owner: Ann, Bo` or a list of them."""
+    names = v if isinstance(v, list) else str(v or "").split(",")
+    return list(dict.fromkeys(n.strip().lstrip("@")[:80] for n in names if isinstance(n, str) and n.strip().lstrip("@")))[:10]
+
+
 def title_from_name(path: str) -> str:
     base = posixpath.basename(path)
     if base.lower() in ("readme.md", "index.md"):
@@ -274,9 +327,23 @@ def plain(line: str) -> str:
 def parse(path: str, text: str) -> Doc:
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     fm, skip = front_matter(lines)
-    headings, targets, wiki, tags, out = [], [], [], [], []
+    headings, targets, wiki, tags, out, shown, embeds = [], [], [], [], [], [], []
     fence = None
+    listed = blank = indented = False  # in a list (its items' lines are indented too); after an empty line; in indented code
     for line in lines[skip:]:
+        if not fence:
+            if not line.strip():
+                blank = True
+                continue
+            indented = line.startswith("    ") and not listed and (blank or indented)
+            blank = False
+            if indented:  # code
+                out.append(line.strip())
+                continue
+            if RE_ITEM.match(line):
+                listed = True
+            elif not line[0].isspace():
+                listed = False
         m = RE_FENCE.match(line)
         if fence:
             if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip():
@@ -301,6 +368,11 @@ def parse(path: str, text: str) -> Doc:
         found = links(bare)
         targets += [f[3] for f in found]
         wiki += [f[2].strip() for f in wiki_links(bare) if f[2].strip()]
+        if len(shown) < MAX_PICTURES:
+            shown += picture_files(bare)
+        embed = RE_EMBED.match(bare)
+        if embed and not re.search(r"\.\w{2,5}$", embed[1].strip()):  # ![[picture.png]] is a picture
+            embeds.append(embed[1].strip())
         no_urls = _replace(bare, found, lambda f: f" {f[2]} ")
         tags += [t.rstrip("/-") for t in RE_TAG.findall(no_urls)]
         out.append(plain(line))
@@ -319,14 +391,24 @@ def parse(path: str, text: str) -> Doc:
                 order = None
     except (TypeError, ValueError):
         order = None
-    resolved = []
-    for t in targets:
-        r = resolve(path, t)
-        if r is not None:
-            resolved.append(r)
+    resolved, files, outside = [], [], []
+    for found, into in ((targets, resolved), (shown, files)):
+        for t in found:
+            r = resolve(path, t)
+            if r is not None:
+                into.append(r)
+            elif not RE_SCHEME.match(t.strip("<>").strip()) and not t.startswith(("#", "<#", "?")):
+                outside.append(t[:300])
+    dates, odd = {}, []
+    for k in ("review", "reviewed"):
+        dates[k] = date_of(fm.get(k)) or ""
+        if fm.get(k) and not dates[k]:
+            odd.append(f"{k}: {fm[k]}"[:100])
     desc = fm.get("description") if isinstance(fm.get("description"), str) else ""
     body = "\n".join(x for x in out if x)
-    return Doc(path, title.strip()[:300], headings[:200], order, desc[:500], tags[:50], list(dict.fromkeys(resolved)), list(dict.fromkeys(wiki)), body[:MAX_TEXT])
+    return Doc(path, title.strip()[:300], headings[:200], order, desc[:500], tags[:50], list(dict.fromkeys(resolved)), list(dict.fromkeys(wiki)), body[:MAX_TEXT],
+               pictures=list(dict.fromkeys(files)), embeds=list(dict.fromkeys(embeds)), outside=list(dict.fromkeys(outside)),
+               owners=_names(fm.get("owner") or fm.get("owners")), odd_dates=odd, **dates)
 
 
 SUMMARY_DEPTH = 50  # levels of chapters; deeper ones go into the deepest (what reads the tree recurses)

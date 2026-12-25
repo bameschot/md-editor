@@ -38,8 +38,12 @@ def doc_url(path: str) -> str:
     """`guide/setup.md` -> /docs/guide/setup, `guide/README.md` -> /docs/guide/."""
     d, base = posixpath.split(path)
     if base.lower() in ("readme.md", "index.md"):
-        return "/docs/" + (quote(d) + "/" if d else "")
+        return folder_url(d)
     return "/docs/" + quote(re.sub(r"\.md$", "", path, flags=re.I))
+
+
+def folder_url(folder: str) -> str:
+    return "/docs/" + (quote(folder) + "/" if folder else "")
 
 
 class View:
@@ -56,6 +60,8 @@ class View:
 
 
 class SiteService:
+    url, folder_url = staticmethod(doc_url), staticmethod(folder_url)
+
     def __init__(self, cfg, git, local_git, mirror, spaces, templates: str = "templates"):
         self.cfg = cfg
         self.git = git
@@ -109,7 +115,7 @@ class SiteService:
             meta, path = rec.split(b"\t", 1)
             mode, kind, bid, size = meta.split()
             path = path.decode("utf-8", "replace")
-            if kind != b"blob" or mode == b"120000" or not self._public(path):
+            if kind != b"blob" or mode == b"120000" or not self.public(path):
                 continue
             if path.lower().endswith(DOC_EXT):
                 want.append((bid.decode(), path))
@@ -149,7 +155,7 @@ class SiteService:
             i = nl + 1 + size + 1
         return blobs
 
-    def _public(self, path: str) -> bool:
+    def public(self, path: str) -> bool:
         parts = path.split("/")
         if any(p.startswith(".") for p in parts) or "node_modules" in parts:
             return False
@@ -255,7 +261,7 @@ class SiteService:
         untracked = g.run(["ls-files", "-z", "--others", "--exclude-standard"], cwd=work).stdout.decode("utf-8", "replace").split("\0")
         changes += [("A", p) for p in untracked if p]
         gone, my_docs, my_files = set(), {}, set()
-        changes = [(code, path) for code, path in changes if self._public(path)]
+        changes = [(code, path) for code, path in changes if self.public(path)]
         plain = base is not None and not changes
         texts = self._read_drafts(tree, [p for code, p in changes if code != "D" and p.lower().endswith(DOC_EXT)])
         for code, path in changes:
@@ -406,14 +412,15 @@ class SiteService:
     def page(self, v: View, path: str) -> dict:
         check_path(path)
         doc = v.docs.get(path)
-        if doc is None or not self._public(path):
+        if doc is None or not self.public(path):
             raise FileError("no such page", 404)
         text = self._read(v, path).decode("utf-8", "replace")
         backlinks = sorted(({"path": p, "title": d.title, "draft": p in v.drafts} for p, d in v.docs.items()
                             if p != path and (path in d.links or self._links_by_title(d, doc) or self._links_dir(d, path))),
                            key=lambda x: x["title"].lower())
         return {"path": path, "url": doc_url(path), "title": doc.title, "text": text, "draft": path in v.drafts,
-                "description": doc.description, "tags": doc.tags, "updated": self.updated(v, path), "backlinks": backlinks}
+                "description": doc.description, "tags": doc.tags, "updated": self.updated(v, path), "backlinks": backlinks,
+                "owners": doc.owners, "review": doc.review, "reviewed": doc.reviewed}
 
     @staticmethod
     def _links_by_title(d, target) -> bool:
@@ -526,7 +533,7 @@ class SiteService:
 
     # ---- history (Q13) -------------------------------------------------------------------------
 
-    def _repo_loc(self, v: View) -> tuple:
+    def repo_loc(self, v: View) -> tuple:
         """(git, location kwargs, refs a commit must be reachable from). Viewers: main on the mirror.
         Editors: their own branch and upstream main, in their working copy (never other people's
         draft branches, though their objects may share the mirror's store)."""
@@ -546,9 +553,9 @@ class SiteService:
         """The commits that changed a page, newest first, following renames: an editor's own, and
         those on main, which their branch may not have yet although the page is shown as it is there."""
         check_path(path)
-        if not self._public(path):
+        if not self.public(path):
             raise FileError("not found", 404)
-        g, loc, refs = self._repo_loc(v)
+        g, loc, refs = self.repo_loc(v)
         if not refs:
             return []
         out = g.run(["log", "--follow", "-n", "200", "--format=%x1e%H%x1f%an%x1f%at%x1f%s", "--name-only", "-z", *refs, "--", path],
@@ -567,9 +574,9 @@ class SiteService:
     def version(self, v: View, path: str, commit: str) -> bytes:
         """A page's text at a commit reachable from what this user may read."""
         check_path(path)
-        if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit) or not self._public(path):
+        if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit) or not self.public(path):
             raise FileError("not found", 404)
-        g, loc, refs = self._repo_loc(v)
+        g, loc, refs = self.repo_loc(v)
         if not any(g.run(["merge-base", "--is-ancestor", commit, r], check=False, **loc).returncode == 0 for r in refs):
             raise FileError("not found", 404)
         p = g.run(["cat-file", "blob", f"{commit}:{path}"], check=False, **loc)
@@ -607,7 +614,7 @@ class SiteService:
     def raw(self, v: View, path: str) -> tuple[bytes, str, bool]:
         """(bytes, content type, inline). Only the safe picture types are shown inline (S1)."""
         check_path(path)
-        if not self._public(path) or (path not in v.files and path not in v.docs):
+        if not self.public(path) or (path not in v.files and path not in v.docs):
             raise FileError("not found", 404)
         data = self._read(v, path)
         want = IMAGE_TYPES.get(ext_of(path))

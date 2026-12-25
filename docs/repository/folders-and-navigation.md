@@ -52,6 +52,8 @@ title: Setting up
 order: 1
 tags: [onboarding, setup]
 description: Install the tools and get access.
+owner: Ann Example
+review: 2027-06
 ---
 ```
 
@@ -61,6 +63,9 @@ description: Install the tools and get access.
 | `order` | its place in the navigation |
 | `tags` | tags, as well as `#tags` in the text |
 | `description` | a one-line summary, for other tools such as static site generators (the docs editor doesn't show it) |
+| `owner` | who looks after the page: a name, or several as `[Ann, Bo]`. Any name will do; it is shown on the page and gives nobody extra rights |
+| `review` | when the page is to be checked again: `2027-06-30`, or `2027-06` for the end of that month. After that day the page says that it may be out of date, and it is listed under [Documentation health](../using/reading-the-site.md#documentation-health) |
+| `reviewed` | when somebody last checked it, shown on the page (optional) |
 
 Front matter is kept in the file but left out of the rendered page. GitHub shows it as a small table at the top of the file.
 
@@ -82,6 +87,8 @@ The site's addresses follow the files:
 | `guide/setup.md` | `/docs/guide/setup` |
 | `guide/README.md` | `/docs/guide/` |
 | a heading `## Install on macOS` | `…#install-on-macos` |
+
+Moving a file changes its address, and the [old address](../using/reading-the-site.md#old-addresses) goes on to the new one. In the static export only the new address works.
 
 In the [static export](../using/export-and-print.md#the-whole-site-as-static-pages) `guide/setup.md` becomes `guide/setup.html` and `guide/README.md` becomes `guide/index.html`.
 

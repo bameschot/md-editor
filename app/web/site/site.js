@@ -1,6 +1,8 @@
 /* The read-mode site: the repository as documentation.
 
-   Routes (G10): /docs/<path> (a page; a folder ends in "/"), /search?q=…, /tags/ and /tags/<tag>.
+   Routes (G10): /docs/<path> (a page; a folder ends in "/"), /search?q=…, /tags/ and /tags/<tag>,
+   /changes (what's new, news.js) and /health (what needs attention, health.js).
+   An address where nothing is any more goes on to where its page moved to.
    Pages are rendered here with the editor's own Markdown parser and Mermaid renderer. Data comes
    from /api/site/*: viewers read main, editors their own working copy (drafts marked).
 
@@ -14,6 +16,8 @@ import { diffLines } from '../editor/diff.js';
 import { api, config, logoutNow, session } from '../editor/api.js';
 import { bridge } from '../editor/bridge.js';
 import { waitingCount } from '../editor/queuedb.js';
+import { setupNews } from './news.js';
+import { dateOf, healthPage, overdue } from './health.js';
 
 const root = document.getElementById('site');
 const hasEditor = !!document.getElementById('app');   // the editor's page; viewers get the site alone
@@ -84,6 +88,7 @@ async function loadNav() {
   walk(nav.tree);
   const home = Object.keys(nav.pages).find(p => /^(readme|index)\.md$/i.test(p));
   if (home && !order.includes(home)) order.unshift(home);
+  news.refresh();
 }
 
 /* ---------- layout ---------- */
@@ -91,12 +96,17 @@ const navEl = el('nav', { class: 'site-tree', 'aria-label': 'Pages' });
 const crumbs = el('ol', { class: 'site-crumbs', 'aria-label': 'Location in the repository' });
 const docEl = el('div', { class: 'md site-doc' });
 const metaEl = el('p', { class: 'site-meta', role: 'note' });
+const noteEl = el('div', { class: 'site-notes' });   // it moved here; it is due for a review
 const footEl = el('footer', { class: 'site-foot' });
 const tocEl = el('nav', { class: 'site-toc', 'aria-label': 'On this page' });
-const articleEl = el('article', { class: 'site-article', id: 'siteArticle', tabindex: '-1' }, metaEl, docEl, footEl);
+const articleEl = el('article', { class: 'site-article', id: 'siteArticle', tabindex: '-1' }, noteEl, metaEl, docEl, footEl);
 const search = el('input', { type: 'search', class: 'site-search', placeholder: 'Search the docs', 'aria-label': 'Search the docs', enterkeyhint: 'search' });
 const navToggle = el('button', { type: 'button', class: 'site-navbtn', 'aria-label': 'Show pages', 'aria-expanded': 'false', onclick: () => toggleNav() }, icon('sidebar'));
 const editBtn = isEditor ? el('button', { type: 'button', class: 'btn primary site-edit', title: 'Edit this page (E)', onclick: () => edit() }, icon('file'), 'Edit') : null;
+const followBtn = el('button', { type: 'button', class: 'btn site-follow', hidden: true, onclick: () => { news.toggle(followable()); showFollow(); } }, icon('bell'), el('span'));
+const newsCount = el('span', { class: 'site-news-count', hidden: true });
+const sideLinks = [el('a', { class: 'site-who site-side-link', href: '/changes' }, icon('history'), el('span', { text: 'What’s new' }), newsCount),
+  isEditor ? el('a', { class: 'site-who site-side-link', href: '/health' }, icon('check'), el('span', { text: 'Documentation health' })) : null];
 const synced = el('p', { class: 'site-synced', hidden: true });
 const exportState = el('p', { class: 'site-export-state', role: 'status', hidden: true });
 const exportBtn = el('button', { type: 'button', class: 'site-who site-export', title: 'Every page as HTML files with search, in a .zip', onclick: () => exportNow() },
@@ -109,10 +119,10 @@ fill(root,
     el('a', { class: 'site-home', href: '/docs/' }, icon('logo', 'ic site-logo'), el('span', { text: repoName })),
     el('form', { role: 'search', class: 'site-searchform', onsubmit: e => { e.preventDefault(); go('/search?q=' + encodeURIComponent(search.value.trim())); } }, icon('search'), search),
     navEl,
-    el('div', { class: 'site-side-foot' }, synced, exportState, exportBtn, who)),
+    el('div', { class: 'site-side-foot' }, synced, sideLinks, exportState, exportBtn, who)),
   el('div', { class: 'site-scrim', onclick: () => toggleNav(false) }),
   el('main', { class: 'site-main' },
-    el('header', { class: 'site-bar' }, navToggle, crumbs, el('span', { class: 'site-spacer' }), editBtn),
+    el('header', { class: 'site-bar' }, navToggle, crumbs, el('span', { class: 'site-spacer' }), followBtn, editBtn),
     el('div', { class: 'site-body' },
       articleEl,
       tocEl)));
@@ -206,6 +216,7 @@ function render(md, path) {
     a.removeAttribute('target'); a.removeAttribute('rel');   // the parser opens every link apart; repo links stay here
     if (nav.pages[p]) a.href = urlOf(p) + frag;
     else if (p === '' || isFolderPath(p.replace(/\/$/, ''))) a.href = folderUrl(p.replace(/\/$/, '')) + frag;
+    else if (/\.md$/i.test(p)) a.href = urlOf(p) + frag;   // moved or deleted: its address says which
     else { a.href = rawUrl(p); a.setAttribute('download', ''); }
   }
   for (const t of docEl.querySelectorAll('.tag[data-tag]')) {
@@ -281,6 +292,12 @@ async function showPage(path) {
   if (page.draft) metaEl.append(el('span', { class: 'site-draft', text: 'Draft' }), el('span', { text: page.updated ? `Your version, not published yet. Main was last changed by ${page.updated.name} ${ago(page.updated.at)}.` : 'Your new page, not published yet.' }));
   else if (page.updated) metaEl.append(el('span', { text: `Last changed by ${page.updated.name} ${ago(page.updated.at)}.` }));
   if (page.updated) metaEl.append(el('a', { href: urlOf(path) + '?history', class: 'site-hist-link', text: 'History' }));
+  if (page.owners.length) metaEl.append(el('span', { class: 'site-owners', text: `Looked after by ${page.owners.join(', ')}.` }));
+  const late = overdue(page.review);
+  if (page.reviewed) metaEl.append(el('span', { text: `Reviewed on ${dateOf(page.reviewed)}.` }));
+  if (page.review && !late) metaEl.append(el('span', { text: `Next review by ${dateOf(page.review)}.` }));
+  if (late) noteEl.append(el('p', { class: 'site-note late', role: 'note' }, el('strong', { text: `Due for a review since ${dateOf(page.review)}.` }),
+    ' It may be out of date.', isEditor ? [' When you have checked it, set a new ', el('code', { text: 'review:' }), ' date at the top of the page.'] : null));
   metaEl.hidden = !metaEl.childNodes.length;
   renderToc(render(page.text, path));
   const foot = [];
@@ -410,12 +427,46 @@ function showTags(tag) {
   }
 }
 
-function showMissing() {
+function showMissing(gone) {
   current = { path: null, folder: null };
   document.title = `Not found · ${repoName}`;
   setCrumbs('', true);
   metaEl.hidden = true; tocEl.hidden = true; fill(footEl, );
-  fill(docEl, el('h1', { text: 'No page at this address' }), el('p', {}, 'It may have been renamed or not published yet. ', el('a', { href: '/docs/', text: 'Go to the start page' }), ' or search for it.'));
+  fill(docEl, el('h1', { text: 'No page at this address' }), el('p', {}, gone ? `It was deleted by ${gone.name} ${ago(gone.at)}. ` : 'It may not be published yet. ', el('a', { href: '/docs/', text: 'Go to the start page' }), ' or search for it.'));
+}
+
+/* ---------- old addresses, news and health ---------- */
+// Where the page or folder at an address went: {path, url}, {gone: {name, at}} or {}.
+async function movedTo(address) {
+  try { return await api('GET', '/api/site/moved?address=' + encodeURIComponent(address)); } catch { return {}; }   // an address that can't be a path
+}
+const plainAddress = a => a.replace(/\.md$/i, '').replace(/(^|\/)(readme|index)$/i, '').replace(/\/$/, '');
+
+// What the Follow button follows: the page shown, or everything in the folder whose page it is ("guide/", "/").
+function followable() {
+  if (!current) return null;
+  if (current.folder != null) return current.folder + '/';
+  return current.path == null ? null : isLanding(current.path) ? dirOf(current.path) + '/' : current.path;
+}
+function showFollow() {
+  const what = followable();
+  followBtn.hidden = what == null || (what !== '/' && what.endsWith('/') && !isFolderPath(what.slice(0, -1)));
+  if (followBtn.hidden) return;
+  const on = news.follows(what), all = what === '/' ? 'every page' : what.endsWith('/') ? 'every page in this folder' : 'this page';
+  followBtn.setAttribute('aria-pressed', String(on));
+  followBtn.title = on ? `Stop following ${all}` : `Follow ${all}: its changes are marked under What’s new`;
+  followBtn.lastChild.textContent = on ? 'Following' : what === '/' ? 'Follow all' : what.endsWith('/') ? 'Follow folder' : 'Follow';
+}
+const news = setupNews({ el, fill, ago, urlOf, folderUrl, isEditor, nav: () => nav,
+  onCount: n => { newsCount.hidden = !n; newsCount.textContent = n > 99 ? '99+' : String(n); newsCount.title = `${n} changed ${n === 1 ? 'page' : 'pages'} you follow`; },
+  onChange: () => { if (current) showFollow(); } });
+
+async function showListing(title, fillIn) {
+  current = { path: null, folder: null };
+  document.title = `${title} · ${repoName}`;
+  fill(crumbs, el('li', {}, el('a', { href: '/docs/', text: repoName })), el('li', {}, el('span', { 'aria-current': 'page', text: title })));
+  metaEl.hidden = true; tocEl.hidden = true; fill(footEl, );
+  await fillIn();
 }
 
 /* ---------- routing ---------- */
@@ -425,12 +476,15 @@ async function route(scroll = true) {
     setMode('edit');   // at once, not the site first
     loadEditor().catch(() => {});   // edit() says so
     if (!nav) { try { await loadNav(); } catch { /* the editor opens without a page */ } }   // the URL's page is looked up in it
-    await edit(pathForUrl(u.pathname), false);
+    let path = pathForUrl(u.pathname);
+    if (!path && nav && norm(u.pathname).startsWith('/docs/')) path = (await movedTo(norm(u.pathname).slice(6))).path || null;
+    await edit(path && nav.pages[path] ? path : null, false);
     return;
   }
   setMode('site');
   toggleNav(false);
   articleEl.classList.remove('is-draft');
+  fill(noteEl);
   try {
     if (!nav) await loadNav();
     let p = norm(u.pathname);
@@ -438,19 +492,32 @@ async function route(scroll = true) {
     if (p === '/search') await showSearch(u.searchParams.get('q') || '');
     else if (p === '/tags/' || p === '/tags') showTags(null);
     else if (p.startsWith('/tags/')) showTags(p.slice(6));
+    else if (p === '/changes') await showListing('What’s new', () => news.page(docEl, u.searchParams.get('show') === 'followed', scroll));
+    else if (p === '/health') await showListing('Documentation health', () => healthPage({ el, fill, docEl, urlOf, owner: u.searchParams.get('owner') || '', go }));
     else {
-      const path = pathForUrl(p);
+      let path = pathForUrl(p), gone = null;
+      if (!path && p !== '/docs/' && !(p.endsWith('/') && isFolderPath(p.slice(6, -1)))) {
+        const from = p.slice(6), to = await movedTo(from);
+        if (location.href !== u.href) return;   // gone on meanwhile
+        gone = to.gone;
+        if (to.url) {
+          history.replaceState(null, '', to.url + u.search + u.hash);
+          p = norm(to.url); path = pathForUrl(p);
+          if (plainAddress(from) !== plainAddress(to.path)) noteEl.append(el('p', { class: 'site-note', role: 'note' }, `This ${to.path.endsWith('/') ? 'folder' : 'page'} moved here from `, el('code', { text: plainAddress(from) }), '. Links to the old address keep working.'));
+        }
+      }
       if (path && u.searchParams.has('history')) await showHistory(path, u.searchParams.get('v'), u.searchParams.get('show'));
       else if (path) await showPage(path);
       else if (p.endsWith('/')) {
         const dir = p.slice(6, -1);
-        if (!dir || isFolderPath(dir)) showFolder(dir); else showMissing();
-      } else showMissing();
+        if (!dir || isFolderPath(dir)) showFolder(dir); else showMissing(gone);
+      } else showMissing(gone);
     }
   } catch (e) {
     fill(docEl, el('h1', { text: 'This page could not be loaded' }), el('p', { text: e.message || String(e) }));
   }
-  renderNav(true);
+  if (nav) renderNav(true);
+  showFollow();
   if (scroll) scrollToHash();
   spy();
 }
@@ -480,7 +547,7 @@ root.addEventListener('click', e => {
     scrollToHash();
     return;
   }
-  if (/^\/(docs\/|tags\/?|search$)/.test(url.pathname)) {
+  if (/^\/(docs\/|tags\/?|(search|changes|health)$)/.test(url.pathname)) {
     e.preventDefault();
     if (url.pathname === location.pathname && url.searchParams.has('history') && location.search.includes('history')) { history.replaceState(null, '', url.pathname + url.search); route(false); return; }
     go(url.pathname + url.search + url.hash);

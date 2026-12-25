@@ -165,3 +165,41 @@ li > a + .draft-dot{margin-left:8px;vertical-align:middle}
 .site-v-body .hist-legend{margin:12px 16px 0;font-size:12.5px}
 .site-diff{font-size:12.5px}
 @media (max-width:860px){ .site-history{grid-template-columns:1fr} }
+
+/* Above a page: it moved here, it is due for a review. */
+.site-notes{max-width:784px;margin:0 auto;padding:0 32px}
+.site-note{margin:20px 0 0;padding:9px 14px;border-radius:9px;background:var(--hover);font-size:14px;line-height:1.5;color:var(--text)}
+.site-note.late{background:var(--draft-soft)}
+.site-note + .site-note{margin-top:8px}
+.site-notes:not(:empty) + .site-meta{margin-top:14px}
+
+/* Following, what's new, documentation health. */
+.site-follow{white-space:nowrap}
+.site-follow .ic{width:16px;height:16px}
+.site-follow[aria-pressed="true"]{color:var(--accent-text);background:var(--accent-soft);border-color:transparent}
+.site-side-link{justify-content:flex-start;text-decoration:none}
+.site-side-link .ic{width:16px;height:16px}
+.site-news-count{margin-left:auto;min-width:20px;padding:0 6px;border-radius:10px;background:var(--accent-soft);color:var(--accent-text);font-size:12px;font-weight:650;line-height:20px;text-align:center}
+.site-n-tabs{display:inline-flex;margin:0 0 8px}
+.md .site-news{list-style:none;margin:0 0 16px;padding:0}
+.md .site-n{margin:0;padding:14px 0;border-bottom:1px solid var(--border)}
+.md .site-n p{margin:0}
+.site-n-head{display:flex;align-items:baseline;gap:8px}
+.site-n-new{padding:0 7px;border-radius:9px;background:var(--accent-soft);color:var(--accent-text);font-size:12px;font-weight:650;line-height:18px}
+.md .site-n-pages{list-style:none;margin:8px 0 0;padding:0;font-size:15px}
+.md .site-n-pages li{margin:3px 0}
+.site-n-kind{display:inline-block;width:66px;font-size:12.5px;color:var(--muted)}
+.site-n-hist{margin-left:10px;font-size:12.5px}
+.site-n details{margin-top:4px;font-size:14px}
+.site-n summary,.site-n-follows summary{cursor:pointer;color:var(--muted)}
+.site-n-follows{margin:0 0 8px;font-size:14px}
+.site-n-un{margin-left:10px;font-size:12.5px;color:var(--muted);text-decoration:underline}
+.site-h-more,.site-h-owner{color:var(--muted);font-size:14px}
+.md .site-h-missing{margin:2px 0 6px;padding-left:18px;font-size:14px}
+.site-h-missing code{overflow-wrap:anywhere}
+.site-h-pick{display:inline-flex;align-items:center;gap:6px;font-size:14px;color:var(--muted)}
+.site-h-pick select{height:30px;padding:0 8px;border:1px solid var(--border-strong);border-radius:8px;background:var(--panel);color:var(--text)}
+@media (max-width:860px){
+  .site-notes{padding:0 20px}
+  .site-follow span{display:none}
+}

@@ -29,6 +29,7 @@ from .quota import ENTRY, Quota, QuotaError
 from .sessions import SessionStore
 from .site import SiteService, blob_id
 from .tokenstore import TokenStore, load_server_key
+from .upkeep import Upkeep
 from .users import Mirror
 from .workspace import MAX_STATE, WorkspaceError, Workspaces
 
@@ -144,6 +145,7 @@ class App:
         self.gitsvc = GitService(cfg, self.git, self.local_git, self.mirror, self.auth, self.events, self.spaces)
         self.spaces.on_change = self.gitsvc.note_change
         self.site = SiteService(cfg, self.git, self.local_git, self.mirror, self.spaces, cfg.templates)
+        self.upkeep = Upkeep(self.site)
         self.presence = Presence(self.events, self.site.main_paths, cfg.presence_interval)
         self._tags: dict[str, tuple] = {}  # static file -> (which file it was, its ETag)
 
@@ -193,6 +195,9 @@ class App:
             ("GET", "/api/site/history"): self.api_site_history,
             ("GET", "/api/site/version"): self.api_site_version,
             ("GET", "/api/site/export"): self.api_site_export,
+            ("GET", "/api/site/health"): self.api_site_health,
+            ("GET", "/api/site/changes"): self.api_site_changes,
+            ("GET", "/api/site/moved"): self.api_site_moved,
             ("POST", "/api/git/resolve"): self.api_git_resolve,
             ("POST", "/api/git/publish/preview"): self.api_git_publish_preview,
             ("POST", "/api/git/publish"): self.api_git_publish,
@@ -357,8 +362,8 @@ class App:
             return fn(req)
         if req.path.startswith("/api/"):
             raise HTTPError(404, "no such API")
-        if req.method == "GET" and (req.path.startswith(("/docs/", "/tags/")) or req.path == "/search"):
-            return self.page(req)  # site URLs (G10: /docs/, /tags/, /search): the shell, which routes on the client
+        if req.method == "GET" and (req.path.startswith(("/docs/", "/tags/")) or req.path in ("/search", "/changes", "/health")):
+            return self.page(req)  # site URLs (G10: /docs/, /tags/, /search, /changes, /health): the shell, which routes on the client
         raise HTTPError(404, "not found")
 
     def page(self, req):
@@ -605,6 +610,21 @@ class App:
         """What the static HTML export of the whole site needs (the browser renders and packs it)."""
         v = self._view(req)
         return Response.json(self._fs(self.site.export, v))
+
+    def api_site_health(self, req):
+        return self._upkeep(self.upkeep.health, self._view(req))
+
+    def api_site_changes(self, req):
+        return self._upkeep(self.upkeep.changes, self._view(req), req.arg("before"))
+
+    def api_site_moved(self, req):
+        return self._upkeep(self.upkeep.moved, self._view(req), req.arg("address"))
+
+    def _upkeep(self, fn, *a):
+        try:
+            return Response.json(self._fs(fn, *a))
+        except GitError as e:
+            raise HTTPError(502, f"could not read the repository's history: {e}") from None
 
     def api_site_raw(self, req):
         v = self._view(req)

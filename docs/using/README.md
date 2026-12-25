@@ -22,7 +22,7 @@ stateDiagram-v2
 
 | Page | What it covers |
 |---|---|
-| [Reading the site](reading-the-site.md) | navigation, search, tags, backlinks, history, drafts, dark mode |
+| [Reading the site](reading-the-site.md) | navigation, search, tags, backlinks, history, what's new, following pages, documentation health, drafts, dark mode |
 | [Writing and editing](writing.md) | views, tabs, suggestions, pasting, folding, find and replace, templates |
 | [Links, pictures and tags](links-pictures-and-tags.md) | linking pages and sections, embeds, pictures, tags |
 | [Diagrams](diagrams.md) | Mermaid diagrams, drawn offline, with help while you type |

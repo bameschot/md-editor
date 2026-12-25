@@ -315,7 +315,7 @@ def publish(run, tmp, files, who="Bo"):
             f.write(data)
     for args in (["add", "-A"], ["commit", "-q", "-m", "docs"], ["push", "-q", "origin", "HEAD:main"]):
         subprocess.run(["git", *args], cwd=w, check=True, env=env)
-    run.app.mirror.refresh(force=True)
+    run.app.mirror.refresh(force=True)  # not with the next look, in a while
 
 
 @unittest.skipUnless(sync_playwright, "playwright is not installed")
@@ -391,6 +391,125 @@ class SiteUITest(BrowserTest):
         p.keyboard.press("Enter")
         expect(p.locator(".site-results li")).to_have_count(1)
         expect(p.locator(".site-results .draft-dot")).to_have_count(1)
+        self.assertEqual(self.problems, [])
+
+    def move(self, old, new, message="Tidy up", who="Cy"):
+        os.makedirs(os.path.dirname(os.path.join(self.tmp.name, "other", new)), exist_ok=True)
+        self.upstream(["mv", old, new], message, who)
+
+    def remove(self, path, message="Tidy up", who="Cy"):
+        self.upstream(["rm", "-q", path], message, who)
+
+    def upstream(self, change, message, who):
+        import subprocess
+
+        w = os.path.join(self.tmp.name, "other")
+        for args in (["pull", "-q", "--rebase", "origin", "main"], change, ["-c", f"user.name={who}", "-c", "user.email=c@x", "commit", "-q", "-m", message], ["push", "-q", "origin", "HEAD:main"]):
+            subprocess.run(["git", *args], cwd=w, check=True)
+        self.run_.app.mirror.refresh(force=True)
+
+    def test_owner_and_review_date(self):
+        self.visit("ann")
+        publish(self.run_, self.tmp.name, {
+            "late.md": b"---\nowner: [Ann, <b>Bo</b>]\nreview: 2020-01\nreviewed: 2019-01-02\n---\n# Late\n",
+            "fine.md": b"---\nowner: ann\nreview: 2999-12-31\n---\n# Fine\n\n[gone](nowhere.md) ![x](assets/x.png)\n"})
+        p = self.page
+        p.goto(self.base + "/docs/late")
+        expect(p.locator(".site-note.late")).to_contain_text("Due for a review since January 31, 2020.")
+        expect(p.locator(".site-meta")).to_contain_text("Looked after by Ann, <b>Bo</b>.")
+        expect(p.locator(".site-meta")).to_contain_text("Reviewed on January 2, 2019.")
+        p.goto(self.base + "/docs/fine")
+        expect(p.locator(".site-meta")).to_contain_text("Next review by December 31, 2999.")
+        expect(p.locator(".site-note")).to_have_count(0)
+        # The health page has them in its lists, for everyone or for one person.
+        p.get_by_role("link", name="Documentation health").click()
+        expect(p.locator(".site-doc h1")).to_have_text("Documentation health")
+        self.assertTrue(p.url.endswith("/health"), p.url)
+        section = lambda title: p.locator(".site-h", has=p.locator("h2", has_text=title))
+        expect(section("Due for a review")).to_contain_text("Late since January 31, 2020")
+        expect(section("Broken links")).to_contain_text("nowhere.md")
+        expect(section("Missing pictures")).to_contain_text("assets/x.png")
+        self.assertEqual(self.problems, ["Failed to load resource: the server responded with a status of 404 (Not Found)"], "the missing picture itself")
+        self.problems.clear()
+        expect(section("Pages nothing links to")).to_contain_text("Deploying")
+        p.locator(".site-h-pick select").select_option("<b>Bo</b>")
+        expect(section("Broken links")).to_have_count(0)
+        expect(section("Due for a review")).to_contain_text("Late")
+        # Repaired in the editor: gone from the list at once.
+        p.goto(self.base + "/docs/fine?edit")
+        expect(p.locator("#docName")).to_have_text("Fine")
+        p.locator("#editor").fill("# Fine\n")
+        p.locator("#doneBtn").click()
+        expect(p.locator(".site-draft")).to_be_visible()
+        p.get_by_role("link", name="Documentation health").click()
+        expect(section("Due for a review")).to_be_visible()
+        expect(section("Broken links")).to_have_count(0)
+        self.assertEqual(self.problems, [])
+
+    def test_whats_new_and_following(self):
+        self.visit("ann")
+        p = self.page
+        count = p.locator(".site-news-count")
+        p.goto(self.base + "/docs/guide/setup")
+        follow = p.locator(".site-follow")
+        expect(follow).to_have_text("Follow")
+        with p.expect_response(lambda r: r.url.endswith("/api/state") and r.request.method == "PUT"):
+            follow.click()
+        expect(follow).to_have_text("Following")
+        p.locator(".site-tree").get_by_role("link", name="Guide").click()
+        expect(follow).to_have_text("Follow folder")
+        expect(count).to_be_hidden()
+        p.wait_for_timeout(1100)  # changes are told apart by the second
+        publish(self.run_, self.tmp.name, {"ops/deploy.md": b"# Deploying\n\nNew.\n"})
+        p.reload()
+        expect(p.locator(".site-doc h1")).to_have_text("Guide")
+        expect(count).to_be_hidden()
+        publish(self.run_, self.tmp.name, {"guide/setup.md": SITE["guide/setup.md"] + b"\nMore.\n"})
+        p.reload()
+        expect(count).to_have_text("1")
+        p.get_by_role("link", name="What’s new").click()
+        expect(p.locator(".site-n")).to_have_count(3)
+        expect(p.locator(".site-n-new")).to_have_count(2)
+        expect(count).to_be_hidden()
+        p.get_by_role("link", name="What you follow").click()
+        expect(p.locator(".site-n")).to_have_count(2)
+        expect(p.locator(".site-n").first).to_contain_text("Changed Setting up".replace(" ", "", 1))
+        # The page moves: it is still followed, and its old address leads to the new one.
+        self.move("guide/setup.md", "start/first-day.md")
+        p.goto(self.base + "/docs/guide/setup#install")
+        expect(p.locator(".site-doc h1")).to_have_text("Setting up")
+        self.assertTrue(p.url.endswith("/docs/start/first-day#install"), p.url)
+        expect(p.locator(".site-note")).to_contain_text("This page moved here from guide/setup.")
+        expect(follow).to_have_text("Following")
+        # A link in a page to where it was goes there too.
+        p.goto(self.base + "/docs/")
+        p.locator(".site-doc").get_by_role("link", name="setting up").click()
+        expect(p.locator(".site-doc h1")).to_have_text("Setting up")
+        self.assertTrue(p.url.endswith("/docs/start/first-day#install"), p.url)
+        p.go_back()
+        expect(p.locator(".site-doc h1")).to_have_text("Handbook")
+        expect(p.locator(".site-note")).to_have_count(0)
+        # Stop following it; that holds after a reload.
+        p.goto(self.base + "/changes?show=followed")
+        p.locator(".site-n-follows summary").click()
+        with p.expect_response(lambda r: r.url.endswith("/api/state") and r.request.method == "PUT"):
+            p.get_by_role("button", name="Stop following").click()
+        expect(p.locator(".site-doc")).to_contain_text("You follow nothing yet")
+        p.reload()
+        expect(p.locator(".site-doc")).to_contain_text("You follow nothing yet")
+        self.assertEqual(self.problems, [])
+
+    def test_a_deleted_page_and_an_old_edit_address(self):
+        self.visit("ann")
+        p = self.page
+        self.move("guide/setup.md", "first.md")
+        publish(self.run_, self.tmp.name, {"short.md": b"# Short\n"})
+        self.remove("short.md", who="Di")
+        p.goto(self.base + "/docs/short")
+        expect(p.locator(".site-doc h1")).to_have_text("No page at this address")
+        expect(p.locator(".site-doc")).to_contain_text("It was deleted by Di just now.")
+        p.goto(self.base + "/docs/guide/setup?edit")
+        expect(p.locator("#docName")).to_have_text("Setting up")
         self.assertEqual(self.problems, [])
 
 
@@ -915,6 +1034,16 @@ class ViewerUITest(BrowserTest):
         p.keyboard.press("e")
         expect(p.locator(".site-doc h1")).to_have_text("Deploying")
         expect(p.locator(".site-synced")).to_contain_text("Synced")
+        # What a viewer follows stays in the browser; the server keeps nothing about them.
+        p.locator(".site-follow").click()
+        p.goto(self.base + "/changes?show=followed")
+        expect(p.locator(".site-n-follows")).to_contain_text("You follow 1 page or folder")
+        expect(p.get_by_role("link", name="Documentation health")).to_have_count(0)
+        self.assertEqual(p.evaluate("localStorage.length"), 1)
+        p.locator(".site-n-follows summary").click()
+        p.get_by_role("button", name="Stop following").click()
+        expect(p.locator(".site-doc")).to_contain_text("You follow nothing yet")
+        self.assertEqual(p.evaluate("localStorage.length"), 0)
         self.assertEqual(self.problems, [])
 
     def test_viewer_logs_in_and_lands_on_the_site(self):
