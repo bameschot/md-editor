@@ -1,0 +1,71 @@
+title: Running Docs editor
+nav: Running it
+description: What Docs editor needs, how many people it handles, how it protects tokens and drafts, what looking after it takes, and what it does not do.
+---
+<div class="f-top"><div class="f-wrap">
+  <h1>Python and git. That is the whole stack.</h1>
+  <p class="f-lead">There are no packages to install, no database and no build step. It runs on your own machine or server, and the only service it talks to is your git host.</p>
+  <ul class="f-jump"><li><a href="#start">Starting</a></li><li><a href="#size">Size</a></li><li><a href="#security">Security</a></li><li><a href="#care">Looking after it</a></li><li><a href="#limits">What it doesn’t do</a></li></ul>
+</div></div>
+
+<section class="f-part" id="start"><div class="f-wrap f-row">
+  <div class="f-say">
+    <h2>On a repository you have, in a minute</h2>
+    <p>Point it at a checkout on your computer. It opens in your browser, works as you with your own git credentials, and leaves your other changes alone.</p>
+    <p>For a team, the setup guide has a recipe for a Linux server, Docker and Kubernetes, with or without internet.</p>
+    <a class="f-more" href="../operations/setting-up.html">Set it up, in the documentation</a>
+  </div>
+  <div>
+    <pre class="f-code"><code>git clone https://github.com/bameschot/md-editor.git
+cd md-editor
+python3 -m app local ~/path/to/your/docs</code></pre>
+    <p class="f-fine">Needs Python 3.14 or newer and git 2.38 or newer. Linux and macOS; on Windows, use WSL or Docker.</p>
+  </div>
+</div></section>
+
+<section class="f-part side" id="size"><div class="f-wrap">
+  <h2>Small to run, with room to grow</h2>
+  <dl class="f-figures">
+    <div><dt>2 cores, 2 GB</dt><dd>are plenty for a small team</dd></div>
+    <div><dt>1000 people</dt><dd>with the editor open, measured on 4 cores</dd></div>
+    <div><dt>19 ms</dt><dd>within which 95 of 100 saves were done, with those 1000 people</dd></div>
+  </dl>
+  <p class="f-fine">Measured with simulated people on 500 pages, about 250 of them typing at any moment. <a href="../security/operating-safely.html">How it was measured</a></p>
+</div></section>
+
+<section class="f-part" id="security"><div class="f-wrap">
+  <div class="f-intro"><h2>Careful with tokens and drafts</h2><p>It holds two things worth protecting: people’s git tokens, and work they haven’t published yet.</p></div>
+  <div class="f-grid">
+    <div><h3>No service account</h3><p>Each person’s git work runs with their own token, so your host’s permissions and rules apply to everyone.</p></div>
+    <div><h3>Tokens are not readable at rest</h3><p>The server keeps a masked copy, and the other half of the key is only in the person’s browser. Whoever steals the disk can’t use them.</p></div>
+    <div><h3>Drafts are kept apart</h3><p>Every editor has a working copy of their own, chosen by the server and never by what the browser sends. Tests check this on every change.</p></div>
+    <div><h3>Pages can’t carry code</h3><p>HTML in a page is shown as text, and the browser may run only the editor’s own scripts.</p></div>
+    <div><h3>Nothing phones home</h3><p>No CDN, no trackers and no outside fonts. Pictures from other sites load only when you allow them.</p></div>
+    <div><h3>Leaving means out</h3><p>Lose access on the git host, and your sessions here end at the next check.</p></div>
+  </div>
+  <p class="f-fine"><a class="f-more" href="../security/index.html">The security design, in the documentation</a></p>
+</div></section>
+
+<section class="f-part side" id="care"><div class="f-wrap">
+  <div class="f-intro"><h2>Looking after it</h2></div>
+  <div class="f-grid">
+    <div><h3>Backups</h3><p>One command backs up everything while it runs. Another puts it back, or tries whether it could.</p></div>
+    <div><h3>Alerts</h3><p>A check you can run every hour says what is wrong before people do: a full disk, an old backup, a certificate about to end.</p></div>
+    <div><h3>Dashboard</h3><p>Who is online, what waits to be committed, and how busy the server is. It is off until you turn it on.</p></div>
+    <div><h3>Limits</h3><p>Disk space per editor, login attempts, connections and request sizes all have limits you can set.</p></div>
+    <div><h3>More people</h3><p>Add worker processes for more people typing at the same time.</p></div>
+    <div><h3>A guide for each situation</h3><p>Proxies, private certificates, updates, moving house, emergencies. <a href="../operations/index.html">Setup and operations guide</a></p></div>
+  </div>
+</div></section>
+
+<section class="f-part" id="limits"><div class="f-wrap">
+  <div class="f-intro"><h2>What it doesn’t do</h2><p>Better to know now than after setting it up.</p></div>
+  <div class="f-grid">
+    <div><h3>Typing in one paragraph together</h3><p>There are no shared cursors as in Google Docs. You see who else has the page open, and overlapping changes are merged afterwards.</p></div>
+    <div><h3>Single sign-on</h3><p>People log in with a token for the git host, or with a key when the server keeps the repository.</p></div>
+    <div><h3>Comments on a page</h3><p>Reviews happen in the pull request, on your git host.</p></div>
+    <div><h3>Private sections</h3><p>Whoever may read the repository can read all of it. Use a second repository, with its own server, for the rest.</p></div>
+    <div><h3>Reading only, without a git host</h3><p>When the server keeps the repository itself, everyone who registers can edit.</p></div>
+    <div><h3>Running as a cluster</h3><p>One server serves one repository, on a host name of its own.</p></div>
+  </div>
+</div></section>

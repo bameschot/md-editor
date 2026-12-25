@@ -1,0 +1,72 @@
+title: Working together in Docs editor
+nav: Teamwork
+description: A draft for everyone, automatic commits, a conflict view that shows finished pages, publishing through pull requests, presence and offline work.
+---
+<div class="f-top"><div class="f-wrap">
+  <h1>Everyone edits. Nobody overwrites anybody.</h1>
+  <p class="f-lead">Git is what makes that safe, and it is all there: commits, branches, merges and pull requests. The editor does those steps, so the team only has to write.</p>
+  <ul class="f-jump"><li><a href="#change">The life of a change</a></li><li><a href="#publishing">Publishing</a></li><li><a href="#conflicts">Conflicts</a></li><li><a href="#together">Together and offline</a></li><li><a href="#hosts">Git hosts</a></li></ul>
+</div></div>
+
+<section class="f-part" id="change"><div class="f-wrap">
+  <div class="f-intro"><h2>The life of a change</h2></div>
+  <ol class="f-steps">
+    <li>{{icon:file}}<h3>You type</h3><p>It is saved a second after you pause. There is no save button to forget.</p></li>
+    <li>{{icon:auto}}<h3>It becomes a commit</h3><p>Ten minutes after the first change, or right away if you ask, with you as its author.</p></li>
+    <li>{{icon:branch}}<h3>It waits in your draft</h3><p>Your own branch collects your changes to any number of pages. On a git host it is backed up there.</p></li>
+    <li>{{icon:check}}<h3>You publish</h3><p>The draft becomes one commit on <code>main</code>, with a summary you wrote. Everyone reads it.</p></li>
+  </ol>
+  <p class="f-fine"><a class="f-more" href="../git/index.html">Working with git, in the documentation</a></p>
+</div></section>
+
+<section class="f-part side" id="publishing"><div class="f-wrap f-row">
+  <div class="f-say">
+    <h2>Publish when it is ready</h2>
+    <p>You see which pages go out and write one line about why. The history of <code>main</code> reads as a list of real changes, not of saves.</p>
+    <ul class="f-points">
+      <li>{{icon:branch}}<span>On a git host it goes through a pull request, opened and merged with your own account</span></li>
+      <li>{{icon:check}}<span>Protected branches, required reviews and checks still decide</span></li>
+      <li>{{icon:target}}<span>Want a second pair of eyes? Leave the pull request open. What you change meanwhile goes into it.</span></li>
+    </ul>
+    <a class="f-more" href="../git/publishing.html">Publishing, in the documentation</a>
+  </div>
+  {{shot:publish|The Publish dialog: two edited pages, a summary and an optional description}}
+</div></section>
+
+<section class="f-part" id="conflicts"><div class="f-wrap f-row flip">
+  <div class="f-say">
+    <h2>Conflicts you can read</h2>
+    <p>The editor tells you when <code>main</code> moved, and who changed what. Changes in different places are merged at once.</p>
+    <p>When two people changed the same paragraph, table or diagram, you see both versions as they will look and choose: yours, theirs, both, or something new. Nothing changes until you finish, and you can leave it for later.</p>
+    <a class="f-more" href="../git/updates-and-conflicts.html">Updates and conflicts, in the documentation</a>
+  </div>
+  {{shot:conflict|The conflict view: your flowchart and the one on main side by side, with the choices below}}
+</div></section>
+
+<section class="f-part side" id="together"><div class="f-wrap">
+  <div class="f-intro"><h2>Together, apart and on a train</h2></div>
+  <div class="f-grid">
+    <div><h3>Who else is here</h3><p>Initials on a page show who has it open in the editor. It is a heads-up, not a lock.</p></div>
+    <div><h3>Drafts are private</h3><p>In the editor, nobody sees your draft before you publish. Backed-up draft branches on a git host can be read by people with access to the repository there.</p></div>
+    <div><h3>Without a connection</h3><p>Keep typing when the network drops. What you wrote is sent when it is back, and merged if the page changed.</p></div>
+    <div><h3>Two windows, two devices</h3><p>What you save in one shows in the other.</p></div>
+    <div><h3>Trash</h3><p>Deleted pages can be restored, and a published deletion is still in the history.</p></div>
+    <div><h3>Readers</h3><p>On a git host, people with read access get the site alone, as it is on <code>main</code>.</p></div>
+  </div>
+  <p class="f-fine"><a class="f-more" href="../git/working-together.html">Working together, in the documentation</a></p>
+</div></section>
+
+<section class="f-part" id="hosts"><div class="f-wrap">
+  <div class="f-intro"><h2>With the git host you have, or none</h2><p>Permissions stay where they are. Whoever may write to the repository can edit, and whoever may read it can read.</p></div>
+  <div class="f-tablebox f-stack"><table>
+    <thead><tr><th scope="col">Repository on</th><th scope="col">People log in with</th><th scope="col">Publishing</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">GitHub, also Enterprise</th><td data-l="Log in with">their own GitHub token</td><td data-l="Publishing">a pull request, squash-merged</td></tr>
+      <tr><th scope="row">GitLab</th><td data-l="Log in with">their own GitLab token</td><td data-l="Publishing">a merge request, squash-merged</td></tr>
+      <tr><th scope="row">Gitea and Forgejo</th><td data-l="Log in with">their own token</td><td data-l="Publishing">a pull request, squash-merged</td></tr>
+      <tr><th scope="row">Azure DevOps</th><td data-l="Log in with">their own access token</td><td data-l="Publishing">a pull request, squash-merged</td></tr>
+      <tr><th scope="row">The Docs editor server</th><td data-l="Log in with">an invite, then a key or a secret of their own</td><td data-l="Publishing">one commit on main</td></tr>
+    </tbody>
+  </table></div>
+  <p class="f-fine">The hosts are covered by the project’s automated tests, not yet by a trial with real accounts on each of them. <a href="../git/hosts.html">Git hosts and tokens</a> has the rights each token needs.</p>
+</div></section>

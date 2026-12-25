@@ -625,6 +625,8 @@ class PublishUITest(BrowserTest):
         dlg = p.locator(".pub-dlg")
         expect(dlg.locator(".pub-files li")).to_have_count(2)
         expect(dlg).to_contain_text("Release checklist")
+        expect(dlg.locator(".pub-sub")).to_contain_text("one commit on main")
+        expect(dlg).not_to_contain_text("[object")
         dlg.locator("#pubTitle").fill("Add the release checklist")
         dlg.locator("#pubGo").click()
         # Main changed the same lines: the resolution view first, then publishing goes on.
@@ -973,6 +975,11 @@ class FeatureUITest(BrowserTest):
         self.more("Link graph")
         expect(p.locator("#graphDialog")).to_be_visible()
         expect(p.locator("#graphDialog svg")).to_have_count(1)
+        # Ordinary links count, as the editor writes them, not only [[titles]].
+        p.locator("#graphDialog [data-gv=list]").click()
+        row = lambda title: p.locator("#graphList tr", has=p.locator("td:first-child", has_text=re.compile(f"^{title}$")))
+        expect(row("Kickoff").locator("td").nth(1)).to_have_text("Guide")
+        expect(row("Guide").locator("td").nth(2)).to_have_text("Kickoff")
         p.keyboard.press("Escape")
         p.keyboard.press("ControlOrMeta+P")
         p.locator("#qsInput").fill("guide")

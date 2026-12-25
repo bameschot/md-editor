@@ -72,7 +72,7 @@ export function openPublish(p, { send }) {
       el('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', onclick: () => dlg.close() }, icon('x'))),
     el('div', { class: 'dlg-body' },
       empty ? el('p', { class: 'pub-sub', text: `Nothing in your draft differs from ${p.base} any more. Closing it takes you back to ${p.base}.` }) : [
-        notes,
+        ...notes,
         el('h3', { class: 'pub-h', text: plural(n, 'file') }),
         list,
         el('label', { class: 'pub-label', for: 'pubTitle', text: 'Summary' }), title,
