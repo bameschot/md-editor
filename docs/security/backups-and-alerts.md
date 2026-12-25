@@ -35,7 +35,7 @@ docker compose up -d
 
 ## 2. Make a backup, and try it
 
-The server keeps running. While someone's folder is read, that person's saves wait for a moment; nobody else notices anything.
+The server keeps running. While someone's folder is read, that person's saves wait: usually well under a second, about 4 seconds for a folder of 200 MB. Nobody else notices anything.
 
 **systemd**
 
