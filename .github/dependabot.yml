@@ -1,0 +1,12 @@
+# New versions of the GitHub Actions the workflows use, which are pinned by commit: once a month, in
+# one pull request. The Docker base image isn't pinned: rebuilding brings its security fixes
+# (docs/getting-started/run-with-docker.md).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
