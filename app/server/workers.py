@@ -63,6 +63,7 @@ ANSWER_WAIT = 900  # seconds for an answer: publishing to a slow git host takes 
 TELL_WAIT = 5  # seconds for another worker to say it heard
 ASK_WAIT = 30  # seconds for a request to arrive whole at its owner (a worker sends it in one go)
 MAX_HEAD = 1 << 20  # bytes of a message's JSON part
+REPORT_WAIT = 2  # seconds for another worker's report for the dashboard
 SHARE_EVERY = 1  # seconds between telling the other workers who is here, at the least
 SHARE_AGAIN = 30  # and at the most: well within presence.EXPIRE
 CRASHES, WITHIN = 5, 60  # so many workers ending within so many seconds: something is wrong for good
@@ -222,6 +223,7 @@ class Crew:
         self._links: set[LinkSubscription] = set()
         self._lock = threading.Lock()
         self._news = threading.Event()  # who is here may have changed
+        self._asking: dict[int, tuple] = {}  # worker -> (thread, where its report goes): see reports()
         self._all_again = False  # another worker started and knows nobody yet
         app.crew = self
         app.set_mine(self.mine)
@@ -320,6 +322,32 @@ class Crew:
         if not self.mine(account):
             self.tell(owner_of(account, self.n), what, account=account)
 
+    def reports(self) -> dict[int, dict | None]:
+        """Every other worker's report for the dashboard (Dashboard.report). None: it didn't answer in time."""
+        with self._lock:
+            for w in self._others():
+                if w not in self._asking or not self._asking[w][0].is_alive():  # else one still waits: for that one's
+                    got = []
+                    self._asking[w] = (threading.Thread(target=self._ask_report, args=(w, got), name="report", daemon=True), got)
+                    self._asking[w][0].start()
+            asking = dict(self._asking)
+        end = time.monotonic() + REPORT_WAIT
+        for t, _ in asking.values():
+            t.join(max(0, end - time.monotonic()))
+        return {w: got[0] if got else None for w, (_, got) in asking.items()}
+
+    def _ask_report(self, to: int, got: list) -> None:
+        try:
+            with self._link(to) as sock:
+                sock.settimeout(REPORT_WAIT)
+                number = secrets.token_hex(16)
+                send_message(sock, {"do": "report", "to": to, "of": self.n, "number": number})
+                answer, body = read_message(sock)
+                self._check(answer, to, number, None)
+                got.append(json.loads(body))
+        except (OSError, EOFError, ValueError, Mixup) as e:
+            log.warning("worker %d gave no report: %s", to, e.__class__.__name__)
+
     # ---- answering --------------------------------------------------------------------------------
 
     def _read_inbox(self) -> None:
@@ -352,6 +380,8 @@ class Crew:
             sock.settimeout(ANSWER_WAIT)
             if head["do"] == "request":
                 kept = self._answer(sock, head, body)
+            elif head["do"] == "report":
+                send_message(sock, {"number": head["number"], "from": self.index, "account": None}, json.dumps(self.app.dashboard.report()).encode())
             else:
                 self._hear(head)
                 send_message(sock, {"number": head["number"], "from": self.index, "account": None})
@@ -481,9 +511,11 @@ class Crew:
 
 
 class SharedNumbers:
-    """A few whole numbers in memory that every worker sees (users.Mirror's, about the shared mirror)."""
+    """A few whole numbers in memory that every worker sees: users.Mirror's, about the shared mirror,
+    and what the supervisor notes about the processes, for the dashboard."""
 
-    SIZE = 64
+    SIZE = 4096
+    BOSS, WORKERS = 8, 16  # where those are: its pid and start; and for each worker 4
 
     def __init__(self, fd: int):
         self._map = mmap.mmap(fd, self.SIZE)
@@ -494,6 +526,21 @@ class SharedNumbers:
 
     def __setitem__(self, i: int, v: int) -> None:
         self._cells[i] = v
+
+    def note_boss(self) -> None:
+        self[self.BOSS], self[self.BOSS + 1] = os.getpid(), util.now()
+
+    def note_worker(self, i: int, pid: int) -> None:
+        at = self.WORKERS + 4 * i
+        self[at + 2] += bool(self[at])  # not the first: started again
+        self[at], self[at + 1] = pid, util.now()
+
+    def process(self, i: int | None) -> dict:
+        """The supervisor's (None) or a worker's."""
+        if i is None:
+            return {"pid": self[self.BOSS], "started": self[self.BOSS + 1]}
+        at = self.WORKERS + 4 * i
+        return {"pid": self[at], "started": self[at + 1], "restarts": self[at + 2]}
 
 
 # ---- the supervisor --------------------------------------------------------------------------------
@@ -569,6 +616,7 @@ class Supervisor:
         self.shared.truncate(SharedNumbers.SIZE)
         self.program = program()
         self.numbers = SharedNumbers(self.shared.fileno())
+        self.numbers.note_boss()
         self.procs: list = [None] * cfg.workers
         self.controls: list = [None] * cfg.workers
         self.ready: set[int] = set()
@@ -591,6 +639,7 @@ class Supervisor:
         finally:
             theirs.close()
         self.controls[i] = ours
+        self.numbers.note_worker(i, self.procs[i].pid)
         # The settings as this process read them: a file edited meanwhile must not give one worker others.
         send_message(ours, {"index": i, "fds": fds, "port": self.port, "program": self.program, "config": dataclasses.asdict(self.cfg)})
 

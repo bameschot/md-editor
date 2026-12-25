@@ -4,6 +4,7 @@ workers: people register and save over HTTPS, and everything is there again in a
     python3 deploy/docker/try.py        # needs docker and openssl; removes what it made
 """
 
+import base64
 import http.client
 import json
 import os
@@ -74,6 +75,13 @@ def main() -> None:
                 for i, who in enumerate(people):
                     st, _, data = ask(port, "PUT", "/api/fs/file?path=mine.md", f"# Page of {i}, {n}\n".encode(), who)
                     assert st == 200, data
+            told = docker("exec", NAME, "python", "-m", "app", "admin", "-c", CONFIG, "dashboard-password")
+            basic = {"Authorization": "Basic " + base64.b64encode(b"admin:" + told.split("password: ")[1].strip().encode()).decode()}
+            st, _, data = ask(port, "GET", "/admin/status", who=basic)
+            assert st == 200, data
+            seen = json.loads(data)
+            assert [w["answers"] for w in seen["workers"]] == [True] * 3 and len(seen["editors"]) == 6, seen
+            assert ask(port, "GET", "/admin/status")[0] == 401
             t = time.monotonic()
             docker("stop", "-t", "180", NAME)
             print(f"stopped in {time.monotonic() - t:.1f} s with exit code", code := docker("inspect", "-f", "{{.State.ExitCode}}", NAME))
@@ -87,7 +95,7 @@ def main() -> None:
             assert log == "10001", f"everything is committed, as its own user: {log}"
             logs = docker("logs", NAME)
             assert "with 3 workers" in logs and "Traceback" not in logs, logs
-            print("the image works: 6 people on 3 workers, and all their pages were there in a new container")
+            print("the image works: 6 people on 3 workers, all on the dashboard, and all their pages were there in a new container")
         finally:
             docker("rm", "-f", NAME, check=False)
             docker("volume", "rm", NAME, check=False)

@@ -52,6 +52,12 @@ With a server-hosted repository, make an invite code for each person:
 docker compose exec docs-editor python -m app admin -c /config/docs-editor.toml invite
 ```
 
+For [the dashboard](../reference/dashboard.md) at `/admin/`, make a password:
+
+```sh
+docker compose exec docs-editor python -m app admin -c /config/docs-editor.toml dashboard-password
+```
+
 The other [admin commands](../reference/admin-commands.md) work the same way.
 
 ## Looking after it

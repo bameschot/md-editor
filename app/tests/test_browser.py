@@ -1061,5 +1061,46 @@ class HtmlExportUITest(BrowserTest):
         ctx.close()
         self.assertEqual(self.problems, [])
 
+
+@unittest.skipUnless(sync_playwright, "playwright is not installed")
+class DashboardUITest(BrowserTest):
+    def test_dashboard(self):
+        app = self.run_.app
+        password = app.dashboard.password.create()
+        c = self.run_.client()
+        self.assertEqual(c.post("/api/register", {"invite": app.accounts.create_invite(), "login": "ann", "name": HOSTILE, "email": "ann@example.com", "method": "key"})[0], 200)
+        c.refresh_csrf()
+        c.request("PUT", "/api/fs/file?path=a.md", b"# A")
+        ctx = self.browser.new_context(viewport={"width": 390, "height": 800}, http_credentials={"username": "admin", "password": password})
+        p = ctx.new_page()
+        p.on("console", lambda m: m.type in ("error", "warning") and self.problems.append(m.text))
+        p.on("pageerror", lambda e: self.problems.append(str(e)))
+        p.goto(self.base + "/admin")
+        self.assertEqual(p.url, self.base + "/admin/")
+        row = p.locator("#editors tbody tr")
+        expect(row).to_have_count(1)
+        expect(row).to_contain_text(HOSTILE)
+        expect(row).to_contain_text("away")
+        self.assertIsNone(p.evaluate("window.__pwned"))
+        expect(p.locator("#workers tbody tr")).to_have_count(1)
+        expect(p.locator("#attention")).to_be_hidden()
+        self.assertTrue(p.evaluate("document.documentElement.scrollWidth <= innerWidth"), "the tables scroll, not the page")
+        p.locator("#find").fill("nobody")
+        expect(p.locator("#editors")).to_contain_text("Nobody by that name.")
+        p.locator("#find").fill("ANN")
+        expect(row).to_contain_text(HOSTILE)
+        # It goes on by itself, and says what needs attention.
+        r = app.gitsvc.repo(c.get("/api/session")[2]["user"]["account"])
+        r.backup = {"ok": False, "at": 1}
+        expect(p.locator("#attention")).to_contain_text("The last backup of 1 editor failed.", timeout=15000)
+        self.assertEqual(self.problems, [])
+        # Turned off while it is open: it says so, and keeps showing what it had.
+        app.dashboard.password.off()
+        expect(p.locator("#fresh")).to_contain_text("The dashboard was turned off.", timeout=15000)
+        expect(row).to_have_count(1)
+        ctx.close()
+        self.problems.clear()  # the browser notes the 404 above
+
+
 if __name__ == "__main__":
     unittest.main()

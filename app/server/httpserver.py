@@ -23,6 +23,7 @@ import socket
 import ssl
 import sys
 import threading
+import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
@@ -93,6 +94,7 @@ class Response:
         """`typed`: `headers` has the content type already."""
         self.status = status
         self.body = body if isinstance(body, bytes) else body.encode("utf-8")
+        self.quiet = False  # logged at level debug only
         self.headers = ([] if typed else [("Content-Type", content_type)]) + list(headers or [])
         self.stream = stream  # an iterator of byte chunks (Server-Sent Events); the connection closes after it
         self.events = events  # what the stream is made of (app.EventStream), for a connection another worker has
@@ -106,6 +108,11 @@ class Response:
         return cls(303, b"", "text/plain; charset=utf-8", [("Location", location)] + list(headers or []))
 
 
+class Slots(threading.BoundedSemaphore):
+    def used(self) -> int:
+        return self._initial_value - self._value
+
+
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -117,8 +124,9 @@ class Server(ThreadingHTTPServer):
             self.address_family = socket.AF_INET6
         self.app = app
         self.ssl_ctx = ssl_ctx
-        self.slots = threading.BoundedSemaphore(max_connections)
-        self.stream_slots = threading.BoundedSemaphore(max_connections)
+        self.slots = Slots(max_connections)
+        self.stream_slots = Slots(max_connections)
+        app.dashboard.connections = lambda: (self.slots.used(), self.stream_slots.used())
         self.local = threading.local()  # per connection (one thread each): whether it became a stream
         self.overflow = threading.BoundedSemaphore(OVERFLOW)
         super().__init__(addr, Handler, bind_and_activate=sock is None)
@@ -300,7 +308,7 @@ class Handler(BaseHTTPRequestHandler):
         self.client_ip = peer_address(self.client_address)  # behind a proxy: the real client, once known
         app = self.server.app
         path = "?"
-        req = None
+        req = began = None
         consumed = method not in STATE_CHANGING  # a body left unread must not be parsed as the next request
         try:
             if len(self.path) > MAX_URL:
@@ -333,6 +341,7 @@ class Handler(BaseHTTPRequestHandler):
                 consumed = True
             req = Request("GET" if method == "HEAD" else method, path, parse_qs(parts.query, max_num_fields=50), self.headers, body, self.client_ip)
             req.gone = self._peer_gone
+            began = time.monotonic()
             resp = app.serve(req, method == "HEAD")
         except HTTPError as e:
             resp = Response.json({"error": e.message or "error"}, e.status)
@@ -342,6 +351,8 @@ class Handler(BaseHTTPRequestHandler):
             log.error("error handling %s %s:\n%s", method, path, traceback.format_exc(limit=8))
             resp = Response.json({"error": "internal error"}, 500)
             self.close_connection = not consumed
+        if began is not None and not resp.quiet:
+            app.dashboard.meter.count(time.monotonic() - began, resp.status >= 500)
         who = "-" if req is None else req.who or (req.session.account if req.session else "-")
         self._send(method, path, resp, app, who)
 
@@ -377,7 +388,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             if method != "HEAD" and resp.status != 304:
                 self.wfile.write(resp.body)
-            log.info("%s %s %s %s %s", ip, method, path, resp.status, who)
+            log.log(logging.DEBUG if resp.quiet else logging.INFO, "%s %s %s %s %s", ip, method, path, resp.status, who)
         except (ConnectionError, TimeoutError, ssl.SSLError):
             self.close_connection = True
         finally:

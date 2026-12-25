@@ -16,6 +16,7 @@ from urllib.parse import quote
 from . import mdindex, relink, util
 from .accounts import Accounts
 from .auth import Auth, AuthError, Started
+from .dashboard import Dashboard
 from . import events as sse
 from .events import EventBus
 from .files import IMAGE_TYPES, MAX_IMAGE, MAX_MD, TRASH, FileError, ext_of, image_type
@@ -132,7 +133,6 @@ class App:
         self.spaces.on_change = self.gitsvc.note_change
         self.site = SiteService(cfg, self.git, self.local_git, self.mirror, self.spaces, cfg.templates)
         self.presence = Presence(self.events, self.site.main_paths, cfg.presence_interval)
-        self.gitsvc.on_tick = self.presence.prune
         self._tags: dict[str, tuple] = {}  # static file -> (which file it was, its ETag)
 
         self.crew = None  # the other workers, when there are several (workers.Crew)
@@ -145,6 +145,8 @@ class App:
 
         self.auth.on_purge = purge
         self.login_limit = RateLimit(10, 60)
+        self.dashboard = Dashboard(self, RateLimit(10, 60))
+        self.gitsvc.on_tick = self._tick
         self._proxy_nets = [ipaddress.ip_network(p, strict=False) for p in cfg.trusted_proxies]
         self.cookie_name = "__Host-de" if cfg.https else "de"
         self.port = cfg.port
@@ -185,6 +187,10 @@ class App:
             ("POST", "/api/presence"): self.api_presence,
         }
 
+    def _tick(self) -> None:
+        self.presence.prune()
+        self.dashboard.meter.sample()
+
     def set_mine(self, mine) -> None:
         """Several workers: `mine(account)` says whether this is the one an account belongs to."""
         self.mine = self.spaces.mine = self.events.mine = mine
@@ -196,6 +202,7 @@ class App:
         self.presence.leave(account)
         self.quota.forget(account)
         self.site.forget(account)
+        self.dashboard.forget(account)
 
     def body_limit(self, method: str, path: str) -> int:
         """Pictures may be uploaded; everything else stays small."""
@@ -295,6 +302,8 @@ class App:
 
     def serve(self, req, head: bool = False):
         """The answer to a request: made here, or by the worker it belongs to."""
+        if self.dashboard.wants(req.path):
+            return self.dashboard.serve(req)
         return self.crew.serve(req, head) if self.crew else self.handle(req)
 
     @staticmethod
@@ -318,6 +327,7 @@ class App:
         elif req.session and req.session.role == "editor":
             self.auth.keep(req.session)  # the token stays in memory while the user is active (N3)
             self.gitsvc.seen(req.session.account)
+            self.dashboard.names[req.session.account] = req.session.info
         elif req.session and not self.auth.viewer_allowed(req.session):
             req.session = None  # the host refused the token or took the access away (S4, for readers)
         fn = self.routes.get((req.method, req.path))

@@ -97,6 +97,7 @@ python3 -m app admin -c docs-editor.toml end-session <first 8+ characters of the
 python3 -m app admin -c docs-editor.toml end-sessions <account>
 python3 -m app admin -c docs-editor.toml remove-user <account>   # DE_ADMIN_TOKEN=<editor token> for token hosts
 python3 -m app admin -c docs-editor.toml invite [--hours 72]
+python3 -m app admin -c docs-editor.toml dashboard-password [--off]   # the status page at /admin/
 ```
 
 ## Security
