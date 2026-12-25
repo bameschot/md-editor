@@ -249,6 +249,8 @@ Once a day, while an editor is away, their working copy gets git housekeeping. I
 
 On 4 cores with 500 pages, with 1000 people online and about 250 typing, standard Python 3.14 finished 95 of 100 saves within 19 ms. With everyone saving every 6 seconds it took 32 ms at 700 people and was overloaded at 900. Plan for about 1000 online and 400 typing at once.
 
+With three workers (`server.workers = 3`) on the same 4 cores, 900 people all saving took 18 ms and 1200 took 93 ms, on standard Python and with little more memory; plan for about 900 typing at once. See [Several workers](#several-workers).
+
 Free-threaded Python (`python3.14t`, the build without the GIL) runs the server unchanged and took 0.11 s with 1500 people all saving, for about five to seven times the memory. The tests run on both builds. The full tables, how to install it and how it was measured: [Operating it safely](../../docs/security/operating-safely.md#how-many-people-it-handles).
 
 ### Several workers
