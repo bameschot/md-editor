@@ -1,4 +1,5 @@
-# The docs editor's tests, the isolation suite included (app/docs/running.md: run before every release).
+# The docs editor's tests, the isolation suite included (app/docs/running.md: run before every release),
+# on standard Python and on the free-threaded build (3.14t, which runs without the GIL).
 name: tests
 
 on:
@@ -11,24 +12,38 @@ permissions:
 jobs:
   server:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.14", "3.14t"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.14"
+          python-version: ${{ matrix.python }}
+      - name: The GIL is off
+        if: matrix.python == '3.14t'
+        run: python -c "import sys; assert not sys._is_gil_enabled()"
       - name: Unit, integration and isolation tests (standard library only)
         run: python -m unittest discover -s app/tests -t .
 
   browser:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.14", "3.14t"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.14"
+          python-version: ${{ matrix.python }}
       - name: Playwright (a test-only dependency)
         run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium
+      - name: The GIL is off, also with Playwright loaded (an extension can turn it back on)
+        if: matrix.python == '3.14t'
+        run: python -c "import sys, playwright.sync_api; assert not sys._is_gil_enabled()"
       - name: Browser tests
         run: python -m unittest app.tests.test_browser app.tests.test_standalone
