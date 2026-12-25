@@ -228,17 +228,22 @@ journalctl -u docs-editor -f | grep docs-editor.audit
 
 For a look at how the server, its workers and the editors are doing right now, there is [the dashboard](../reference/dashboard.md).
 
+The logs need a limit, or they fill the disk in time: `compose.yaml` sets one for Docker, and the journal has one of its own. See [Logs that can't fill the disk](backups-and-alerts.md#5-logs-that-cant-fill-the-disk).
+
 ## Backups
+
+`admin backup` makes one while the server runs, and `admin restore` puts it back. [Set up backups, logs and alerts](backups-and-alerts.md) takes you through it, with a backup every night and a message when something goes wrong.
+
+What the data folder holds, and what losing it means:
 
 | In `data_dir` | Holds | If lost |
 |---|---|---|
 | `repos/docs.git` | a server-hosted repository: **the repository itself** | everything published. Back it up. |
 | `users/<account>/work` | each editor's working copy: **unpublished drafts** | drafts not yet backed up to the host (token hosts back them up every minute) |
-| `secrets/` | the server key, access-key and secret hashes, the token store's server shares | every session ends; on a server-hosted repository everyone needs new invites; on token hosts people log in again |
-| `sessions/` | sessions | people log in again |
+| `secrets/` | sessions, the server key, access-key and secret hashes, the token store's server shares | every session ends; on a server-hosted repository everyone needs new invites; on token hosts people log in again |
 | `mirror.git` | the shared copy of the host | nothing: it is fetched again |
 
-Copy `data_dir` while the service is stopped, or from a filesystem snapshot. A server-hosted repository can be bundled while the server runs: `git -C data/repos/docs.git bundle create backup.bundle --all`. Backups hold the secrets folder, so keep them as private as the server.
+With a tool of your own, copy `data_dir` while the service is stopped, or from a filesystem snapshot: files copied one by one from a running server may not fit together. Such a copy holds the whole `secrets/` folder, sessions included, so keep it as private as the server.
 
 ## Upgrading
 
@@ -256,6 +261,7 @@ python3 -m unittest discover -s app/tests -t .
 - [ ] Only the HTTPS port is reachable from outside (behind a proxy: only the proxy reaches the server).
 - [ ] If anyone on the internet can reach it, [something in front](#reachable-from-the-whole-internet) limits connections per address.
 - [ ] [The dashboard](../reference/dashboard.md) is off, or its password is known only to those who run the server.
-- [ ] `data_dir` is backed up, secrets included, and the backups are as private as the server.
+- [ ] [A backup is made every night](backups-and-alerts.md), a copy goes to another machine, and you have tried one with `restore --test`.
+- [ ] You get a message when [something is wrong](backups-and-alerts.md#6-a-message-when-something-is-wrong): you have seen a test message arrive.
 - [ ] People on shared computers know to log out: changes made offline wait in the browser, unencrypted, until they are sent.
 - [ ] People use tokens limited to this repository, with an expiry.

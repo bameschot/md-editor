@@ -12,8 +12,8 @@ import sys
 import threading
 import webbrowser
 
+from . import backup, check, workers
 from . import config as config_mod
-from . import workers
 from .app import App
 from .gitrun import GitError, keep_files_private
 from .httpserver import CertReloader, Server, ssl_context
@@ -197,8 +197,36 @@ def run(cfg, app, srv, ready, housekeeping: bool = True) -> None:
         srv.server_close()
 
 
+def look_after(cfg, args) -> int | None:
+    """The admin commands that do without the application: starting it would make files in a data folder
+    that is to be restored. None: another command."""
+    if args.cmd == "backup":
+        path = backup.backup(cfg, args.folder, args.keep)
+        if not args.quiet:
+            print(f"{path} ({os.path.getsize(path) / (1 << 20):.1f} MB)")
+    elif args.cmd == "restore":
+        if args.test:
+            print(backup.try_restore(args.file))
+        else:
+            print(backup.restore(cfg, args.file, args.replace))
+            print("Start the server again; everyone logs in anew." + (" Open invite codes are gone: make new ones." if cfg.kind == "hosted" else ""))
+    elif args.cmd == "check":
+        found = check.problems(cfg, args.backups, args.max_age)
+        for line in found:
+            print(line)
+        if not found and not args.quiet:
+            print("all is well")
+        return 1 if found else 0
+    else:
+        return None
+    return 0
+
+
 def admin(cfg, args) -> int:
     os.umask(0o077)
+    done = look_after(cfg, args)
+    if done is not None:
+        return done
     app = App(cfg)
     if args.cmd == "users":
         token = os.environ.get("DE_ADMIN_TOKEN")
@@ -283,6 +311,13 @@ def describe(cfg) -> list[str]:
     ]
 
 
+def _at_least_one(text: str) -> int:
+    n = int(text)
+    if n < 1:
+        raise argparse.ArgumentTypeError("at least 1")
+    return n
+
+
 def main(argv=None) -> int:
     if sys.version_info < MIN_PYTHON:
         print(f"docs-editor needs Python {MIN_PYTHON[0]}.{MIN_PYTHON[1]} or newer (this is {sys.version.split()[0]})", file=sys.stderr)
@@ -318,6 +353,19 @@ def main(argv=None) -> int:
     e.add_argument("--hours", type=int, default=72)
     e = asub.add_parser("dashboard-password", help="turn the dashboard at /admin/ on, with a new password")
     e.add_argument("--off", action="store_true", help="turn it off")
+    e = asub.add_parser("backup", help="back up the data folder, also while the server runs")
+    e.add_argument("folder", help="where to put it: a folder outside the data folder")
+    e.add_argument("--keep", type=_at_least_one, help="delete the oldest backups there, so that this many are left")
+    e.add_argument("--quiet", action="store_true", help="say something only when it goes wrong (for cron)")
+    e = asub.add_parser("restore", help="put a backup back (stop the server first)")
+    e.add_argument("file")
+    how = e.add_mutually_exclusive_group()
+    how.add_argument("--test", action="store_true", help="only try whether the backup is whole; changes nothing")
+    how.add_argument("--replace", action="store_true", help="move what is in the data folder aside first")
+    e = asub.add_parser("check", help="tell what needs attention; ends with 1 if anything does")
+    e.add_argument("--backups", metavar="FOLDER", help="the last backup there is looked at too")
+    e.add_argument("--max-age", type=float, default=26, metavar="HOURS", help="how old it may be (26)")
+    e.add_argument("--quiet", action="store_true", help="say something only when something does (for cron)")
 
     args = p.parse_args(argv)
     setup_logging()
@@ -342,7 +390,7 @@ def main(argv=None) -> int:
             setup_logging(cfg.log_level, cfg.log_format)
             try:
                 return admin(cfg, args)
-            except (UsersError, GitError) as e:
+            except (UsersError, GitError, backup.BackupError) as e:
                 print(f"{args.cmd}: {e}", file=sys.stderr)
                 return 1
     except config_mod.ConfigError as e:

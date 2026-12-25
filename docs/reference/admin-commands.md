@@ -20,6 +20,12 @@ sudo -u docs-editor python3 -m app admin -c docs-editor.toml <command>
 | `invite [--hours 72]` | prints an invite code for a server-hosted repository, valid for 72 hours unless set otherwise |
 | `dashboard-password` | turns [the dashboard](dashboard.md) on, with a new password that it prints once |
 | `dashboard-password --off` | turns the dashboard off |
+| `backup <folder> [--keep 14] [--quiet]` | writes a backup of the data folder into `<folder>`, while the server runs; `--keep` deletes the oldest ones there, `--quiet` says something only when it goes wrong |
+| `restore <file> --test` | tries whether a backup is whole, and changes nothing |
+| `restore <file> [--replace]` | puts a backup back into the data folder, with the server stopped; `--replace` moves what is there aside first |
+| `check [--backups <folder>] [--max-age 26] [--quiet]` | tells what needs attention: the server, disk room, the certificate and, with `--backups`, the age of the last backup in hours; ends with exit code 1 if anything does |
+
+[Set up backups, logs and alerts](../security/backups-and-alerts.md) shows how to use the last four.
 
 ## Removing a user on a token host
 

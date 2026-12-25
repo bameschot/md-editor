@@ -2,7 +2,7 @@
 #   1. edit docs-editor.toml (at least public_hosts)
 #   2. put the certificate in certs/fullchain.pem and certs/privkey.pem, readable by user 10001
 #   3. docker compose up -d --build
-# See docs/getting-started/run-with-docker.md.
+# See docs/getting-started/run-with-docker.md, and docs/security/backups-and-alerts.md for backups.
 services:
   docs-editor:
     build: ../..
@@ -14,6 +14,7 @@ services:
       - ./docs-editor.toml:/config/docs-editor.toml:ro
       - ./certs:/certs:ro
       - data:/data   # everything the server keeps: back it up
+      - ./backups:/backups   # for `admin backup`; has to belong to user 10001
     # On stop it commits what was waiting first.
     stop_grace_period: 3m
     # It needs its data folder and the network, nothing else.
@@ -28,6 +29,12 @@ services:
     pids_limit: 8192   # threads count too
     # So that it can never take the whole machine's memory. Raise it for many workers or people.
     mem_limit: 2g
+    # A line per request: without a limit they fill the disk in time.
+    logging:
+      driver: json-file
+      options:
+        max-size: 50m
+        max-file: "10"
 
 volumes:
   data:

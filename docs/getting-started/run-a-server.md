@@ -5,7 +5,7 @@ order: 2
 
 On a server, the docs editor serves a team over HTTPS. Everyone logs in with their own credentials, and every editor works in a working copy of their own on the server, so nobody sees anyone else's changes before they are published.
 
-This page is the short path. The full set of settings is in [Configuration](../reference/configuration.md), and [Operating it safely](../security/operating-safely.md) covers limits, logs, backups and a checklist before going live.
+This page is the short path. The full set of settings is in [Configuration](../reference/configuration.md), and [Operating it safely](../security/operating-safely.md) covers limits, logs and a checklist before going live. When it runs, [set up backups, logs and alerts](../security/backups-and-alerts.md).
 
 One server with 4 cores handles about 1000 people with the editor open, up to about 400 of them typing at the same time: see [How many people it handles](../security/operating-safely.md#how-many-people-it-handles). For more people typing at once, give it [several workers](../security/operating-safely.md#several-workers).
 
