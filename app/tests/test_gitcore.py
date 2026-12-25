@@ -59,11 +59,13 @@ class EventReader:
         return out
 
     def next(self, kind=None):
-        while True:
+        end = time.monotonic() + 60  # pings go on for ever
+        while time.monotonic() < end:
             block = self._until(b"\n\n").decode()
             fields = dict(line.split(": ", 1) for line in block.splitlines() if ": " in line and not line.startswith(":"))
             if "event" in fields and (kind is None or fields["event"] == kind):
                 return fields["event"], json.loads(fields["data"])
+        raise TimeoutError(f"no {kind} event")
 
     def close(self):
         self.sock.close()

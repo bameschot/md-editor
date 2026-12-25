@@ -34,6 +34,13 @@ class Workspaces:
         self._guard = threading.Lock()
         self._local_git_dir = None
         self.on_change = lambda account, paths: None  # set by the app: autocommits
+        self.mine = lambda account: True  # with several workers: whether the account belongs to this one
+
+    def must_be_mine(self, account: str) -> None:
+        """An account's files are only ever touched by the worker it belongs to. Requests are sent to
+        that one, so this never fails; if it did, nobody's files would be opened."""
+        if not self.mine(account):
+            raise RuntimeError("the files of an account that belongs to another worker")
 
     def lock(self, account: str):
         """The one lock of an account's working copy: file writes, git commands, making it and
@@ -58,6 +65,7 @@ class Workspaces:
 
     def tree(self, account: str, token: str | None = None, username: str = "") -> Tree:
         """The account's working copy, cloned from the mirror the first time."""
+        self.must_be_mine(account)
         if self.cfg.mode == "local":
             if self._local_git_dir is None:
                 # The checkout may be a worktree, whose .git is a file: ask git where its directory is.
@@ -109,12 +117,14 @@ class Workspaces:
         return os.path.join(self.user_dir(account), "state.json")
 
     def get_state(self, account: str) -> dict:
+        self.must_be_mine(account)
         data = util.read_json(self._state_path(account))
         items = data.get("items") if isinstance(data, dict) else None
         return items if isinstance(items, dict) else {}
 
     def put_state(self, account: str, set_items, delete) -> None:
         """Merge changes into the account's state: `set_items` {name: text}, `delete` [name]."""
+        self.must_be_mine(account)
         set_items = set_items or {}
         delete = delete or []
         if not isinstance(set_items, dict) or not isinstance(delete, list):

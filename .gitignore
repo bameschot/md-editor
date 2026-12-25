@@ -6,3 +6,6 @@ __pycache__/
 docs-editor.toml
 md-editor
 /_site/
+# The example for Docker is part of the repository; the certificate put beside it never is.
+!/deploy/docker/docs-editor.toml
+/deploy/docker/certs/

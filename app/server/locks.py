@@ -68,6 +68,11 @@ class FileLock:
         self._depth -= 1
         self._threads.release()
 
+    def fileno(self) -> int | None:
+        """The open lock file while it is held (None without file locks): a process that is given it
+        holds the lock too, until all of them have closed it."""
+        return self._fd
+
     def __enter__(self):
         self.acquire()
         return self

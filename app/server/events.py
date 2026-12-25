@@ -10,6 +10,7 @@ import threading
 
 MAX_STREAMS = 4  # per account (S8): a fifth page takes over the oldest page's stream
 QUEUE = 100
+LAST = ("logout", "replaced")  # after these a stream ends
 
 
 class Subscription:
@@ -17,6 +18,20 @@ class Subscription:
         self.account = account
         self.q = queue.Queue(QUEUE)
         self.lost = False  # an event did not fit: the stream ends, and the page starts over on a new one
+
+    def put(self, kind: str, data) -> None:
+        try:
+            self.q.put_nowait((kind, data))
+        except queue.Full:  # a stalled page: what it shows can no longer be trusted
+            self.lost = True
+
+    def end(self, kind: str, data) -> None:
+        """The last event, whatever else is waiting."""
+        try:
+            self.q.put_nowait((kind, data))
+        except queue.Full:
+            self.q.get_nowait()
+            self.q.put_nowait((kind, data))
 
     def get(self, timeout: float):
         try:
@@ -29,20 +44,19 @@ class EventBus:
     def __init__(self):
         self._subs: dict[str, list[Subscription]] = {}
         self._lock = threading.Lock()
+        self.mine = lambda account: True  # with several workers: whether the account belongs to this one
 
-    def subscribe(self, account: str) -> Subscription:
+    def subscribe(self, account: str, sub: Subscription | None = None) -> Subscription:
+        """`sub`: one of another kind (workers.LinkSubscription)."""
+        if not self.mine(account):
+            raise RuntimeError("an event stream of an account that belongs to another worker")
+        sub = sub or Subscription(account)
         with self._lock:
             subs = self._subs.setdefault(account, [])
             while len(subs) >= MAX_STREAMS:
                 # The newest page wins: reloads open a new stream before the server notices the
                 # old one is gone. The oldest is told so and ends (its thread with it).
-                old = subs.pop(0)
-                try:
-                    old.q.put_nowait(("replaced", {}))
-                except queue.Full:
-                    old.q.get_nowait()
-                    old.q.put_nowait(("replaced", {}))
-            sub = Subscription(account)
+                subs.pop(0).end("replaced", {})
             subs.append(sub)
             return sub
 
@@ -62,10 +76,8 @@ class EventBus:
         with self._lock:
             subs = list(self._subs.get(account, []))
         for sub in subs:
-            try:
-                sub.q.put_nowait((kind, data))
-            except queue.Full:  # a stalled page: what it shows can no longer be trusted
-                sub.lost = True
+            if sub.account == account:  # always so; and never anyone else's, whatever went wrong before
+                sub.put(kind, data)
 
 
 class Shared(dict):

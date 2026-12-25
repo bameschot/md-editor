@@ -32,6 +32,8 @@ MAX_PATH = 512
 
 
 class Presence:
+    RECHECK = RECHECK
+
     def __init__(self, events, on_main, every: float):
         """`on_main() -> container of paths`: the pages on main (only those may be announced).
         `every`: seconds between broadcasts at the least; changes in between go out together."""
@@ -46,6 +48,9 @@ class Presence:
         self._sent_at = float("-inf")  # when the last broadcast started
         self._waiting = False  # a broadcast is scheduled
         self._main_paths = (None, 0.0)  # (pages on main, looked up at)
+        # With several workers each has the pages of its own accounts only, and what the others told it.
+        self._others: dict[int, tuple[list, float]] = {}  # worker -> (its own_people(), heard at)
+        self.on_news = lambda: None  # set by the crew: own_people() may have changed
 
     @staticmethod
     def valid_pid(pid) -> bool:
@@ -81,12 +86,24 @@ class Presence:
             gone = [k for k, (_, _, at) in self._pages.items() if at < cut]
             for k in gone:
                 del self._pages[k]
+            for w in [w for w, (_, at) in self._others.items() if at < cut]:  # a worker that is gone
+                del self._others[w]
+                gone.append(w)
         if gone:
+            self._changed()
+
+    def hear(self, worker: int, people: list[tuple[str, str, str]]) -> None:
+        """Another worker's own_people()."""
+        with self._lock:
+            news = self._others.get(worker, ([],))[0] != people
+            self._others[worker] = (people, time.monotonic())
+        if news:
             self._changed()
 
     def _changed(self) -> None:
         """Tell the others: now, or with whatever else changes until `every` seconds after the
         last time. One broadcast looks at everyone for everyone, so it must not run per change."""
+        self.on_news()
         with self._lock:
             if self._waiting:
                 return
@@ -120,10 +137,15 @@ class Presence:
             self._main_paths = (paths, now)
         return paths
 
-    def _people(self) -> list[tuple[str, str, str]]:
+    def own_people(self) -> list[tuple[str, str, str]]:
+        """_people() without what other workers told: for them."""
+        return self._people(False)
+
+    def _people(self, everyone: bool = True) -> list[tuple[str, str, str]]:
         """(path, name, account) of every page open and on main, sorted."""
         with self._lock:
-            pages = {(path, account): name for (account, _), (name, path, _) in self._pages.items() if path}
+            pages = {(path, account): name for people, _ in self._others.values() for path, name, account in people} if everyone else {}
+            pages.update({(path, account): name for (account, _), (name, path, _) in self._pages.items() if path})
         if not pages:
             return []
         main = self._main()  # outside the lock: it may read the index

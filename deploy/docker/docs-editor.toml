@@ -1,0 +1,21 @@
+# The docs editor in a container (compose.yaml). Every setting: docs/reference/configuration.md.
+
+[server]
+# The names people reach the server by, as in their browser's address bar.
+public_hosts = ["docs.example.com"]
+# Inside the container: compose.yaml puts the certificate at /certs and publishes this port as 443.
+port = 8443
+tls_cert = "/certs/fullchain.pem"
+tls_key = "/certs/privkey.pem"
+data_dir = "/data"
+# Processes that share the work: about one less than the machine has cores. 1 is enough for up to
+# about 400 people typing at the same time.
+workers = 1
+
+[upstream]
+# "hosted": the server keeps the repository itself (in /data), and people register with an invite code:
+#   docker compose exec docs-editor python -m app admin -c /config/docs-editor.toml invite
+# Or a git host, where people log in with their own token:
+#   kind = "github"      # or gitlab, gitea, azure
+#   url = "https://github.com/example/handbook.git"
+kind = "hosted"

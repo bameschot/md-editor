@@ -31,6 +31,9 @@ quota_mb = 500
 # Requests in progress at once (16 to 10000; open pages' event streams get as many slots again),
 # and the size of requests other than saving pages and pictures (64 KiB to 64 MiB).
 max_connections = 2000
+# Processes that share the work (1 to 32), all on the one port. One handles up to about 400 people
+# typing at the same time; for more, use about one less than the machine has cores.
+workers = 1
 max_body = 1048576
 # An editor's changes are committed this many seconds after the first of them (10 to 600). Saving
 # doesn't wait for it: what someone types is on the server within seconds.

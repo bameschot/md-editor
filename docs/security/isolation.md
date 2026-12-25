@@ -4,7 +4,7 @@ tags: [security]
 ---
 # Keeping editors apart
 
-On a server, many editors share one process and one disk. Nobody's unpublished edits may reach anyone else, by mistake or on purpose. This page describes how the server keeps them apart.
+On a server, many editors share one program and one disk. Nobody's unpublished edits may reach anyone else, by mistake or on purpose. This page describes how the server keeps them apart.
 
 ## A working copy each
 
@@ -24,6 +24,31 @@ flowchart LR
 - **Old versions are checked.** A commit id from the browser is used only if it is reachable from your own branch or `main` (for viewers: `main`). Working copies borrow the mirror's object store, which also holds other people's backed-up drafts, so this check is what keeps those out of reach.
 - **Live channels are per person.** Each event stream carries only its own account's events. Presence shares a display name and a path of a page on `main`, nothing else.
 - **One lock per working copy.** git commands and file writes on a working copy take turns; temporary files stay inside it; writes are atomic.
+
+## Between workers
+
+With [several workers](operating-safely.md#several-workers), a request may arrive at one process and belong to another, which has that person's working copy. It is made very hard for an answer to reach the wrong person, even if there were a mistake in the program:
+
+```mermaid
+sequenceDiagram
+    participant B as Bo's browser
+    participant W0 as Worker 0
+    participant W1 as Worker 1 (has Bo)
+    B->>W0: Save a page (HTTPS, Bo's cookie)
+    Note over W0: From the cookie: Bo, worker 1
+    W0->>W1: The request and a random number, on a connection made for it
+    Note over W1: From the cookie again: Bo. Is Bo mine? Yes
+    Note over W1: Saves in Bo's working copy
+    W1->>W0: The answer, the same number, "for Bo"
+    Note over W0: Number and name fit? If not: dropped, and an alarm in the log
+    W0->>B: Saved
+```
+
+- **A connection per request.** Each request between workers gets a private connection, made for it and closed after it. Two requests never share one, and no other program can connect to them.
+- **Looked up twice.** The worker that has the working copy finds out from the cookie itself who is asking. It doesn't take the other worker's word, and refuses if the two disagree.
+- **Checked on return.** An answer carries the random number of its request and the account it was made for. If either doesn't fit, nobody gets it: the browser is told that something went wrong, and the log has a `CRITICAL` line of `docs-editor.audit`. It should never appear; if it does, please report it.
+- **Only your own worker opens your files.** The code that opens working copies, settings and event streams checks once more that the account belongs to this worker.
+- **One server per data folder.** A second server started on the same data refuses to run, and all workers of a server run the same version of the program.
 
 ## Paths
 
@@ -57,7 +82,7 @@ Each editor has a quota (`quota_mb`, 500 MB by default) for their working copy, 
 
 ## The isolation tests
 
-The test suite has an isolation part that runs two editors on one server and tries every way one could reach the other's work: traversal and look-alike paths, committed and planted symbolic links, other people's commit ids and refs, option-like arguments, look-alike logins, event streams, presence, concurrent saves and commits, and removal. Its browser half switches accounts in one browser with changes waiting offline. Run it before every release:
+The test suite has an isolation part that runs two editors on one server and tries every way one could reach the other's work: traversal and look-alike paths, committed and planted symbolic links, other people's commit ids and refs, option-like arguments, look-alike logins, event streams, presence, concurrent saves and commits, and removal. It runs a second time with three workers, and more tests have many people at once share connections while workers crash, and send answers and requests to the wrong place on purpose. Its browser half switches accounts in one browser with changes waiting offline. Run it before every release:
 
 ```sh
 python3 -m unittest discover -s app/tests -t .

@@ -5,7 +5,7 @@ Two ways to run it, from the same code:
 - **On your own machine**, for yourself, on a git checkout you already have.
 - **On a server**, for a team: over HTTPS, each editor with their own working copy.
 
-Both need Python 3.14 or newer (with `hashlib.scrypt`, which every normal build has) and `git` on the `PATH`. Nothing else is installed: the server uses only Python's standard library.
+Both need Python 3.14 or newer (with `hashlib.scrypt`, which every normal build has) and `git` on the `PATH`. Nothing else is installed: the server uses only Python's standard library. It runs on Linux and macOS; on Windows, use WSL or [Docker](../../docs/getting-started/run-with-docker.md).
 
 ## On your own machine
 
@@ -148,6 +148,7 @@ It says what the file means (where the server listens, which repository, where a
 | `server.quota_mb` | `500` | disk room per editor: their working copy, its own git objects, their trash; `0` turns it off (see [Limits](#limits)) |
 | `server.session_idle_hours`, `server.session_max_days` | `72`, `30` | a session ends after this long unused, or this long after login |
 | `server.max_connections` | `2000` | requests in progress at once; more are dropped. Event streams of open pages have as many slots apart from these, and idle kept-alive connections close after 5 s |
+| `server.workers` | `1` | processes that share the work, for more people typing at once than one can handle (1 to 32); `max_connections` is divided between them: see [Several workers](#several-workers) |
 | `server.max_body` | 1 MiB | request size for everything but saving pages (5 MiB) and pictures (20 MiB) |
 | `server.commit_interval` | `600` | an editor's changes are committed this many seconds after the first of them (10 to 600); saving doesn't wait for it |
 | `server.presence_interval` | `10` | seconds between updates about who else has which page open (1 to 60) |
@@ -167,6 +168,8 @@ The API address comes from this file only, never from a request, so users can't 
 ```sh
 python3 -m app serve -c /srv/docs-editor/docs-editor.toml
 ```
+
+To run it in a container, there is a `Dockerfile` at the repository's top, and a compose file in `deploy/docker/`: see [Run it with Docker](../../docs/getting-started/run-with-docker.md).
 
 As a systemd service, `/etc/systemd/system/docs-editor.service`:
 
@@ -246,7 +249,20 @@ Once a day, while an editor is away, their working copy gets git housekeeping. I
 
 On 4 cores with 500 pages, with 1000 people online and about 250 typing, standard Python 3.14 finished 95 of 100 saves within 19 ms. With everyone saving every 6 seconds it took 32 ms at 700 people and was overloaded at 900. Plan for about 1000 online and 400 typing at once.
 
+With three workers (`server.workers = 3`) on the same 4 cores, 900 people all saving took 18 ms and 1200 took 93 ms, on standard Python and with little more memory; plan for about 900 typing at once. See [Several workers](#several-workers).
+
 Free-threaded Python (`python3.14t`, the build without the GIL) runs the server unchanged and took 0.11 s with 1500 people all saving, for about five to seven times the memory. The tests run on both builds. The full tables, how to install it and how it was measured: [Operating it safely](../../docs/security/operating-safely.md#how-many-people-it-handles).
+
+### Several workers
+
+With `server.workers` above 1 the server is several processes on the one port: a supervisor (`workers.Supervisor`), which starts the workers, starts one again that ended, and has no part in requests; and the workers, each with an `App` and a `Server` of its own. `app/server/workers.py` describes how they work together. In short:
+
+- Every account belongs to one worker, by a hash of its id. Its working copy, streams, drafts and token are in that worker only, so the rest of the code works as with one process. Whichever worker a request arrives at passes it on; logins all go to worker 0.
+- What concerns everyone goes between them as messages: who is here (`Presence.hear`), accounts being removed. The mirror's state is a few numbers in shared memory (`Mirror.numbers`). Files that several of them change are under the locks of `locks.py`, as with the admin commands.
+- A worker that ends is started again within a second or so; five within a minute, and the server stops with an error, for the service manager to see. If the program's files were changed meanwhile it stops too, rather than run two versions side by side: update the code with the service stopped.
+- SIGTERM and SIGHUP go to the supervisor (systemd's main process), which passes them on.
+
+When changing the server, keep to these: anything in memory about an account may only be used by its own worker (`App.mine`), and anything else in memory is one worker's, not the server's. `test_workers.py` runs the isolation suite and many people at once on real workers, crashes included, and makes each kind of mix-up happen to see that it is refused.
 
 ## Health checks
 
@@ -281,7 +297,7 @@ What `data_dir` holds, and what losing it means:
 | `secrets/` | the server key, access-key and secret hashes, the token store's server shares | every session ends; on server-hosted repos everyone needs new invites; on token hosts people just log in again |
 | `sessions/` | sessions | people log in again |
 | `mirror.git` | the shared copy of upstream | nothing: it is fetched again |
-| `locks/` | empty files that keep the server and the admin commands out of each other's way | nothing: they are made again |
+| `locks/` | empty files that keep the server, its workers and the admin commands out of each other's way, and a second server off the same data | nothing: they are made again |
 
 Keep `data_dir` on a local disk. On a network file system without file locks the server still runs (and logs a warning), but then stop it before `admin` commands that change something.
 

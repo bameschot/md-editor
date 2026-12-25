@@ -31,6 +31,7 @@ After=network-online.target
 User=docs-editor
 WorkingDirectory=/srv/docs-editor/app-src
 ExecStart=/usr/bin/python3 -m app serve -c /srv/docs-editor/docs-editor.toml
+# The same with several workers: the server starts and watches them itself.
 Restart=on-failure
 # On stop (SIGTERM) it commits what was waiting first; give it time to.
 TimeoutStopSec=180
@@ -59,6 +60,8 @@ WantedBy=multi-user.target
 
 With `ProtectHome=true`, keep the code and data outside `/home`, as above. Then `sudo systemctl enable --now docs-editor`.
 
+To run it in a container instead, see [Run it with Docker](../getting-started/run-with-docker.md).
+
 ## Limits
 
 | What | Limit | When it's reached |
@@ -74,7 +77,7 @@ Once a day, while an editor is away, their working copy gets git housekeeping: i
 
 ## How many people it handles
 
-On a machine with 4 cores and standard Python, plan for up to about **1000 people with the editor open**, of whom up to about **400 are typing at the same time**. For more people typing at once, use [Python without the GIL](#python-without-the-gil).
+On a machine with 4 cores and standard Python, plan for up to about **1000 people with the editor open**, of whom up to about **400 are typing at the same time**. For more people typing at once, give it [several workers](#several-workers).
 
 ### Normal use
 
@@ -109,10 +112,51 @@ These runs were too short to include the commits made every 10 minutes, so leave
 
 ### What sets the limits
 
-- **Standard Python** runs one thread of the server's own code at a time (the GIL, its global lock), so it stops at about one core, plus the git processes it starts. With everyone typing, the limit is between 700 and 900. More cores don't move it much.
+- **Standard Python** in one process runs one thread of the server's own code at a time (the GIL, its global lock), so it stops at about one core, plus the git processes it starts. With everyone typing, the limit is between 700 and 900. More cores don't move it much.
 - **Every page open in the editor holds one live connection**, also when nobody is typing. `max_connections` allows 2000 of them by default. Each is a thread and an open file, so the service needs room for them: `LimitNOFILE` and `TasksMax` in [the unit above](#a-systemd-service). At start-up the server raises its open-file limit itself as far as it may, and warns if that is not enough.
 - **Publishing takes turns.** Twenty people publishing at the same moment waited 2 to 3 seconds with 1500 people connected, on either build.
 - **People who only read** cost far less: they hold no live connection.
+
+### Several workers
+
+One Python process stops at about one core. With `workers` in the configuration, the server runs as several processes that share the work, on standard Python:
+
+```toml
+[server]
+workers = 3
+```
+
+People notice nothing: there is still one address, one port and one data folder, and you start and stop it with the same command.
+
+```mermaid
+flowchart TB
+    people["Everyone's browsers"] -- "one address, one port (HTTPS)" --> port{{"The system hands each<br>connection to one of the workers"}}
+    port --> w0["Worker 0<br>its people, and all logins"]
+    port --> w1["Worker 1<br>its people"]
+    port --> w2["Worker 2<br>its people"]
+    w0 & w1 & w2 --> data[("One data folder")]
+```
+
+Every account belongs to one worker, always the same one. A connection may arrive at another worker; that one asks the right worker and passes the answer on. One more small process, the supervisor, starts the workers and watches them; it has no part in requests. How it is made sure that nobody gets someone else's pages: [Between workers](isolation.md#between-workers).
+
+- **How many:** about one less than the machine has cores, because git needs some too. More than that doesn't help, and `workers = 1` (the default) is best for up to about 400 people typing at once.
+- **If a worker crashes,** it is started again within about a second. The people it had see "the server is restarting" for that moment and the editor tries again by itself; the others go on. If workers crash 5 times in a minute, the whole server stops with an error, so that systemd or Docker starts it afresh.
+- **Changing the number** needs a restart. Nothing has to be moved or converted, and you can go back to 1 at any time.
+- **Updating the program:** stop the service first, then start it again. If a worker has to be started while the files are newer than the running server, the server stops rather than run two versions together.
+- **One server per data folder.** A second one, on the same machine, is refused. Never let two machines use one data folder.
+
+With everyone typing at once, 95 of 100 saves finished within this time (the slower of two runs, one worker and three measured in turn on 4 cores):
+
+| People editing at once | One process | 3 workers |
+|---|---|---|
+| 200 | 9 ms | 7 ms |
+| 700 | 4.1 s: overloaded | 10 ms |
+| 900 | 4.8 s: overloaded | 18 ms |
+| 1200 | 16 s, and connections dropped | 93 ms |
+| 1500 | 25 s, and connections dropped | 0.45 s |
+| Memory at 1500 | 0.43 GB | 0.73 GB |
+
+The machine was slower that day than when the table under [Everyone typing at once](#everyone-typing-at-once) was made (one process was overloaded at 700 rather than 900), so compare the columns here with each other only. At 1500 the 4 cores were nearly used up, by the server and the simulated people together, and an earlier run took 1.1 s. Plan for up to about **900 people typing at the same time** with 3 workers on 4 cores. More cores with more workers should go further; that was not tested.
 
 ### Python without the GIL
 
@@ -127,7 +171,7 @@ The free-threaded build of Python, `python3.14t`, has no global lock, so the ser
 | Git status | 370 | 610 |
 | Opening a page just after many commits | 90 | 90 |
 
-- **Use it** when more than about 400 people type at the same time, or when the occasional slow save matters. For a smaller team, standard Python is the simpler choice.
+- **Several workers or this?** For more people typing at once, start with [several workers](#several-workers): they run on standard Python and need far less memory. This build is an alternative, not an addition; use one of the two.
 - **It needs about five to seven times the memory**: 1.4 GB with 1000 people in normal use, 3.2 GB with 1500 all typing.
 - **Work done by git doesn't get faster**: publishing, and opening pages while git has to look up their history.
 - **It has had no long-term use** with this server, so try it on a test server first.

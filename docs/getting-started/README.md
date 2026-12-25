@@ -18,6 +18,7 @@ Both need:
 
 - **Python 3.14 or newer.** The server refuses to start on an older version.
 - **`git`** on the `PATH`.
+- **Linux or macOS.** Windows doesn't have the file functions the server relies on to keep people's files apart: use WSL or [Docker](run-with-docker.md) there. People who only use a server need nothing but a browser, on any system.
 
 Nothing else is installed: the server uses only Python's standard library, and the browser side is plain JavaScript modules served as they are.
 
@@ -25,5 +26,6 @@ There is also a third way, with no server and no git: the editor alone, [in your
 
 1. [Run it on your machine](run-on-your-machine.md)
 2. [Run a server for a team](run-a-server.md)
-3. [Use it in your browser, without a server](in-your-browser.md)
-4. [Your first change](your-first-change.md): edit a page and publish it, step by step.
+3. [Run it with Docker](run-with-docker.md)
+4. [Use it in your browser, without a server](in-your-browser.md)
+5. [Your first change](your-first-change.md): edit a page and publish it, step by step.

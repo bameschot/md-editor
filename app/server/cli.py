@@ -13,6 +13,7 @@ import threading
 import webbrowser
 
 from . import config as config_mod
+from . import workers
 from .app import App
 from .gitrun import GitError, keep_files_private
 from .httpserver import CertReloader, Server, ssl_context
@@ -108,34 +109,82 @@ def serve(cfg, open_browser=False) -> None:
     os.umask(0o077)  # everything the server writes is private to its OS user
     for w in preflight(cfg):
         log.warning("%s", w)
-    raise_file_limit(2 * cfg.max_connections + 512)  # requests, event streams, and room for git and files
+    # Requests, event streams, and room for git and files. Between workers a connection is a socket more
+    # on both sides, and one worker may have more than its part of the people.
+    raise_file_limit((2 if cfg.workers == 1 else 3) * cfg.max_connections + 512)
+    claim = workers.claim_data(cfg) if cfg.mode == "server" else None  # held until this process ends
+    if cfg.workers > 1:
+        serve_with_workers(cfg, claim)
+        return
     app = App(cfg)
     ctx = ssl_context(cfg.tls_cert, cfg.tls_key) if cfg.tls else None
     srv = Server((cfg.bind, cfg.port), app, ctx, cfg.max_connections)
     app.port = srv.server_address[1]
+
+    def ready():
+        if cfg.mode == "local":
+            url = f"http://127.0.0.1:{app.port}/launch?t={app.auth.new_launch_token()}"
+            print(f"Docs editor running for {cfg.local_checkout}\nOpen: {url}\n(The link works once, for one minute.)", flush=True)
+            if open_browser:
+                webbrowser.open(url)
+        else:
+            announce(cfg, app.port)
+
+    run(cfg, app, srv, ready)
+    if claim:
+        claim.release()
+
+
+def announce(cfg, port: int) -> None:
+    how = "https" if cfg.tls else "http for its HTTPS proxy"
+    by = f", with {cfg.workers} workers" if cfg.workers > 1 else ""
+    print(f"Docs editor serving {how} on {cfg.bind}:{port} for {', '.join(cfg.public_hosts)}{by}", flush=True)
+
+
+def _stop_on_sigterm() -> None:
+    """SIGTERM (systemd, Docker, kill) stops it as Ctrl-C does: pending changes are committed first."""
+    def _term(signum, frame):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a second one must not cut the last commits short
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, _term)
+
+
+def serve_with_workers(cfg, claim) -> None:
+    """The supervisor: see workers.py."""
+    boss = workers.Supervisor(cfg, claim)
+    try:
+        if threading.current_thread() is threading.main_thread():
+            _stop_on_sigterm()
+            if hasattr(signal, "SIGHUP"):  # systemctl reload: every worker has the certificate
+                signal.signal(signal.SIGHUP, lambda signum, frame: boss.signal(signum))
+        boss.start()
+        boss.wait_ready()
+        announce(cfg, boss.port)
+        while True:
+            boss.look(60)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        boss.stop()
+        claim.release()
+
+
+def run(cfg, app, srv, ready, housekeeping: bool = True) -> None:
+    """Serve until told to stop, then commit what is waiting. `ready` is called when all is set up."""
+    ctx = srv.ssl_ctx
     stop = threading.Event()
-    threading.Thread(target=_housekeeping, args=(app, stop), daemon=True).start()
+    if housekeeping:
+        threading.Thread(target=_housekeeping, args=(app, stop), daemon=True).start()
     reloader = CertReloader(srv, cfg.tls_cert, cfg.tls_key) if ctx else None
     if reloader:
         threading.Thread(target=reloader.run, args=(stop,), name="cert-reload", daemon=True).start()
     app.gitsvc.start()  # autocommits, backup pushes and background fetches
-    if cfg.mode == "local":
-        url = f"http://127.0.0.1:{app.port}/launch?t={app.auth.new_launch_token()}"
-        print(f"Docs editor running for {cfg.local_checkout}\nOpen: {url}\n(The link works once, for one minute.)", flush=True)
-        if open_browser:
-            webbrowser.open(url)
-    else:
-        how = "https" if cfg.tls else "http for its HTTPS proxy"
-        print(f"Docs editor serving {how} on {cfg.bind}:{app.port} for {', '.join(cfg.public_hosts)}", flush=True)
     if threading.current_thread() is threading.main_thread():
-        # SIGTERM (systemd, Docker, kill) stops it as Ctrl-C does: pending changes are committed first.
-        def _term(signum, frame):
-            signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a second one must not cut the last commits short
-            raise KeyboardInterrupt
-        signal.signal(signal.SIGTERM, _term)
+        _stop_on_sigterm()
         if reloader and hasattr(signal, "SIGHUP"):
             signal.signal(signal.SIGHUP, lambda signum, frame: reloader.wake.set())  # systemctl reload
     try:
+        ready()
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
@@ -221,6 +270,7 @@ def describe(cfg) -> list[str]:
         f"data in {cfg.data_dir}",
         f"sessions end after {cfg.session_idle_hours} h unused or {cfg.session_max_days} days; "
         f"{cfg.max_connections} connections at once; {cfg.quota_mb or 'no'} MB per editor",
+        f"{cfg.workers} worker processes" if cfg.workers > 1 else "one process (server.workers)",
         f"commits every {cfg.commit_interval} s, who is here every {cfg.presence_interval} s, fetches every {cfg.fetch_interval} s",
         f"logs: {cfg.log_level} and up, as {cfg.log_format}, to standard error",
     ]
