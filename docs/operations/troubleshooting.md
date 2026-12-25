@@ -49,7 +49,7 @@ Run them in `/srv/docs-editor/app-src`. With Docker: `docker compose run --rm do
 | `could not check the token with the host` | the server can't reach the host: see [below](#the-git-host-cant-be-reached) |
 | `The main branch is protected, so a pull request that adds you was opened` | somebody merges that pull request, then they log in again |
 | `the invite code is unknown, used or expired` | make a new one with `admin invite` |
-| `too many attempts; wait a minute` | wait. If it happens to everyone at once, the server sees all people as one address: check `X-Forwarded-For` in the proxy |
+| `too many attempts; wait a minute` | wait. If many people share one address, such as an office, raise [`login_limit`](../reference/configuration.md#server). If it happens to everyone at once behind a proxy, the server sees all people as one address: check `X-Forwarded-For` in the proxy |
 | the login page again and again | cookies are blocked, or two editors share one host name on different ports: give each [its own name](setting-up.md#several-repositories) |
 
 ## Saving or publishing doesn't work

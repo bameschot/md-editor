@@ -82,7 +82,8 @@ To run it in a container instead, see [Run it with Docker](../getting-started/ru
 | Disk room per editor | `quota_mb` (500 MB) | Saving something larger is refused, and the editor says so; making things smaller, deleting and moving always work. Every file and folder counts for 1 KB more than what is in it. |
 | Sessions per account | 20 | Logging in once more ends the session used longest ago. |
 | Live connections per account | 4 | A fifth page takes over the oldest page's connection. |
-| Logins and registrations | 10 a minute per address (with IPv6: per /64 network) | Answered with "too many attempts". |
+| Logins and registrations | `login_limit` (10) a minute per address (with IPv6: per /64 network) | Answered with "too many attempts". |
+| Wrong logins and registrations | 10 a minute per address, whatever `login_limit` is | The same, for right ones from that address too, until the minute is over. |
 | Open connections | `max_connections` (2000) requests in progress, as many open pages' event streams | The next 16 connections get 503 with `Retry-After`; past those they are dropped. |
 | Request sizes | pages 5 MiB, pictures 20 MiB, others `max_body` (1 MiB); all headers together 80 KiB | Refused. |
 | Request sizes before login | 64 KiB | Read and dropped, never kept in memory; answered with "not logged in". |

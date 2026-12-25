@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from app.server.app import RateLimit
 from app.server.users import USERS_PATH, UsersUnreadable, parse_users, remove_user
 from app.tests.support import Running, bare_repo_with_users, git_show, make_config, tempdir
 
@@ -126,6 +127,19 @@ class HostedServerTest(unittest.TestCase):
         codes = [c.post("/api/login/key", {"key": "x" * 43})[0] for _ in range(11)]
         self.assertEqual(codes[:10], [401] * 10)
         self.assertEqual(codes[10], 429)
+
+    def test_a_higher_limit_is_for_right_logins_only(self):
+        """An office behind one address: more people may log in, but nobody gets more guesses."""
+        self.app.login_limit = RateLimit(40, 60)
+        _, body = self.register("ann")
+        right, wrong = {"key": body["access_key"]}, {"key": "x" * 43}
+        codes = [self.run_.client().post("/api/login/key", right)[0] for _ in range(12)]
+        self.assertEqual(codes, [200] * 12, "right ones don't count as wrong")
+        with self.assertLogs("docs-editor.audit", "WARNING") as log:
+            codes = [self.run_.client().post("/api/login/key", wrong)[0] for _ in range(12)]
+        self.assertEqual(codes, [401] * 10 + [429] * 2)
+        self.assertIn("too many wrong logins", log.output[-1])
+        self.assertEqual(self.run_.client().post("/api/login/key", right)[0], 429, "from that address, nobody can try for now")
 
     # ---- registration and login (no tokens) ----------------------------------------------
 

@@ -173,6 +173,8 @@ sudo -u docs-editor sh -c 'umask 077; mkdir -p data/repos; git clone --bare --br
   sudo -u docs-editor python3.14 -m app admin -c /srv/docs-editor/docs-editor.toml invite
   ```
 
+If many people log in from one office, set [`login_limit`](../reference/configuration.md#server) to about as many as will do so in the busiest minute. By default 10 can, and the rest have to wait.
+
 Log in yourself, change a page and publish it. Then [set up backups, logs and alerts](../security/backups-and-alerts.md), and go through the list [before going live](../security/operating-safely.md#before-going-live).
 
 ## Docker
