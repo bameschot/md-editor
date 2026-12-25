@@ -1089,6 +1089,23 @@ class DashboardUITest(BrowserTest):
         expect(p.locator("#editors")).to_contain_text("Nobody by that name.")
         p.locator("#find").fill("ANN")
         expect(row).to_contain_text(HOSTILE)
+        p.locator("#find").fill("")
+        # A long list scrolls in its own box, under its headings, and stays where it is when it is refreshed.
+        status = app.dashboard.status
+        one = status()["editors"][0]
+        app.dashboard.status = lambda: {**status(), "editors": [one] + [{**one, "account": f"server-{i:016x}", "name": f"Person {i:04}"} for i in range(1500)]}
+        expect(row).to_have_count(1501, timeout=15000)
+        box = p.locator(".scroll", has=p.locator("#editors"))
+        self.assertLess(box.evaluate("e => e.clientHeight"), 800)
+        box.evaluate("e => { e.scrollTop = 20000; }")
+        box.evaluate("e => { e.scrollLeft = 200; }")
+        for what in ("e.querySelector('th').getBoundingClientRect().top - e.getBoundingClientRect().top", "e.querySelector('td').getBoundingClientRect().left - e.getBoundingClientRect().left"):
+            self.assertLess(abs(box.evaluate(f"e => {what}")), 3, "the headings and the names stay in view")
+        p.evaluate("() => { document.querySelector('#editors tbody').dataset.old = 1; }")
+        p.wait_for_function("() => !document.querySelector('#editors tbody').dataset.old", timeout=15000)
+        self.assertEqual(box.evaluate("e => [e.scrollTop, e.scrollLeft]"), [20000, 200])
+        app.dashboard.status = status
+        expect(row).to_have_count(1, timeout=15000)
         # It goes on by itself, and says what needs attention.
         r = app.gitsvc.repo(c.get("/api/session")[2]["user"]["account"])
         r.backup = {"ok": False, "at": 1}

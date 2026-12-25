@@ -39,7 +39,7 @@ A yellow box at the top names what needs attention: a worker that doesn't answer
 | 95% within | 95 of 100 requests in the last minute were answered within this time |
 | In progress, Git waiting | requests being answered now; editors whose commit, backup or fetch waits or runs |
 
-**Editors:** everyone who is registered.
+**Editors:** everyone who is registered, those with the editor open first. A long list scrolls under its headings; the search box finds someone by name or account.
 
 | Column | |
 |---|---|

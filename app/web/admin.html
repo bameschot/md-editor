@@ -15,7 +15,7 @@
     <h1>Docs editor</h1>
     <p id="fresh" class="muted small" role="status">Loading…</p>
   </header>
-  <ul id="attention" hidden></ul>
+  <ul id="attention" tabindex="0" aria-label="Needs attention" hidden></ul>
   <dl id="server"></dl>
   <section>
     <h2>Processes</h2>
@@ -27,7 +27,6 @@
       <input id="find" type="search" placeholder="Find a name or account" aria-label="Find an editor">
     </div>
     <div class="scroll" tabindex="0" role="region" aria-label="Editors"><table id="editors"></table></div>
-    <button id="more" hidden></button>
   </section>
   <section>
     <h2>Git running now</h2>

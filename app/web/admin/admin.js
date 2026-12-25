@@ -1,9 +1,9 @@
 /* The admin dashboard: asks for /admin/status every few seconds and shows it. It has nothing to
    change anything with. Everything reaches the page through textContent. */
 
-const EVERY = 5000, FIRST = 200;   // editors shown before "Show all"
+const EVERY = 5000;
 const $ = id => document.getElementById(id);
-let data = null, got = 0, failed = '', all = false;
+let data = null, got = 0, failed = '';
 
 const el = (tag, text, cls) => {
   const e = document.createElement(tag);
@@ -110,9 +110,9 @@ function editors() {
     .sort((a, b) => !!b.pages - !!a.pages || (b.pages ? 0 : (b.seen || 0) - (a.seen || 0)) || (a.name || a.account).localeCompare(b.name || b.account));
   $('count').textContent = find ? `${found.length} of ${data.editors.length}` : String(data.editors.length);
   const hosted = data.server.kind === 'hosted';
-  const rows = (all ? found : found.slice(0, FIRST)).map(e => {
+  const rows = found.map(e => {
     const who = el('span', e.name || e.login || e.account);
-    who.title = e.account;
+    who.title = [e.name, e.login, e.account].filter(Boolean).join(', ');
     if (e.login && e.login !== e.name) who.append(el('span', e.login, 'sub'));
     return [
       who,
@@ -127,8 +127,6 @@ function editors() {
   });
   table('editors', [['Editor'], ['State'], ['Last seen', '', 'Since the server started'], ['Not committed yet', '', '–: not known until they open the editor again'], ['Last commit'], ['Last backup'], ['Pull request'],
     ...(hosted ? [] : [['Git host']]), ['Disk', 'n', 'As counted at their last save since the server started'], ['Worker', 'n']], rows, find ? 'Nobody by that name.' : 'Nobody has registered yet.');
-  $('more').hidden = all || found.length <= FIRST;
-  $('more').textContent = `Show all ${found.length}`;
 }
 
 function git() {
@@ -167,8 +165,7 @@ async function look() {
   fresh();
 }
 
-$('find').addEventListener('input', () => { if (data) editors(); });
-$('more').addEventListener('click', () => { all = true; editors(); });
+$('find').addEventListener('input', () => { if (data) { editors(); $('editors').parentElement.scrollTop = 0; } });
 let timer;
 async function loop() {
   clearTimeout(timer);
