@@ -328,7 +328,7 @@ export const MD = (() => {
   }
   // A class member: visibility, name(params) return type, classifiers, annotations.
   function member(s) {
-    const m = /^(\s*)([+\-#~]?)(.*?)(\s*[$*]?\s*)$/.exec(s);
+    const m = /^(\s*)([+\-#~]?)(.*?)(\s*[$*]?\s*)$/s.exec(s);   // `s`: a line may hold U+2028
     const out = [[null, m[1]], ['lit', m[2]]], body = m[3], p = body.indexOf('(');
     if (/^<<.*>>$/.test(body.trim())) out.push(['attr', body]);
     else if (p > 0) {
@@ -452,6 +452,12 @@ export const MD = (() => {
   // referenced by \u0000n\u0000 placeholders so later passes never touch them.
   function inl(s, ctx, store) {
     const ph = html => '\u0000' + (store.push(html) - 1) + '\u0000';
+    // Addresses, titles, alt texts and the like go into attributes, where a parked fragment's HTML must
+    // never end up, and an address is checked as it will be, not with parts still parked (`java\script\:`
+    // is a scheme): there, a fragment counts as its text.
+    const plain = t => { for (let guard = 0; t && t.includes('\u0000') && guard < 20; guard++) t = t.replace(/\u0000(\d+)\u0000/g, (_, i) => textOf(store[+i])); return t && t.replace(/\u0000/g, ''); };
+    const lnk = (href, html, title) => ph(link(plain(href), html, plain(title)));
+    const img = (src, alt, title) => ph(image(plain(src), plain(alt), plain(title)));
     s = s.replace(/(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/g, (_, t, c) => {
       c = c.replace(/\n/g, ' ');
       if (/^ .* $/.test(c) && c.trim()) c = c.slice(1, -1);
@@ -470,9 +476,9 @@ export const MD = (() => {
     });
     // [[Title]] / [[Title|label]] links to other documents, [[Title#Heading]] to a section of one and
     // [[#Heading]] to a section of this one. A ![[embed]] inside other text is shown as a link.
-    s = s.replace(/!\[\[([^\[\]|\n]+?)((?:\|[^\[\]|\n]*)*)\]\]/g, (all, t, o) => (isImgName(t) ? ph(imgEmbed(t, o)) : all));
+    s = s.replace(/!\[\[([^\[\]|\n]+?)((?:\|[^\[\]|\n]*)*)\]\]/g, (all, t, o) => (isImgName(plain(t)) ? ph(imgEmbed(plain(t), plain(o))) : all));
     s = s.replace(/!?\[\[([^\[\]|\n]+?)(?:\|([^\[\]\n]+?))?\]\]/g, (all, t, label) => {
-      const w = wikiTarget(t, ctx.wiki);
+      const w = wikiTarget(plain(t), ctx.wiki);
       if (!w) return all;
       const { title, head } = w;
       const ok = !title || (ctx.wiki ? ctx.wiki(title, head) : true);
@@ -481,19 +487,19 @@ export const MD = (() => {
       return ph(`<a class="wikilink${ok ? '' : ' missing'}" href="#" data-wl="${esc(title)}"${head ? ` data-wh="${esc(head)}"` : ''} title="${esc(tip)}">${esc(show)}</a>`);
     });
     s = s.replace(/<((?:https?|mailto|ftp):[^\s<>]+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+)>/gi,
-      (_, u) => ph(link(/^[a-z]+:/i.test(u) ? u : 'mailto:' + u, esc(u))));
-    s = s.replace(RE_IMG, (_, alt, a, b, t1, t2) => ph(image(a ?? b, alt, t1 || t2)));
-    s = s.replace(RE_IMG_SP, (_, alt, src, t1, t2) => ph(image(src, alt, t1 || t2)));
-    s = s.replace(RE_LINK, (_, text, a, b, t1, t2) => ph(link(a ?? b, inl(text, ctx, store), t1 || t2)));
+      (_, u) => lnk(/^[a-z]+:/i.test(u) ? u : 'mailto:' + u, esc(u)));
+    s = s.replace(RE_IMG, (_, alt, a, b, t1, t2) => img(a ?? b, alt, t1 || t2));
+    s = s.replace(RE_IMG_SP, (_, alt, src, t1, t2) => img(src, alt, t1 || t2));
+    s = s.replace(RE_LINK, (_, text, a, b, t1, t2) => lnk(a ?? b, inl(text, ctx, store), t1 || t2));
     s = s.replace(RE_REFLINK, (all, bang, text, id) => {
       const ref = ctx.refs[(id || text).toLowerCase().trim().replace(/\s+/g, ' ')];
       if (!ref) return all;
-      return ph(bang ? image(ref.href, text, ref.title) : link(ref.href, inl(text, ctx, store), ref.title));
+      return bang ? img(ref.href, text, ref.title) : lnk(ref.href, inl(text, ctx, store), ref.title);
     });
     s = s.replace(RE_SHORTREF, (all, bang, text) => {
       const ref = ctx.refs[text.toLowerCase().trim().replace(/\s+/g, ' ')];
       if (!ref) return all;
-      return ph(bang ? image(ref.href, text, ref.title) : link(ref.href, inl(text, ctx, store), ref.title));
+      return bang ? img(ref.href, text, ref.title) : lnk(ref.href, inl(text, ctx, store), ref.title);
     });
     s = esc(s);
     s = s.replace(/(^|[\s(]|&quot;|&#39;)((?:https?:\/\/|www\.)(?:(?!&(?:quot|#39|lt|gt);)[^\s\u0000])*[^\s\u0000.,:;"'!?\]*_~&])/g, (_, pre, u) => {
@@ -579,7 +585,15 @@ export const MD = (() => {
     return cells;
   }
 
+  // Quotes, lists, callouts and notes within each other: past this many (a line of "- - - - …") what is
+  // inside is shown as it is written, so that no page can use up the browser's stack.
+  const MAX_NEST = 60;
   function blocks(lines, lns, ctx, top) {
+    if (ctx.nest >= MAX_NEST) return `<p>${esc(lines.join('\n').trim())}</p>\n`;
+    ctx.nest++;
+    try { return blocksIn(lines, lns, ctx, top); } finally { ctx.nest--; }
+  }
+  function blocksIn(lines, lns, ctx, top) {
     let out = '', i = 0, m;
     const n = lines.length;
     const attr = k => (top ? ` data-line="${lns[k]}"` : '');
@@ -821,10 +835,12 @@ export const MD = (() => {
   // A fence's language: the first word of its info string, lower case, braces dropped (```{js}).
   const fenceLang = info => (info.trim().split(/\s+/)[0] || '').toLowerCase().replace(/^\{|\}$/g, '');
   function parse(src, opts = {}) {
-    const lines = src.replace(/\r\n?/g, '\n').split('\n').map(l => l.replace(/^\t+/, t => '    '.repeat(t.length)));
+    // NUL and U+0002 mark places in the HTML while it is made (inl(), [TOC]): never the document's own.
+    const lines = src.replace(/[\u0000\u0002]/g, '\ufffd').replace(/\r\n?/g, '\n').split('\n').map(l => l.replace(/^\t+/, t => '    '.repeat(t.length)));
     // Front matter is not shown (its lines are blanked, so data-line numbers stay right).
     for (let k = frontMatter(lines); k >= 0; k--) lines[k] = '';
-    const ctx = { refs: {}, headings: [], slugs: {}, wiki: opts.wiki, embed: opts.embed, fn: { defs: {}, order: [], refs: {} }, cuts: [] };
+    const names = () => Object.create(null);   // keyed by what the document says: `constructor` is a name like any other
+    const ctx = { refs: names(), headings: [], slugs: names(), wiki: opts.wiki, embed: opts.embed, fn: { defs: names(), order: [], refs: names() }, cuts: [], nest: 0 };
     relImg = !!opts.relImg;
     let fence = null;
     for (let i = 0; i < lines.length; i++) {

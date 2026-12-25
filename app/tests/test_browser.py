@@ -125,6 +125,40 @@ class LoginUITest(BrowserTest):
         self.assertEqual(self.problems, [])
 
 
+# Markdown that once got something past the renderer, or stopped it.
+HOSTILE_PAGES = [
+    r"[x](javascript\:alert\(1\))", "[x]: javascript\\:alert(1)\n\n[x]", r"[x](java\script\:alert\(1\))", r"[x](data\:text/html,x)",
+    "![<http://x/onerror=alert(1)//>](data:image/png,x)", "![<http://x/src=//evil.example/p.png?>](https://foo.example/a.png)",
+    "[x](<http://y/style=position:fixed;inset:0//>)", "[[<http://x/onclick=alert(1)//>]]", '![`"a`](a.png "t `onerror=alert(1) b` t")',
+    "a \0000\0 \0001\0 [ok](https://e.example) `c`", "\x02TOC\x02 <img src=x onerror=alert(1)>",
+    "[^constructor] [^__proto__] [constructor] [a][__proto__]\n\n# constructor\n\n# __proto__\n\n[^constructor]: x",
+    "- " * 5000 + "x", "> " * 5000 + "x", "```mermaid\nclassDiagram\nclass A {\n+a\u2028b\n}\n```",
+]
+
+
+@unittest.skipUnless(sync_playwright, "playwright is not installed")
+class HostileMarkdownTest(BrowserTest):
+    def test_pages_carry_no_code(self):
+        p = self.page
+        p.goto(self.base + "/")
+        for src in HOSTILE_PAGES:
+            bad = p.evaluate("""async src => {
+                const { MD } = await import('/static/editor/md.js'), t = document.createElement('template');
+                t.innerHTML = MD.parse(src, { relImg: true, wiki: () => false }).html;
+                const bad = [];
+                for (const el of t.content.querySelectorAll('*')) {
+                    if (/^(script|iframe|object|embed|style|base|form|meta|link)$/i.test(el.tagName)) bad.push(el.tagName);
+                    for (const a of el.attributes) {
+                        if (/^on/i.test(a.name) || a.name === 'style' || (a.name === 'src' && /evil/.test(a.value))) bad.push(a.name + '=' + a.value);
+                        if (a.name === 'href' && /^(javascript|vbscript|data):$/.test(new URL(a.value, 'https://a.example/').protocol)) bad.push(a.name + '=' + a.value);
+                    }
+                }
+                return bad;
+            }""", src)
+            self.assertEqual(bad, [], src[:80])
+        self.assertEqual(self.problems, [])
+
+
 PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000""1f15c4890000000d49444154789c6360f8cfc0f01f0005000201ffa6a9e1""0000000049454e44ae426082")
 
 

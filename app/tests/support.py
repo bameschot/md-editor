@@ -60,7 +60,7 @@ class Client:
         if self.csrf:
             h["X-CSRF-Token"] = self.csrf
         h.update(headers or {})
-        data = body if isinstance(body, bytes) else (json.dumps(body).encode() if body is not None else (b"{}" if method != "GET" else None))
+        data = body if isinstance(body, bytes) else (json.dumps(body).encode() if body is not None else (b"{}" if method not in ("GET", "HEAD") else None))
         conn.request(method, path, body=data, headers={k: v for k, v in h.items() if v is not None})
         r = conn.getresponse()
         payload = r.read()

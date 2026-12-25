@@ -357,6 +357,13 @@ class LiveTest(WorkersBase):
         pages = self.people[0].json("GET", "/api/site/nav")["pages"]
         self.assertEqual({f"by-{p.name}.md" for p in self.people} - set(pages), set())
 
+    def test_a_picture_arrives_through_any_worker(self):
+        # More than anyone may send who isn't logged in: every worker has to know the session.
+        people = [who for some in self.everywhere(1) for who in some]
+        big = b"\x89PNG\r\n\x1a\n" + b"\0" * 300_000
+        for i in range(12):  # a new connection each time, so a worker of the system's choosing
+            self.assertEqual(people[i % len(people)].ask("PUT", f"/api/fs/file?path=assets/{i}.png", big)[0], 200)
+
     def test_logins_are_counted_together(self):
         p = One(self, "guess", "198.18.9.9")
         got = [p.ask("POST", "/api/login/key", {"key": "wrong"})[0] for _ in range(14)]

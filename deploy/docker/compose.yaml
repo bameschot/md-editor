@@ -25,6 +25,7 @@ services:
     # Each connection is a thread and an open file: room for max_connections (2000).
     ulimits:
       nofile: 8192
+    pids_limit: 8192   # threads count too
 
 volumes:
   data:
