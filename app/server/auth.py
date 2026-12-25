@@ -57,10 +57,11 @@ class Auth:
         self._pending = {}  # ticket -> (expires, token, check): memory only, never on disk
         self._lock = threading.Lock()
         self._marked = object()  # another one after every registration
-        self._reconciled = None  # (_marked, main's commit) as reconcile() last found everyone in order
+        self._reconciled = None  # (_marked, the marks folder's time, main's commit) as reconcile() last found everyone in order
         self._live = {}  # account -> (token, git user, expires): memory only (N3)
         self._checked = {}  # account -> when a viewer's token was last checked with the host
         self.on_purge = lambda account: None  # set by the app: forget the account's git state
+        self.on_drop = lambda account: None  # set by the crew: the worker that has the account's token drops it
         self.copy_lock = None  # set by the app: account -> the lock of its working copy
         mirror.has_editors = lambda: bool(self.registered_accounts())
         self._launch = None  # local mode: (token, expires)
@@ -137,6 +138,7 @@ class Auth:
         if changed:
             self.sessions.delete_account(account)  # a new token ends the account's other sessions
             self.drop_token(account)
+            self.on_drop(account)
         cookie, session = self.sessions.create(account, role, info, self.tokens.share(uk))
         return Started(cookie, session, warnings)
 
@@ -368,6 +370,7 @@ class Auth:
         self.on_purge(account)
         self.sessions.delete_account(account)
         self.drop_token(account)
+        self.on_drop(account)
         self.tokens.delete(account)
         self.accounts.delete(account)
         util.remove(os.path.join(self.marks, account))
@@ -382,8 +385,8 @@ class Auth:
         Viewers have no record and are not affected. A users file that can't be read removes nobody."""
         if self.cfg.mode == "local":
             return []
-        now = (self._marked, self.mirror.head())  # before looking
-        if not now[1] or now == self._reconciled:  # no upstream main yet, or the same one: nothing to compare
+        now = (self._marked, os.stat(self.marks).st_mtime_ns, self.mirror.head())  # before looking (the folder's time: another worker's)
+        if not now[2] or now == self._reconciled:  # no upstream main yet, or the same one: nothing to compare
             return []
         try:
             gone = self.mirror.missing(self.registered_accounts())

@@ -59,6 +59,8 @@ WantedBy=multi-user.target
 
 With `ProtectHome=true`, keep the code and data outside `/home`, as above. Then `sudo systemctl enable --now docs-editor`.
 
+To run it in a container instead, see [Run it with Docker](../getting-started/run-with-docker.md).
+
 ## Limits
 
 | What | Limit | When it's reached |

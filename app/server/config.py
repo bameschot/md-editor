@@ -41,6 +41,7 @@ class Config:
     session_max_days: int = 30
     max_body: int = 1 << 20
     max_connections: int = 2000
+    workers: int = 1  # processes that share the work (see workers.py)
     quota_mb: int = 500  # disk room per editor (working copy, own git objects, trash); 0: no limit
     commit_interval: int = 600  # an editor's changes are committed this many seconds after the first of them
     presence_interval: int = 10  # seconds between updates about who has which page open, at the least
@@ -122,6 +123,7 @@ SCHEMA = {
         "session_max_days": (int, _range(1, 3650)),
         "max_body": (int, _range(64 * 1024, 64 << 20)),
         "max_connections": (int, _range(16, 10000)),
+        "workers": (int, _range(1, 32)),
         "quota_mb": (int, _range(0)),
         "commit_interval": (int, _range(10, 600)),  # below auth.LIVE_FOR: the backup after it needs the token
         "presence_interval": (int, _range(1, 60)),
@@ -215,6 +217,7 @@ def load(path: str) -> Config:
         session_max_days=srv.get("session_max_days", 30),
         max_body=srv.get("max_body", 1 << 20),
         max_connections=srv.get("max_connections", 2000),
+        workers=srv.get("workers", 1),
         quota_mb=srv.get("quota_mb", 500),
         commit_interval=srv.get("commit_interval", 600),
         presence_interval=srv.get("presence_interval", 10),
@@ -260,6 +263,11 @@ def validate(cfg: Config) -> None:
                 raise ConfigError(f"{what}: no file at {path}")
             if not os.access(path, os.R_OK):
                 raise ConfigError(f"{what}: {path} can't be read by this user")
+        if cfg.workers > 1:
+            from .workers import available
+
+            if not available():
+                raise ConfigError("server.workers above 1 needs Linux or macOS")
         if not cfg.public_hosts:
             raise ConfigError("set server.public_hosts, the host names users reach the server by")
         for h in cfg.public_hosts:

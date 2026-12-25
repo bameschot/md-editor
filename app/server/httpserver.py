@@ -68,6 +68,7 @@ class Request:
         self.body = body
         self.client = client
         self.session = None
+        self.who = None  # whose the answer is ("-": nobody's), when another worker made it
         self.gone = lambda: False  # whether the client hung up (set by the handler; for event streams)
         self.cookies = parse_cookies(headers.get("Cookie", ""))
 
@@ -88,11 +89,13 @@ class Request:
 
 
 class Response:
-    def __init__(self, status=200, body=b"", content_type="text/plain; charset=utf-8", headers=None, stream=None):
+    def __init__(self, status=200, body=b"", content_type="text/plain; charset=utf-8", headers=None, stream=None, events=None, typed=False):
+        """`typed`: `headers` has the content type already."""
         self.status = status
         self.body = body if isinstance(body, bytes) else body.encode("utf-8")
-        self.headers = [("Content-Type", content_type)] + list(headers or [])
+        self.headers = ([] if typed else [("Content-Type", content_type)]) + list(headers or [])
         self.stream = stream  # an iterator of byte chunks (Server-Sent Events); the connection closes after it
+        self.events = events  # what the stream is made of (app.EventStream), for a connection another worker has
 
     @classmethod
     def json(cls, obj, status=200, headers=None):
@@ -108,7 +111,8 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = True
     request_queue_size = 64
 
-    def __init__(self, addr, app, ssl_ctx=None, max_connections=2000):
+    def __init__(self, addr, app, ssl_ctx=None, max_connections=2000, sock=None):
+        """`sock`: listen on this one, which is listening already (the workers' port)."""
         if ":" in addr[0]:
             self.address_family = socket.AF_INET6
         self.app = app
@@ -117,7 +121,20 @@ class Server(ThreadingHTTPServer):
         self.stream_slots = threading.BoundedSemaphore(max_connections)
         self.local = threading.local()  # per connection (one thread each): whether it became a stream
         self.overflow = threading.BoundedSemaphore(OVERFLOW)
-        super().__init__(addr, Handler)
+        super().__init__(addr, Handler, bind_and_activate=sock is None)
+        self.given = sock is not None
+        if sock is not None:
+            self.socket.close()
+            self.socket = sock
+            self.server_address = sock.getsockname()
+            self.server_name, self.server_port = self.server_address[:2]
+            sock.setblocking(False)  # where workers share it, another one may be quicker to accept
+
+    def get_request(self):
+        conn, addr = super().get_request()
+        if self.given:
+            conn.setblocking(True)
+        return conn, addr
 
     def server_bind(self):
         if self.address_family == socket.AF_INET6 and self.server_address[0] == "::" and hasattr(socket, "IPV6_V6ONLY"):
@@ -316,7 +333,7 @@ class Handler(BaseHTTPRequestHandler):
                 consumed = True
             req = Request("GET" if method == "HEAD" else method, path, parse_qs(parts.query, max_num_fields=50), self.headers, body, self.client_ip)
             req.gone = self._peer_gone
-            resp = app.handle(req)
+            resp = app.serve(req, method == "HEAD")
         except HTTPError as e:
             resp = Response.json({"error": e.message or "error"}, e.status)
             if not consumed or e.status in (400, 411, 413, 414):
@@ -325,7 +342,7 @@ class Handler(BaseHTTPRequestHandler):
             log.error("error handling %s %s:\n%s", method, path, traceback.format_exc(limit=8))
             resp = Response.json({"error": "internal error"}, 500)
             self.close_connection = not consumed
-        who = req.session.account if req is not None and req.session else "-"
+        who = "-" if req is None else req.who or (req.session.account if req.session else "-")
         self._send(method, path, resp, app, who)
 
     def _send(self, method, path, resp, app, who="-"):

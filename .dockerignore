@@ -1,0 +1,10 @@
+# Only what the image needs (see Dockerfile): never data, certificates or a configuration.
+*
+!app
+!deploy/docker/healthcheck.py
+app/tests
+app/standalone
+app/tools
+app/docs
+**/__pycache__
+**/*.pyc

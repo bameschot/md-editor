@@ -47,3 +47,12 @@ jobs:
         run: python -c "import sys, playwright.sync_api; assert not sys._is_gil_enabled()"
       - name: Browser tests
         run: python -m unittest app.tests.test_browser app.tests.test_standalone
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image, and try it with three workers as compose.yaml runs it
+        run: |
+          docker compose -f deploy/docker/compose.yaml config --quiet
+          python3 deploy/docker/try.py

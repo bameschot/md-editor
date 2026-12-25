@@ -861,7 +861,7 @@ class UserRepo:
                 # A fetch of before will do while nobody published after it. If main did move
                 # otherwise, the push or the host's merge says so, and the next round asks again.
                 if self.has_origin():
-                    self._bring(True, check=False, since=max(since, svc.landed) if attempt == 0 else None)
+                    self._bring(True, check=False, since=max(since, svc.mirror.landed) if attempt == 0 else None)
                     self._main_known()
                 draft = self._draft(title, description)
                 if draft.empty:
@@ -874,7 +874,7 @@ class UserRepo:
                     landed = self._publish_direct(draft, last)
                 if landed:
                     if not self.local:
-                        svc.landed = svc.mirror.started  # a fetch from here on has it
+                        svc.mirror.landed = svc.mirror.started  # a fetch from here on has it
                     break
         finally:
             svc.publish_lock.release()
@@ -925,7 +925,7 @@ class UserRepo:
         else:
             out["commit"] = squash
         self._drop_backup(draft.branch)
-        got = self._bring(True, check=False, since=None if self.local else self.svc.landed) if self.has_origin() else None
+        got = self._bring(True, check=False, since=None if self.local else self.svc.mirror.landed) if self.has_origin() else None
         up = self.upstream_ref() if got else None
         base = self.out(["rev-parse", up]) if up else None
         if squash is True:
@@ -1197,17 +1197,21 @@ class GitService:
         self.active: dict[str, float] = {}
         self._lock = threading.Lock()
         self.publish_lock = lock_at(cfg.lock_path("publish")) if cfg.mode == "server" else FileLock(None)  # see UserRepo.publish
-        self.landed = 0  # the mirror's last fetch (its number) that may not have the last publish yet
         self._stop = threading.Event()
         self._thread = None
         # Apart, so that a slow or unreachable host never holds up commits.
-        self._pools = {"local": ThreadPoolExecutor(LOCAL_WORKERS, thread_name_prefix="git"),
-                       "host": ThreadPoolExecutor(REMOTE_WORKERS if cfg.token_host else HOST_WORKERS, thread_name_prefix="git-host")}
+        self._pools = {"local": ThreadPoolExecutor(self._part(LOCAL_WORKERS), thread_name_prefix="git"),
+                       "host": ThreadPoolExecutor(self._part(REMOTE_WORKERS if cfg.token_host else HOST_WORKERS), thread_name_prefix="git-host")}
         self.fetch_every = cfg.fetch_interval
         self.on_tick = None  # more periodic work (presence expiry)
 
+    def _part(self, n: int) -> int:
+        """This worker's part of `n` jobs at once, when there are several: they share the machine."""
+        return -(-n // self.cfg.workers)
+
     def repo(self, account: str) -> UserRepo | None:
         """The account's repo once its working copy exists."""
+        self.spaces.must_be_mine(account)
         local = self.cfg.mode == "local"
         r = self.repos.get(account)
         if r and (local or os.path.isdir(r.work)):
@@ -1410,7 +1414,7 @@ class GitService:
             except (GitError, GitCoreError, OSError) as e:
                 log.warning("final commit for %s failed: %s", r.account, e)
 
-        with ThreadPoolExecutor(FLUSH_WORKERS, thread_name_prefix="git-flush") as pool:
+        with ThreadPoolExecutor(self._part(FLUSH_WORKERS), thread_name_prefix="git-flush") as pool:
             list(pool.map(last, repos))
 
     def forget(self, account: str) -> None:

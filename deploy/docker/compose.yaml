@@ -1,0 +1,30 @@
+# The docs editor in a container. In this folder:
+#   1. edit docs-editor.toml (at least public_hosts)
+#   2. put the certificate in certs/fullchain.pem and certs/privkey.pem, readable by user 10001
+#   3. docker compose up -d --build
+# See docs/getting-started/run-with-docker.md.
+services:
+  docs-editor:
+    build: ../..
+    image: docs-editor
+    restart: unless-stopped
+    ports:
+      - "443:8443"
+    volumes:
+      - ./docs-editor.toml:/config/docs-editor.toml:ro
+      - ./certs:/certs:ro
+      - data:/data   # everything the server keeps: back it up
+    # On stop it commits what was waiting first.
+    stop_grace_period: 3m
+    # It needs its data folder and the network, nothing else.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # Each connection is a thread and an open file: room for max_connections (2000).
+    ulimits:
+      nofile: 8192
+
+volumes:
+  data:

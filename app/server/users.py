@@ -126,23 +126,39 @@ def dump_users(users: list[User], odd=()) -> bytes:
     return (json.dumps(body, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
 
-class Mirror:
-    """One bare mirror of the upstream per server, plus the system repo for users-file commits."""
+# Where each of the mirror's numbers is (Mirror.numbers).
+_MOVED, _STARTED, _GOOD, _LAST_FETCH, _LAST_TRY, _LANDED = range(6)
 
-    def __init__(self, cfg, git):
+
+def _number(i: int, doc: str):
+    return property(lambda self: self.numbers[i], lambda self, v: self.numbers.__setitem__(i, v), doc=doc)
+
+
+class Mirror:
+    """One bare mirror of the upstream per server, plus the system repo for users-file commits.
+
+    What it knows about its fetches is a few numbers, which all workers share when there are several
+    (`numbers`: workers.SharedNumbers): one worker's fetch is everyone's. They are written under the
+    mirror's lock, `landed` under the publish lock, both of which hold between processes."""
+
+    moved = _number(_MOVED, "another number after every change to the mirror, by any worker")
+    started = _number(_STARTED, "fetches started so far: each has its number")
+    _good = _number(_GOOD, "the number of the last one that worked")
+    last_fetch = _number(_LAST_FETCH, "when the last fetch that worked was")
+    last_try = _number(_LAST_TRY, "the last one tried, worked or not: a failing upstream is tried once per FETCH_EVERY")
+    landed = _number(_LANDED, "the last fetch (its number) that may not have the last publish yet")
+
+    def __init__(self, cfg, git, numbers=None):
+        self.numbers = numbers if numbers is not None else [0] * 8
         self.cfg = cfg
         self.git = git
         self.dir = cfg.mirror_dir
         self.system = os.path.join(cfg.data_dir, "system.git")
         self.lock = lock_at(cfg.lock_path("mirror"))  # mirror fetches
         self.change_lock = lock_at(cfg.lock_path("users-file"))  # users-file commits (shared index file in system.git)
-        self.last_fetch = 0  # the last fetch that worked
-        self.last_try = 0  # the last one tried, worked or not: a failing upstream is tried once per FETCH_EVERY
-        self.started = 0  # fetches started so far: each has its number
-        self._good = 0  # the number of the last one that worked
         self._cache = (None, None)  # (main's commit, its UsersFile)
         self.has_editors = lambda: False  # set by Auth: whether this server knows editors already
-        self._head = None  # (the lock's version, when, main's commit)
+        self._head = None  # (`moved`, when, main's commit)
         self.host = urlsplit(cfg.upstream()).netloc if "://" in cfg.upstream() else ""
 
     def ensure(self) -> None:
@@ -189,14 +205,19 @@ class Mirror:
             self._good = self.started
             self.last_fetch = util.now()
         finally:
-            self.lock.changed()
+            self._changed()
             self.lock.release()
         return True
 
+    def _changed(self) -> None:
+        """The mirror was changed (or may have been): under its lock, after the change."""
+        self.moved = max(self.moved + 1, time.monotonic_ns())
+        self.lock.changed()
+
     def head(self) -> str | None:
         """Main's commit, remembered until a fetch: nearly every request asks."""
-        version, now, was = self.lock.version, time.monotonic(), self._head  # the version from before looking
-        if was and was[0] is version and now - was[1] < HEAD_FOR:
+        version, now, was = self.moved, time.monotonic(), self._head  # the version from before looking
+        if was and was[0] == version and now - was[1] < HEAD_FOR:
             return was[2]
         p = self.git.run(["rev-parse", "--verify", "-q", f"refs/heads/{self.cfg.branch}^{{commit}}"], git_dir=self.dir, check=False)
         head = p.stdout.decode().strip() or None
@@ -300,7 +321,7 @@ class Mirror:
             try:  # not forced: a mirror that has moved on has it already
                 self.git.run(["fetch", "-q", "--no-tags", self.system, f"refs/heads/landed:refs/heads/{self.cfg.branch}"], git_dir=self.dir, check=False)
             finally:
-                self.lock.changed()
+                self._changed()
 
     def _through_pr(self, commit: str, message: str, token: str, username: str, adapter) -> bool:
         from .hosts import HostError, NeedsReview, NotMergeable

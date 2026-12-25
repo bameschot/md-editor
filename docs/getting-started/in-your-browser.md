@@ -1,5 +1,5 @@
 ---
-order: 3
+order: 4
 tags: [editor, standalone]
 ---
 # Use it in your browser, without a server

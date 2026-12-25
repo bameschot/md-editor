@@ -458,7 +458,7 @@ class TokenPublishTest(unittest.TestCase):
 
         def other_publish():  # one that was ahead in the queue lands
             self.upstream("theirs.md", b"# Theirs\n")
-            self.app.gitsvc.landed = self.app.mirror.started
+            self.app.mirror.landed = self.app.mirror.started
 
         st, body, trips = self.trips(c, {"POST pulls": other_publish})
         self.assertEqual(st, 200, body)
@@ -564,7 +564,7 @@ class TokenPublishTest(unittest.TestCase):
 
         def other():
             self.upstream("theirs.md", b"# T\n")
-            self.app.gitsvc.landed = self.app.mirror.started
+            self.app.mirror.landed = self.app.mirror.started
 
         self.host._sha = sha
         st, body, trips = self.trips(c, {"POST pulls": other, "PUT merge": lambda: stale.extend(["0" * 40] * 3)})

@@ -71,8 +71,45 @@ class RateLimit:
             return True
 
 
+class EventStream:
+    """The events of one open page of an account, for whoever writes them to it: this process's own
+    connection (App.api_events) or another worker's (workers.LinkSubscription)."""
+
+    def __init__(self, app, account: str, repo, cookie):
+        self.app, self.account, self.repo, self.cookie = app, account, repo, cookie
+
+    def first(self):
+        """What a page hears at once: (bytes, whether the stream goes on) each."""
+        r = self.repo
+        yield b"retry: 5000\n\n", True
+        try:
+            first = r.status()
+        except (GitError, OSError):  # the account was removed meanwhile (its copy is gone)
+            yield sse.encode("logout", {}), False
+            return
+        yield sse.encode("status", first), True
+        if r.upstream_untold and first.get("behind"):
+            try:
+                yield sse.encode("upstream", r.upstream_info()), True
+                r.upstream_untold = False
+            except (GitError, OSError):
+                pass
+
+    def beat(self) -> tuple[bytes, bool]:
+        """What it hears after EVENT_PING seconds without anything else, and whether it goes on."""
+        live = self.app.sessions.lookup(self.cookie)  # logged out or removed meanwhile: end the stream
+        if not live or live.account != self.account:
+            return sse.encode("logout", {}), False
+        self.app.auth.keep(live)
+        self.app.gitsvc.seen(live.account)
+        return sse.encode("ping", {}), True  # an event, not a comment: the page counts on hearing it
+
+
 class App:
-    def __init__(self, cfg, get=None, send=None):
+    event_ping, event_check = EVENT_PING, EVENT_CHECK
+
+    def __init__(self, cfg, get=None, send=None, shared=None):
+        """`shared`: the mirror's numbers, when several workers share it (workers.SharedNumbers)."""
         self.cfg = cfg
         util.ensure_dir(cfg.data_dir)
         util.ensure_dir(os.path.join(cfg.data_dir, "locks"))
@@ -82,7 +119,7 @@ class App:
         self.accounts = Accounts(cfg.secrets_dir)
         self.git = Git(cfg.data_dir)
         self.local_git = LocalGit(cfg.data_dir) if cfg.mode == "local" else None
-        self.mirror = Mirror(cfg, self.git)
+        self.mirror = Mirror(cfg, self.git, shared)
         if cfg.mode == "server":
             self.mirror.ensure()
         self.adapter = adapter_for(cfg, get, send) if get else adapter_for(cfg)
@@ -98,12 +135,13 @@ class App:
         self.gitsvc.on_tick = self.presence.prune
         self._tags: dict[str, tuple] = {}  # static file -> (which file it was, its ETag)
 
+        self.crew = None  # the other workers, when there are several (workers.Crew)
+        self.mine = lambda account: True  # whether an account belongs to this one
+        self.on_forget = lambda account: None  # set by the crew: the worker it belongs to forgets it too
+
         def purge(account):
-            self.events.publish(account, "logout", {"reason": "you were removed from the docs editor"})  # open pages stop at once
-            self.gitsvc.forget(account)
-            self.presence.leave(account)
-            self.quota.forget(account)
-            self.site.forget(account)
+            self.forget(account)
+            self.on_forget(account)
 
         self.auth.on_purge = purge
         self.login_limit = RateLimit(10, 60)
@@ -146,6 +184,18 @@ class App:
             ("POST", "/api/git/publish"): self.api_git_publish,
             ("POST", "/api/presence"): self.api_presence,
         }
+
+    def set_mine(self, mine) -> None:
+        """Several workers: `mine(account)` says whether this is the one an account belongs to."""
+        self.mine = self.spaces.mine = self.events.mine = mine
+
+    def forget(self, account: str) -> None:
+        """What is in memory for an account that is being removed. Its open pages stop at once."""
+        self.events.publish(account, "logout", {"reason": "you were removed from the docs editor"})
+        self.gitsvc.forget(account)
+        self.presence.leave(account)
+        self.quota.forget(account)
+        self.site.forget(account)
 
     def body_limit(self, method: str, path: str) -> int:
         """Pictures may be uploaded; everything else stays small."""
@@ -243,9 +293,29 @@ class App:
 
     # ---- dispatch ---------------------------------------------------------------------------
 
-    def handle(self, req):
-        req.session = self.sessions.lookup(req.cookies.get(self.cookie_name))
-        if req.session and req.session.role == "editor":
+    def serve(self, req, head: bool = False):
+        """The answer to a request: made here, or by the worker it belongs to."""
+        return self.crew.serve(req, head) if self.crew else self.handle(req)
+
+    @staticmethod
+    def nobodys(req) -> bool:
+        """The web app's own files are the same for everyone: no session is looked at for them."""
+        return req.method == "GET" and req.path.startswith("/static/")
+
+    def session_of(self, req):
+        return self.sessions.lookup(req.cookies.get(self.cookie_name))
+
+    def handle(self, req, session=None):
+        """`session`: the request's, when it was looked up from its cookie just now."""
+        if self.nobodys(req):
+            return self.static(req.path[len("/static/"):], known=req.headers.get("If-None-Match") or "")
+        req.session = session or self.session_of(req)
+        if req.session and not self.mine(req.session.account):
+            if not req.path.startswith(("/api/login/", "/api/register")):
+                audit.critical("refused a request of %s: the account belongs to another worker", req.session.account)
+                req.session = None
+                raise HTTPError(500, "internal error")
+        elif req.session and req.session.role == "editor":
             self.auth.keep(req.session)  # the token stays in memory while the user is active (N3)
             self.gitsvc.seen(req.session.account)
         elif req.session and not self.auth.viewer_allowed(req.session):
@@ -257,8 +327,6 @@ class App:
                     audit.warning("wrong CSRF token for %s on %s from %s", req.session.account, req.path, req.client)
                     raise HTTPError(403, "missing or wrong CSRF token")
             return fn(req)
-        if req.method == "GET" and req.path.startswith("/static/"):
-            return self.static(req.path[len("/static/"):], known=req.headers.get("If-None-Match") or "")
         if req.path.startswith("/api/"):
             raise HTTPError(404, "no such API")
         if req.method == "GET" and (req.path.startswith(("/docs/", "/tags/")) or req.path == "/search"):
@@ -523,26 +591,17 @@ class App:
         """Server-Sent Events for this account's pages only: status, upstream changes, token trouble."""
         s = self._editor(req)
         r = self._repo(req)
-        cookie = req.cookies.get(self.cookie_name)
+        events = EventStream(self, s.account, r, req.cookies.get(self.cookie_name))
 
         def stream():
             # Subscribed only once the stream runs: a generator that never starts (a HEAD request, or
             # a connection lost before the body) never reaches its finally, so it must hold nothing.
             sub = self.events.subscribe(s.account)
             try:
-                yield b"retry: 5000\n\n"
-                try:
-                    first = r.status()
-                except (GitError, OSError):  # the account was removed meanwhile (its copy is gone)
-                    yield sse.encode("logout", {})
-                    return
-                yield sse.encode("status", first)
-                if r.upstream_untold and first.get("behind"):
-                    try:
-                        yield sse.encode("upstream", r.upstream_info())
-                        r.upstream_untold = False
-                    except (GitError, OSError):
-                        pass
+                for chunk, more in events.first():
+                    yield chunk
+                    if not more:
+                        return
                 quiet = 0
                 while True:
                     if sub.lost:  # the page connects again and looks at everything afresh
@@ -557,21 +616,18 @@ class App:
                         if quiet < EVENT_PING:
                             continue
                         quiet = 0
-                        live = self.sessions.lookup(cookie)  # logged out or removed meanwhile: end the stream
-                        if not live:
-                            yield sse.encode("logout", {})
+                        chunk, more = events.beat()
+                        yield chunk
+                        if not more:
                             return
-                        self.auth.keep(live)
-                        self.gitsvc.seen(live.account)
-                        yield sse.encode("ping", {})  # an event, not a comment: the page counts on hearing it
                         continue
                     yield sse.encode(*ev)
-                    if ev[0] in ("logout", "replaced"):
+                    if ev[0] in sse.LAST:
                         return
             finally:
                 self.events.unsubscribe(sub)
 
-        return Response(200, b"", "text/event-stream; charset=utf-8", [("X-Accel-Buffering", "no")], stream=stream())
+        return Response(200, b"", "text/event-stream; charset=utf-8", [("X-Accel-Buffering", "no")], stream=stream(), events=events)
 
     def _fs(self, fn, *a):
         try:

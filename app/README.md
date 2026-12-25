@@ -12,6 +12,7 @@ Status: **all eight phases of the plan are done**: the server, login, self-regis
 
 ## Requirements
 
+- Linux or macOS (on Windows: WSL, or the `Dockerfile` at the repository's top)
 - Python 3.14 or newer (the start-up check refuses older versions); the free-threaded build, `python3.14t`, works too
 - `git` on the `PATH`
 - For a server: a TLS certificate and key
@@ -31,6 +32,8 @@ cp app/docs/config.example.toml docs-editor.toml   # then edit it
 python3 -m app check-config -c docs-editor.toml   # what it means, or every mistake in it
 python3 -m app serve -c docs-editor.toml
 ```
+
+Or in a container: the `Dockerfile` and `deploy/docker/compose.yaml`, described in [Run it with Docker](../docs/getting-started/run-with-docker.md).
 
 `GET /healthz` is there for monitors and load balancers; SIGTERM stops the server after committing what was waiting, and SIGHUP (or a changed file) picks up a renewed certificate. It can also run behind a reverse proxy that serves HTTPS (`proxy = true`); see `app/docs/running.md`.
 
