@@ -74,47 +74,86 @@ Once a day, while an editor is away, their working copy gets git housekeeping: i
 
 ## How many people it handles
 
-On a machine with 4 cores and standard Python, plan for up to about **1000 people with the editor open**, of whom up to about **400 are typing at the same time**.
+On a machine with 4 cores and standard Python, plan for up to about **1000 people with the editor open**, of whom up to about **400 are typing at the same time**. For more people typing at once, use [Python without the GIL](#python-without-the-gil).
 
 ### Normal use
 
-With 1000 people online on standard Python 3.14, about 230 of them typing at any moment, in three runs of 60 seconds:
+With 1000 people online, about 250 of them typing at any moment, in two runs of 60 seconds on each build of Python 3.14:
 
-| | |
-|---|---|
-| 95 of 100 saves finished within | 25 ms |
-| The slowest save | 0.24 s |
-| Opening a page to read | about 55 ms |
-| Publishing | about 0.4 s |
-| Load | 0.3 core for the server, 0.5 for git |
-| Memory | 0.26 GB |
+| | Standard Python | Without the GIL |
+|---|---|---|
+| 95 of 100 saves finished within | 19 ms | 7 ms |
+| The slowest save | 0.25 s | 0.11 s |
+| Opening a page to read | about 55 ms | about 60 ms |
+| Publishing | about 0.3 s | about 0.3 s |
+| Load | 0.3 core for the server, 0.5 for git | 0.4 core for the server, 0.5 for git |
+| Memory | 0.27 GB | 1.4 GB |
 
-No request failed. How often people do things was assumed: each types for 2 minutes in every 8, switches pages 16 times an hour, reads 10 pages an hour, and somebody publishes every 6 seconds. More than 1000 was not tested.
+No request failed. How often people do things was assumed: each types for 2 minutes in every 8, switches pages 16 times an hour, reads 10 pages an hour, and somebody publishes every 6 seconds. Normal use by more than 1000 people was not tested.
 
 ### Everyone typing at once
 
-The busiest case: everybody saves about every 6 seconds without a pause. 95 of 100 saves finished within this time:
+The busiest case: everybody saves about every 6 seconds without a pause. 95 of 100 saves finished within this time (the slower of two runs):
 
-| People editing at once | Standard Python 3.14 | Free-threaded Python 3.14 |
+| People editing at once | Standard Python | Without the GIL |
 |---|---|---|
-| 200 | 11 ms | 7 ms |
-| 300 | 15 ms | 7 ms |
-| 400 | 19 ms | 7 ms |
-| 500 | 55 ms | 12 ms |
-| 700 | 3.2 s: overloaded | 18 ms |
-| 900 | 8.6 s: overloaded | 47 ms |
+| 200 | 7 ms | 7 ms |
+| 400 | 10 ms | 6 ms |
+| 500 | 13 ms | 6 ms |
+| 700 | 32 ms | 6 ms |
+| 900 | 3.4 s: overloaded | 26 ms |
+| 1200 | 16 s: overloaded | 83 ms |
+| 1500 | 21 s, and connections dropped | 0.11 s |
+
+These runs were too short to include the commits made every 10 minutes, so leave some room below the numbers in the table.
 
 ### What sets the limits
 
-- **Standard Python** runs one thread of the server's own code at a time, so it stops at about one core, plus the git processes it starts. With everyone typing, the limit is somewhere between 500 and 700. More cores don't move it much.
-- **Free-threaded Python** (`python3.14t`, a separate build) uses all cores. 900 was the most tested, not its limit. It needs more memory: 1.9 GB with 900 people, against 0.4 GB. It has had no long-term use with this server, so try it on a test server first.
+- **Standard Python** runs one thread of the server's own code at a time (the GIL, its global lock), so it stops at about one core, plus the git processes it starts. With everyone typing, the limit is between 700 and 900. More cores don't move it much.
 - **Every page open in the editor holds one live connection**, also when nobody is typing. `max_connections` allows 2000 of them by default. Each is a thread and an open file, so the service needs room for them: `LimitNOFILE` and `TasksMax` in [the unit above](#a-systemd-service). At start-up the server raises its open-file limit itself as far as it may, and warns if that is not enough.
-- **Publishing takes turns.** Twenty people publishing at the same moment waited 10 to 11 seconds with 900 people connected.
+- **Publishing takes turns.** Twenty people publishing at the same moment waited 2 to 3 seconds with 1500 people connected, on either build.
 - **People who only read** cost far less: they hold no live connection.
+
+### Python without the GIL
+
+The free-threaded build of Python, `python3.14t`, has no global lock, so the server uses all cores. The server runs on it as it is, with the same configuration and data, and you can switch back at any time. Its tests run on both builds.
+
+| Requests per second | Standard Python | Without the GIL |
+|---|---|---|
+| Reading a file | 780 | 7300 |
+| Saving | 480 | 2500 |
+| Searching | 280 | 1100 |
+| Listing the pages | 280 | 740 |
+| Git status | 370 | 610 |
+| Opening a page just after many commits | 90 | 90 |
+
+- **Use it** when more than about 400 people type at the same time, or when the occasional slow save matters. For a smaller team, standard Python is the simpler choice.
+- **It needs about five to seven times the memory**: 1.4 GB with 1000 people in normal use, 3.2 GB with 1500 all typing.
+- **Work done by git doesn't get faster**: publishing, and opening pages while git has to look up their history.
+- **It has had no long-term use** with this server, so try it on a test server first.
+
+It is a separate build that you install beside the standard one. With [uv](https://docs.astral.sh/uv/), in a folder the service can read (the unit above hides home folders):
+
+```sh
+sudo env UV_PYTHON_INSTALL_DIR=/opt/python uv python install --no-bin 3.14t
+ls -d /opt/python/*freethreaded*
+```
+
+Then name its `python3.14t` in the systemd unit:
+
+```ini
+ExecStart=/opt/python/cpython-3.14+freethreaded-linux-x86_64-gnu/bin/python3.14t -m app serve -c /srv/docs-editor/docs-editor.toml
+```
+
+This prints `False` when the GIL is off, as it should be:
+
+```sh
+/opt/python/cpython-3.14+freethreaded-linux-x86_64-gnu/bin/python3.14t -c "import sys; print(sys._is_gil_enabled())"
+```
 
 ### How it was measured
 
-In December 2026, with 500 pages, a server-hosted repository, plain HTTP as behind a reverse proxy, and the simulated people on the same 4 cores. The table with everyone typing comes from one run of 20 seconds per level, with an earlier version that did more work in the background than this one. On a git host, publishing and checking for updates also take as long as the host needs to answer.
+In December 2026 with Python 3.14.6, 500 pages, a server-hosted repository, plain HTTP as behind a reverse proxy, and the simulated people on the same 4 cores. Every level with everyone typing ran for 20 seconds, the requests per second were measured with 16 people asking without a pause, and everything was measured twice on each build. On a git host, publishing and checking for updates also take as long as the host needs to answer.
 
 ## Logs
 

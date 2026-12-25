@@ -12,7 +12,7 @@ Status: **all eight phases of the plan are done**: the server, login, self-regis
 
 ## Requirements
 
-- Python 3.14 or newer (the start-up check refuses older versions)
+- Python 3.14 or newer (the start-up check refuses older versions); the free-threaded build, `python3.14t`, works too
 - `git` on the `PATH`
 - For a server: a TLS certificate and key
 

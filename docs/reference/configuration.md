@@ -115,6 +115,6 @@ format = "text"
 
 ## Requirements
 
-- Python 3.14 or newer, with `hashlib.scrypt` (every normal build has it).
+- Python 3.14 or newer, with `hashlib.scrypt` (every normal build has it). The free-threaded build, `python3.14t`, works too and handles [more people at once](../security/operating-safely.md#python-without-the-gil).
 - `git` on the `PATH`.
 - For a server: a TLS certificate and key, or a reverse proxy that serves HTTPS.
