@@ -6947,7 +6947,7 @@ const effView = () => {
 };
 function applyView() {
   const v = effView(), was = app.dataset.view;
-  if (was === 'visual' && v !== 'visual') { vis.leave(); $('#visualLink').hidden = true; }
+  if (was === 'visual' && v !== 'visual') { vis.leave(); visualEl.blur(); $('#visualLink').hidden = true; }
   app.dataset.view = v;
   if (v !== 'edit' && v !== 'visual' && previewStale) renderPreview();
   if (v === 'visual') visFollow(); else if (v !== 'preview') visToEditor();

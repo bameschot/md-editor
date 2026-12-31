@@ -164,6 +164,14 @@ class VisualViewTest(unittest.TestCase):
         self.view("preview")
         self.assertEqual(self.page.locator("#preview > p").inner_html(), "2 * 3 * 4 and [a](b) `c` &lt;d&gt;")
 
+    def test_a_caret_beside_the_blocks(self):
+        for at, want in ((0, "XOne\n\nTwo\n"), (1, "One\n\nXTwo\n"), (2, "One\n\nTwoX\n")):
+            with self.subTest(at):
+                self.write("One\n\nTwo\n")
+                self.page.evaluate("k => { const v = document.querySelector('#visual'); v.focus(); getSelection().collapse(v, k); }", at)
+                self.type("X")
+                self.same(want)
+
     def test_enter_splits_and_backspace_joins(self):
         self.write("## A **bold head** here\n\nOne two\n\nLast\n")
         self.caret("two", 0)

@@ -209,6 +209,14 @@ export function createVisual(h) {
     const el = root.childNodes[r.startOffset];
     return isEl(el) && el !== tail && isFixed(el) ? el : null;
   }
+  // Some browsers put the caret beside the blocks, in the root itself: then into the block there.
+  function inside() {
+    const r = range();
+    if (!r || !r.collapsed || r.startContainer !== root) return;
+    const k = [...root.childNodes], at0 = Math.min(r.startOffset, k.length - 1);
+    const el = canType(k[at0]) ? k[at0] : canType(k[at0 - 1]) ? k[at0 - 1] : null;
+    if (el) select(el === k[at0] && r.startOffset <= at0 ? locate(el, 0) : locate(el, Infinity));
+  }
   function reveal() {
     const r = range();
     if (!r) return;
@@ -357,7 +365,7 @@ export function createVisual(h) {
 
   /* ---------- Changing the page ---------- */
   // One change made here: the caret before it is kept for Undo.
-  function act(fn) { note(seen.takeRecords()); sync(); pre = caret(); fn(); sync(); reveal(); }
+  function act(fn) { inside(); note(seen.takeRecords()); sync(); pre = caret(); fn(); sync(); reveal(); }
   // A block's leftovers after a part was taken out: no empty marks, and a <br> to hold an empty line open.
   function tidy(el) {
     for (const x of [...el.querySelectorAll('strong,b,em,i,del,s,strike,mark,code,a,span')].reverse()) if (!x.childNodes.length || (!x.textContent && !x.querySelector('img,br'))) x.remove();
@@ -713,6 +721,7 @@ export function createVisual(h) {
     if (FORMATS[t]) { e.preventDefault(); toggle(FORMATS[t]); return; }
     if (t === 'insertParagraph') { mine(split); return; }
     if (t === 'insertLineBreak') { mine(lineBreak); return; }
+    inside();
     const sel = range();
     if (!sel) return;
     if (/^delete/.test(t)) {
@@ -933,7 +942,7 @@ export function createVisual(h) {
     flush: () => sync(),
     leave: () => { sync(); on = false; },
     enter: () => { on = true; },
-    focus: () => { root.focus({ preventScroll: true }); if (!range()) select(locate(root.firstElementChild, 0)); },
+    focus: () => { root.focus({ preventScroll: true }); if (!range()) select(locate(root.firstElementChild, 0)); inside(); },
     has: n => root.contains(n),
     text: () => text,
     selected: () => { const r = range(); return r && !r.collapsed ? r : null; },
