@@ -1151,6 +1151,11 @@ export function createVisual(h) {
   function linkHere() {
     const r = range();
     if (!r) return null;
+    if (!r.collapsed && isText(r.startContainer) && r.startOffset === r.startContainer.length) {        // (from the very end of what stands before it)
+      const line = lineOf(r.startContainer), w = D.createTreeWalker(line || root, 4); w.currentNode = r.startContainer;
+      const n = w.nextNode(), a = n && markOf(n, ['A']);
+      if (a && a.contains(r.endContainer)) return a;
+    }
     return markOf(r.startContainer, ['A']) || (isText(r.startContainer) && r.collapsed && r.startOffset === r.startContainer.length && isEl(r.startContainer.nextSibling) && r.startContainer.nextSibling.tagName === 'A' ? r.startContainer.nextSibling : null);
   }
   const hrefOf = a => (a.dataset.wl != null ? `[[${a.dataset.wl}${a.dataset.wh ? '#' + a.dataset.wh : ''}]]` : a.dataset.dropped ?? a.getAttribute('href') ?? '');
@@ -1883,7 +1888,7 @@ export function createVisual(h) {
   // Over more than two blocks: there is text in it, without reading it all.
   const far = r => { const a = blockOf(r.startContainer), z = blockOf(r.endContainer); return !a || !z || (a !== z && a.nextElementSibling !== z); };
   function state() {
-    const r = range(), out = { marks: [], block: null, link: null, list: null, quote: false, callout: null, ask: null, table: null, part: null, wide: false, cells: false, image: null, text: false };
+    const r = range(), out = { marks: [], block: null, link: null, list: null, quote: false, callout: null, ask: null, table: null, part: null, wide: false, cells: false, image: null, text: false, linked: null };     // (linked: the link the selection begins in; link: the caret's)
     const line = r && lineOf(r.startContainer);
     if (!line) { out.part = r && picked(); return out; }
     out.wide = !r.collapsed && crosses(r);
@@ -1904,7 +1909,8 @@ export function createVisual(h) {
     let n = r.startContainer;
     if (!r.collapsed && isText(n) && r.startOffset === n.length) { const w = D.createTreeWalker(line, 4); w.currentNode = n; n = w.nextNode() || n; }
     for (const m in MARKS) if (markOf(n, MARKS[m])) out.marks.push(m);
-    if (r.collapsed) { out.link = linkHere(); out.ask = asking(); }
+    out.linked = out.wide ? null : linkHere();
+    if (r.collapsed) { out.link = out.linked; out.ask = asking(); }
     return out;
   }
   // The text as it is elsewhere. `mine`: changed by the person, so Undo here takes it back; otherwise
@@ -2087,8 +2093,14 @@ export function createVisual(h) {
     return out;
   }
   function flag(el, name, on) { if (el.classList.contains(name) !== on) { el.classList.toggle(name, on); if (!el.className) el.removeAttribute('class'); } }
-  function refold(had = folds.size) {
-    if (!had) return;
+  // (While a line is typed in, the blocks stay as they are: nothing to do then.)
+  let stirred = false;
+  const stirs = new MutationObserver(() => { stirred = true; });
+  stirs.observe(root, { childList: true });
+  function refold(had) {
+    if (stirs.takeRecords().length) stirred = true;
+    if (had === undefined ? !folds.size || !stirred : !had) return;
+    stirred = false;
     const hide = new Set();
     for (const x of [...folds]) { const u = x.parentNode === root ? under(x) : []; if (u.length) for (const y of u) hide.add(y); else { folds.delete(x); flag(x, 'v-fold', false); } }
     for (const x of kids()) { flag(x, 'v-hid', hide.has(x)); flag(x, 'v-fold', folds.has(x)); }
@@ -2135,6 +2147,17 @@ export function createVisual(h) {
     refold(had || folds.size); h.state();
     return all.length;
   }
+  // The lines of the source that the folded headings are in, and back. (What is folded is the same in every view.)
+  function foldLines() { sync(); return [...folds].map(at).filter(k => k >= 0).map(k => doc.blocks[k].a).sort((x, y) => x - y); }
+  function setFolds(lines) {
+    sync();
+    const had = folds.size, want = new Set(lines), r = range(), here = r && blockOf(picked() || r.startContainer);
+    folds.clear();
+    if (want.size) doc.blocks.forEach((b, k) => { const x = want.has(b.a) && items[k] && items[k].el; if (x && under(x).length) folds.add(x); });
+    const to = here && [...folds].find(x => under(x).includes(here));
+    if (to) caretAt(to, Infinity);
+    refold(had || folds.size);
+  }
   // Deleting towards what is folded shows it first.
   root.addEventListener('beforeinput', e => {
     const r = folds.size && /^delete/.test(e.inputType) ? range() : null, line = r && r.collapsed && lineOf(r.startContainer), b = line && blockOf(line);
@@ -2172,7 +2195,7 @@ export function createVisual(h) {
     // One change to a table: {t, b: {r, R, c, C}, to}. The caret goes with it.
     table: (what, on) => { root.focus({ preventScroll: true }); act(() => alter(what, on)); },
     tableOf: n => tableOf(n), rowsOf: T.rowsOf, spotIn: T.spotIn, toCell: el => { root.focus({ preventScroll: true }); caretAt(el, Infinity); },
-    fold, foldAll, show: n => { const b = blockOf(n); if (b) show(b); }, folded: el => folds.has(el), foldable: el => el.parentNode === root && under(el).length > 0, hasFolds: () => folds.size > 0, blockOf,
+    fold, foldAll, foldLines, setFolds, show: n => { const b = blockOf(n); if (b) show(b); }, folded: el => folds.has(el), foldable: el => el.parentNode === root && under(el).length > 0, hasFolds: () => folds.size > 0, blockOf,
     pick: el => { root.focus({ preventScroll: true }); if (el.parentNode && !(tail && tail.contains(el))) selectWhole(el); },
     goToLine: el => { const l = lineOf(el); if (l) show(blockOf(l)); if (l) { root.focus({ preventScroll: true }); caretAt(l, 0); } },
     insertPart, open, update, cmd, state, undo, redo, sourcePos, goTo, reveal, answer, insert: insertMd,

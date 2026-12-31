@@ -105,7 +105,10 @@ Run from the repo root, it would overwrite these files, so it is a record now: c
   its `value` is right at once, and it is put in before a place in it is used.
 - **Folding in the Visual view** only hides: the headings in `folds` and the blocks under them get a class. Wherever the
   caret, a match or a jump ends up in what is hidden, it is shown again (`uncover()`), and deleting towards it shows it
-  first, so nothing changes unseen.
+  first, so nothing changes unseen. The views tell each other which sections are folded, as lines of the source
+  (`foldLines()`, `setFolds()`; `edFoldLines()`, `edFolded()` for the textarea, where a fold is a character).
+- **A block selected whole** (a diagram, say) is remembered (`whole` in `visual.js`): with no text beside it, Chromium moves
+  the selection to the page's first text at any key or command, and `again()` puts it back before anything acts on it.
 - **Tables in the Visual view.** A change goes into the source cell by cell (`carryTable()` in `mdwrite.js`): the
   other cells, the spaces around them and rows without outer bars stay as they were written. In a table written
   in even columns a changed cell keeps its width while the text fits; other rows are never touched to make

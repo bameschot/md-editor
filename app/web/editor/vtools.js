@@ -44,11 +44,11 @@ export function createTools(h) {
     if ((at.bottom < p.top || at.top > p.bottom) && !(im ? h.picture : h.text).contains(D.activeElement)) { h.picture.hidden = h.text.hidden = true; return; }        // (scrolled away: until it is back)
     if (im) {
       const a = im.closest('a'), l = $('[data-pic="link"]', h.picture);
-      l.setAttribute('aria-pressed', String(!!a)); l.toggleAttribute('aria-haspopup', !!a);
+      l.setAttribute('aria-pressed', String(!!a)); if (a) { l.setAttribute('aria-haspopup', 'menu'); l.ariaExpanded ??= 'false'; } else { l.removeAttribute('aria-haspopup'); l.removeAttribute('aria-expanded'); }
       over(h.picture, at);
       return;
     }
-    for (const b of h.text.querySelectorAll('[data-pick]')) if (b.dataset.pick !== 'type') b.setAttribute('aria-pressed', String(s.marks.includes(b.dataset.pick)));
+    for (const b of h.text.querySelectorAll('[data-pick]')) if (b.dataset.pick !== 'type') b.setAttribute('aria-pressed', String(b.dataset.pick === 'link' ? !!s.linked : s.marks.includes(b.dataset.pick)));
     $('[data-pick="type"]', h.text).hidden = s.cells || (/^(?:table|title)$/.test(s.block) && !s.wide);
     $('[data-pick="link"]', h.text).hidden = s.wide;
     over(h.text, at);
@@ -189,7 +189,7 @@ export function createTools(h) {
     const b = isEl(e.target) && root.contains(e.target) && e.target !== root ? h.vis().blockOf(e.target) : null;
     if (e.target.closest('.v-foldbtn')) return;
     // (beside a heading, in the margin, too)
-    const at = b || (e.target === root || e.target === pane ? h.vis().headings().find(x => { const c = x.getBoundingClientRect(); return c.height && e.clientY >= c.top && e.clientY <= c.bottom; }) : null);
+    const p = !b && (e.target === root || e.target === pane) && root.getBoundingClientRect(), n = p && D.elementFromPoint(p.left + p.width / 2, e.clientY), at = b || (n && n !== root && root.contains(n) ? h.vis().blockOf(n) : null);
     foldShow(at && /^H[1-6]$/.test(at.tagName) && h.vis().foldable(at) ? at : null);
   }
   function foldShow(x) {
@@ -235,7 +235,7 @@ export function createTools(h) {
   }
   function items(target) {
     const v = h.vis(), s = v.state(), r = v.selected(), sel = !!r, out = [], add = (...x) => { const some = x.filter(Boolean); if (some.length) out.push(...(out.length ? ['-'] : []), ...some); };
-    const own = target && target.closest('.v-notes'), note = target && target.closest(own ? '.footnotes > ol > li' : '.fnref'), a = !sel && s.link, im = s.image || (!target && v.picture(true)), t = s.table;      // (from the keyboard: the one beside the caret too)
+    const own = target && target.closest('.v-notes'), note = target && target.closest(own ? '.footnotes > ol > li' : '.fnref'), a = s.linked, im = s.image || (!target && v.picture(true)), t = s.table;      // (from the keyboard: the one beside the caret too)
     if (note && !note.closest('.embed')) add({ name: 'part', label: 'Edit footnote', icon: 'format', action: () => h.openPart(note) });
     if (own) return out;
     if (s.part && !s.part.matches('.table-wrap')) {
@@ -249,7 +249,7 @@ export function createTools(h) {
     add(any && { name: 'cut', label: 'Cut', icon: 'collapse', hint: h.combo('mod', 'X'), action: exec('cut') }, any && { name: 'copy', label: 'Copy', icon: 'copy', hint: h.combo('mod', 'C'), action: exec('copy') },
       { name: 'paste', label: 'Paste', icon: 'file', hint: h.combo('mod', 'V'), action: paste });
     if (s.text) add({ name: 'bold', label: 'Bold', icon: 'bold', hint: h.combo('mod', 'B'), action: () => cmd('bold') }, { name: 'italic', label: 'Italic', icon: 'italic', hint: h.combo('mod', 'I'), action: () => cmd('italic') },
-      !s.wide && { name: 'link', label: 'Link…', icon: 'link', hint: h.combo('mod', 'K'), action: () => cmd('link') });
+      !s.wide && !a && { name: 'link', label: 'Link…', icon: 'link', hint: h.combo('mod', 'K'), action: () => cmd('link') });
     if (t) {
       const c = h.tableCmds(t), pick = (from, ...names) => from.filter(x => x !== '-' && names.includes(x.name));
       add(...pick(c.row, 'rowAbove', 'rowBelow'), ...pick(c.col, 'colBefore', 'colAfter')); add(...pick(c.col, 'sortUp', 'sortDown')); add(...pick(c.row, 'rowDelete'), ...pick(c.col, 'colDelete'), ...c.table);

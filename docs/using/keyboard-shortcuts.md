@@ -58,7 +58,7 @@ Formatting, lists, find, folding, pages and views work as above. Moving and dupl
 | Close that source | Esc |
 | Go on below a table or code block | Ctrl+Enter |
 | Next row of a table | Enter |
-| To the bar of the picture beside the caret | Ctrl+Enter |
+| To the bar of the picture beside the caret (in a task, select the picture first) | Ctrl+Enter |
 | To the bar of the selected text, or of the table or link at the caret, and back | Esc, then Tab; Esc |
 | Menu for this spot | Shift+F10, or the menu key |
 | The browser's own menu, with spelling | Shift and the right mouse button |

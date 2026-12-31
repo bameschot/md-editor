@@ -634,7 +634,8 @@ class VisualViewTest(VisualPage, unittest.TestCase):
                 lambda: self.part(), lambda: self.part(), lambda: self.part(), lambda: self.keys("Backspace", "Backspace", "x"),
                 lambda: self.replace(), lambda: self.replace()]
         words = iter([("e", "e_", "All"), ("o", "*o", "One"), ("t", "", "One"), ("a", "a b", "All"), ("x y", "y", "All"), ("*", "", "One"), ("e_", "e", "All"), ("a b", "a", "All"), ("n", "[n", "One"), ("'", "`", "All")] * STEPS)
-        more = iter(["part", "footnote", "part", "note", "drop", "diagram", "details", "fold", "part", "note", "below", "fold"] * STEPS)
+        more = iter(["part", "footnote", "part", "note", "drop", "diagram", "details", "fold", "part", "note", "turn", "below", "fold", "turn"] * STEPS)
+        kinds = iter(["h2", "quote", "p", "ul", "p", "task", "quote", "ol", "h3", "p"] * STEPS)
         done = iter(["rowBelow", "colRight", "alignCenter", "colAfter", "rowUp", "rowDelete", "colDelete", "rowAbove", "rowDown", "colBefore", "colLeft", "sortUp", "alignRight", "sortDown"] * STEPS)
 
         def table():
@@ -650,6 +651,13 @@ class VisualViewTest(VisualPage, unittest.TestCase):
         def part():
             """The source of what isn't typed in: a diagram, a footnote; the page's details."""
             what, box = next(more), self.page.locator(".v-part")
+            if what == "turn":
+                self.keys("Shift+Home")
+                self.page.wait_for_timeout(220)                    # (the bar over the selection waits for its end)
+                if self.page.locator('#visualText [data-pick="type"]').is_visible():
+                    self.page.locator('#visualText [data-pick="type"]').click()
+                    self.page.locator(f'.menu [data-name="{next(kinds)}"]').click()
+                return None
             if what == "fold":
                 return self.keys("ControlOrMeta+Shift+BracketLeft")
             if what == "diagram" and self.md().count("mermaid") < 4 and self.page.locator('#toolbar [data-cmd="diagram"]').is_enabled():

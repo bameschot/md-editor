@@ -2033,18 +2033,25 @@ function unfoldAll() {
 // title heading stays open). One undo step.
 function foldAll() {
   if (!active) return;
-  let v = unfoldText(editor.value);
-  const lines = v.split('\n'), code = MD.codeLines(lines), fm = MD.frontMatter(lines);
-  const hs = [];
-  lines.forEach((l, k) => { const m = k > fm && !code[k] && RE_FOLD_H.exec(l); if (m) hs.push({ k, lvl: m[1].length }); });
+  const v = unfoldText(editor.value), hs = foldHeads(v);
   if (!hs.length) { toast('No headings to fold.'); return; }
   const min = Math.min(...hs.map(h => h.lvl)), skip = hs.filter(h => h.lvl === min).length === 1 ? min : 0;
+  foldAllApply(foldHeadsIn(v, hs, h => h.lvl !== skip), editor.value);
+}
+function foldHeads(v) {
+  const lines = v.split('\n'), code = MD.codeLines(lines), fm = MD.frontMatter(lines), hs = [];
+  lines.forEach((l, k) => { const m = k > fm && !code[k] && RE_FOLD_H.exec(l); if (m) hs.push({ k, lvl: m[1].length }); });
+  return hs;
+}
+// The text with the sections of these headings ({k: line, lvl}) folded that `pick` wants.
+function foldHeadsIn(v, hs, pick) {
+  const lines = v.split('\n');
   // Sections nest, so folding from the last heading up puts inner folds' tokens inside outer ones.
   // `cur` keeps one slot per full line: a fold's first line becomes its token, the rest null.
   const cur = lines.slice(), used = new Set(v.match(RE_FOLD_TOKS) || []);
   for (let j = hs.length - 1; j >= 0; j--) {
     const h = hs[j];
-    if (h.lvl === skip) continue;
+    if (!pick(h)) continue;
     let b = lines.length - 1;
     for (let k = j + 1; k < hs.length; k++) if (hs[k].lvl <= h.lvl) { b = hs[k].k - 1; break; }
     while (b > h.k && !lines[b].trim()) b--;
@@ -2055,8 +2062,40 @@ function foldAll() {
     foldTexts.set(c, cur.slice(h.k + 1, b + 1).filter(x => x !== null).join('\n'));
     cur[h.k + 1] = c; cur.fill(null, h.k + 2, b + 1);
   }
-  const nv = cur.filter(x => x !== null).join('\n'), curV = editor.value;
-  foldAllApply(nv, curV);
+  return cur.filter(x => x !== null).join('\n');
+}
+/* Sections stay folded from view to view, and when a document is opened again: the Visual view tells which headings'
+   sections it has folded, as lines of the whole text, and here is where the textarea says and takes the same. */
+let foldsDue = null;                             // {id, text, lines}: folded in the Visual view, not yet here
+function edFoldLines() {
+  const out = [];
+  let n = 0;
+  if (hasFolds(editor.value)) (function walk(t) {
+    let head = -1;
+    for (const l of t.split('\n')) if (isFoldTok(l)) { if (head >= 0) out.push(head); walk(foldTexts.get(l)); } else { head = RE_FOLD_H.test(l) ? n : -1; n++; }
+  })(editor.value);
+  return out;
+}
+// … the text with exactly those folded, or null if it is that way.
+function edFolded(lines) {
+  const v = unfoldText(editor.value), want = new Set(lines), hs = foldHeads(v).filter(h => want.has(h.k));
+  return hs.map(h => h.k).join() === edFoldLines().sort((a, b) => a - b).join() ? null : foldHeadsIn(v, foldHeads(v), h => want.has(h.k));
+}
+const foldsOf = d => (d && active && d.id === active.id && d.text === active.content ? d.lines : null);
+// A place in the whole text, in the text as it is shown here; in a folded section, the end of its heading.
+function edPos(pos) {
+  const v = editor.value;
+  if (!hasFolds(v)) return pos;
+  let i = 0, f = 0;
+  for (const m of v.matchAll(RE_FOLD_TOKS)) {
+    if (!foldTexts.has(m[0])) continue;
+    if (f + m.index - i >= pos) break;
+    f += m.index - i; i = m.index;
+    const n = unfoldText(m[0]).length;
+    if (f + n > pos) return Math.max(0, i - 1);
+    f += n; i++;
+  }
+  return Math.min(v.length, i + pos - f);
 }
 function foldAllApply(nv, cur) {
   if (nv === cur) return;
@@ -2159,7 +2198,8 @@ for (const type of ['copy', 'cut']) editor.addEventListener(type, e => {
    ===================================================================== */
 function rememberView() {
   if (effView() === 'visual') { visPart.close(); vis.flush(); }
-  if (active) viewState.set(active.id, { s: editor.selectionStart, e: editor.selectionEnd, ed: edScroll.scrollTop, pv: previewPane.scrollTop, vi: visualPane.scrollTop, v: hasFolds(editor.value) ? editor.value : null });
+  const vf = effView() === 'visual' ? vis.foldLines() : foldsOf(foldsDue);
+  if (active) viewState.set(active.id, { vf, t: active.content, s: editor.selectionStart, e: editor.selectionEnd, ed: edScroll.scrollTop, pv: previewPane.scrollTop, vi: visualPane.scrollTop, v: hasFolds(editor.value) ? editor.value : null });
 }
 function showEmpty(on) {
   app.classList.toggle('no-doc', on);
@@ -2205,6 +2245,8 @@ function openDoc(id, { focus = false, tab = 'open' } = {}) {
   // Folds of this session come back while the text is unchanged since.
   const vs0 = viewState.get(doc.id);
   editor.value = vs0 && vs0.v && unfoldText(vs0.v) === doc.content ? vs0.v : doc.content;
+  foldsDue = vs0 && vs0.vf && vs0.t === doc.content ? { id: doc.id, text: doc.content, lines: vs0.vf } : null;
+  if (foldsDue && !/^(?:visual|preview)$/.test(effView())) { editor.value = edFolded(foldsDue.lines) ?? editor.value; foldsDue = null; }
   find.pos = vs0?.s ?? 0;
   visBase = null;
   renderEditorHL();
@@ -5168,6 +5210,8 @@ async function imageGC() {
 }
 $('#imgInput').addEventListener('change', () => { const f = Array.from($('#imgInput').files), im = visSwap; $('#imgInput').value = ''; visSwap = null; if (im && im.isConnected && f.length) swapImage(im, f[0]); else insertImages(f); });
 $('#imgInput').addEventListener('cancel', () => { visSwap = null; });
+// Choose pictures from the device: to put in, or one in the place of `im`.
+function askPictures(im = null) { visSwap = im; $('#imgInput').multiple = !im; $('#imgInput').click(); }
 async function swapImage(im, f) {
   try { const src = FS ? await fsStoreImage(f, active) : 'img:' + await storeImage(f); vis.focus(); if (!vis.setPicture(im, { src })) toast('The text has changed since. Choose the picture again.'); }
   catch { toast(FS ? 'Could not save that image in the folder.' : 'Could not add that image.'); }
@@ -5521,8 +5565,8 @@ const COMMANDS = () => [
   active && !/^(?:preview|visual)$/.test(effView()) && { label: 'Indent lines', icon: 'indent', hint: combo('mod', ']'), run: () => setTimeout(() => { editor.focus(); runCmd('indent'); }) },
   active && !/^(?:preview|visual)$/.test(effView()) && { label: 'Outdent lines', icon: 'outdent', hint: combo('mod', '['), run: () => setTimeout(() => { editor.focus(); runCmd('outdent'); }) },
   active && !/^(?:preview|visual)$/.test(effView()) && { label: 'Fold all sections', icon: 'chev', run: () => setTimeout(() => withEditor(foldAll)) },
-  active && effView() === 'visual' && { label: 'Fold all sections', icon: 'chev', run: () => setTimeout(() => { vis.focus(); if (!vis.foldAll(true)) toast('No headings to fold.'); }) },
-  active && effView() === 'visual' && vis.hasFolds() && { label: 'Unfold all', icon: 'chev', run: () => setTimeout(() => { vis.focus(); vis.foldAll(false); }) },
+  active && effView() === 'visual' && { label: 'Fold all sections', icon: 'chev', run: () => setTimeout(() => { vis.focus(); if (vis.foldAll(true)) visTell('All sections folded.'); else toast('No headings to fold.'); }) },
+  active && effView() === 'visual' && vis.hasFolds() && { label: 'Unfold all', icon: 'chev', run: () => setTimeout(() => { vis.focus(); vis.foldAll(false); visTell('All sections shown.'); }) },
   active && effView() !== 'visual' && hasFolds(editor.value) && { label: 'Unfold all', icon: 'chev', run: () => setTimeout(() => withEditor(unfoldAll)) },
   liveFolders().length > 0 && { label: 'Collapse all folders', icon: 'collapse', run: () => collapseAllFolders(true) },
   liveFolders().length > 0 && { label: 'Expand all folders', icon: 'folder', run: () => collapseAllFolders(false) },
@@ -7166,10 +7210,10 @@ const effView = () => {
 };
 function applyView() {
   const v = effView(), was = app.dataset.view;
-  if (was === 'visual' && v !== 'visual') { visPart.close(); vis.leave(); visualEl.blur(); $('#visualLink').hidden = $('#visualTable').hidden = true; visTools.hide(); }
+  if (was === 'visual' && v !== 'visual') { visPart.close(); vis.leave(); if (active && visDoc === active.id) foldsDue = { id: active.id, text: active.content, lines: vis.foldLines() }; visualEl.blur(); $('#visualLink').hidden = $('#visualTable').hidden = true; visTools.hide(); }
   app.dataset.view = v;
   if (v !== 'edit' && v !== 'visual' && previewStale) renderPreview();
-  if (v === 'visual') visFollow(); else if (v !== 'preview') visToEditor();
+  if (v === 'visual') { if (!visFollow() && was !== v) visFolds(); } else if (v !== 'preview') { visToEditor(); edFolds(); }
   vis.mark(v === 'visual' && focusOn);
   if (find.open) findPlace();
   if (was !== v) { if (find.open && v === 'preview') closeFind(false); findPlace(); find.pos = v === 'visual' ? null : editor.selectionStart; find.text = null; if (find.open && v !== 'visual') renderEditorHL(); visFind(true); }
@@ -7378,10 +7422,21 @@ visualEl.addEventListener('click', e => {
   const b = e.target.closest('[data-mm]');
   if (b) mmAction(b.dataset.mm, b.closest('.mmd').querySelector('svg.mm-svg'), null);
 });
-// Show the open document as it is now, if the view is on.
+// The same sections folded as in the view before, or when the document was last open.
+function visFolds() { if (active) vis.setFolds(foldsOf(foldsDue) || edFoldLines()); foldsDue = null; }
+function edFolds() {
+  const lines = foldsOf(foldsDue), v = lines && edFolded(lines), focus = document.activeElement;
+  foldsDue = null;
+  if (v == null) return;
+  visReplay = true;
+  try { foldAllApply(v, editor.value); } finally { visReplay = false; }
+  if (focus !== editor) editor.blur();
+  renderEditorHL();
+}
+// Show the open document as it is now, if the view is on. Whether it was another one before.
 function visFollow() {
   if (!active || effView() !== 'visual') return;
-  if (visDoc !== active.id || (app.dataset.view !== 'visual' && vis.text() !== active.content)) { visPart.close(); visDoc = active.id; vis.open(active.content); visDetails.update(active.content, true); visState(); return; }
+  if (visDoc !== active.id || (app.dataset.view !== 'visual' && vis.text() !== active.content)) { visPart.close(); visDoc = active.id; vis.open(active.content); visFolds(); visDetails.update(active.content, true); visState(); return true; }
   vis.enter();
   if (vis.text() !== active.content) {           // changed elsewhere: not for Undo here
     visPart.flush();
@@ -7425,7 +7480,8 @@ function goToPlace(at, view) {
       return;
     }
     if (view === 'preview') { const b = [...preview.children].filter(x => x.dataset.line !== undefined && +x.dataset.line <= at.line).pop(); if (b) previewPane.scrollTop += b.getBoundingClientRect().top - previewPane.getBoundingClientRect().top - 16; return; }
-    editor.setSelectionRange(at.pos, at.pos);
+    const p = edPos(at.pos);
+    editor.setSelectionRange(p, p);
     if (at.caret) editor.focus({ preventScroll: true });
     updateCurLine(); revealCaret();
   });
@@ -7455,7 +7511,7 @@ function visState() {
   if (focusOn) vis.mark(true);
   const s = vis.state();
   visSay(s.part);
-  for (const k of ['bold', 'italic', 'strike', 'code', 'link']) $(`#toolbar [data-cmd="${k}"]`).setAttribute('aria-pressed', String(k === 'link' ? !!s.link : s.marks.includes(k)));
+  for (const k of ['bold', 'italic', 'strike', 'code', 'link']) $(`#toolbar [data-cmd="${k}"]`).setAttribute('aria-pressed', String(k === 'link' ? !!s.linked : s.marks.includes(k)));
   $('#toolbar [data-cmd="heading"]').setAttribute('aria-pressed', String(/^h/.test(s.block || '')));
   for (const k of ['ul', 'ol', 'task']) $(`#toolbar [data-cmd="${k}"]`).setAttribute('aria-pressed', String(s.list === k));
   $('#toolbar [data-cmd="quote"]').setAttribute('aria-pressed', String(s.quote));
@@ -7478,6 +7534,7 @@ function visState() {
 // Said by a screen reader when a part that isn't typed in is selected.
 const visSaid = $('#visualSaid');
 let visSays = null;
+function visTell(s) { visSays = null; visSaid.textContent = s; }
 function visSay(el) {
   if (el === visSays) return;
   visSays = el;
@@ -7537,7 +7594,7 @@ const visTools = createTools({
   openPart: el => { visPart.open(el); if (focusOn) vis.mark(true); },
   copyCode: box => copyCode(box.querySelector('code').textContent, box.querySelector('[data-copy]')),
   images: files => insertImages(files), busy: () => !!visAsking || !vis.has(getSelection()?.anchorNode),
-  say: s => { visSays = null; visSaid.textContent = s; },
+  say: visTell,
   async describe(im) {
     const v = await promptDialog('What the picture shows. It is read to people who can’t see it, and shown when it can’t be loaded.', 'Description', 'Save', [], vis.altOf(im));
     vis.focus();
@@ -7545,7 +7602,7 @@ const visTools = createTools({
   },
   replace(im, at) {
     openMenu(at, [
-      { name: 'upload', label: 'Upload picture…', icon: 'upload', action: () => { visSwap = im; $('#imgInput').click(); } },
+      { name: 'upload', label: 'Upload picture…', icon: 'upload', action: () => askPictures(im) },
       { name: 'url', label: 'Picture at an address…', icon: 'link', action: async () => { const v = await promptDialog('Address of the picture', 'https://… or assets/picture.png', 'Replace', [], vis.srcOf(im)); vis.focus(); if (v) vis.setPicture(im, { src: v }); } },
     ], () => vis.focus());
   },
@@ -7564,7 +7621,7 @@ function visRun(c) {
   if (co) return { name: 'callout', arg: co[1].toLowerCase() };
   if (VIS_RUN[c.name]) return { name: VIS_RUN[c.name][0] };
   if (c.name === 'Link') return { then: () => vis.cmd('link') };
-  if (c.name === 'Image') return { then: () => $('#imgInput').click() };
+  if (c.name === 'Image') return { then: () => askPictures() };
   if (c.name === 'Table of contents' || c.name === 'Foldable callout') return { md: c.ins };
   if (c.name.startsWith('Diagram: ') || c.name === 'Definition list') return { then: () => vis.insertPart(c.ins) };
   if (c.name === 'Footnote') return { then: () => vis.cmd('footnote') };
@@ -7842,6 +7899,8 @@ const SHORTCUTS = [
   ['Leave the editor with Tab', 'Esc, then Tab'],
   ['Visual view: open the source of the selected diagram or embedded page, or of the footnote at the cursor', combo('mod', 'Enter')],
   ['Visual view: go on below a table or code block', combo('mod', 'Enter')],
+  ['Visual view: to the buttons of the selected text, or of the table, link or picture at the cursor', 'Esc, then Tab'],
+  ['Visual view: to the buttons of the picture beside the cursor', combo('mod', 'Enter')], ['Visual view: menu for this spot', combo('shift', 'F10')],
   ['Image viewer (click an image in the preview): zoom, fit, previous / next', '+ / − / 0, ← / →'],
   ['Find', combo('mod', 'F')], ['Replace', isMac ? combo('mod', 'alt', 'F') : combo('mod', 'H')], ['Next / previous match', 'Enter / ' + combo('shift', 'Enter')],
   ['Replace all (in replace field)', combo('mod', 'alt', 'Enter')],
@@ -7876,6 +7935,7 @@ const TB_TITLES = {
   codeblock: `Code block (${combo('mod', 'alt', 'C')})`, link: `Link (${combo('mod', 'K')})`, image: 'Image (upload, paste or drop one too)', table: 'Table', diagram: 'Diagram (Mermaid flowchart, sequence, state, class, ER or pie)', hr: 'Divider',
   formatDoc: `Format document: align tables, tidy spacing and diagrams (${combo('shift', 'alt', 'F')})`,
 };
+for (const b of visualText.querySelectorAll('[data-pick]')) b.title = { ...TB_TITLES, highlight: `Highlight (${combo('mod', 'shift', 'H')})`, type: b.title }[b.dataset.pick];
 $$('#toolbar [data-cmd]').forEach(b => { b.title = TB_TITLES[b.dataset.cmd] || ''; });
 $('#focusBtn').title = `Focus mode (${combo('mod', 'shift', 'F')})`;
 $('#presentBtn').title = 'Present as slides';
@@ -7891,10 +7951,10 @@ $('#toolbar').addEventListener('click', e => {
   if (!b) return;
   if (b.dataset.cmd === 'heading') { if (active && app.dataset.view !== 'preview') headingMenu(b); return; }
   if (b.dataset.cmd === 'callout') { if (active && app.dataset.view !== 'preview') noteMenu(b); return; }
-  if (b.dataset.cmd === 'image' && active && app.dataset.view === 'visual') { $('#imgInput').click(); return; }
+  if (b.dataset.cmd === 'image' && active && app.dataset.view === 'visual') { askPictures(); return; }
   if (b.dataset.cmd === 'image' && active && app.dataset.view !== 'preview') {
     openMenu(b, [
-      { label: 'Upload image…', icon: 'upload', action: () => $('#imgInput').click() },
+      { label: 'Upload image…', icon: 'upload', action: () => askPictures() },
       { label: 'Image from a URL', icon: 'link', action: () => runCmd('image') },
     ]);
     return;

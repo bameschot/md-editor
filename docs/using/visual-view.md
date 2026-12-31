@@ -29,13 +29,13 @@ If you know some Markdown, type it, and it becomes what it means:
 | `[^1]`, if the page has that footnote | a mark that points to it |
 | `**bold**`, `*italic*`, `***both***`, `~~struck~~`, `==marked==`, `` `code` `` | that formatting |
 
-**Select text** and a small bar appears over it: bold, italic, highlight, code, link, and **Turn into** for a heading, list or quote.
+**Select text** and a small bar appears over it: bold, italic, highlight, code, link, and **Turn into** for a heading, list or quote, or plain text again.
 
 Not what you meant? **Backspace** or **Ctrl+Z** right after it gives back what you typed.
 
-**Links:** Ctrl+K makes one. Type an address, or part of the name of a page or of a heading on this page, and pick it from the list; `Page#` lists the headings of that page. Pasting an address over text makes a link too. An address you type or paste in the text becomes a link by itself. With the caret in a link, a small bar opens, changes or removes it. Ctrl-click follows it.
+**Links:** Ctrl+K makes one. Type an address, or part of the name of a page or of a heading on this page, and pick it from the list; `Page#` lists the headings of that page. Pasting an address over text makes a link too. An address you type or paste in the text becomes a link by itself. If a page's name looks like an address, such as Node.js, choose it with the arrow keys; Enter alone takes what you typed. With the caret in a link, a small bar opens, changes or removes it. Ctrl-click follows it.
 
-**Pictures:** click one for its bar. You can write its description, replace it, link it or remove it. From the keyboard, press **Ctrl+Enter** with the caret beside it.
+**Pictures:** click one for its bar. You can write its description, replace it, link it or remove it. From the keyboard, press **Ctrl+Enter** with the caret beside it. In a task, where that ticks the task, press **Shift+F10** for a menu with the same.
 
 ## The right mouse button
 
@@ -43,7 +43,7 @@ It opens a menu with what fits the spot: a link, a picture, a table, code, a hea
 
 ## Folding sections
 
-Point at a heading and click the arrow beside it to hide what is under it. On a touch screen, tap the heading for the arrow. Click the arrow or the **⋯** to show it again. **Ctrl+Shift+[** and **Ctrl+Shift+]** (⌘⌥[ and ⌘⌥] on a Mac) do the same for the section the caret is in, and **Fold all sections** is in the command palette. Folding only changes what you see. Searching, or typing there, shows a section again.
+Point at a heading and click the arrow beside it to hide what is under it. On a touch screen, tap the heading for the arrow. Click the arrow or the **⋯** to show it again. **Ctrl+Shift+[** and **Ctrl+Shift+]** (⌘⌥[ and ⌘⌥] on a Mac) do the same for the section the caret is in, and **Fold all sections** is in the command palette. Folding only changes what you see. Searching, or typing there, shows a section again, and what you copy includes what is folded. Sections stay folded when you switch to the Markdown view and back, or open another page in between, until you close or reload the editor.
 
 ## Lists, quotes and code
 

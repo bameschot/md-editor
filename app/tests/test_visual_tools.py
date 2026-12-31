@@ -42,6 +42,12 @@ class VisualToolsTest(VisualPage, unittest.TestCase):
         self.page.locator("#visual " + s).first.click(button="right")
         return self.menu()
 
+    def palette(self, name):
+        self.keys("ControlOrMeta+Shift+p")
+        self.page.locator("dialog[open] input").first.fill(">" + name)
+        self.keys("Enter")
+        self.page.wait_for_timeout(80)
+
     def menu_key(self):
         self.page.keyboard.press("Shift+F10")
         self.page.evaluate("""() => { if (!document.querySelector('.menu')) document.querySelector('#visual').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, shiftKey: true })); }""")     # (only Chromium says it of a key from a test)
@@ -203,6 +209,7 @@ class VisualToolsTest(VisualPage, unittest.TestCase):
         self.page.locator('[data-pic="replace"]').click()
         with self.page.expect_file_chooser() as f:
             self.pick("upload")
+        self.assertFalse(f.value.is_multiple())                    # (one takes its place)
         f.value.set_files({"name": "dot.png", "mimeType": "image/png", "buffer": PNG})
         self.page.wait_for_function(r"() => document.querySelector('#editor').value.match(/^!\[what it shows\]\((?!a\.png)\S+\)\n$/)")
         self.page.wait_for_function("() => (document.querySelector('#visual img') || {}).naturalWidth === 10")
@@ -517,14 +524,10 @@ class VisualToolsTest(VisualPage, unittest.TestCase):
         self.write(FOLDS)
         self.caret("bbb", 1)
 
-        def palette(name):
-            self.keys("ControlOrMeta+Shift+p")
-            self.page.locator("dialog[open] input").first.fill(">" + name)
-            self.keys("Enter")
-            self.page.wait_for_timeout(80)
-        palette("Fold all")
+        self.palette("Fold all")
         self.assertEqual(self.visible(), "Title|intro|One|Two")
-        palette("Unfold all")
+        expect(self.page.locator("#visualSaid")).to_have_text("All sections folded.")
+        self.palette("Unfold all")
         self.assertEqual(self.visible(), "Title|intro|One|aaa|Sub|bbb|Two|ccc")
         self.same(FOLDS)
 
@@ -537,6 +540,55 @@ class VisualToolsTest(VisualPage, unittest.TestCase):
         for x in ("One", "aaa", "bbb", "Two"):
             self.assertIn(x, got)
         self.assertEqual(self.visible(), "Title|intro|One|Two|ccc")
+
+    def shown_lines(self):
+        """The Markdown view's lines, a fold as ⋯."""
+        return self.page.evaluate("[...document.querySelectorAll('#editorHL [data-label], #edHl [data-label], .fold-ph')].length")
+
+    def test_folds_go_with_you_to_another_view(self):
+        self.write(FOLDS)
+        self.caret("bbb", 1)
+        self.keys("ControlOrMeta+Shift+BracketLeft")
+        self.caret("One", 3)
+        self.keys("ControlOrMeta+Shift+BracketLeft")
+        self.assertEqual(self.visible(), "Title|intro|One|Two|ccc")
+        self.view("edit")
+        self.assertEqual(self.shown_lines(), 1)                    # (Sub is folded in One)
+        at = "(() => { const e = document.querySelector('#editor'); return e.value.slice(0, e.selectionStart).split('\\n').pop(); })()"
+        self.page.wait_for_function(f"() => {at} === '## One'")
+        self.view("visual")
+        self.assertEqual(self.visible(), "Title|intro|One|Two|ccc")
+        self.keys("ControlOrMeta+Shift+BracketRight")
+        self.assertEqual(self.visible(), "Title|intro|One|aaa|Sub|Two|ccc")
+        self.view("preview")
+        self.view("edit")
+        self.assertEqual(self.shown_lines(), 1)
+        self.page.locator("#editor").click()                       # and the other way round
+        self.page.evaluate("document.querySelector('#editor').setSelectionRange(3, 3)")
+        self.keys("ControlOrMeta+Home", "ControlOrMeta+Shift+BracketLeft")
+        self.view("visual")
+        self.assertEqual(self.visible(), "Title")
+        self.keys("ControlOrMeta+Shift+BracketRight")
+        self.assertEqual(self.visible(), "Title|intro|One|aaa|Sub|Two|ccc")
+        self.caret("ccc", 3)
+        self.type("!")                                             # a change goes along
+        self.view("edit")
+        self.assertEqual(self.shown_lines(), 1)
+        self.palette("Unfold all")
+        self.assertEqual(self.shown_lines(), 0)
+        self.same(FOLDS.replace("ccc", "ccc!"))
+
+    def test_folds_are_there_when_a_document_is_opened_again(self):
+        self.write(FOLDS)
+        self.caret("One", 3)
+        self.keys("ControlOrMeta+Shift+BracketLeft")
+        first = self.page.evaluate("document.querySelector('.tab[aria-selected=true], .tab.active')?.dataset.id ?? ''")
+        self.page.locator("#newBtn").click()
+        self.page.wait_for_function("() => !document.querySelector('#visual').textContent.includes('intro')")
+        self.page.locator(f'.tab[data-id="{first}"]').click()
+        self.page.wait_for_function("() => document.querySelector('#visual').textContent.includes('intro')")
+        self.assertEqual(self.visible(), "Title|intro|One|Two|ccc")
+        self.same(FOLDS)
 
     # ---------- the right mouse button ----------
     def test_the_menu_fits_the_spot(self):
@@ -601,6 +653,15 @@ class VisualToolsTest(VisualPage, unittest.TestCase):
         self.keys("Escape", "Delete")
         self.same("[toc]\n\n![[None]]\n\nend\n")
 
+    def test_selected_in_a_link(self):
+        self.write("one [two words](http://x.y) three\n")
+        self.select("two words", 0, None)
+        expect(self.page.locator('[data-pick="link"]')).to_have_attribute("aria-pressed", "true")
+        self.assertRegex(self.page.locator('[data-pick="bold"]').get_attribute("title"), r"^Bold \(.*B\)$")
+        self.assertLessEqual({"linkOpen", "linkEdit", "linkRemove", "cut", "bold"}, set(self.right("a")))
+        self.pick("linkRemove")
+        self.same("one two words three\n")
+
     def test_the_menu_with_shift_is_the_browsers(self):
         self.write("text\n")
         self.page.evaluate("window.took = []; document.addEventListener('contextmenu', e => took.push(e.defaultPrevented))")
@@ -647,6 +708,10 @@ class VisualToolsTest(VisualPage, unittest.TestCase):
         self.page.locator(".v-foldbtn").tap()
         expect(self.page.locator("#visual > p", has_text="under it")).to_be_hidden()
         self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 360)
+        self.see(".v-foldbtn")
+        self.page.evaluate("() => { document.querySelector('#visualPane').scrollTop -= 20; }")
+        self.page.wait_for_timeout(60)
+        self.see(".v-foldbtn")                                     # (it scrolls with its heading)
 
 
 if __name__ == "__main__":
