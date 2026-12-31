@@ -31,6 +31,8 @@ flowchart TD
 |---|---|
 | Just me, on a checkout on my own computer | [On your machine](setting-up.md#on-your-own-machine) |
 | Just me, on a checkout on another machine I reach over SSH | [Through an SSH tunnel](setting-up.md#on-another-machine-through-ssh) |
+| Just me, on a repository on a git host I haven't cloned yet | [Clone it, then on your machine](setting-up.md#a-repository-on-a-git-host-without-a-checkout-yet) |
+| Trying the team server on my own computer before setting one up | [Try the team server](setting-up.md#try-the-team-server-on-your-own-computer) |
 | Just me, or people without git: nothing to install | [In the browser](setting-up.md#in-the-browser-without-a-server) |
 | A team, on a Linux server or virtual machine | [Linux server](setting-up.md#a-linux-server-for-a-team) |
 | A team, with Docker | [Docker](setting-up.md#docker) |

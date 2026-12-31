@@ -36,6 +36,110 @@ ssh -N -L 52817:127.0.0.1:52817 you@devmachine
 
 Set up the tunnel first, then start the editor and open the link it prints within a minute.
 
+### A repository on a git host, without a checkout yet
+
+Clone it first, then start the editor on the clone. Publishing and pushing use your own git credentials, as in your terminal:
+
+```sh
+git clone https://github.com/acme/handbook.git ~/handbook
+cd md-editor
+python3.14 -m app local ~/handbook
+```
+
+## Try the team server on your own computer
+
+To see what a team gets before you set up a server: the same server, on `https://localhost`, reached from your own computer only. It works on macOS and Linux. Use it for trying things out, not for a team: nothing here is backed up or started again after a restart.
+
+**Use a test repository.** On a git host, the first login commits a users file to `main`, and publishing opens and merges real pull requests. Make an empty repository with one commit on `main` for the trial, or use a server-hosted one (`kind = "hosted"`), which stays on your computer.
+
+### 1. Python and git
+
+```sh
+git --version          # 2.38 or newer
+python3.14 --version   # on macOS: brew install python@3.14
+```
+
+### 2. A folder and a certificate
+
+The server speaks only HTTPS, so it needs a certificate for `localhost`. With [mkcert](https://github.com/FiloSottile/mkcert), your browser trusts it:
+
+```sh
+brew install mkcert          # or your Linux package manager
+mkcert -install              # once: your computer trusts mkcert's certificates
+mkdir -p ~/docs-editor-trial/certs && cd ~/docs-editor-trial
+mkcert -cert-file certs/fullchain.pem -key-file certs/privkey.pem localhost
+chmod 600 certs/privkey.pem
+```
+
+Without mkcert, make one with openssl instead. The browser then warns about it once, and you click through:
+
+```sh
+openssl req -x509 -newkey rsa:2048 -nodes -days 90 -subj /CN=localhost \
+  -addext subjectAltName=DNS:localhost -keyout certs/privkey.pem -out certs/fullchain.pem
+chmod 600 certs/privkey.pem
+```
+
+### 3. The configuration
+
+Put this in `~/docs-editor-trial/docs-editor.toml`. Paths in it are taken from that folder.
+
+```toml
+[server]
+bind = "127.0.0.1"
+port = 8443
+public_hosts = ["localhost"]
+tls_cert = "certs/fullchain.pem"
+tls_key = "certs/privkey.pem"
+data_dir = "data"
+
+[upstream]
+kind = "github"        # or gitlab, gitea (also Forgejo), azure
+url = "https://github.com/acme/handbook-trial.git"
+branch = "main"
+```
+
+For a repository the server keeps itself, put this in place of the `[upstream]` above:
+
+```toml
+[upstream]
+kind = "hosted"
+```
+
+### 4. Check it and start it
+
+From the docs editor's source folder:
+
+```sh
+cd md-editor
+python3.14 -m app check-config -c ~/docs-editor-trial/docs-editor.toml
+python3.14 -m app serve -c ~/docs-editor-trial/docs-editor.toml
+```
+
+It prints the address to open and keeps running in that terminal. Ctrl-C stops it, after committing what was waiting.
+
+```text
+Docs editor serving https on 127.0.0.1:8443 for localhost
+Open: https://localhost:8443/
+```
+
+### 5. Log in
+
+Open the address it printed, `https://localhost:8443/`.
+
+- **On a git host:** log in with a token of your own for the host. [Git hosts and tokens](../git/hosts.md#tokens-each-host-needs) lists the rights it needs. The first time, you are asked for your display name and commit email.
+- **Kept by the server:** in a second terminal, make an invite code, then register with it in the browser:
+
+  ```sh
+  cd md-editor
+  python3.14 -m app admin -c ~/docs-editor-trial/docs-editor.toml invite
+  ```
+
+To try it as a team, log in as a second person in a private window: with a second account on the git host, or with a second invite code.
+
+### 6. Afterwards
+
+Stop the server with Ctrl-C and delete `~/docs-editor-trial`. Everything the server kept is in its `data` folder. On a git host, the test repository is left with the users file and anything you published. For a real server, follow [A Linux server for a team](#a-linux-server-for-a-team), [Docker](#docker) or [Kubernetes](#kubernetes).
+
 ## In the browser, without a server
 
 The editor alone, with no git: pages stay in the browser or in a folder on the person's own disk. People can use [the public copy](https://bameschot.github.io/md-editor/app/), or one of your own:

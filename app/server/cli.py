@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import signal
 import stat
 import sys
@@ -139,6 +140,21 @@ def announce(cfg, port: int) -> None:
     how = "https" if cfg.tls else "http for its HTTPS proxy"
     by = f", with {cfg.workers} workers" if cfg.workers > 1 else ""
     print(f"Docs editor serving {how} on {cfg.bind}:{port} for {', '.join(cfg.public_hosts)}{by}", flush=True)
+    for url in public_urls(cfg, port):
+        print(f"Open: {url}", flush=True)
+
+
+def public_urls(cfg, port: int) -> list:
+    """The address people open, for each public host. A host given with a port keeps it. Otherwise the
+    server's own port is added when it serves HTTPS itself on a port other than 443; behind a proxy,
+    which serves the port people use, nothing is added."""
+    urls = []
+    for h in cfg.public_hosts:
+        has_port = re.search(r":[0-9]+$", h) and not h.endswith("]")
+        if not has_port and cfg.tls and port != 443:
+            h = f"{h}:{port}"
+        urls.append(f"https://{h}/")
+    return urls
 
 
 def _stop_on_sigterm() -> None:
@@ -277,7 +293,7 @@ def admin(cfg, args) -> int:
         if args.off:
             print("the dashboard is off" if password.off() else "the dashboard was off already")
             return 0
-        print(f"The dashboard is on, at https://{cfg.public_hosts[0]}/admin/ (add the port people use, if it isn't 443).\n"
+        print(f"The dashboard is on, at {public_urls(cfg, cfg.port)[0]}admin/\n"
               f"Shown once; a password from before no longer works:\n  user:     admin\n  password: {password.create()}")
     elif args.cmd == "invite":
         if cfg.kind != "hosted":

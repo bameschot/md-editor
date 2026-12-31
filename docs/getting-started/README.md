@@ -30,4 +30,4 @@ There is also a third way, with no server and no git: the editor alone, [in your
 4. [Use it in your browser, without a server](in-your-browser.md)
 5. [Your first change](your-first-change.md): edit a page and publish it, step by step.
 
-For other situations, and for everything after the first day, there is the [setup and operations guide](../operations/README.md).
+To try the team server on your own computer before you set one up, see [Try the team server](../operations/setting-up.md#try-the-team-server-on-your-own-computer). For other situations, and for everything after the first day, there is the [setup and operations guide](../operations/README.md).

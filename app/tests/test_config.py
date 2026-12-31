@@ -21,7 +21,7 @@ import unittest
 from unittest import mock
 
 from app.server import config, util
-from app.server.cli import main
+from app.server.cli import main, public_urls
 from app.server.gitrun import GitError
 from app.tests.support import Running, make_config, tempdir
 
@@ -533,6 +533,7 @@ class StopTest(unittest.TestCase):
         try:
             line = p.stdout.readline()
             self.assertIn(b"serving https", line, p.stderr.read() if p.poll() is not None else b"")
+            self.assertEqual(p.stdout.readline().decode().strip(), f"Open: https://127.0.0.1:{port}/")
             p.send_signal(signal.SIGTERM)
             self.assertEqual(p.wait(timeout=20), 0)
         finally:
@@ -541,6 +542,26 @@ class StopTest(unittest.TestCase):
                 p.wait()
             p.stdout.close()
             p.stderr.close()
+
+
+class PublicUrlsTest(unittest.TestCase):
+    def urls(self, hosts, port=8443, tls=True):
+        return public_urls(mock.Mock(public_hosts=hosts, tls=tls), port)
+
+    def test_the_port_is_added_when_the_server_serves_https_itself(self):
+        self.assertEqual(self.urls(["localhost", "docs.example.com"]), ["https://localhost:8443/", "https://docs.example.com:8443/"])
+
+    def test_no_port_on_443(self):
+        self.assertEqual(self.urls(["docs.example.com"], port=443), ["https://docs.example.com/"])
+
+    def test_a_host_with_a_port_keeps_it(self):
+        self.assertEqual(self.urls(["docs.example.com:9000", "[2001:db8::1]:8443"]), ["https://docs.example.com:9000/", "https://[2001:db8::1]:8443/"])
+
+    def test_an_ipv6_address_without_a_port_gets_one(self):
+        self.assertEqual(self.urls(["[2001:db8::1]"]), ["https://[2001:db8::1]:8443/"])
+
+    def test_behind_a_proxy_the_proxy_has_the_port(self):
+        self.assertEqual(self.urls(["docs.example.com"], port=8080, tls=False), ["https://docs.example.com/"])
 
 
 class DeployTest(unittest.TestCase):

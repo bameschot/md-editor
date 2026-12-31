@@ -4,9 +4,12 @@ __pycache__/
 /data/
 /.venv-test/
 docs-editor.toml
-md-editor
+md-editorc
 /_site/
 # The example for Docker is part of the repository; the certificate and the backups put beside it never are.
 !/deploy/docker/docs-editor.toml
 /deploy/docker/certs/
 /deploy/docker/backups/
+certs/fullchain.pem
+certs/privkey.pem
+docs/operations/setting-up.md
