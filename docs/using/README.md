@@ -24,6 +24,7 @@ stateDiagram-v2
 |---|---|
 | [Reading the site](reading-the-site.md) | navigation, search, tags, backlinks, history, what's new, following pages, documentation health, drafts, dark mode |
 | [Writing and editing](writing.md) | views, tabs, suggestions, pasting, folding, find and replace, templates |
+| [The Visual view](visual-view.md) | typing in the finished page, without seeing Markdown |
 | [Links, pictures and tags](links-pictures-and-tags.md) | linking pages and sections, embeds, pictures, tags |
 | [Diagrams](diagrams.md) | Mermaid diagrams, drawn offline, with help while you type |
 | [Presenting and focus mode](presenting-and-focus.md) | a page as slides; writing without distractions |

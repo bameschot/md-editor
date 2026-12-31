@@ -24,6 +24,15 @@ ES modules that the server serves as they are, with no build step:
 | `render.js` | new: Markdown, diagrams and repository pictures outside the editor's preview |
 | `htmlexport.js` | md-editor's HTML export stylesheet and overview, shared with the site export, plus the search every HTML export carries (one source: the page's script is written out from its functions) |
 | `zip.js` | md-editor's ZIP writer, shared with the site export |
+| `mdwrite.js` | new: Markdown from rendered blocks, the way back from `md.js`. For the Visual view |
+| `visual.js` | new: the Visual view, the rendered page typed in (WYSIWYG). |
+| `vstruct.js` | new: the lines one types in in the Visual view, and the lists, quotes, callouts, code blocks and tables around them: finding, making, moving, joining |
+| `vtable.js` | new: the Visual view's tables: cells, and adding, moving, sorting, removing and aligning rows and columns |
+| `vtools.js` | new: the Visual view's tools beside the page: the bars over selected text and pictures, a table's handles, the fold button, the menu of the right mouse button |
+| `vpanels.js` | new: the Visual view's boxes: the source of a diagram, embedded page, definition list or footnote under it, and the page's details above the page |
+| `frontmatter.js` | new: the fields of a page's front matter, read and changed one at a time |
+| `vfind.js` | new: find and replace in the Visual view: the text as it is read, not its Markdown |
+| `vtype.js` | new: which Markdown typed in the Visual view becomes a heading, a list, bold … |
 
 `app/tools/port_editor.py` made the first version and lists every change made to md-editor's code.
 Run from the repo root, it would overwrite these files, so it is a record now: changes are made here.
@@ -74,6 +83,58 @@ Run from the repo root, it would overwrite these files, so it is a record now: c
 - **Content Security Policy.** Scripts and stylesheets load only from the server; inline style
   *attributes* are allowed (`style-src-attr 'unsafe-inline'`), because the diagram renderer and a few
   rows draw with them. No inline `<style>` or script.
+- **Block positions.** `MD.parse(text, {edit: true})` also returns `blocks` (each top-level block's source
+  lines and HTML) and notes in that HTML what it would lose (`data-mark`, `data-info`, …). `mdwrite.js`
+  writes a changed block back: only the change goes into the source, the rest stays as it was written. Every
+  text is parsed again and must show what was asked for; if none does, the answer is `null` and the source
+  must stay as it is. Refused are marks that touch each other in long chains (`**a***b***c**`), and
+  blocks holding something they don't show (a link definition, cells past a table's last column).
+- **The Visual view** (`visual.js`, wired up in `editor.js` under "The Visual view"). A fourth view. The Markdown text stays the document and the textarea always holds it, so saving, history,
+  the outline and the commands don't know the difference; every change of the page is written into the text
+  at once, only where it changed. One types in lines (`vstruct.js`): paragraphs and headings, also in lists,
+  quotes and callouts, a callout's title, code, and a table's cells. What isn't typed in is shown as in the
+  preview, and a click opens its source. The browser types and composes inside a line by itself; what crosses lines is
+  done in `beforeinput`. Typed Markdown becomes what it means, as a step of its own: Undo or Backspace right
+  after it gives back what was typed. A block that can't be written so that it reads back the same is shown,
+  not edited. The arrow keys select what isn't typed in on their way past it (`past()`), so that all of it can be
+  reached without a mouse. It has its own undo; when the Markdown is shown again, all of it is one step of the textarea's
+  undo.
+- **Typing on a long page.** A key within a block parses only that block (`within()` in `mdwrite.js`), if it can mean nothing
+  elsewhere: no heading, footnote, definition or fence, as many lines as before, blank lines around. The result is
+  the same as parsing it all, which `test_visual.py` checks. The textarea gets the text a moment later (`edLater()`);
+  its `value` is right at once, and it is put in before a place in it is used.
+- **Folding in the Visual view** only hides: the headings in `folds` and the blocks under them get a class. Wherever the
+  caret, a match or a jump ends up in what is hidden, it is shown again (`uncover()`), and deleting towards it shows it
+  first, so nothing changes unseen. The views tell each other which sections are folded, as lines of the source
+  (`foldLines()`, `setFolds()`; `edFoldLines()`, `edFolded()` for the textarea, where a fold is a character).
+- **A block selected whole** (a diagram, say) is remembered (`whole` in `visual.js`): with no text beside it, Chromium moves
+  the selection to the page's first text at any key or command, and `again()` puts it back before anything acts on it.
+- **Tables in the Visual view.** A change goes into the source cell by cell (`carryTable()` in `mdwrite.js`): the
+  other cells, the spaces around them and rows without outer bars stay as they were written. In a table written
+  in even columns a changed cell keeps its width while the text fits; other rows are never touched to make
+  room (Format table does that). `MD.parse()` with `edit` notes each table's line (`data-ln`) for it.
+- **Source in the Visual view.** A diagram, embedded page, definition list or footnote opens its source in a box
+  under it (`vpanels.js`), as does any block the view can't write back exactly. The box stands beside the page, not
+  in it; the block keeps room for it with a margin. `partAt()` in `visual.js` finds the lines of the document the
+  block stands for and `setPart()` puts others there with every key, but only if the text around them stays what
+  it is; until then the box says so and the page keeps the last text that fitted.
+- **Find in the Visual view.** The bar is the same one, but it searches the page's text line by line (`vfind.js`):
+  `bold words` is found in `**bold** words`, and what is put there takes the formatting of the first character it
+  replaces. Diagrams, embedded pages, definition lists and footnotes are searched as shown; there a match is replaced
+  in the source, and only if the source holds the text as often as the page shows it. Matches are painted with the
+  CSS Custom Highlight API. The front matter isn't searched here. Many blocks are written at once (`replaceEach()`).
+- **Changed elsewhere while open in the Visual view.** `update()` keeps the caret at its text, the page where it is on
+  the screen, and an open box if its part is still as it was. While a word is being composed the page can't be drawn
+  again: what is typed is merged into the new text line by line (`change()` in `editor.js`). Where both changed the
+  same lines the typed ones stay, and the others go to the version history.
+- **Page details.** `frontmatter.js` rewrites only the lines of the field that changed, so comments, unknown keys
+  and quotes stay. It quotes values so that the editor and the server, which reads YAML more simply
+  (`mdindex.py`), both take them for the same text. Values with more structure are shown as kept, not edited.
+- **Code in lists.** A code block may open on a list item's first line (`` - ``` ``). `MD.parse()` and
+  `MD.fences()` skip it as a whole; md-editor took its closing fence for an opening one, so link definitions
+  further down weren't found.
+- **Backticks.** ``\` `` is a backtick, not the start of code, also in tables, where cells are found by
+  `MD.cellBars()` for the parser, Format table and Tab alike.
 - **HTML export** reads the stylesheet's source from `editor.css`, as md-editor read its `<style>`. Exports now
   carry a search box: md-editor's exports allowed no script at all; these allow exactly the search script, by
   its hash, and still no requests. A several-document export searches by document.

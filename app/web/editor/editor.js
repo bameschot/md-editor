@@ -5,12 +5,23 @@ import { MM } from './mm.js';
 import { session, store, root, logout, config, standalone, filesKnown, filesMark, forgetListing } from './backend.js';
 import { startGit } from './git.js';
 import { bridge } from './bridge.js';
-import { diffLines } from './diff.js';
+import { diff3, diffLines } from './diff.js';
 import { api } from './api.js';
 import { avatarsHtml, othersOn, setActive as presenceActive, startPresence, whoText } from './presence.js';
 import { startOffline } from './offline.js';
 import { exportPage as exportPageOf, navList } from './htmlexport.js';
 import { makeZip } from './zip.js';
+import { createVisual } from './visual.js';
+import { createPart, createDetails } from './vpanels.js';
+import { createTools } from './vtools.js';
+import { altGr } from './vstruct.js';
+// Used by those above only: named here so the browser fetches them along with those, not after reading them.
+import './mdwrite.js';
+import './vstruct.js';
+import './vtable.js';
+import './vfind.js';
+import './vtype.js';
+import './frontmatter.js';
 
 // Start-up record the ⋯ menu's diagnostics read. The standalone app's boot.js fills it in (its service
 // worker and the install prompt), as md-editor's inline script did; the server has neither.
@@ -363,7 +374,8 @@ To move pages out of the browser, export them: **Export** at the bottom of the s
 - Create a page with the **+** button in the sidebar. The first heading is its title, and the file is named after it.
 - Folders in the sidebar are folders of files. Drag pages into them.
 - Link to another page by typing \`[[\`: the link is written as a normal relative link.
-- Switch between *Edit*, *Split* and *Preview* at the top right; ⋯ has **Present as slides**, **Focus mode**, **Export as HTML** and **Print**.
+- **Visual** at the top right lets you type in the finished page, without seeing any Markdown. *Markdown*, *Split* and *Preview* are the other views.
+- ⋯ has **Present as slides**, **Focus mode**, **Export as HTML** and **Print**.
 - Every page keeps **version history** in this browser: ⋯ → *Version history*.
 
 ## Diagrams
@@ -676,7 +688,7 @@ function scheduleSave() {
   saveBy ||= Date.now() + SAVE_MAX;
   saveTimer = setTimeout(saveDocsNow, Math.max(0, Math.min(SAVE_IDLE, saveBy - Date.now())));
 }
-function flushSave() { if (saveTimer) saveDocsNow(); }
+function flushSave() { if (active && effView() === 'visual') { visPart.flush(); vis.flush(); } if (saveTimer) saveDocsNow(); }
 const saveSettings = () => writeJSON(K_SETTINGS, settings);
 
 /* =====================================================================
@@ -1185,6 +1197,7 @@ function renderPreview() {
   lastHeadings = headings; headingsStale = false; previewStale = false;
   if (settings.sideTab === 'outline') renderOutline();
   renderStats();
+  visFollow();
   requestAnimationFrame(() => { computeAnchors(); if (document.activeElement === editor) queueSync('ed'); });
 }
 // The preview's top-level blocks as last drawn ({html, key, el}; key: the HTML without line numbers).
@@ -1259,7 +1272,7 @@ function pvRenumber(el, html) {
 // current and draw the preview once it is shown again (applyView).
 function scheduleRender() {
   clearTimeout(renderTimer);
-  renderTimer = setTimeout(effView() === 'edit' ? renderHiddenPreview : renderPreview, active && active.content.length > 60000 ? 260 : 90);
+  renderTimer = setTimeout(effView() === 'edit' || effView() === 'visual' ? renderHiddenPreview : renderPreview, active && active.content.length > 60000 ? 260 : 90);
 }
 function renderHiddenPreview() {
   renderTimer = 0;
@@ -1267,6 +1280,7 @@ function renderHiddenPreview() {
   previewStale = headingsStale = true;
   if (settings.sideTab === 'outline') renderOutline();
   renderStats();
+  visFollow();
 }
 
 /* =====================================================================
@@ -1353,7 +1367,7 @@ let hlLines = [], hlCur = -1, hlTerms = [], hlCache = new Map();
 let hlFor = null, hlSrc = [], hlSt = [], hlFm = -2, hlFull = true, hlSig = '';
 // Find & replace state. `matches` are [s, e) offsets in editor.value (plus the exec result
 // for regex replacements); `pos` is the offset the current match is pinned to across edits.
-const find = { open: false, q: '', re: null, err: '', matches: [], capped: false, text: null, sig: '', cur: -1, pos: 0 };
+const find = { open: false, q: '', re: null, err: '', matches: [], capped: false, text: null, sig: '', cur: -1, pos: 0, from: null };      // (from: where typing in the bar searches from, in the Visual view)
 const HL_PROPS = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing', 'wordSpacing', 'tabSize',
   'paddingTop', 'paddingBottom', 'textTransform', 'textIndent', 'fontVariantLigatures', 'fontFeatureSettings'];
 function hlGeometry() {
@@ -1576,7 +1590,7 @@ function renderEditorLines() {
   if (hlRaw) { hlIn.replaceChildren(); hlEls = []; hlRaw = false; }
   const lines = text.split('\n'), N = lines.length, fmEnd = MD.frontMatter(lines);
   // Find-bar matches (global offsets) replace the sidebar-search marks while the bar has a query.
-  const fm = find.open && find.re ? find.matches : null;
+  const fm = find.open && find.re && effView() !== 'visual' ? find.matches : null;
   // A full pass when what every line depends on changed (find marks, search terms, front matter,
   // diagram errors: hlFull); otherwise start at the first changed line and stop as soon as the
   // scanner state matches the last pass again in the unchanged tail.
@@ -1795,7 +1809,7 @@ function setHlTerms() {
   const q = search.value.trim().toLowerCase();
   const terms = q ? q.split(/\s+/).filter(Boolean) : [];
   if (terms.join('\u0001') === hlTerms.join('\u0001')) return;
-  hlTerms = terms; hlCache.clear(); renderEditorHL();
+  hlTerms = terms; hlCache.clear(); renderEditorHL(); visFind();
 }
 editor.addEventListener('scroll', hlScroll, { passive: true });
 document.addEventListener('selectionchange', () => { if (document.activeElement === editor) updateCurLine(); });
@@ -1868,6 +1882,18 @@ preview.addEventListener('load', () => { cancelAnimationFrame(resizeRaf); resize
 function lineStart(text, line) { let pos = 0; for (let k = 0; k < line && pos !== -1; k++) { pos = text.indexOf('\n', pos); if (pos !== -1) pos++; } return pos < 0 ? text.length : pos; }
 function goToHeading(id, line) {
   const view = app.dataset.view;
+  if (view === 'visual') {
+    const k = headingsNow().findIndex(h => h.id === id), hs = vis.headings(), el = hs.length === headingsNow().length ? hs[k] : null;
+    visPart.close();
+    if (el) {
+      const show = () => { visualPane.scrollTop += el.getBoundingClientRect().top - visualPane.getBoundingClientRect().top - 24; };
+      if (!narrowMQ.matches) vis.goToLine(el);
+      show(); requestAnimationFrame(show);         // (Safari first shows where the caret was before)
+    }
+    else visShowLine(line);
+    if (narrowMQ.matches) closeDrawer();
+    return;
+  }
   if (view !== 'edit') {
     const el = preview.querySelector('#' + CSS.escape('h-' + id));
     if (el) {
@@ -2007,18 +2033,25 @@ function unfoldAll() {
 // title heading stays open). One undo step.
 function foldAll() {
   if (!active) return;
-  let v = unfoldText(editor.value);
-  const lines = v.split('\n'), code = MD.codeLines(lines), fm = MD.frontMatter(lines);
-  const hs = [];
-  lines.forEach((l, k) => { const m = k > fm && !code[k] && RE_FOLD_H.exec(l); if (m) hs.push({ k, lvl: m[1].length }); });
+  const v = unfoldText(editor.value), hs = foldHeads(v);
   if (!hs.length) { toast('No headings to fold.'); return; }
   const min = Math.min(...hs.map(h => h.lvl)), skip = hs.filter(h => h.lvl === min).length === 1 ? min : 0;
+  foldAllApply(foldHeadsIn(v, hs, h => h.lvl !== skip), editor.value);
+}
+function foldHeads(v) {
+  const lines = v.split('\n'), code = MD.codeLines(lines), fm = MD.frontMatter(lines), hs = [];
+  lines.forEach((l, k) => { const m = k > fm && !code[k] && RE_FOLD_H.exec(l); if (m) hs.push({ k, lvl: m[1].length }); });
+  return hs;
+}
+// The text with the sections of these headings ({k: line, lvl}) folded that `pick` wants.
+function foldHeadsIn(v, hs, pick) {
+  const lines = v.split('\n');
   // Sections nest, so folding from the last heading up puts inner folds' tokens inside outer ones.
   // `cur` keeps one slot per full line: a fold's first line becomes its token, the rest null.
   const cur = lines.slice(), used = new Set(v.match(RE_FOLD_TOKS) || []);
   for (let j = hs.length - 1; j >= 0; j--) {
     const h = hs[j];
-    if (h.lvl === skip) continue;
+    if (!pick(h)) continue;
     let b = lines.length - 1;
     for (let k = j + 1; k < hs.length; k++) if (hs[k].lvl <= h.lvl) { b = hs[k].k - 1; break; }
     while (b > h.k && !lines[b].trim()) b--;
@@ -2029,8 +2062,40 @@ function foldAll() {
     foldTexts.set(c, cur.slice(h.k + 1, b + 1).filter(x => x !== null).join('\n'));
     cur[h.k + 1] = c; cur.fill(null, h.k + 2, b + 1);
   }
-  const nv = cur.filter(x => x !== null).join('\n'), curV = editor.value;
-  foldAllApply(nv, curV);
+  return cur.filter(x => x !== null).join('\n');
+}
+/* Sections stay folded from view to view, and when a document is opened again: the Visual view tells which headings'
+   sections it has folded, as lines of the whole text, and here is where the textarea says and takes the same. */
+let foldsDue = null;                             // {id, text, lines}: folded in the Visual view, not yet here
+function edFoldLines() {
+  const out = [];
+  let n = 0;
+  if (hasFolds(editor.value)) (function walk(t) {
+    let head = -1;
+    for (const l of t.split('\n')) if (isFoldTok(l)) { if (head >= 0) out.push(head); walk(foldTexts.get(l)); } else { head = RE_FOLD_H.test(l) ? n : -1; n++; }
+  })(editor.value);
+  return out;
+}
+// … the text with exactly those folded, or null if it is that way.
+function edFolded(lines) {
+  const v = unfoldText(editor.value), want = new Set(lines), hs = foldHeads(v).filter(h => want.has(h.k));
+  return hs.map(h => h.k).join() === edFoldLines().sort((a, b) => a - b).join() ? null : foldHeadsIn(v, foldHeads(v), h => want.has(h.k));
+}
+const foldsOf = d => (d && active && d.id === active.id && d.text === active.content ? d.lines : null);
+// A place in the whole text, in the text as it is shown here; in a folded section, the end of its heading.
+function edPos(pos) {
+  const v = editor.value;
+  if (!hasFolds(v)) return pos;
+  let i = 0, f = 0;
+  for (const m of v.matchAll(RE_FOLD_TOKS)) {
+    if (!foldTexts.has(m[0])) continue;
+    if (f + m.index - i >= pos) break;
+    f += m.index - i; i = m.index;
+    const n = unfoldText(m[0]).length;
+    if (f + n > pos) return Math.max(0, i - 1);
+    f += n; i++;
+  }
+  return Math.min(v.length, i + pos - f);
 }
 function foldAllApply(nv, cur) {
   if (nv === cur) return;
@@ -2106,7 +2171,7 @@ editor.addEventListener('click', () => setTimeout(() => {
   if (isFoldTok(v.slice(ls, ls + 1)) && (v[ls + 1] === '\n' || ls + 1 === v.length)) unfoldAt(ls, true);
 }));
 function foldKey(e) {
-  const mod = e.ctrlKey || e.metaKey;
+  const mod = (e.ctrlKey || e.metaKey) && !altGr(e, isMac);
   if (mod && (e.shiftKey || e.altKey) && (e.code === 'BracketLeft' || e.code === 'BracketRight')) {
     const L = lineOf(editor.value, editor.selectionStart);
     if (e.code === 'BracketRight') { if (!unfoldLine(L)) { const lines = srcLines(editor.value), t = foldTarget(lines, L); if (t >= 0) unfoldLine(t); } }
@@ -2132,7 +2197,9 @@ for (const type of ['copy', 'cut']) editor.addEventListener(type, e => {
    Opening / creating / deleting documents
    ===================================================================== */
 function rememberView() {
-  if (active) viewState.set(active.id, { s: editor.selectionStart, e: editor.selectionEnd, ed: edScroll.scrollTop, pv: previewPane.scrollTop, v: hasFolds(editor.value) ? editor.value : null });
+  if (effView() === 'visual') { visPart.close(); vis.flush(); }
+  const vf = effView() === 'visual' ? vis.foldLines() : foldsOf(foldsDue);
+  if (active) viewState.set(active.id, { vf, t: active.content, s: editor.selectionStart, e: editor.selectionEnd, ed: edScroll.scrollTop, pv: previewPane.scrollTop, vi: visualPane.scrollTop, v: hasFolds(editor.value) ? editor.value : null });
 }
 function showEmpty(on) {
   app.classList.toggle('no-doc', on);
@@ -2160,8 +2227,8 @@ function openDoc(id, { focus = false, tab = 'open' } = {}) {
     tabFile(id, tab === 'bg' ? 'open' : tab);
   }
   apStack = [];
-  flushSave();
   rememberView();
+  flushSave();
   histFlush();
   checkRename(); wlClose();
   const doc = docs.find(d => d.id === id && !d.deleted);
@@ -2178,7 +2245,10 @@ function openDoc(id, { focus = false, tab = 'open' } = {}) {
   // Folds of this session come back while the text is unchanged since.
   const vs0 = viewState.get(doc.id);
   editor.value = vs0 && vs0.v && unfoldText(vs0.v) === doc.content ? vs0.v : doc.content;
+  foldsDue = vs0 && vs0.vf && vs0.t === doc.content ? { id: doc.id, text: doc.content, lines: vs0.vf } : null;
+  if (foldsDue && !/^(?:visual|preview)$/.test(effView())) { editor.value = edFolded(foldsDue.lines) ?? editor.value; foldsDue = null; }
   find.pos = vs0?.s ?? 0;
+  visBase = null;
   renderEditorHL();
   renderPreview();
   renderHeader();
@@ -2187,8 +2257,9 @@ function openDoc(id, { focus = false, tab = 'open' } = {}) {
   requestAnimationFrame(() => {
     expectEd = vs ? vs.ed : 0; edScroll.scrollTop = expectEd;
     expectPv = vs ? vs.pv : 0; previewPane.scrollTop = expectPv;
+    visualPane.scrollTop = vs && vs.vi || 0;
     if (vs) editor.setSelectionRange(vs.s, vs.e); else editor.setSelectionRange(0, 0);
-    if (focus && app.dataset.view !== 'preview') editor.focus({ preventScroll: true });
+    if (focus) focusDoc();
   });
   if (narrowMQ.matches) closeDrawer();
 }
@@ -2437,18 +2508,18 @@ function toggleFolderPin(fid) {
   saveFolders(); renderList();
 }
 function onContentChanged(e) {
-  if (!active) return;
+  if (!active || visReplay) return;
   if (tabPreview === active.id) tabKeep(active.id);        // an edited preview tab stays open
   const before = active.content;
   active.content = unfoldText(editor.value);
   histOnChange(active, before);
   active.updated = Date.now();
-  renderEditorHL();
+  if (effView() === 'visual') { if (e) { visBase ??= before; visPart.close(); vis.update(active.content, true); } }   // (a command changed it, or, without e, visual.js did)
+  else renderEditorHL();
   scheduleSave();
   scheduleRender();
   scheduleListRender();
-  wlUpdate();
-  mcOnInput(e);
+  if (e && effView() !== 'visual') { wlUpdate(); mcOnInput(e); }
   clearTimeout(titleTimer); titleTimer = setTimeout(checkRename, 1200);
 }
 let listTimer = 0;
@@ -2726,12 +2797,6 @@ const CMDS = {
   italic: () => wrapSel('*', '*', 'italic text'),
   strike: () => wrapSel('~~', '~~', 'text'),
   code: () => wrapSel('`', '`', 'code'),
-  heading: () => {
-    const v = editor.value, ls = v.lastIndexOf('\n', editor.selectionStart - 1) + 1;
-    const m = v.slice(ls).match(/^\s{0,3}(#{1,6})\s/);
-    const cur = m ? m[1].length : 0;
-    setHeading(cur >= 3 ? 0 : cur + 1);
-  },
   h1: () => setHeading(1, true), h2: () => setHeading(2, true), h3: () => setHeading(3, true),
   quote: () => transformLines(lines => {
     const ne = lines.filter(l => l.trim());
@@ -2802,13 +2867,92 @@ function setHeading(level, toggle) {
     const cur = first ? first[1].length : 0;
     const target = toggle && cur === level ? 0 : level;
     return lines.map(l => {
-      if (!l.trim()) return l;
+      if (!l.trim()) return target && lines.length === 1 ? '#'.repeat(target) + ' ' : l;      // (an empty line: one goes on to type it)
       const body = l.replace(/^\s{0,3}#{1,6}\s+/, '').replace(/^\s+/, '');
       return target ? '#'.repeat(target) + ' ' + body : body;
     });
   });
 }
-function runCmd(name) { if (!active || app.dataset.view === 'preview') return; const f = CMDS[name]; if (f) f(); }
+// The level of the heading at the caret, 0: none.
+function headingLevel() {
+  const v = editor.value, m = /^ {0,3}(#{1,6})[ \t]/.exec(v.slice(v.lastIndexOf('\n', editor.selectionStart - 1) + 1));
+  return m ? m[1].length : 0;
+}
+// The toolbar's button: a list of the levels, for the lines that are selected.
+function headingMenu(b) {
+  const visual = app.dataset.view === 'visual';
+  if (visual) visPart.close(true);
+  const block = visual ? vis.state().block : '', now = !visual ? headingLevel() : block === 'p' ? 0 : +(/^h(\d)$/.exec(block) || [])[1];
+  openMenu(b, [0, 1, 2, 3, 4, 5, 6].map(n => ({
+    name: 'h' + n, label: n ? `Heading ${n}` : 'Text', checked: now === n, hint: n < 4 && (n || visual) ? combo('mod', 'alt', String(n)) : '',
+    action: () => { if (visual) { vis.focus(); vis.cmd(n ? 'h' + n : 'p', { exact: true }); } else setHeading(n); },
+  })));
+}
+/* ---------- Notes (callouts): the toolbar's button ---------- */
+const calloutItems = (now, set) => [
+  ...MD_CALLOUTS.map(c => { const t = c.toLowerCase(); return { name: t, label: callCase(c), svg: `<span class="callout-ic callout-${t}">${MD.calloutIcons[t]}</span>`, checked: t === now, action: () => set(t) }; }),
+  ...(now ? ['-', { name: 'off', label: 'No note, only its text', action: () => set('off') }] : []),
+];
+function noteMenu(b) {
+  const visual = app.dataset.view === 'visual';
+  if (visual) visPart.close(true);
+  const at = visual ? null : calloutHere();
+  openMenu(b, calloutItems(visual ? vis.state().callout : at && at.type, t => { if (visual) { vis.focus(); vis.cmd('callout', t); } else setCalloutHere(t); }));
+}
+const QUOTED = /^([ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)((?:>[ \t]{0,4})*)/;
+const quotesOf = l => QUOTED.exec(l)[2].split('>').length - 1;
+// The callout the caret is in: {a, z: its lines, depth: how many quotes it is in, itself included, pre: what stands
+// before [! on its first line, type, title, lines: all of the text}, or null.
+function calloutHere() {
+  const v = editor.value, lines = srcLines(v), line = lineOf(v, editor.selectionStart);
+  if (MD.fences(lines).some(f => line >= f.a && line <= f.b)) return null;
+  for (let a = line, most = quotesOf(lines[line]); a >= 0 && quotesOf(lines[a]); a--) {
+    const depth = quotesOf(lines[a]), pre = QUOTED.exec(lines[a])[0], m = /^\[!(note|tip|important|warning|caution)\][-+]?[ \t]*(.*)$/i.exec(lines[a].slice(pre.length));
+    if (m && depth <= most && (!a || quotesOf(lines[a - 1]) < depth)) {
+      let z = a; while (z + 1 < lines.length && quotesOf(lines[z + 1]) >= depth) z++;
+      return { a, z, depth, pre, type: m[1].toLowerCase(), title: m[2].trim(), lines };
+    }
+    most = Math.min(most, depth);
+  }
+  return null;
+}
+// Another type for the callout at the caret, or none ('off'); without one, the blocks the selection reaches become one.
+function setCalloutHere(type) {
+  const v = editor.value, s = editor.selectionStart, e = editor.selectionEnd, c = calloutHere(), lines = srcLines(v);
+  const startOf = l => lines.slice(0, l).reduce((n, x) => n + x.length + 1, 0);
+  // Lines a … z replaced. Line a + k is out[to(k)] then, with the caret as far from its end as it was.
+  const put = (a, z, out, to) => {
+    const at = startOf(a), place = p => {
+      const l = Math.min(z, Math.max(a, lineOf(v, p))), j = Math.max(0, Math.min(out.length - 1, to(l - a))), back = Math.max(0, startOf(l) + lines[l].length - p);
+      return at + out.slice(0, j).reduce((n, x) => n + x.length + 1, 0) + Math.max(0, out[j].length - back);
+    };
+    edit(at, startOf(z) + lines[z].length, out.join('\n'), place(s), place(e));
+  };
+  if (c && type === 'off') {
+    const body = c.lines.slice(c.a + 1, c.z + 1).map(l => { let k = 0; return l.replace(/>[ \t]?/g, x => (++k === c.depth ? '' : x)); });
+    const outer = c.pre.replace(/>[ \t]*$/, ''), head = c.title ? [outer + c.title, ...(body.length ? [outer.replace(/[-*+\d.)]/g, ' ').trimEnd()] : [])] : [];
+    const out = [...head, ...body];
+    put(c.a, c.z, out.length ? out : [''], k => (k ? k - 1 + head.length : 0));
+    return;
+  }
+  if (c) {
+    const at = startOf(c.a) + c.pre.length + 2, d = type.length - c.type.length, place = p => (p > at ? Math.max(at, p + d) : p);
+    edit(at, at + c.type.length, type.toUpperCase(), place(s), place(e));
+    return;
+  }
+  if (type === 'off') return;
+  const mark = `> [!${type.toUpperCase()}]`, a0 = lineOf(v, s), z0 = lineOf(v, e > s && v[e - 1] === '\n' ? e - 1 : e);
+  if (a0 <= MD.frontMatter(lines)) { editor.focus(); return; }
+  const hit = MD.parse(v, { ...mdOpts(active), edit: true }).blocks.filter(b => b.a <= z0 && b.b > a0);
+  let a = Math.min(a0, ...hit.map(b => b.a)), z = Math.max(z0, ...hit.map(b => b.b - 1));
+  while (a < z && !lines[a].trim()) a++;
+  while (z > a && !lines[z].trim()) z--;
+  if (!lines[a].trim()) { insertBlock(mark + '\n> ', mark.length + 3); return; }
+  const old = lines.slice(a, z + 1), quoted = old.every(l => /^ {0,3}>/.test(l));       // (a quote only gets the first line)
+  const pre = [...(a && lines[a - 1].trim() ? [''] : []), mark];
+  put(a, z, [...pre, ...old.map(l => (quoted ? l : l.trim() ? '> ' + l : '>')), ...(z + 1 < lines.length && lines[z + 1].trim() ? [''] : [])], k => pre.length + k);
+}
+function runCmd(name) { if (!active || app.dataset.view === 'preview') return; if (app.dataset.view === 'visual') { visPart.close(true); vis.cmd(name); return; } const f = CMDS[name]; if (f) f(); }
 
 function handleEnter() {
   const v = editor.value, s = editor.selectionStart;
@@ -2879,22 +3023,7 @@ function renumberAfter(v, from, ind, dl, n) {
 /* ---------- Tables: format, and Tab / Shift+Tab between cells ---------- */
 const WIDE = /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦\u{1F300}-\u{1FAFF}]/u;
 const textWidth = t => { let w = 0; for (const c of t) w += WIDE.test(c) ? 2 : 1; return w; };
-// Cells of a row, keeping escaped pipes and pipes inside code spans as cell text.
-function rowCells(row) {
-  let t = row.trim();
-  if (t.startsWith('|')) t = t.slice(1);
-  if (t.endsWith('|') && !t.endsWith('\\|')) t = t.slice(0, -1);
-  const cells = []; let cur = '', code = false;
-  for (let k = 0; k < t.length; k++) {
-    const c = t[k];
-    if (c === '\\' && t[k + 1] === '|') { cur += '\\|'; k++; }
-    else if (c === '`') { code = !code; cur += c; }
-    else if (c === '|' && !code) { cells.push(cur.trim()); cur = ''; }
-    else cur += c;
-  }
-  cells.push(cur.trim());
-  return cells;
-}
+const rowCells = MD.rowCells;            // the cells of a row as written, escapes and all
 // Whether the line starting at offset ls is inside a fenced code block (its body or closing fence).
 let fenceMemo = { text: null, list: [] };
 function inFence(v, ls) {
@@ -2939,25 +3068,12 @@ function formatTableLines(lines) {
 }
 // [start, end) of cell `k`'s content in a formatted row (trimmed; empty cells give a caret spot).
 function cellSpan(line, k) {
-  let bars = [], code = false;
-  for (let i = 0; i < line.length; i++) {
-    if (line[i] === '\\' && line[i + 1] === '|') { i++; continue; }
-    if (line[i] === '`') code = !code;
-    else if (line[i] === '|' && !code) bars.push(i);
-  }
+  const bars = MD.cellBars(line);
   const a = bars[k] + 1, b = bars[k + 1];
   const inner = line.slice(a, b), l = inner.length - inner.trimStart().length, t = inner.trim().length;
   return t ? [a + l, a + l + t] : [a + 1, a + 1];
 }
-function cellIndexAt(line, col) {
-  let k = -1, code = false;
-  for (let i = 0; i < col && i < line.length; i++) {
-    if (line[i] === '\\' && line[i + 1] === '|') { i++; continue; }
-    if (line[i] === '`') code = !code;
-    else if (line[i] === '|' && !code) k++;
-  }
-  return Math.max(0, k);
-}
+const cellIndexAt = (line, col) => Math.max(0, MD.cellBars(line).filter(b => b < col).length - 1);
 function formatTable(moveDir = 0) {
   const v = editor.value, s = editor.selectionStart;
   const t = tableAt(v, s);
@@ -3303,7 +3419,7 @@ editor.addEventListener('keydown', e => {
   if (mcKey(e)) { e.preventDefault(); return; }       // Mermaid and Markdown suggestions (and Ctrl+Space)
   if (foldKey(e)) { e.preventDefault(); return; }
   if (!e.metaKey && !e.ctrlKey && !e.altKey && wlKey(e)) { e.preventDefault(); return; }
-  const mod = e.metaKey || e.ctrlKey;
+  const mod = (e.metaKey || e.ctrlKey) && !altGr(e, isMac);
   if (e.key === 'Escape') { tabEscape = true; if (find.open) { closeFind(); e.preventDefault(); } return; }
   if (e.key === 'Tab' && !mod && !e.altKey) {
     if (tabEscape) { tabEscape = false; return; }
@@ -3489,14 +3605,24 @@ function htmlToMd(html) {
 function pastedMdSource(md, plain) {
   const f = /^(`{3,})([\w+#-]*)\n[\s\S]*\n\1$/.exec(md);
   if (!f || new RegExp('\n' + f[1] + '[^\n]*\n').test(md.slice(f[1].length + f[2].length, -f[1].length))) return false;
-  if (/^(md|markdown)$/i.test(f[2])) return true;
+  return /^(md|markdown)$/i.test(f[2]) || looksMd(plain);
+}
+function looksMd(plain) {
   const lines = plain.split(/\r?\n/);
   let strong = 0, weak = 0;
+  if (/^!?\[[^[\]\n]*\]\([^\s()]+(?: "[^"\n]*")?\)$/.test(plain.trim())) return true;                    // a link or picture
+  if (lines.some((l, i) => i && lines[i - 1].includes('|') && l.includes('|') && /^ {0,3}\|?(?: *:?-+:? *\|)* *(?::?-+:? *)?$/.test(l) && /-/.test(l))) return true;      // a table
   for (const l of lines) {
     if (/^ {0,3}(#{1,6} \S|```|~~~|---\s*$|\|? *:?-{3,}:? *\|)/.test(l)) strong++;
     else if (/^\s*([-*+] (\[[ xX]\] )?\S|\d+[.)] \S|> ?\S)/.test(l) || /\*\*\S[^*]*\*\*|\[[^\]\n]+\]\([^)\s]+\)|\[\[[^\]\n]+\]\]/.test(l)) weak++;
   }
   return strong > 0 && strong + weak >= 2 || weak >= 3;
+}
+// Formatted text as Markdown; null: paste the plain text.
+function pastedMd(html, plain) {
+  let md = null;
+  try { md = htmlToMd(html); } catch {}
+  return md && !pastedMdSource(md, plain) ? md : null;
 }
 // Ctrl+Shift+V (⌘⇧V) pastes plain text: the keydown marks the paste that follows.
 let plainPaste = false;
@@ -3522,9 +3648,8 @@ editor.addEventListener('paste', e => {
   }
   const html = e.clipboardData && e.clipboardData.getData('text/html');
   if (!html || plainPaste || plainSpot(s)) return;
-  let md;
-  try { md = htmlToMd(html); } catch { md = null; }
-  if (!md || pastedMdSource(md, e.clipboardData.getData('text/plain') || '')) return;
+  const md = pastedMd(html, e.clipboardData.getData('text/plain') || '');
+  if (!md) return;
   e.preventDefault();
   // Blocks go on lines of their own; one short paragraph pastes inline.
   const v = editor.value, ls = v.lastIndexOf('\n', s - 1) + 1, le = (v.indexOf('\n', en) + 1 || v.length + 1) - 1;
@@ -4041,36 +4166,40 @@ function wlUpdate() {
   if (!m) return wlClose();
   const ln = lineOf(v, s);                       // not in code (a diagram's [[subroutine]])
   if (MD.fences(srcLines(v)).some(f => ln > f.a && ln <= f.b)) return wlClose();
+  const f = wlFind(m[1]);
+  if (!f) return wlClose();
+  wlShow({ start: s - f.back, items: f.items, sel: wlState && wlState.q === f.q ? Math.min(wlState.sel, f.items.length - 1) : 0, q: f.q }, f.hl);
+}
+// The documents or headings for what is typed after [[: {items, q, hl: what to mark in them, back: the length it replaces}, or null.
+function wlFind(typed) {
   // After "#": the headings of that document ([[#…]]: this one).
-  const hash = m[1].indexOf('#');
-  if (hash >= 0 && !docByTitle(m[1].trim())) {
-    const t = m[1].slice(0, hash).trim(), d = t ? docByTitle(t) : active, hq = m[1].slice(hash + 1).trim().toLowerCase();
-    if (!d) return wlClose();
+  const hash = typed.indexOf('#');
+  if (hash >= 0 && !docByTitle(typed.trim())) {
+    const t = typed.slice(0, hash).trim(), d = t ? docByTitle(t) : active, hq = typed.slice(hash + 1).trim().toLowerCase();
+    if (!d) return null;
     const items = headsOf(d).filter(h => !hq || h.text.toLowerCase().includes(hq))
       .sort((a, b) => b.text.toLowerCase().startsWith(hq) - a.text.toLowerCase().startsWith(hq)).slice(0, 8)
       .map(h => ({ t: h.text, head: true, level: h.level, id: h.id, d }));
-    if (!items.length) return wlClose();
-    const sel = wlState && wlState.q === '#' + hq ? Math.min(wlState.sel, items.length - 1) : 0;
-    return wlShow({ start: s - (m[1].length - hash - 1), items, sel, q: '#' + hq }, hq);
+    return items.length ? { items, q: '#' + hq, hl: hq, back: typed.length - hash - 1 } : null;
   }
-  const q = m[1].trim().toLowerCase();
+  const q = typed.trim().toLowerCase();
   const tf = templatesFolder();
   const items = liveDocs().filter(d => d !== active && !isTemplate(d, tf)).map(d => ({ d, t: titleFull(d) }))
     .filter(x => !q || x.t.toLowerCase().includes(q))
     .sort((a, b) => (b.t.toLowerCase().startsWith(q) - a.t.toLowerCase().startsWith(q)) || (b.d.updated - a.d.updated))
     .slice(0, 8);
   const exact = items.some(x => x.t.toLowerCase() === q);
-  if (q && !exact) items.push({ t: m[1].trim(), isNew: true });
-  if (!items.length) return wlClose();
-  const sel = wlState && wlState.q === q ? Math.min(wlState.sel, items.length - 1) : 0;
-  wlShow({ start: s - m[1].length, items, sel, q }, q);
+  if (q && !exact) items.push({ t: typed.trim(), isNew: true });
+  return items.length ? { items, q, hl: q, back: typed.length } : null;
+}
+function wlHtml(items, sel, q) {
+  const hi = t => { const i = q ? t.toLowerCase().indexOf(q) : -1; return i < 0 ? esc(t) : esc(t.slice(0, i)) + `<mark>${esc(t.slice(i, i + q.length))}</mark>` + esc(t.slice(i + q.length)); };
+  return items.map((x, i) => `<button type="button" class="wl-item${x.isNew ? ' wl-new' : ''}" role="option" data-i="${i}" aria-selected="${i === sel}" tabindex="-1">` +
+    (x.isNew ? `Link to new “${esc(x.t)}”<small>Creates it when you follow the link</small>` : x.head ? '<span class="wl-h">' + '#'.repeat(x.level) + '</span> ' + hi(x.t) : hi(x.t) + (folderOf(x.d) ? `<small>${esc(folderPath(x.d.folder))}</small>` : '')) + '</button>').join('');
 }
 function wlShow(st, q) {
   wlState = st;
-  const { items, sel } = st;
-  const hi = t => { const i = q ? t.toLowerCase().indexOf(q) : -1; return i < 0 ? esc(t) : esc(t.slice(0, i)) + `<mark>${esc(t.slice(i, i + q.length))}</mark>` + esc(t.slice(i + q.length)); };
-  wlPop.innerHTML = items.map((x, i) => `<button type="button" class="wl-item${x.isNew ? ' wl-new' : ''}" role="option" data-i="${i}" aria-selected="${i === sel}" tabindex="-1">` +
-    (x.isNew ? `Link to new “${esc(x.t)}”<small>Creates it when you follow the link</small>` : x.head ? '<span class="wl-h">' + '#'.repeat(x.level) + '</span> ' + hi(x.t) : hi(x.t) + (folderOf(x.d) ? `<small>${esc(folderPath(x.d.folder))}</small>` : '')) + '</button>').join('');
+  wlPop.innerHTML = wlHtml(st.items, st.sel, q);
   wlPop.hidden = false;
   const { x, y } = caretXY(wlState.start - 2), lh = parseFloat(getComputedStyle(editor).lineHeight) || 25;
   const top = y - edScroll.scrollTop + lh + 4, h = wlPop.offsetHeight, w = wlPop.offsetWidth;
@@ -4086,14 +4215,13 @@ function wlAccept(i) {
   const end = v.slice(s, s + 2) === ']]' ? s + 2 : s;
   const start = wlState.start;
   wlClose();
-  const open = v.lastIndexOf('[[', start);
-  if (FS && it.d && !it.isNew && open >= 0 && (it.d === active || it.d._path)) {
-    const to = it.d === active ? '' : relLink(docDir(active), it.d._path);
-    const label = it.head ? it.t : titleFull(it.d);
-    edit(open, end, `[${label.replace(/([\[\]\\])/g, '\\$1')}](${to}${it.head ? '#' + it.id : ''})`);
-    return;
-  }
-  edit(start, end, it.t + ']]');
+  const open = v.lastIndexOf('[[', start), md = open >= 0 && wlLink(it);
+  if (md) edit(open, end, md); else edit(start, end, it.t + ']]');
+}
+function wlLink(it) {
+  if (!FS || !it.d || it.isNew || (it.d !== active && !it.d._path)) return null;
+  const to = it.d === active ? '' : relLink(docDir(active), it.d._path), label = it.head ? it.t : titleFull(it.d);
+  return `[${label.replace(/([\[\]\\])/g, '\\$1')}](${to}${it.head ? '#' + it.id : ''})`;
 }
 function wlKey(e) {
   if (!wlState) return false;
@@ -4828,19 +4956,21 @@ const mdCells = row => row.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').s
 const mdIsRow = l => /^\s*\|.*\|\s*$/.test(l || '');
 const mdIsSep = l => /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/.test(l || '') && (l || '').includes('-');
 // The commands that fit after `b` (the line's text before the slash), filtered by the typed query q.
+// Whether what was typed asks for a command: {rank, m} (0 best; m: the part of its name that matches), or null.
+function cmdMatch(name, keys, q) {
+  if (!q) return { rank: 0 };
+  const low = name.toLowerCase(), i = low.startsWith(q) ? 0 : low.indexOf(' ' + q) + 1 || -1;      // the name or one of its words
+  if (i >= 0) return { rank: i ? 1 : 0, m: [i, i + q.length] };
+  return keys.split(' ').some(k => k.startsWith(q)) ? { rank: 2, m: null } : null;
+}
 function mdCommands(b, line, lines, q) {
   const spot = { any: true, lead: /^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|>\s*)*$/.test(b), line: /^\s*$/.test(b), top: line === 0 && !b && MD.frontMatter(lines) < 0 };
   const out = [];
   for (const c of MD_CMDS) {
     if (!spot[c.at]) continue;
-    const low = c.name.toLowerCase();
-    let rank = 0, m;
-    if (q) {
-      const i = low.startsWith(q) ? 0 : low.indexOf(' ' + q) + 1 || -1;      // the name or one of its words
-      if (i >= 0) { rank = i ? 1 : 0; m = [i, i + q.length]; }
-      else if (c.keys.split(' ').some(k => k.startsWith(q))) { rank = 2; m = null; }
-      else continue;
-    }
+    const hit = cmdMatch(c.name, c.keys, q);
+    if (!hit) continue;
+    const { rank, m } = hit;
     const hint = typeof c.hint === 'function' ? c.hint() : c.hint;
     out.push({ t: c.name, hint, md: true, name: true, ins: c.ins, sel: c.sel, at: c.at, block: c.block, then: c.then, m, rank });
   }
@@ -4860,17 +4990,22 @@ function mdSuggest(force) {
   const fs = MD.fences(lines), inFence = fs.find(f => line >= f.a && line <= f.b);
   let le = text.indexOf('\n', pos); if (le < 0) le = text.length;
   if (fenceM && inFence && inFence.a === line && !(fenceM[2][0] === '`' && text.slice(pos, le).includes('`'))) {
-    // A fence's language. An unclosed fence gets its closing line, a diagram a first line, and the
-    // caret goes into the body (also for the language already typed in full, then listed first).
+    // A fence's language. An unclosed fence gets its closing line and the caret goes into the body (also
+    // for the language already typed in full, then listed first); for a diagram the list of its types follows.
     const q = fenceM[3].toLowerCase(), start = pos - fenceM[3].length, ind = fenceM[1];
     const fence = fenceM[2], body = lines[line + 1];
     const items = MD_LANGS.filter(([l, h]) => l.startsWith(q) || h.toLowerCase().startsWith(q)).map(([l, hint]) => {
-      const first = ind + (l === 'mermaid' ? 'flowchart TD\n' + ind + '    ' : '');
       const it = { t: l, hint, md: true, ins: l, tail: true, then: l === 'mermaid' ? 'mc' : null, m: l.startsWith(q) && q ? [0, q.length] : null };
-      if (inFence.open) { it.ins = l + '\n' + first; it.sel = [it.ins.length, it.ins.length]; it.ins += '\n' + ind + fence; it.end = le; }
-      else if (line + 1 < inFence.b && !body.trim()) { it.ins = l + '\n' + first; it.end = le + 1 + body.length; }
+      if (l === 'mermaid') { if (inFence.open) { it.ins = l + '\n' + ind + '\n' + ind + fence; it.sel = [l.length, l.length]; it.end = le; } }
+      else if (inFence.open) { it.ins = l + '\n' + ind; it.sel = [it.ins.length, it.ins.length]; it.ins += '\n' + ind + fence; it.end = le; }
+      else if (line + 1 < inFence.b && !body.trim()) { it.ins = l + '\n' + ind; it.end = le + 1 + body.length; }
       return it;
     }).filter(it => it.t !== q || it.end !== undefined).sort((a, b) => (b.t === q) - (a.t === q));
+    // A diagram without anything in it yet: its types, each with an example.
+    if (q.length > 2 && 'mermaid'.startsWith(q) && (inFence.open || !lines.slice(line + 1, inFence.b).some(l => l.trim()))) return { start, q, items: MD_MERMAID.map(([k, n]) => {
+      const src = MM.TEMPLATES[k].replace(/\n/g, '\n' + ind), body = 'mermaid\n' + ind + src, at = 8 + ind.length + src.split('\n')[0].length;
+      return { t: n, hint: 'mermaid', name: true, md: true, m: null, ins: inFence.open ? body + '\n' + ind + fence : body, sel: [at, at], end: inFence.open ? le : lines.slice(0, inFence.b).join('\n').length };
+    }) };
     // A language typed in full on a fence that needs nothing more: offer no longer ones (Enter accepts).
     if (!force && MD_LANGS.some(([l]) => l === q) && !items.some(it => it.t === q)) return { start, q, items: [] };
     return { start, q, items };
@@ -4914,7 +5049,7 @@ function mdSuggest(force) {
     } else if ('`~'.includes(q[0]) && plain && lead.length < 4 && empty) {
       if (q[0] === '`') {
         add('```', 'Code block', '```\n\n```', { sel: [3, 3], block: true, then: 'mc' });
-        add('```mermaid', 'Diagram', '```mermaid\nflowchart TD\n    \n```', { sel: [28, 28], block: true, then: 'mc' });
+        add('```mermaid', 'Diagram', '```mermaid\n\n```', { sel: [10, 10], block: true, then: 'mc' });
       } else add('~~~', 'Code block (tildes)', '~~~\n\n~~~', { sel: [3, 3], block: true, then: 'mc' });
     }
     if (items.length) return { start, q, items };
@@ -5021,6 +5156,7 @@ async function insertImages(files) {
     } catch { toast(FS ? 'Could not save that image in the folder.' : window.indexedDB ? 'Could not add that image.' : 'Images need IndexedDB, which this browser does not allow here.'); }
   }
   if (!parts.length) return;
+  if (effView() === 'visual') { vis.insert(parts.join('\n\n')); return; }
   const v = editor.value, s = editor.selectionStart, e = editor.selectionEnd;
   const pre = s > 0 && v[s - 1] !== '\n' ? '\n' : '', post = e < v.length && v[e] !== '\n' ? '\n' : '';
   edit(s, e, pre + parts.join('\n') + post);
@@ -5072,7 +5208,14 @@ async function imageGC() {
     if (stale.length) await IDB.delMany('images', stale);
   } catch {}
 }
-$('#imgInput').addEventListener('change', () => { const f = Array.from($('#imgInput').files); $('#imgInput').value = ''; insertImages(f); });
+$('#imgInput').addEventListener('change', () => { const f = Array.from($('#imgInput').files), im = visSwap; $('#imgInput').value = ''; visSwap = null; if (im && im.isConnected && f.length) swapImage(im, f[0]); else insertImages(f); });
+$('#imgInput').addEventListener('cancel', () => { visSwap = null; });
+// Choose pictures from the device: to put in, or one in the place of `im`.
+function askPictures(im = null) { visSwap = im; $('#imgInput').multiple = !im; $('#imgInput').click(); }
+async function swapImage(im, f) {
+  try { const src = FS ? await fsStoreImage(f, active) : 'img:' + await storeImage(f); vis.focus(); if (!vis.setPicture(im, { src })) toast('The text has changed since. Choose the picture again.'); }
+  catch { toast(FS ? 'Could not save that image in the folder.' : 'Could not add that image.'); }
+}
 
 
 /* =====================================================================
@@ -5138,7 +5281,7 @@ function copyRich() {
   flushSave();
   const doc = active, md = mdOpts(doc), box = document.createElement('div');
   let plain = doc.content, part = false;
-  const sel = getSelection(), inPv = sel && sel.rangeCount && !sel.isCollapsed && preview.contains(sel.anchorNode) && effView() !== 'edit';
+  const sel = getSelection(), inPv = sel && sel.rangeCount && !sel.isCollapsed && (effView() === 'visual' ? visualEl : preview).contains(sel.anchorNode) && effView() !== 'edit';
   if (inPv) {
     const r = sel.getRangeAt(0);
     box.append(r.cloneContents());
@@ -5419,10 +5562,12 @@ const COMMANDS = () => [
   active && !isTemplate(active) && { label: 'Save document as template', icon: 'copy', run: () => saveAsTemplate(active) },
   active && { label: 'Find and replace', icon: 'replace', hint: isMac ? combo('mod', 'alt', 'F') : combo('mod', 'H'), run: () => { if (effView() === 'preview') setView(narrowMQ.matches ? 'edit' : 'split'); setTimeout(() => openFind(true)); } },
   active && { label: 'Format document', icon: 'format', hint: combo('shift', 'alt', 'F'), run: () => setTimeout(formatAnywhere) },
-  active && effView() !== 'preview' && { label: 'Indent lines', icon: 'indent', hint: combo('mod', ']'), run: () => setTimeout(() => { editor.focus(); runCmd('indent'); }) },
-  active && effView() !== 'preview' && { label: 'Outdent lines', icon: 'outdent', hint: combo('mod', '['), run: () => setTimeout(() => { editor.focus(); runCmd('outdent'); }) },
-  active && effView() !== 'preview' && { label: 'Fold all sections', icon: 'chev', run: () => setTimeout(() => withEditor(foldAll)) },
-  active && hasFolds(editor.value) && { label: 'Unfold all', icon: 'chev', run: () => setTimeout(() => withEditor(unfoldAll)) },
+  active && !/^(?:preview|visual)$/.test(effView()) && { label: 'Indent lines', icon: 'indent', hint: combo('mod', ']'), run: () => setTimeout(() => { editor.focus(); runCmd('indent'); }) },
+  active && !/^(?:preview|visual)$/.test(effView()) && { label: 'Outdent lines', icon: 'outdent', hint: combo('mod', '['), run: () => setTimeout(() => { editor.focus(); runCmd('outdent'); }) },
+  active && !/^(?:preview|visual)$/.test(effView()) && { label: 'Fold all sections', icon: 'chev', run: () => setTimeout(() => withEditor(foldAll)) },
+  active && effView() === 'visual' && { label: 'Fold all sections', icon: 'chev', run: () => setTimeout(() => { vis.focus(); if (vis.foldAll(true)) visTell('All sections folded.'); else toast('No headings to fold.'); }) },
+  active && effView() === 'visual' && vis.hasFolds() && { label: 'Unfold all', icon: 'chev', run: () => setTimeout(() => { vis.focus(); vis.foldAll(false); visTell('All sections shown.'); }) },
+  active && effView() !== 'visual' && hasFolds(editor.value) && { label: 'Unfold all', icon: 'chev', run: () => setTimeout(() => withEditor(unfoldAll)) },
   liveFolders().length > 0 && { label: 'Collapse all folders', icon: 'collapse', run: () => collapseAllFolders(true) },
   liveFolders().length > 0 && { label: 'Expand all folders', icon: 'folder', run: () => collapseAllFolders(false) },
   hasImages(active) && { label: 'Collapse all images', icon: 'image', run: () => imgcAll(true) },
@@ -5434,7 +5579,9 @@ const COMMANDS = () => [
   active && { label: 'Version history', icon: 'history', run: openHistory },
   { label: 'Link graph', icon: 'graph', hint: combo('mod', 'alt', 'G'), run: openGraph },
   active && { label: active.goal ? 'Change word goal…' : 'Set word goal…', icon: 'target', run: setGoal },
-  active && !narrowMQ.matches && { label: 'View: Edit', icon: 'file', run: () => setView('edit') },
+  active && { label: 'View: Visual', icon: 'file', run: () => setView('visual') },
+  active && effView() === 'visual' && { label: 'Page details', icon: 'file', run: () => setTimeout(() => visDetails.show()) },
+  active && !narrowMQ.matches && { label: 'View: Markdown', icon: 'file', run: () => setView('edit') },
   active && !narrowMQ.matches && { label: 'View: Split', icon: 'file', run: () => setView('split') },
   active && { label: 'View: Preview', icon: 'file', hint: combo('mod', 'alt', 'P'), run: () => setView('preview') },
   active && { label: 'Rename document…', icon: 'file', hint: 'F2', run: () => renameDoc(active.id) },
@@ -6065,7 +6212,7 @@ function buildFindRe(q) {
 }
 // Recompute matches when the text or the query changed; keep the current match pinned to `pos`.
 function findSync(text) {
-  if (!find.open) return;
+  if (!find.open || effView() === 'visual') return;      // (there it is the page that is searched: visFind())
   const sig = find.q + '\u0001' + settings.findCase + settings.findWord + settings.findRegex;
   if (text === find.text && sig === find.sig) return;
   find.text = text;
@@ -6115,25 +6262,37 @@ function replacementFor(mt, text) {
 function revealMatch() {
   const m = find.matches[find.cur];
   if (!m) return;
+  if (effView() === 'visual') { vis.find.show(m, findEl.offsetTop + findEl.offsetHeight + 16); return; }
   editor.setSelectionRange(m.s, m.e);
   const y = offsetY(editor.value, m.s), lh = parseFloat(getComputedStyle(editor).lineHeight) || 25;
-  const top = edScroll.scrollTop + findEl.offsetHeight + 16, bottom = edScroll.scrollTop + edScroll.clientHeight - lh - 16;
+  const top = edScroll.scrollTop + findEl.offsetTop + findEl.offsetHeight + 6, bottom = edScroll.scrollTop + edScroll.clientHeight - lh - 16;
   if (y < top || y > bottom) edScroll.scrollTop = Math.max(0, Math.round(y - edScroll.clientHeight / 3));
 }
 function refreshFind(reveal) {
   find.text = null;                        // force a recount
-  renderEditorHL();
+  if (effView() === 'visual') visFind(true); else renderEditorHL();
   if (!find.open) renderFindCount();
   if (reveal) revealMatch();
 }
 function openFind(withReplace) {
-  if (!active || effView() === 'preview') return false;
+  if (!active || effView() === 'preview') return false;     // (there the browser's own find works)
+  if (effView() === 'visual') {
+    visPart.close();
+    const r = vis.selected(), t = r ? r.toString().replaceAll('\ufeff', '') : '';
+    if (t.trim() && !t.includes('\n') && t.length <= 200) findInput.value = settings.findRegex ? reEscape(t) : t;
+    find.open = true; find.q = findInput.value; find.pos = find.from = vis.caretRange(); find.sig = '';
+    return showFind(withReplace);
+  }
   unfoldAll();     // matches inside folded sections must be found and replaced too
   const v = editor.value, s = editor.selectionStart, e = editor.selectionEnd, sel = v.slice(s, e);
   if (sel && !sel.includes('\n') && sel.length <= 200) findInput.value = settings.findRegex ? reEscape(sel) : sel;
   find.open = true; find.q = findInput.value; find.pos = s; find.sig = '';
+  return showFind(withReplace);
+}
+function showFind(withReplace) {
   findEl.hidden = false;
   if (withReplace) setReplace(true);
+  findPlace();
   refreshFind(false);
   const target = withReplace && findInput.value ? replInput : findInput;
   target.focus(); target.select();
@@ -6141,9 +6300,16 @@ function openFind(withReplace) {
 }
 function closeFind(focusEditor = true) {
   if (!find.open) return;
+  visFindLate();
   const m = find.matches[find.cur];
   find.open = false; find.matches = []; find.cur = -1; find.text = null;
   findEl.hidden = true;
+  findPlace();
+  if (app.dataset.view === 'visual') {
+    visFind();
+    if (focusEditor) { if (!m) vis.focus(); else if (m.p.fixed) vis.pick(m.p.el); else vis.select(vis.find.rangeOf(m)); }
+    return;
+  }
   renderEditorHL();
   if (focusEditor && app.dataset.view !== 'preview') {
     editor.focus({ preventScroll: true });
@@ -6153,11 +6319,26 @@ function closeFind(focusEditor = true) {
 function setReplace(on) {
   $('#replRow').hidden = !on;
   $('#findReplToggle').setAttribute('aria-expanded', String(on));
+  if (find.open) findPlace();
 }
 function stepFind(dir) {
+  visFindLate();
   const n = find.matches.length;
   if (!n) return;
   const cur = find.matches[find.cur];
+  if (effView() === 'visual') {
+    find.cur = (find.cur + dir + n) % n;
+    const r = vis.has(document.activeElement) && vis.caretRange();
+    if (r) {
+      const same = vis.selected(), k = vis.find.from(find.matches, r, dir > 0 && !!same);
+      find.cur = dir > 0 ? Math.max(0, k) : ((k < 0 ? n : vis.find.from(find.matches, r)) - 1 + n) % n;
+    }
+    const m = find.matches[find.cur];
+    find.pos = find.from = { i: m.i, s: m.s };
+    visFindShow(); revealMatch();
+    if (r && !m.p.fixed) vis.select(vis.find.rangeOf(m));
+    return;
+  }
   // From the caret when the user moved it, otherwise from the current match.
   find.cur = (find.cur + dir + n) % n;
   if (cur && editor.selectionStart !== cur.s && document.activeElement === editor) {
@@ -6169,8 +6350,10 @@ function stepFind(dir) {
   renderEditorHL(); renderFindCount(); revealMatch();
 }
 function replaceOne() {
+  visFindLate();
   const m = find.matches[find.cur];
   if (!m) return;
+  if (effView() === 'visual') { visReplace(m); return; }
   const back = document.activeElement, text = editor.value, rep = replacementFor(m, text);
   find.pos = m.s + rep.length;             // continue after the replacement
   edit(m.s, m.e, rep);
@@ -6178,8 +6361,10 @@ function replaceOne() {
   if (back && back !== editor && findEl.contains(back)) back.focus({ preventScroll: true });
 }
 function replaceAll() {
+  visFindLate();
   const ms = find.matches;
   if (!ms.length) return;
+  if (effView() === 'visual') { visReplace(null); return; }
   const back = document.activeElement, text = editor.value;
   // Re-run without the result cap so "All" really means all.
   const all = [];
@@ -6195,7 +6380,7 @@ function replaceAll() {
   if (back && back !== editor && findEl.contains(back)) back.focus({ preventScroll: true });
   toast(`Replaced ${all.length.toLocaleString()} ${all.length === 1 ? 'occurrence' : 'occurrences'}`);
 }
-findInput.addEventListener('input', () => { find.q = findInput.value; find.pos = editor.selectionStart; refreshFind(true); });
+findInput.addEventListener('input', () => { find.q = findInput.value; find.pos = effView() === 'visual' ? find.from : editor.selectionStart; refreshFind(true); });
 findEl.addEventListener('keydown', e => {
   if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFind(); return; }
   if (e.key !== 'Enter' || e.isComposing) return;
@@ -6218,6 +6403,68 @@ $('#findNext').addEventListener('click', () => stepFind(1));
 $('#findClose').addEventListener('click', () => closeFind());
 $('#replOne').addEventListener('click', replaceOne);
 $('#replAll').addEventListener('click', replaceAll);
+/* In the Visual view the page is searched as it is read (vfind.js). find.matches are its matches then, and
+   find.pos is where the current one is looked for: a Range (the caret), or a place {i: piece of text, s}. */
+const visFindSee = new MutationObserver(() => {
+  if (effView() !== 'visual') return;
+  if (visFindTook > 4) { clearTimeout(visFindTimer); visFindTimer = setTimeout(visFindLate, 250); return; }
+  visFindRaf ||= requestAnimationFrame(visFindLate);
+});
+// A search that takes long (a long page, thousands of matches) waits for a pause in the typing. What uses the
+// matches before that asks for them first: visFindLate().
+let visFindRaf = 0, visFindTimer = 0, visFindTook = 0;
+function visFindLate() { if (visFindRaf || visFindTimer) visFind(true); }
+// The bar stands over the page, which is the pane that scrolls: beside it then.
+// The page keeps room for it at its top, so its first lines can be seen too.
+function findPlace() {
+  const to = effView() === 'visual' ? panesEl : editorPane;
+  if (findEl.parentNode !== to) to.prepend(findEl);
+  const room = to === panesEl && !findEl.hidden ? findEl.offsetTop + findEl.offsetHeight + 2 : 0, had = parseFloat(visualPane.style.paddingTop) || 0;
+  if (room === had) return;
+  const top = visualPane.scrollTop;
+  visualPane.style.paddingTop = room ? room + 'px' : '';
+  visualPane.scrollTop = top ? top + room - had : 0;
+}
+function visFindShow() {
+  const v = vis.find, terms = effView() === 'visual' && !find.open && hlTerms.length ? v.find(new RegExp(hlTerms.map(reEscape).join('|'), 'giu'), FIND_MAX).list : [];
+  const ms = find.open && effView() === 'visual' ? find.matches : [];
+  v.paint(ms, ms[find.cur] || null, terms);
+  if (find.open) renderFindCount();
+}
+// Search again; `keep`: with the current match the one at find.pos.
+function visFind(keep) {
+  const visual = effView() === 'visual', on = visual && (find.open || hlTerms.length > 0);
+  visFindSee.disconnect();
+  cancelAnimationFrame(visFindRaf); clearTimeout(visFindTimer); visFindRaf = visFindTimer = 0;
+  const began = performance.now();
+  if (!visual && !find.open) { vis.find.paint([], null, []); return; }
+  if (on) visFindSee.observe(visualEl, { childList: true, characterData: true, subtree: true });
+  if (visual && find.open) {
+    Object.assign(find, buildFindRe(find.q), { matches: [], capped: false });
+    if (find.re) { const f = vis.find.find(find.re, FIND_MAX); find.matches = f.list; find.capped = f.capped; }
+    const p = find.pos, ms = find.matches;
+    let i = !keep || !p ? 0 : p instanceof Range ? (vis.has(p.startContainer) ? vis.find.from(ms, p) : 0) : ms.findIndex(m => m.i > p.i || (m.i === p.i && m.s >= p.s));
+    if (i < 0) i = 0;
+    find.cur = ms.length ? i : -1;
+    if (ms.length) find.pos = { i: ms[i].i, s: ms[i].s };
+  }
+  visFindShow();
+  visFindTook = performance.now() - began;
+}
+// The current match replaced, or all of them (null).
+function visReplace(m) {
+  const rep = (mt, text) => replacementFor({ m: mt }, text), re = find.re, back = document.activeElement;
+  if (m) {
+    const put = rep(m.m, m.p.t);
+    if (vis.find.replaceOne(m, find.matches, re, rep)) find.pos = { i: m.i, s: m.s + put.length };
+    else { toast(m.p.el.closest('.embed') ? 'This text is in another page. Open that page to change it.' : 'This one can’t be replaced from here. Click it to change its source.'); stepFind(1); return; }
+  } else {
+    const all = vis.find.find(re).list.length, n = vis.find.replaceAll(re, rep), left = all - n;
+    toast((n ? `Replaced ${n.toLocaleString()} ${n === 1 ? 'occurrence' : 'occurrences'}` : 'Nothing was replaced') + (left ? ` · ${left.toLocaleString()} left in diagrams, embedded pages or other parts shown from source` : ''));
+  }
+  visFind(true); revealMatch();
+  if (back && findEl.contains(back)) (back.disabled ? findInput : back).focus({ preventScroll: true });     // (a button that is off takes no keys)
+}
 
 /* =====================================================================
    Mermaid diagrams in the app: preview blocks, the floating preview in
@@ -6729,7 +6976,10 @@ zDrag(preview, e => {
 });
 
 /* ---------- Toolbar: insert a starter diagram ---------- */
-function insertDiagram(kind) { insertMermaid(MM.TEMPLATES[kind]); }
+function insertDiagram(kind) {
+  if (active && effView() === 'visual') { visPart.close(true); vis.insertPart('```mermaid\n' + MM.TEMPLATES[kind] + '\n```'); return; }
+  insertMermaid(MM.TEMPLATES[kind]);
+}
 function insertMermaid(src) { insertBlock('```mermaid\n' + src + '\n```', 11 + src.split('\n')[0].length); }
 // Insert a block of lines at the caret's line (or after it), with blank lines around; the caret
 // ends `caret` characters into the block. One edit(), so one undo step.
@@ -6888,43 +7138,39 @@ preview.addEventListener('click', e => {
   const img = e.target.closest('img');
   if (img && viewableImg(img)) { openImageViewer(img); return; }
   const copy = e.target.closest('[data-copy]');
-  if (copy) {
-    const code = copy.closest('.codeblock').querySelector('code').textContent;
-    const done = () => { copy.textContent = 'Copied'; setTimeout(() => (copy.textContent = 'Copy'), 1400); };
-    if (navigator.clipboard) navigator.clipboard.writeText(code).then(done, () => toast('Could not copy to the clipboard.'));
-    return;
-  }
+  if (copy) { copyCode(copy.closest('.codeblock').querySelector('code').textContent, copy); return; }
   const wl = e.target.closest('a.wikilink');
   if (wl) { e.preventDefault(); followWiki(wl.dataset.wl, wl.dataset.wh, e.ctrlKey || e.metaKey); return; }
   const bl = e.target.closest('.backlinks [data-open]');
   if (bl) { if (active) tabKeep(active.id); openDoc(bl.dataset.open, { tab: e.ctrlKey || e.metaKey ? 'bg' : 'open' }); return; }
   // A relative link to another document of the repo opens it here (a folder: its README).
-  const rel = active && e.target.closest('a[href]');   // (the parser marks every link to open apart)
-  const to = rel && linkTarget(active, rel.getAttribute('href'));
-  if (to != null) {
-    e.preventDefault();
-    const d = liveDocs().find(x => x._path === to) || liveDocs().find(x => x._path && /^(readme|index)\.md$/i.test(pBase(x._path)) && pDir(x._path) === to.replace(/\/$/, ''));
-    if (!d) { toast('That link points to no document in the repository.'); return; }
-    if (active) tabKeep(active.id);
-    openDoc(d.id, { tab: e.ctrlKey || e.metaKey ? 'bg' : 'open' });
-    const frag = rel.getAttribute('href').split('#')[1];
-    if (frag && !(e.ctrlKey || e.metaKey)) setTimeout(() => { const h = headingsNow().find(x => x.id === decodeURIComponent(frag)); if (h) goToHeading(h.id, h.line); }, 0);
-    return;
-  }
-  const a = e.target.closest('a[href^="#"]');
-  if (a) {
-    e.preventDefault();
-    const id = decodeURIComponent(a.getAttribute('href').slice(1));
-    const h = headingsNow().find(x => x.id === id);
-    if (h) { goToHeading(h.id, h.line); return; }
-    // Footnote references and back-links scroll within the preview.
-    const el = id && preview.querySelector('#' + CSS.escape(id));
-    if (el) {
-      const t = el.getBoundingClientRect().top - previewPane.getBoundingClientRect().top + previewPane.scrollTop - 24;
-      previewPane.scrollTop = Math.max(0, t);
-    }
-  }
+  const a = active && e.target.closest('a[href]');
+  if (a && followLink(a, e.ctrlKey || e.metaKey)) e.preventDefault();
 });
+// A link in the preview or the Visual view to another document or a place in this one (the parser marks
+// every link to open apart): false when it leads elsewhere, which the browser opens.
+function followLink(a, bg) {
+  const href = a.getAttribute('href'), to = linkTarget(active, href);
+  if (to != null) {
+    const d = liveDocs().find(x => x._path === to) || liveDocs().find(x => x._path && /^(readme|index)\.md$/i.test(pBase(x._path)) && pDir(x._path) === to.replace(/\/$/, ''));
+    if (!d) { toast('That link points to no document in the repository.'); return true; }
+    tabKeep(active.id);
+    openDoc(d.id, { tab: bg ? 'bg' : 'open' });
+    const frag = href.split('#')[1];
+    if (frag && !bg) setTimeout(() => { const h = headingsNow().find(x => x.id === decodeURIComponent(frag)); if (h) goToHeading(h.id, h.line); }, 0);
+    return true;
+  }
+  if (!href.startsWith('#')) return false;
+  const id = decodeURIComponent(href.slice(1)), h = headingsNow().find(x => x.id === id);
+  if (h) { goToHeading(h.id, h.line); return true; }
+  // Footnote references and back-links scroll within the preview.
+  const el = id && preview.querySelector('#' + CSS.escape(id));
+  if (el) {
+    const t = el.getBoundingClientRect().top - previewPane.getBoundingClientRect().top + previewPane.scrollTop - 24;
+    previewPane.scrollTop = Math.max(0, t);
+  }
+  return true;
+}
 // Double-click: a zoomed diagram goes back to normal size, one at normal size opens the viewer.
 preview.addEventListener('dblclick', e => {
   const c = e.target.closest('.mmd-canvas'), mmd = c && c.closest('.mmd[data-zk]');
@@ -6957,21 +7203,32 @@ function toggleTask(line, checked) {
 /* =====================================================================
    View mode, theme, sidebar
    ===================================================================== */
-let focusOn = false, focusView = 'edit';     // focus mode shows the editor, or the preview when started from Preview
-const effView = () => (focusOn ? focusView : narrowMQ.matches ? (settings.mobileView === 'preview' ? 'preview' : 'edit') : settings.view || 'split');
+let focusOn = false, focusFrom = 'edit', focusView = 'edit';     // focus mode shows the editor, or the preview when started from Preview
+const effView = () => {
+  const v = focusOn ? focusView : narrowMQ.matches ? (settings.mobileView === 'split' ? 'edit' : settings.mobileView) || 'edit' : settings.view || 'split';
+  return v;
+};
 function applyView() {
-  const v = effView();
+  const v = effView(), was = app.dataset.view;
+  if (was === 'visual' && v !== 'visual') { visPart.close(); vis.leave(); if (active && visDoc === active.id) foldsDue = { id: active.id, text: active.content, lines: vis.foldLines() }; visualEl.blur(); $('#visualLink').hidden = $('#visualTable').hidden = true; visTools.hide(); }
   app.dataset.view = v;
-  if (v !== 'edit' && previewStale) renderPreview();
+  if (v !== 'edit' && v !== 'visual' && previewStale) renderPreview();
+  if (v === 'visual') { if (!visFollow() && was !== v) visFolds(); } else if (v !== 'preview') { visToEditor(); edFolds(); }
+  vis.mark(v === 'visual' && focusOn);
+  if (find.open) findPlace();
+  if (was !== v) { if (find.open && v === 'preview') closeFind(false); findPlace(); find.pos = v === 'visual' ? null : editor.selectionStart; find.text = null; if (find.open && v !== 'visual') renderEditorHL(); visFind(true); }
+  if (was !== v) visToolbar();
   $$('.seg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === v)));
   requestAnimationFrame(() => { computeAnchors(); queueSync('ed'); });
 }
 function setView(v) {
+  const from = effView(), at = active && from !== v ? viewPlace(from) : null;
   rememberView();
   if (narrowMQ.matches) settings.mobileView = v; else settings.view = v;
   saveSettings();
   if (v === 'preview') renderPreview();
   applyView();
+  if (at && (from === 'visual' || v === 'visual')) goToPlace(at, v);
   mfUpdate();
 }
 function applyTheme() {
@@ -7009,7 +7266,7 @@ function toggleSidebar() {
 function setFocus(on) {
   if (on === focusOn || (on && !active)) return;
   rememberView();
-  if (on) focusView = effView() === 'preview' ? 'preview' : 'edit';
+  if (on) focusView = /^(?:preview|visual)$/.test(effView()) ? effView() : 'edit';
   focusOn = on;
   closeMenu(); closeDrawer();
   app.classList.toggle('focus', on);
@@ -7024,14 +7281,15 @@ function focusEnter() {
   requestAnimationFrame(() => {
     hlGeometry(); updateCurLine();
     if (!focusOn) return;
-    if (focusView === 'preview') { previewPane.tabIndex = -1; previewPane.focus({ preventScroll: true }); }
+    if (focusView === 'visual') vis.focus();
+    else if (focusView === 'preview') { previewPane.tabIndex = -1; previewPane.focus({ preventScroll: true }); }
     else { editor.focus({ preventScroll: true }); revealCaret(); }
   });
 }
 // Toggle preview (Ctrl+Alt+P) inside focus mode switches between the focused editor and preview.
 function focusToggleView() {
   rememberView();
-  focusView = focusView === 'preview' ? 'edit' : 'preview';
+  if (focusView === 'preview') focusView = focusFrom; else { focusFrom = focusView; focusView = 'preview'; }
   applyView(); mfUpdate();
   focusEnter();
 }
@@ -7080,6 +7338,411 @@ $('#focusBtn').addEventListener('click', () => setFocus(true));
 $('#focusPvBtn').addEventListener('click', () => setFocus(true));
 $('#focusPvBtn').title = `Focus mode (${combo('mod', 'shift', 'F')})`;
 $('#focusExit').addEventListener('click', () => setFocus(false));
+
+/* =====================================================================
+   The Visual view (visual.js): the rendered page, typed in.
+   The textarea always holds the same text, so everything else works as in the other views. What was
+   changed there becomes one step of the textarea's own undo when the Markdown is shown again.
+   ===================================================================== */
+const visualEl = $('#visual'), visualPane = $('#visualPane'), visualLink = $('#visualLink'), visualTable = $('#visualTable'), visualText = $('#visualText'), visualImage = $('#visualImage');
+let visBase = null;          // the text from before the changes the textarea's undo doesn't know yet
+let visReplay = false, visDoc = null;
+// While the page is typed in, its text is put into the textarea only now and then: on a long page that takes longer
+// than all the rest of a key. Whoever asks the textarea gets the text as it is, and it is put in before a place in it is used.
+let edNext = null, edNextAt = 0;
+const edValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+Object.defineProperty(editor, 'value', { configurable: true, get: () => edNext ?? edValue.get.call(editor), set: v => { edNext = null; clearTimeout(edNextAt); edValue.set.call(editor, v); } });
+const edPut = () => { if (edNext !== null) editor.value = edNext; };
+for (const k of ['setSelectionRange', 'setRangeText', 'focus']) editor[k] = (...a) => { edPut(); return HTMLTextAreaElement.prototype[k].apply(editor, a); };
+function edLater(v) { edNext = v; clearTimeout(edNextAt); edNextAt = setTimeout(edPut, 600); }
+const VISUAL_CMDS = new Set(['heading', 'bold', 'italic', 'strike', 'quote', 'ul', 'ol', 'task', 'indent', 'outdent', 'code', 'codeblock', 'link', 'image', 'hr', 'table', 'diagram', 'callout']);
+// The buttons that can do nothing where the caret is.
+const VIS_IDLE = {
+  table: ['heading', 'ul', 'ol', 'task', 'codeblock', 'table', 'diagram'],
+  codeblock: ['heading', 'bold', 'italic', 'strike', 'code', 'link', 'ul', 'ol', 'task', 'image', 'diagram'],
+  title: ['heading', 'ul', 'ol', 'task', 'indent', 'outdent', 'codeblock', 'image', 'diagram'],
+  part: ['heading', 'bold', 'italic', 'strike', 'code', 'link', 'quote', 'callout', 'ul', 'ol', 'task', 'indent', 'outdent', 'codeblock'],
+};
+function copyCode(code, btn) {
+  const done = () => { btn.textContent = 'Copied'; setTimeout(() => (btn.textContent = 'Copy'), 1400); };
+  if (navigator.clipboard) navigator.clipboard.writeText(code).then(done, () => toast('Could not copy to the clipboard.'));
+}
+const vis = createVisual({
+  root: visualEl, pane: visualPane, mac: isMac,
+  opts: () => mdOpts(active),
+  text: () => active.content,
+  change(before, r, after) {
+    // Changed elsewhere while this was typed (a word being composed, a box that waits): both are kept. Where both
+    // changed the same lines, these here win, and the others are in Version history.
+    if (active.content !== before) {
+      const lines = s => s.match(/[^\n]*\n|[^\n]+$/g) || [], parts = diff3(lines(before), lines(after), lines(active.content));
+      if (parts.some(p => p.conflict)) {
+        snapshot(active.id, active.content, 'disk');
+        toast('The same text was changed elsewhere. Yours is kept; the other is in Version history.');
+      }
+      after = parts.map(p => (p.ok || p.conflict.ours).join('')).join('');
+      visBase = null; editor.value = after;
+      onContentChanged(null);
+      return;
+    }
+    visBase ??= before;
+    edLater(after);
+    onContentChanged(null);
+  },
+  decorate(el) {
+    resolveImages(el);
+    for (const x of [el, ...el.querySelectorAll('.mmd')]) if (x.dataset.ln && x.matches('.mmd')) x.dataset.ln = 0;       // (a mistake is in line n of the diagram)
+    if (el.matches('.mmd[data-src]')) { const box = document.createElement('div'); el.replaceWith(box); box.append(el); renderDiagrams(box); box.replaceWith(el); }
+    else renderDiagrams(el);
+  },
+  state: visState,
+  follow: (a, bg) => {
+    if (a.matches('a.wikilink')) followWiki(a.dataset.wl, a.dataset.wh, bg);
+    else if (!followLink(a, bg)) window.open(a.href, '_blank', 'noopener,noreferrer');
+  },
+  calloutMenu: (at, type, set) => openMenu(at, calloutItems(type, set), () => vis.focus()),
+  newDiagram: () => insertDiagram('flowchart'),
+  openPart: el => { visPart.open(el); if (focusOn) vis.mark(true); },
+  askLink: linkDialog,
+  // (text copied from a Markdown file is pasted as what it means)
+  toMd: (html, plain) => (html && pastedMd(html, plain)) || (looksMd(plain) ? plain : null),
+  copy: copyCode,
+  bar: () => $('button', [visualText, visualImage, visualTable, visualLink].find(x => !x.hidden) || document.createElement('i')),
+  refused: why => toast(why || 'Markdown can’t hold that change, so it was undone.'),
+});
+const visPart = createPart({
+  root: visualEl, pane: visualPane, mac: isMac, vis: () => vis, toast, guide: showMermaidRef,
+  drawDiagram(el, src, whole, first) { if (first) mmLast.delete('visual'); mmFill(el, src, whole ? null : 'visual', 0, whole); },
+  pages: typed => { const f = wlFind(typed), hash = typed.includes('#') ? typed.slice(0, typed.indexOf('#') + 1) : ''; return f ? f.items.filter(x => !x.isNew).map(x => (x.head ? hash : '') + x.t) : []; },
+  openPage: to => { const [, t, head] = /^([^#]*)#?(.*)$/.exec(to.trim()); followWiki(t.trim(), head.trim() || undefined); },
+});
+const visDetails = createDetails({ box: $('#visualDetails'), vis: () => vis, focus: () => vis.focus(), scroll: () => { visualPane.scrollTop = 0; } });
+// The buttons above a diagram.
+visualEl.addEventListener('click', e => {
+  const b = e.target.closest('[data-mm]');
+  if (b) mmAction(b.dataset.mm, b.closest('.mmd').querySelector('svg.mm-svg'), null);
+});
+// The same sections folded as in the view before, or when the document was last open.
+function visFolds() { if (active) vis.setFolds(foldsOf(foldsDue) || edFoldLines()); foldsDue = null; }
+function edFolds() {
+  const lines = foldsOf(foldsDue), v = lines && edFolded(lines), focus = document.activeElement;
+  foldsDue = null;
+  if (v == null) return;
+  visReplay = true;
+  try { foldAllApply(v, editor.value); } finally { visReplay = false; }
+  if (focus !== editor) editor.blur();
+  renderEditorHL();
+}
+// Show the open document as it is now, if the view is on. Whether it was another one before.
+function visFollow() {
+  if (!active || effView() !== 'visual') return;
+  if (visDoc !== active.id || (app.dataset.view !== 'visual' && vis.text() !== active.content)) { visPart.close(); visDoc = active.id; vis.open(active.content); visFolds(); visDetails.update(active.content, true); visState(); return true; }
+  vis.enter();
+  if (vis.text() !== active.content) {           // changed elsewhere: not for Undo here
+    visPart.flush();
+    if (visBase !== null) visBase = active.content;
+    vis.update(active.content); visPart.again();
+  }
+  visDetails.update(vis.text());
+}
+// The Markdown is shown again: put what changed into the textarea's undo.
+function visToEditor() {
+  edPut();
+  if (visBase === null) return;
+  const now = editor.value, was = visBase, top = edScroll.scrollTop;
+  visBase = null;
+  hlGeometry(); renderEditorHL();
+  if (now === was) return;
+  let a = 0, z = 0;
+  while (a < was.length && a < now.length && was[a] === now[a]) a++;
+  while (z < was.length - a && z < now.length - a && was[was.length - 1 - z] === now[now.length - 1 - z]) z++;
+  const put = now.slice(a, now.length - z);
+  if ((put.match(/\n/g) || []).length * srcLines(was).length > EDIT_BUDGET) return;
+  const focus = document.activeElement;
+  visReplay = true;
+  try { editor.value = was; edit(a, was.length - z, put); } finally { visReplay = false; }
+  if (editor.value !== now) editor.value = now;
+  if (focus !== editor) editor.blur();
+  renderEditorHL(); edScroll.scrollTop = top;
+}
+// Where the reader or the caret is, to carry over to another view: a place in the text, and whether to put the caret there.
+function viewPlace(view) {
+  if (view === 'visual') { vis.flush(); return { pos: vis.sourcePos(), line: vis.lineAt(visualPane.getBoundingClientRect().top + 8), caret: vis.has(document.activeElement) }; }
+  const pos = unfoldText(editor.value.slice(0, editor.selectionStart)).length;
+  return { pos, line: view === 'preview' ? presentLine() : null, caret: document.activeElement === editor };
+}
+function goToPlace(at, view) {
+  requestAnimationFrame(() => {
+    if (view === 'visual') {
+      if (at.line != null) visShowLine(at.line);
+      if (at.caret || (at.line == null && !narrowMQ.matches)) { vis.focus(); vis.goTo(at.pos); vis.reveal(); }
+      if (find.open) { find.pos = find.from = vis.caretRange(); visFind(true); }
+      return;
+    }
+    if (view === 'preview') { const b = [...preview.children].filter(x => x.dataset.line !== undefined && +x.dataset.line <= at.line).pop(); if (b) previewPane.scrollTop += b.getBoundingClientRect().top - previewPane.getBoundingClientRect().top - 16; return; }
+    const p = edPos(at.pos);
+    editor.setSelectionRange(p, p);
+    if (at.caret) editor.focus({ preventScroll: true });
+    updateCurLine(); revealCaret();
+  });
+}
+function visShowLine(line) {
+  const el = vis.elementAt(line);
+  visualPane.scrollTop = el && line ? visualPane.scrollTop + el.getBoundingClientRect().top - visualPane.getBoundingClientRect().top - 16 : 0;
+}
+// Give the document the keyboard, in whichever view it is written.
+function focusDoc() {
+  const v = app.dataset.view;
+  if (v === 'visual') vis.focus(); else if (v !== 'preview') editor.focus({ preventScroll: true });
+}
+const hasDoc = el => el === editor || visualPane.contains(el);
+function visToolbar() {
+  const visual = effView() === 'visual';
+  for (const b of $$('#toolbar [data-cmd]')) {
+    const off = visual && !VISUAL_CMDS.has(b.dataset.cmd);
+    b.disabled = off; b.title = (TB_TITLES[b.dataset.cmd] || '') + (off ? ' — not in the Visual view' : '');
+    b.removeAttribute('aria-pressed');
+  }
+  if (visual) visState();
+}
+function visState() {
+  if (effView() !== 'visual') return;
+  visDetails.update(vis.text());
+  if (focusOn) vis.mark(true);
+  const s = vis.state();
+  visSay(s.part);
+  for (const k of ['bold', 'italic', 'strike', 'code', 'link']) $(`#toolbar [data-cmd="${k}"]`).setAttribute('aria-pressed', String(k === 'link' ? !!s.linked : s.marks.includes(k)));
+  $('#toolbar [data-cmd="heading"]').setAttribute('aria-pressed', String(/^h/.test(s.block || '')));
+  for (const k of ['ul', 'ol', 'task']) $(`#toolbar [data-cmd="${k}"]`).setAttribute('aria-pressed', String(s.list === k));
+  $('#toolbar [data-cmd="quote"]').setAttribute('aria-pressed', String(s.quote));
+  $('#toolbar [data-cmd="callout"]').setAttribute('aria-pressed', String(!!s.callout));
+  $('#toolbar [data-cmd="codeblock"]').setAttribute('aria-pressed', String(s.block === 'codeblock'));
+  const idle = s.part ? VIS_IDLE.part : s.wide && !s.table ? [] : [...(VIS_IDLE[s.block] || []), ...(s.block && !s.list && s.block !== 'codeblock' ? ['indent', 'outdent'] : [])];
+  for (const k of VISUAL_CMDS) $(`#toolbar [data-cmd="${k}"]`).disabled = idle.includes(k);
+  visTableFor(s.table);
+  visAskFor(s.ask);
+  visTools.update(s);
+  const a = s.link;
+  visualLink.hidden = !a;
+  if (!a) return;
+  const open = $('[data-link="open"]', visualLink), to = a.dataset.wl != null ? wikiName(a) : a.dataset.dropped || a.getAttribute('href') || '';
+  open.textContent = to; open.title = `Open ${to} (${combo('mod')}-click)`;
+  const b = a.getClientRects()[0] || a.getBoundingClientRect(), p = visualPane.getBoundingClientRect(), w = visualLink.offsetWidth;
+  visualLink.style.left = Math.max(8, Math.min(b.left - p.left, p.width - w - 8)) + 'px';
+  visualLink.style.top = b.bottom - p.top + visualPane.scrollTop + 6 + 'px';
+}
+// Said by a screen reader when a part that isn't typed in is selected.
+const visSaid = $('#visualSaid');
+let visSays = null;
+function visTell(s) { visSays = null; visSaid.textContent = s; }
+function visSay(el) {
+  if (el === visSays) return;
+  visSays = el;
+  const [what, opens] = !el ? [] : el.matches('hr') ? ['Divider'] : el.matches('.mmd') ? ['Diagram', 1] : el.matches('.embed') ? ['Embedded page', 1] : el.matches('dl') ? ['Definition list', 1] : el.matches('.table-wrap') ? ['Table'] : el.matches('.toc') ? ['Table of contents'] : ['Part of the page', 1];
+  visSaid.textContent = what ? `${what} selected.${opens ? ` ${combo('mod', 'Enter')} opens its source.` : ''} Delete removes it.` : '';
+}
+// Its bars, from the keyboard: Esc, then Tab goes to the one that is shown; Esc goes back to the text.
+for (const x of [visualTable, visualLink]) x.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); vis.focus(); } });
+/* ---------- The bar above the table the caret is in ---------- */
+let visTable = null;                             // vis.state().table: {el, r, R, c, C, rows, cols, align}
+function visTableFor(t) {
+  visTable = t;
+  visualTable.hidden = !t;
+  if (!t) return;
+  // Beside its first row if there is room, else above its right end; at the top of what is shown while that is further up.
+  const b = t.el.getBoundingClientRect(), p = visualPane.getBoundingClientRect(), h = visualTable.offsetHeight, w = visualTable.offsetWidth;
+  const right = Math.min(b.right, ($('table', t.el) || t.el).getBoundingClientRect().right), beside = right + 24 + w <= p.left + visualPane.clientWidth - 8;
+  visualTable.style.left = (beside ? right - p.left + 24 : Math.max(8, right - p.left - w)) + 'px';
+  visualTable.style.top = Math.max(8, Math.min(beside ? b.top - p.top + 2 : b.top - p.top - h - 17, b.bottom - p.top)) + visualPane.scrollTop + 'px';
+}
+visualPane.addEventListener('scroll', () => { if (visTable) { if (visTable.el.isConnected) visTableFor(visTable); else visState(); } }, { passive: true });
+visualTable.addEventListener('mousedown', e => e.preventDefault());       // the caret stays in the table
+const visTableCmds = t => {
+  const n = t.R > t.r ? `${t.R - t.r + 1} rows` : 'row', m = t.C > t.c ? `${t.C - t.c + 1} columns` : 'column', al = x => (t.align === x ? 'check' : 'none');
+  return {
+    row: [['rowAbove', 'Insert row above', 'up'], ['rowBelow', 'Insert row below', 'down'], null, t.r > 0 && ['rowUp', `Move ${n} up`, 'up'], t.R < t.rows - 1 && ['rowDown', `Move ${n} down`, 'down'], null, ['rowDelete', `Delete ${n}`, 'trash']],
+    col: [['colBefore', 'Insert column left', 'plus'], ['colAfter', 'Insert column right', 'plus'], null, t.c > 0 && ['colLeft', `Move ${m} left`, 'outdent'], t.C < t.cols - 1 && ['colRight', `Move ${m} right`, 'indent'], null,
+      ['alignLeft', 'Align left', al('left')], ['alignCenter', 'Align center', al('center')], ['alignRight', 'Align right', al('right')], null, t.rows > 2 && ['sortUp', 'Sort A to Z', 'down'], t.rows > 2 && ['sortDown', 'Sort Z to A', 'up'], null, ['colDelete', `Delete ${m}`, 'trash']],
+    table: [['tableDelete', 'Delete table', 'trash']],
+  };
+};
+visualTable.addEventListener('click', e => {
+  const b = e.target.closest('[data-table]');
+  if (!b || !visTable) return;
+  if (b.dataset.table === 'delete') { vis.focus(); vis.cmd('tableDelete'); return; }
+  openMenu(b, visTableItems(visTable)[b.dataset.table]);
+});
+const visTableItems = t => Object.fromEntries(Object.entries(visTableCmds(t)).map(([k, list]) => [k, list.filter(x => x !== false && x !== undefined)
+  .filter((x, i, a) => x || a[i - 1])               // (one line between groups, however many are left out)
+  .map(x => (x ? { name: x[0], label: x[1], icon: x[2], danger: x[2] === 'trash', action: () => { vis.focus(); vis.cmd(x[0]); } } : '-'))]));
+/* ---------- The tools beside the page (vtools.js) ---------- */
+// What the lines of the selection can be.
+function visBlockItems() {
+  const s = vis.state(), go = name => () => { vis.focus(); vis.cmd('turn', name); };
+  const is = s.list || (s.quote && s.block === 'p' ? 'quote' : s.block);
+  return [
+    ...[0, 1, 2, 3, 4, 5, 6].map(n => ({ name: n ? 'h' + n : 'p', label: n ? `Heading ${n}` : 'Text', checked: is === (n ? 'h' + n : 'p'), action: go(n ? 'h' + n : 'p') })), '-',
+    ...[['ul', 'Bulleted list'], ['ol', 'Numbered list'], ['task', 'Task list']].map(([k, label]) => ({ name: k, label, icon: k, checked: is === k, action: go(k) })), '-',
+    { name: 'quote', label: 'Quote', icon: 'quote', checked: is === 'quote', action: go('quote') },
+  ];
+}
+let visSwap = null;                              // the picture that the next one chosen takes the place of
+const visTools = createTools({
+  root: visualEl, pane: visualPane, vis: () => vis, text: visualText, picture: visualImage, menu: openMenu, icon, combo, mac: isMac, toast, foldKeys: FOLD_KEYS,
+  follow: a => { if (a.matches('a.wikilink')) followWiki(a.dataset.wl, a.dataset.wh); else if (!followLink(a, false)) window.open(a.href, '_blank', 'noopener,noreferrer'); },
+  tableCmds: visTableItems, blockItems: visBlockItems, calloutItems,
+  openPart: el => { visPart.open(el); if (focusOn) vis.mark(true); },
+  copyCode: box => copyCode(box.querySelector('code').textContent, box.querySelector('[data-copy]')),
+  images: files => insertImages(files), busy: () => !!visAsking || !vis.has(getSelection()?.anchorNode),
+  say: visTell,
+  async describe(im) {
+    const v = await promptDialog('What the picture shows. It is read to people who can’t see it, and shown when it can’t be loaded.', 'Description', 'Save', [], vis.altOf(im));
+    vis.focus();
+    if (v != null) vis.setPicture(im, { alt: v });
+  },
+  replace(im, at) {
+    openMenu(at, [
+      { name: 'upload', label: 'Upload picture…', icon: 'upload', action: () => askPictures(im) },
+      { name: 'url', label: 'Picture at an address…', icon: 'link', action: async () => { const v = await promptDialog('Address of the picture', 'https://… or assets/picture.png', 'Replace', [], vis.srcOf(im)); vis.focus(); if (v) vis.setPicture(im, { src: v }); } },
+    ], () => vis.focus());
+  },
+});
+/* ---------- Choosing while typing in the Visual view: `/` commands, [[ links ---------- */
+const visAsk = $('#visualAsk');
+let visAsking = null, visAskNo = null;          // {items, sel, key}; what was closed with Esc, until something else is asked
+const VIS_RUN = {
+  'Bullet list': ['ul'], 'Numbered list': ['ol'], 'Task list': ['task'], Quote: ['quote'], 'Horizontal rule': ['hr'], 'Code block': ['codeblock'], Table: ['table'],
+  Bold: ['bold'], Italic: ['italic'], Strikethrough: ['strike'], 'Inline code': ['code'], Highlight: ['highlight'],
+};
+// What a command of the Markdown view's list does here; null: not in this view (yet).
+function visRun(c) {
+  const n = /^Heading (\d)$/.exec(c.name), co = /^Callout: (\w+)$/.exec(c.name);
+  if (n) return { name: 'h' + n[1] };
+  if (co) return { name: 'callout', arg: co[1].toLowerCase() };
+  if (VIS_RUN[c.name]) return { name: VIS_RUN[c.name][0] };
+  if (c.name === 'Link') return { then: () => vis.cmd('link') };
+  if (c.name === 'Image') return { then: () => askPictures() };
+  if (c.name === 'Table of contents' || c.name === 'Foldable callout') return { md: c.ins };
+  if (c.name.startsWith('Diagram: ') || c.name === 'Definition list') return { then: () => vis.insertPart(c.ins) };
+  if (c.name === 'Footnote') return { then: () => vis.cmd('footnote') };
+  if (c.name === 'Page details') return { then: () => visDetails.show() };
+  if (c.name === 'Embed document') return { put: '![[' };
+  if (c.name === 'Today' || c.name === 'Now') return { put: c.ins() };
+  if (c.name === 'Link to document') return { put: '[[' };
+  return null;
+}
+function visAskItems(a) {
+  if (a.kind === 'diagram') return { html: sel => MD_MERMAID.map(([, n], i) => `<button type="button" class="wl-item mc-item" role="option" data-i="${i}" aria-selected="${i === sel}" tabindex="-1"><span>${esc(n)}</span></button>`).join(''), n: MD_MERMAID.length, take: i => { vis.answer({}); insertDiagram(MD_MERMAID[i][0]); } };
+  if (a.kind === 'wiki') { const f = wlFind(a.q); return f && { html: sel => wlHtml(f.items, sel, f.hl), n: f.items.length, take: i => { const it = f.items[i], hash = it.head ? a.q.slice(0, a.q.indexOf('#') + 1) : ''; vis.answer({ md: a.embed ? `![[${hash}${it.t}]]` : wlLink(it) || `[[${hash}${it.t}]]` }); } }; }
+  const more = VIS_MORE.filter(x => x[2] === 'any' || a.start).map(([t, keys]) => ({ t, ...cmdMatch(t, keys, a.q) })).filter(x => 'rank' in x);
+  const items = [...mdCommands(a.start ? '' : 'x ', 1, [''], a.q), ...more].sort((x, y) => x.rank - y.rank).map(x => ({ ...x, run: visRun({ name: x.t, ins: x.ins }) })).filter(x => x.run);
+  if (a.cell && visTable) items.unshift(...Object.values(visTableCmds(visTable)).flat().filter(Boolean).map(([name, t]) => ({ t, run: { name }, ...cmdMatch(t, 'table', a.q) })).filter(x => 'rank' in x).sort((x, y) => x.rank - y.rank));
+  const mark = x => (x.m ? esc(x.t.slice(0, x.m[0])) + `<mark>${esc(x.t.slice(...x.m))}</mark>` + esc(x.t.slice(x.m[1])) : esc(x.t));
+  return items.length ? { html: sel => items.map((x, i) => `<button type="button" class="wl-item mc-item" role="option" data-i="${i}" aria-selected="${i === sel}" tabindex="-1"><span>${mark(x)}</span></button>`).join(''), n: items.length, take: i => { const w = items[i].run; vis.answer(w); if (w.then) w.then(); } } : null;
+}
+function visAskClose() { visAsking = null; visAsk.hidden = true; visualEl.removeAttribute('aria-activedescendant'); }
+function visAskFor(a) {
+  const key = a && a.kind + ':' + a.q;
+  if (!a || !vis.has(document.activeElement)) { visAskNo = null; visAskClose(); return; }
+  if (visAskNo && a.kind === visAskNo) { visAskClose(); return; }
+  if (visAsking && visAsking.key === key) return;
+  const list = visAskItems(a);
+  if (!list) { visAskClose(); return; }
+  visAsking = { ...list, sel: 0, key, kind: a.kind };
+  visAsk.className = 'v-ask' + (a.kind === 'wiki' ? '' : ' v-cmds');
+  visAskDraw();
+  visAsk.hidden = false; visAsk.scrollTop = 0;
+  const r = getSelection().getRangeAt(0), b = r.getClientRects()[0] || r.startContainer.parentElement.getBoundingClientRect(), p = visualPane.getBoundingClientRect(), v = window.visualViewport;
+  const floor = Math.min(p.bottom, v ? v.offsetTop + v.height : p.bottom), up = b.bottom + 6 + visAsk.offsetHeight > floor - 8 && b.top - p.top > floor - b.bottom;
+  visAsk.style.left = Math.max(8, Math.min(b.left - p.left, p.width - visAsk.offsetWidth - 8)) + 'px';
+  visAsk.style.top = (up ? Math.max(p.top + 8, b.top - 6 - visAsk.offsetHeight) : b.bottom + 6) - p.top + visualPane.scrollTop + 'px';
+}
+function visAskDraw() {
+  visAsk.innerHTML = visAsking.html(visAsking.sel);
+  $$('[role=option]', visAsk).forEach((b, i) => { b.id = 'visAsk' + i; });
+  visualEl.setAttribute('aria-activedescendant', 'visAsk' + visAsking.sel);
+  const b = $('[aria-selected="true"]', visAsk); if (b) b.scrollIntoView({ block: 'nearest' });
+}
+function visAskTake(i) { const a = visAsking; visAskClose(); a.take(i); }
+visualPane.addEventListener('keydown', e => {    // before the view itself sees the key
+  if (!visAsking || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (step) { visAsking.sel = (visAsking.sel + step + visAsking.n) % visAsking.n; visAskDraw(); }
+  else if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) visAskTake(visAsking.sel);
+  else if (e.key === 'Escape') { visAskNo = visAsking.kind; visAskClose(); }
+  else return;
+  e.preventDefault(); e.stopPropagation();
+}, true);
+// (a phone's keyboard may send no key, only the new line)
+visualPane.addEventListener('beforeinput', e => {
+  if (!visAsking || e.inputType !== 'insertParagraph') return;
+  e.preventDefault(); e.stopPropagation(); visAskTake(visAsking.sel);
+}, true);
+visAsk.addEventListener('mousedown', e => e.preventDefault());
+visAsk.addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b && visAsking) visAskTake(+b.dataset.i); });
+visualEl.addEventListener('blur', () => { visAskNo = null; visAskClose(); });
+$('#visualLangs').innerHTML = MD_LANGS.map(([l, n]) => `<option value="${esc(l)}">${esc(n)}</option>`).join('');
+// What only this view's list has: [name, words that find it, where it fits (as in MD_CMDS)].
+const VIS_MORE = [['Embed document', 'transclude include page', 'line'], ['Footnote', 'note reference citation', 'any'], ['Page details', 'front matter properties metadata title tags owner description review order', 'any']];
+const wikiName = a => a.dataset.wl + (a.dataset.wh ? (a.dataset.wl ? ' › ' : '') + a.dataset.wh : '');
+visualLink.addEventListener('mousedown', e => e.preventDefault());        // the caret stays in the link
+visualLink.addEventListener('click', e => {
+  const what = e.target.closest('[data-link]')?.dataset.link, a = vis.state().link;
+  if (what === 'open' && a) { if (a.matches('a.wikilink')) followWiki(a.dataset.wl, a.dataset.wh); else if (!followLink(a, false)) window.open(a.href, '_blank', 'noopener,noreferrer'); }
+  else if (what === 'edit') vis.cmd('link');
+  else if (what === 'remove') vis.cmd('unlink');
+});
+// Pages, and headings of this one, that what is typed as an address may mean. (`Page#` lists that page's headings.)
+let linkList = null;                             // {items, sel}
+function linkFind(typed) {
+  const s = typed.trim();
+  if (/^(?:[a-z][\w+.-]*:|\/\/|[./\[]|www\.)/i.test(s) || /@/.test(s)) return null;
+  const site = /^[^\s#]+\.[a-z]{2,}(?:[/?#:]|$)/i.test(s);          // example.com, or a page called Node.js: nothing is chosen yet
+  const f = wlFind(typed), items = f ? f.items.filter(x => !x.isNew) : [], hq = s.toLowerCase();
+  if (hq && !s.includes('#')) items.push(...headsOf(active).filter(x => x.text.toLowerCase().includes(hq)).slice(0, 5).map(x => ({ t: x.text, head: true, level: x.level, id: x.id, d: active })));
+  return items.length ? { items, hl: f ? f.hl : hq, sel: hq && !site ? 0 : -1 } : null;
+}
+// Where it leads, as it is written: the file, seen from this page; without a folder, [[Page#Heading]].
+const linkTo = it => (it.d === active ? '#' + it.id : FS && it.d._path ? relLink(docDir(active), it.d._path) + (it.head ? '#' + it.id : '') : `[[${titleFull(it.d)}${it.head ? '#' + it.t : ''}]]`);
+function linkShow(list = linkFind($('#linkHref').value)) {
+  const box = $('#linkFind'), u = $('#linkHref');
+  linkList = list; box.hidden = !list; u.setAttribute('aria-expanded', String(!!list));
+  box.innerHTML = list ? wlHtml(list.items, list.sel, list.hl) : '';
+  $$('[role=option]', box).forEach((b, i) => { b.id = 'linkFind' + i; });
+  if (list && list.sel >= 0) { u.setAttribute('aria-activedescendant', 'linkFind' + list.sel); $('#linkFind' + list.sel).scrollIntoView({ block: 'nearest' }); } else u.removeAttribute('aria-activedescendant');
+}
+function linkTake(i) {
+  const it = linkList && linkList.items[i], t = $('#linkText'), u = $('#linkHref');
+  if (!it) return;
+  u.value = linkTo(it);
+  if (!t.value.trim() && !$('#linkTextField').hidden) t.value = it.head ? it.t : titleFull(it.d);
+  linkShow(null); u.focus();
+}
+$('#linkHref').addEventListener('input', () => linkShow());
+$('#linkFind').addEventListener('mousedown', e => e.preventDefault());
+$('#linkFind').addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) linkTake(+b.dataset.i); });
+$('#linkHref').addEventListener('keydown', e => {
+  if (!linkList || e.isComposing) return;
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key], n = linkList.items.length;
+  if (step) { linkList.sel = linkList.sel < 0 ? (step > 0 ? 0 : n - 1) : (linkList.sel + step + n) % n; linkShow(linkList); }
+  else if (e.key === 'Enter' && linkList.sel >= 0) linkTake(linkList.sel);
+  else if (e.key === 'Escape') linkShow(null);
+  else return;
+  e.preventDefault(); e.stopPropagation();
+});
+function linkDialog({ text, href, has, image }) {
+  const dlg = $('#linkDialog'), t = $('#linkText'), u = $('#linkHref');
+  $('#linkTextField').hidden = !!image;                 // (a picture keeps its place)
+  $('#linkTitle').textContent = has ? 'Edit link' : 'Link';
+  t.value = text; u.value = href;
+  dlg.returnValue = '';
+  dlg.showModal();
+  (text || image ? u : t).focus(); if (href) u.select();
+  linkShow(href ? null : undefined);
+  return new Promise(res => dlg.addEventListener('close', () => res(dlg.returnValue === 'ok' && u.value.trim() ? { text: image ? text : t.value, href: u.value } : null), { once: true }));
+}
+$('#linkDialog').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close('cancel'); });
+$('#linkDialog').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.target.tagName === 'INPUT') { e.preventDefault(); $('#linkDialog').close('ok'); } });
 
 /* =====================================================================
    Resizable split (fraction of the panes' width given to the editor)
@@ -7171,23 +7834,27 @@ function closeMenu() {
   document.removeEventListener('pointerdown', onOutside, true);
 }
 function onOutside(e) { if (menuEl && !menuEl.contains(e.target) && !menuEl._anchor.contains(e.target)) closeMenu(); }
-function openMenu(anchor, items) {
+// `back`: where Escape goes, instead of to the button.
+function openMenu(anchor, items, back) {
   if (menuEl && menuEl._anchor === anchor) { closeMenu(); return; }
   closeMenu();
   const m = document.createElement('div');
   m.className = 'menu'; m.setAttribute('role', 'menu');
   for (const it of items.filter(Boolean)) {
+    if (it.note) { const s = document.createElement('div'); s.className = 'menu-note'; s.textContent = it.note; m.append(s); continue; }
     if (it === '-') { const s = document.createElement('div'); s.className = 'menu-sep'; m.append(s); continue; }
     const b = document.createElement('button');
-    b.type = 'button'; b.className = 'menu-item' + (it.danger ? ' danger' : ''); b.setAttribute('role', 'menuitem');
-    b.innerHTML = `${icon(it.icon)}<span>${esc(it.label)}</span>${it.hint ? `<kbd>${esc(it.hint)}</kbd>` : ''}`;
+    b.type = 'button'; b.className = 'menu-item' + (it.danger ? ' danger' : ''); b.setAttribute('role', it.checked === undefined ? 'menuitem' : 'menuitemradio');
+    if (it.checked !== undefined) b.setAttribute('aria-checked', String(it.checked));
+    b.innerHTML = `${it.svg || icon(it.icon || (it.checked ? 'check' : 'none'))}<span>${esc(it.label)}</span>${it.checked && (it.svg || it.icon) ? icon('check') : ''}${it.hint ? `<kbd>${esc(it.hint)}</kbd>` : ''}`;
+    if (it.name) b.dataset.name = it.name;
     b.addEventListener('click', () => { closeMenu(); it.action(); });
     m.append(b);
   }
   (anchor.closest('dialog[open]') || document.body).append(m);    // a modal dialog is above everything else in the page
   const r = anchor.getBoundingClientRect(), mw = m.offsetWidth, mh = m.offsetHeight;
   let left = r.right - mw;
-  if (left < 8) left = Math.min(r.left, innerWidth - mw - 8);
+  if (left < 8 || anchor.closest('#toolbar,.callout,.v-at')) left = Math.min(r.left, innerWidth - mw - 8);
   let top = r.bottom + 6;
   if (top + mh > innerHeight - 8) top = Math.max(8, r.top - mh - 6);
   m.style.left = left + 'px'; m.style.top = top + 'px';
@@ -7198,7 +7865,7 @@ function openMenu(anchor, items) {
     const its = $$('.menu-item', m), i = its.indexOf(document.activeElement);
     if (e.key === 'ArrowDown') { e.preventDefault(); its[(i + 1) % its.length].focus(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); its[(i - 1 + its.length) % its.length].focus(); }
-    else if (e.key === 'Escape') { e.preventDefault(); closeMenu(); anchor.focus(); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeMenu(); if (back) back(); else anchor.focus(); }
     else if (e.key === 'Tab') closeMenu();
   });
   m.querySelector('.menu-item').focus({ preventScroll: true });
@@ -7230,6 +7897,10 @@ const SHORTCUTS = [
   ['Duplicate line', combo('shift', 'alt', '↓')], ['Wrap a selection in * _ ` ~ = " [ ( {', 'type the character'],
   ['Copy as rich text (the selection, else the document)', combo('mod', 'shift', 'C')],
   ['Leave the editor with Tab', 'Esc, then Tab'],
+  ['Visual view: open the source of the selected diagram or embedded page, or of the footnote at the cursor', combo('mod', 'Enter')],
+  ['Visual view: go on below a table or code block', combo('mod', 'Enter')],
+  ['Visual view: to the buttons of the selected text, or of the table, link or picture at the cursor', 'Esc, then Tab'],
+  ['Visual view: to the buttons of the picture beside the cursor', combo('mod', 'Enter')], ['Visual view: menu for this spot', combo('shift', 'F10')],
   ['Image viewer (click an image in the preview): zoom, fit, previous / next', '+ / − / 0, ← / →'],
   ['Find', combo('mod', 'F')], ['Replace', isMac ? combo('mod', 'alt', 'F') : combo('mod', 'H')], ['Next / previous match', 'Enter / ' + combo('shift', 'Enter')],
   ['Replace all (in replace field)', combo('mod', 'alt', 'Enter')],
@@ -7257,13 +7928,14 @@ $('#keysDialog').addEventListener('click', e => { if (e.target === e.currentTarg
    Wiring
    ===================================================================== */
 const TB_TITLES = {
-  heading: 'Heading (cycles H1–H3)', bold: `Bold (${combo('mod', 'B')})`, italic: `Italic (${combo('mod', 'I')})`,
+  heading: 'Heading', bold: `Bold (${combo('mod', 'B')})`, italic: `Italic (${combo('mod', 'I')})`,
   strike: `Strikethrough (${combo('mod', 'shift', 'X')})`, quote: `Quote (${combo('mod', 'shift', '.')})`,
-  ul: `Bulleted list (${combo('mod', 'shift', '8')})`, ol: `Numbered list (${combo('mod', 'shift', '7')})`,
+  callout: 'Note (a tip, a warning …)', ul: `Bulleted list (${combo('mod', 'shift', '8')})`, ol: `Numbered list (${combo('mod', 'shift', '7')})`,
   task: `Task list (${combo('mod', 'shift', '9')})`, indent: `Indent (${combo('mod', ']')})`, outdent: `Outdent (${combo('mod', '[')})`, code: `Inline code (${combo('mod', 'E')})`,
   codeblock: `Code block (${combo('mod', 'alt', 'C')})`, link: `Link (${combo('mod', 'K')})`, image: 'Image (upload, paste or drop one too)', table: 'Table', diagram: 'Diagram (Mermaid flowchart, sequence, state, class, ER or pie)', hr: 'Divider',
   formatDoc: `Format document: align tables, tidy spacing and diagrams (${combo('shift', 'alt', 'F')})`,
 };
+for (const b of visualText.querySelectorAll('[data-pick]')) b.title = { ...TB_TITLES, highlight: `Highlight (${combo('mod', 'shift', 'H')})`, type: b.title }[b.dataset.pick];
 $$('#toolbar [data-cmd]').forEach(b => { b.title = TB_TITLES[b.dataset.cmd] || ''; });
 $('#focusBtn').title = `Focus mode (${combo('mod', 'shift', 'F')})`;
 $('#presentBtn').title = 'Present as slides';
@@ -7277,21 +7949,19 @@ $('#toolbar').addEventListener('mousedown', e => { if (e.target.closest('[data-c
 $('#toolbar').addEventListener('click', e => {
   const b = e.target.closest('[data-cmd]');
   if (!b) return;
+  if (b.dataset.cmd === 'heading') { if (active && app.dataset.view !== 'preview') headingMenu(b); return; }
+  if (b.dataset.cmd === 'callout') { if (active && app.dataset.view !== 'preview') noteMenu(b); return; }
+  if (b.dataset.cmd === 'image' && active && app.dataset.view === 'visual') { askPictures(); return; }
   if (b.dataset.cmd === 'image' && active && app.dataset.view !== 'preview') {
     openMenu(b, [
-      { label: 'Upload image…', icon: 'upload', action: () => $('#imgInput').click() },
+      { label: 'Upload image…', icon: 'upload', action: () => askPictures() },
       { label: 'Image from a URL', icon: 'link', action: () => runCmd('image') },
     ]);
     return;
   }
   if (b.dataset.cmd === 'diagram' && active && app.dataset.view !== 'preview') {
     openMenu(b, [
-      { label: 'Flowchart', icon: 'diagram', action: () => insertDiagram('flowchart') },
-      { label: 'Sequence diagram', icon: 'diagram', action: () => insertDiagram('sequence') },
-      { label: 'State diagram', icon: 'diagram', action: () => insertDiagram('state') },
-      { label: 'Class diagram', icon: 'diagram', action: () => insertDiagram('class') },
-      { label: 'ER diagram', icon: 'diagram', action: () => insertDiagram('er') },
-      { label: 'Pie chart', icon: 'diagram', action: () => insertDiagram('pie') },
+      ...MD_MERMAID.map(([k, label]) => ({ label, icon: 'diagram', action: () => insertDiagram(k) })),
       '-',
       { label: 'Mermaid guide', icon: 'search', action: showMermaidRef },
     ]);
@@ -7736,6 +8406,7 @@ function presPick(outs, text, rel) {
 // The document line to present from: the caret's in the editor (Edit and Split views), else the
 // first preview block in view.
 function presentLine() {
+  if (effView() === 'visual') return visPart.line() ?? vis.line();
   if (effView() !== 'preview') {
     const k = lineOf(editor.value, editor.selectionStart);
     return hasFolds(editor.value) ? viewStarts().starts[k] : k;
@@ -7796,7 +8467,7 @@ function presEnd() {
   document.removeEventListener('fullscreenchange', presFsChange);
   if (document.fullscreenElement === el) document.exitFullscreen().catch(() => {});
   el.remove();
-  if (effView() !== 'preview') editor.focus({ preventScroll: true });
+  focusDoc();
 }
 function presFsChange() { if (pres && !document.fullscreenElement) presEnd(); else presFit(); }
 // A slide's box, not yet in the stage: parsed, diagrams drawn and sized up, pictures resolved.
@@ -7939,6 +8610,7 @@ window.mdBack = () => {
     if (!ev.defaultPrevented && d.open) d.close();
     return true;
   }
+  if (visPart.isOpen()) { visPart.close(true); return true; }
   if (find.open) { closeFind(); return true; }
   if (app.classList.contains('sb-open')) { closeDrawer(); return true; }
   if (focusOn) { setFocus(false); return true; }
@@ -7950,10 +8622,10 @@ document.addEventListener('keydown', e => {
   if (!e.ctrlKey && !e.metaKey && e.altKey && e.shiftKey && e.code === 'KeyF' && !e.defaultPrevented && !isTyping(e.target) && !document.querySelector('dialog[open]')) {
     e.preventDefault(); closeMenu(); formatAnywhere(); return;
   }
-  if (e.key === 'F5' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && active && !pres && !document.querySelector('dialog[open]') && !(isTyping(e.target) && e.target !== editor)) {
+  if (e.key === 'F5' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && active && !pres && !document.querySelector('dialog[open]') && !(isTyping(e.target) && !hasDoc(e.target))) {
     e.preventDefault(); closeMenu(); presentHere(); return;
   }
-  if (e.key === 'F2' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !document.querySelector('dialog[open]') && !(isTyping(e.target) && e.target !== editor)) {
+  if (e.key === 'F2' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !document.querySelector('dialog[open]') && !(isTyping(e.target) && !hasDoc(e.target))) {
     const row = document.activeElement && docList.contains(document.activeElement) && document.activeElement.closest('.doc:not(.trashed), .folder');
     if (row && row.dataset.fid) { e.preventDefault(); renameFolder(row.dataset.fid); return; }
     const id = row ? row.dataset.id : active && active.id;
@@ -7969,7 +8641,7 @@ document.addEventListener('keydown', e => {
   if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !pres && !document.querySelector('dialog[open]')) {
     e.preventDefault(); closeMenu(); stepTab(e.key === 'ArrowLeft' ? -1 : 1); return;
   }
-  const mod = e.metaKey || e.ctrlKey;
+  const mod = (e.metaKey || e.ctrlKey) && !altGr(e, isMac);
   if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); if (active) { saveDocsNow(); toast('Saved'); } return; }
   // Quick switcher replaces the browser's Print (still in the ⋯ menu); with Shift it opens on commands.
   if (mod && !e.altKey && e.code === 'KeyP') { e.preventDefault(); if (qsDlg.open) qsDlg.close(); else openSwitcher(e.shiftKey ? '>' : ''); return; }
@@ -7986,8 +8658,8 @@ document.addEventListener('keydown', e => {
     e.preventDefault();
     if (!active) return;
     if (focusOn) { focusToggleView(); return; }
-    if (effView() === 'preview') setView(narrowMQ.matches ? 'edit' : (settings.lastView || 'split'));
-    else { if (!narrowMQ.matches) settings.lastView = settings.view; setView('preview'); }
+    if (effView() === 'preview') setView(narrowMQ.matches ? settings.lastMobileView || 'edit' : (settings.lastView || 'split'));
+    else { if (narrowMQ.matches) settings.lastMobileView = effView(); else settings.lastView = settings.view; setView('preview'); }
     return;
   }
   if (e.key === '/' && !mod && !e.altKey && !isTyping(e.target) && !document.querySelector('dialog[open]')) {

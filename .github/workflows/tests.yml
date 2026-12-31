@@ -46,7 +46,28 @@ jobs:
         if: matrix.python == '3.14t'
         run: python -c "import sys, playwright.sync_api; assert not sys._is_gil_enabled()"
       - name: Browser tests
-        run: python -m unittest app.tests.test_browser app.tests.test_standalone app.tests.test_features
+        run: python -m unittest app.tests.test_browser app.tests.test_standalone app.tests.test_features app.tests.test_visual app.tests.test_visual_view app.tests.test_visual_blocks app.tests.test_visual_tables app.tests.test_visual_parts app.tests.test_visual_app app.tests.test_visual_release app.tests.test_visual_edges app.tests.test_visual_tools
+
+  # Typing in the rendered page depends on the browser more than anything else here.
+  visual:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Playwright (a test-only dependency)
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps ${{ matrix.browser }}
+      - name: The Visual view
+        env:
+          DE_BROWSER: ${{ matrix.browser }}
+        run: python -m unittest -v app.tests.test_visual app.tests.test_visual_view app.tests.test_visual_blocks app.tests.test_visual_tables app.tests.test_visual_parts app.tests.test_visual_app app.tests.test_visual_release app.tests.test_visual_edges app.tests.test_visual_tools
 
   docker:
     runs-on: ubuntu-latest

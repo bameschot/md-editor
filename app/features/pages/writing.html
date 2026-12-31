@@ -1,14 +1,29 @@
 title: Writing in Docs editor
 nav: Writing
-description: Suggestions while you type, diagrams drawn as you write them, paste from Word and Google Docs, links that survive renames, slides and exports.
+description: Type in the finished page or in Markdown, with suggestions while you type, diagrams drawn as you write them, paste from Word and Google Docs, links that survive renames, slides and exports.
 ---
 <div class="f-top"><div class="f-wrap">
   <h1>Write the page. The editor minds the Markdown.</h1>
-  <p class="f-lead">You write plain text that stays readable anywhere. The editor suggests what fits, colours it, tidies it and shows the finished page beside it.</p>
-  <ul class="f-jump"><li><a href="#suggestions">Suggestions</a></li><li><a href="#diagrams">Diagrams</a></li><li><a href="#everyday">Everyday work</a></li><li><a href="#links">Links</a></li><li><a href="#slides">Slides</a></li><li><a href="#sharing">Sharing</a></li></ul>
+  <p class="f-lead">Type in the finished page, as in Word, or in plain text with the result beside it. Either way it is saved as text that stays readable anywhere.</p>
+  <ul class="f-jump"><li><a href="#visual">Visual</a></li><li><a href="#suggestions">Suggestions</a></li><li><a href="#diagrams">Diagrams</a></li><li><a href="#everyday">Everyday work</a></li><li><a href="#links">Links</a></li><li><a href="#slides">Slides</a></li><li><a href="#sharing">Sharing</a></li></ul>
 </div></div>
 
-<section class="f-part" id="suggestions"><div class="f-wrap f-row">
+<section class="f-part" id="visual"><div class="f-wrap f-row">
+  <div class="f-say">
+    <h2>Type in the page itself</h2>
+    <p>The Visual view is the finished page, with a caret in it. There is no Markdown to see, and nobody has to learn it.</p>
+    <ul class="f-points">
+      <li>{{icon:check}}<span>Headings, lists, tasks, callouts, code and links, from the toolbar, the keyboard or <kbd>/</kbd></span></li>
+      <li>{{icon:auto}}<span>Tables with buttons to add, move and align rows and columns</span></li>
+      <li>{{icon:graph}}<span>Click a diagram to change it, and watch it being drawn</span></li>
+      <li>{{icon:history}}<span>Only what you change is rewritten, so the page’s history stays easy to read</span></li>
+    </ul>
+    <a class="f-more" href="../using/visual-view.html">The Visual view, in the documentation</a>
+  </div>
+  {{shot:visual|The Visual view: the finished page being edited, with the buttons for rows and columns above its table}}
+</div></section>
+
+<section class="f-part side" id="suggestions"><div class="f-wrap f-row flip">
   <div class="f-say">
     <h2>Suggestions where you need them</h2>
     <p>Nobody has to learn Markdown first. The editor offers what fits the spot you are at.</p>
@@ -23,7 +38,7 @@ description: Suggestions while you type, diagrams drawn as you write them, paste
   {{shot:commands|Typing /ta in a page: a small list offers a task list, a table and a table of contents}}
 </div></section>
 
-<section class="f-part side" id="diagrams"><div class="f-wrap f-row flip">
+<section class="f-part" id="diagrams"><div class="f-wrap f-row">
   <div class="f-say">
     <h2>Diagrams you can change next year</h2>
     <p>A diagram is a few lines of Mermaid text in the page. It has a history like the rest of the page, and nobody has to find the file it was drawn in.</p>
@@ -38,7 +53,7 @@ description: Suggestions while you type, diagrams drawn as you write them, paste
   {{shot:diagram|A state diagram being written, with its drawing in a floating preview}}
 </div></section>
 
-<section class="f-part" id="everyday"><div class="f-wrap">
+<section class="f-part side" id="everyday"><div class="f-wrap">
   <div class="f-intro"><h2>Everyday work, made short</h2></div>
   <div class="f-grid">
     <div><h3>Paste from anywhere</h3><p>Text from Word, Google Docs or a web page arrives as clean Markdown, with its headings, lists and tables.</p></div>
@@ -56,7 +71,7 @@ description: Suggestions while you type, diagrams drawn as you write them, paste
   </div>
 </div></section>
 
-<section class="f-part side" id="links"><div class="f-wrap f-row">
+<section class="f-part" id="links"><div class="f-wrap f-row">
   <div class="f-say">
     <h2>Links that survive a tidy-up</h2>
     <p>Rename a page or move a whole folder, and every link to it is rewritten in the same commit. So are the moved page’s own links and pictures.</p>
@@ -66,7 +81,7 @@ description: Suggestions while you type, diagrams drawn as you write them, paste
   {{shot:graph|The link graph: pages as dots, the links between them as lines, one page on its own}}
 </div></section>
 
-<section class="f-part" id="slides"><div class="f-wrap f-row flip">
+<section class="f-part side" id="slides"><div class="f-wrap f-row flip">
   <div class="f-say">
     <h2>The page is also the presentation</h2>
     <p>Press Present and the page becomes slides: one for each main heading, or wherever you put a dividing line. Diagrams, tables and code come along, and long ones run on over the next slide.</p>
@@ -76,7 +91,7 @@ description: Suggestions while you type, diagrams drawn as you write them, paste
   {{shot:slides|The same page as a slide: The pipeline, with its flowchart large on the screen}}
 </div></section>
 
-<section class="f-part side" id="sharing"><div class="f-wrap">
+<section class="f-part" id="sharing"><div class="f-wrap">
   <div class="f-intro"><h2>For people who don’t have the editor</h2><p>Take a page, a few pages or everything with you.</p></div>
   <div class="f-grid">
     <div><h3>One HTML file</h3><p>The page with its pictures and diagrams inside it, a table of contents, search, and a light and dark theme.</p></div>

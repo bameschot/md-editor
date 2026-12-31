@@ -89,6 +89,12 @@ class BuildTest(unittest.TestCase):
                     if n:
                         self.assertIn(n, exported[mod], f"{f.name} imports {n} from {mod}")
 
+    def test_the_editor_names_the_visual_views_modules(self):
+        """editor.js names them all, so they load in one go and not one after another."""
+        named = {a or b for a, b in bs.IMPORT.findall((bs.EDITOR / "editor.js").read_text())}
+        own = {p.name for p in bs.EDITOR.glob("v*.js")} | {"mdwrite.js", "frontmatter.js"}
+        self.assertEqual({n for n in own if f"./{n}" not in named}, set())
+
     def test_never_replaces_a_folder_it_did_not_make(self):
         self.out.mkdir()
         (self.out / "notes.txt").write_text("mine")

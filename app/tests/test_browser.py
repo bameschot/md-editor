@@ -7,6 +7,7 @@
 import os
 import re
 import unittest
+from pathlib import Path
 
 from app.tests.support import Running, make_config, tempdir
 
@@ -391,6 +392,32 @@ class SiteUITest(BrowserTest):
         p.keyboard.press("Enter")
         expect(p.locator(".site-results li")).to_have_count(1)
         expect(p.locator(".site-results .draft-dot")).to_have_count(1)
+        self.assertEqual(self.problems, [])
+
+    def test_edit_in_the_visual_view(self):
+        self.visit("ann")
+        p = self.page
+        p.goto(self.base + "/docs/ops/deploy")
+        expect(p.locator(".site-doc h1")).to_have_text("Deploying")
+        p.keyboard.press("e")
+        expect(p.locator("#docName")).to_have_text("Deploying")
+        was = p.locator("#editor").input_value()
+        p.locator('.seg [data-view="visual"]').click()
+        p.locator("#visual h1").click()
+        p.keyboard.press("End")
+        p.keyboard.type(" safely")
+        expect(p.locator("#editor")).to_have_value(was.replace("# Deploying", "# Deploying safely", 1))      # (the field gets it a moment later)
+        # The buttons at the top fit on every screen (Done and the menu come last).
+        size = p.viewport_size
+        for width in (900, 768, 761, 760, 481, 480, 390, 360, 320):
+            p.set_viewport_size({"width": width, "height": 700})
+            self.assertLessEqual(p.evaluate("Math.max(document.documentElement.scrollWidth, document.querySelector('#moreBtn').getBoundingClientRect().right)"), width, width)
+            expect(p.locator('.seg [data-view="visual"]')).to_be_visible()
+        p.set_viewport_size(size)
+        p.locator("#doneBtn").click()
+        expect(p.locator(".site-doc h1")).to_have_text("Deploying safely")
+        expect(p.locator(".site-draft")).to_be_visible()
+        self.assertEqual(Path(self.work("ann"), "ops/deploy.md").read_text(), was.replace("# Deploying", "# Deploying safely", 1))
         self.assertEqual(self.problems, [])
 
     def move(self, old, new, message="Tidy up", who="Cy"):

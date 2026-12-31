@@ -25,6 +25,7 @@
     <symbol id="i-indent" viewBox="0 0 24 24"><path d="M4 5h16M11.5 10h8.5M11.5 14h8.5M4 19h16M4.5 9l3.5 3-3.5 3"/></symbol>
     <symbol id="i-outdent" viewBox="0 0 24 24"><path d="M4 5h16M11.5 10h8.5M11.5 14h8.5M4 19h16M8 9l-3.5 3L8 15"/></symbol>
     <symbol id="i-quote" viewBox="0 0 24 24"><path d="M5 5v14M10 8h9M10 12h9M10 16h6"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11.2v5"/><circle cx="12" cy="7.9" r="1.1" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-ul" viewBox="0 0 24 24"><circle cx="5" cy="6.5" r="1.1" fill="currentColor"/><circle cx="5" cy="12" r="1.1" fill="currentColor"/><circle cx="5" cy="17.5" r="1.1" fill="currentColor"/><path d="M9.5 6.5H20M9.5 12H20M9.5 17.5H20"/></symbol>
     <symbol id="i-ol" viewBox="0 0 24 24"><path d="M10.5 6.5H20M10.5 12H20M10.5 17.5H20M4.2 4.8h1.3v4M3.9 8.8h3M3.8 14.3c.3-.6.9-.9 1.6-.9.8 0 1.4.5 1.4 1.2 0 1.3-3 1.8-3 3.6h3.1" stroke-width="1.5"/></symbol>
     <symbol id="i-task" viewBox="0 0 24 24"><rect x="3.5" y="4" width="6" height="6" rx="1.5"/><path d="m5 7 1.2 1.2L8.3 6"/><rect x="3.5" y="14" width="6" height="6" rx="1.5"/><path d="M13 7h7.5M13 17h7.5"/></symbol>
@@ -138,7 +139,8 @@
         <div class="doc-sub" id="docSub"></div>
       </div>
       <div class="seg" role="group" aria-label="View mode">
-        <button type="button" data-view="edit" aria-pressed="false">Edit</button>
+        <button type="button" data-view="visual" aria-pressed="false">Visual</button>
+        <button type="button" data-view="edit" aria-pressed="false" title="Markdown"><span>Markdown</span><svg class="ic"><use href="#i-code"/></svg></button>
         <button type="button" data-view="split" class="seg-split" aria-pressed="true">Split</button>
         <button type="button" data-view="preview" aria-pressed="false">Preview</button>
       </div>
@@ -156,12 +158,13 @@
     </div>
 
     <div class="toolbar" id="toolbar" role="toolbar" aria-label="Formatting">
-      <button class="icon-btn tb-h" type="button" data-cmd="heading" aria-label="Heading">H</button>
+      <button class="icon-btn tb-h" type="button" data-cmd="heading" aria-label="Heading" aria-haspopup="menu">H</button>
       <button class="icon-btn" type="button" data-cmd="bold" aria-label="Bold"><svg class="ic"><use href="#i-bold"/></svg></button>
       <button class="icon-btn" type="button" data-cmd="italic" aria-label="Italic"><svg class="ic"><use href="#i-italic"/></svg></button>
       <button class="icon-btn" type="button" data-cmd="strike" aria-label="Strikethrough"><svg class="ic"><use href="#i-strike"/></svg></button>
       <span class="sep"></span>
       <button class="icon-btn" type="button" data-cmd="quote" aria-label="Quote"><svg class="ic"><use href="#i-quote"/></svg></button>
+      <button class="icon-btn" type="button" data-cmd="callout" aria-label="Note" aria-haspopup="menu"><svg class="ic"><use href="#i-note"/></svg></button>
       <button class="icon-btn" type="button" data-cmd="ul" aria-label="Bulleted list"><svg class="ic"><use href="#i-ul"/></svg></button>
       <button class="icon-btn" type="button" data-cmd="ol" aria-label="Numbered list"><svg class="ic"><use href="#i-ol"/></svg></button>
       <button class="icon-btn" type="button" data-cmd="task" aria-label="Task list"><svg class="ic"><use href="#i-task"/></svg></button>
@@ -214,6 +217,16 @@
       <div class="splitter" id="splitter" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="editorPane"
         aria-label="Resize editor and preview" aria-valuemin="20" aria-valuemax="80" aria-valuenow="50"
         title="Drag to resize · double-click to reset"></div>
+      <section class="pane pane-visual" id="visualPane" aria-label="Visual editor">
+        <section class="v-details" id="visualDetails" aria-label="Page details" hidden><button type="button" class="v-details-head" aria-expanded="false" aria-controls="visualDetailsBody"><svg class="ic"><use href="#i-chev"/></svg><span>Page details</span><span class="v-details-sum"></span></button><div class="v-details-body" id="visualDetailsBody" hidden></div></section>
+        <div class="md" id="visual" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Document" aria-describedby="visualHelp" spellcheck="true"></div>
+        <p id="visualHelp" hidden>The finished page, to type in. The arrow keys also select diagrams and other parts; Control or Command and Enter opens the source of the one selected. Escape, then Tab, leaves the text, first for the buttons of the selected text or picture, or of the table or link you are in. Shift and F10 opens a menu with what can be done here.</p><p class="v-said" id="visualSaid" role="status"></p>
+        <div class="v-ask" id="visualAsk" role="listbox" aria-label="Suggestions" hidden></div><datalist id="visualLangs"></datalist>
+        <div class="v-link v-pick" id="visualText" role="toolbar" aria-label="Selected text" hidden><button type="button" data-pick="bold" aria-label="Bold" title="Bold"><svg class="ic"><use href="#i-bold"/></svg></button><button type="button" data-pick="italic" aria-label="Italic" title="Italic"><svg class="ic"><use href="#i-italic"/></svg></button><button type="button" data-pick="highlight" aria-label="Highlight" title="Highlight"><span class="v-mark">A</span></button><button type="button" data-pick="code" aria-label="Inline code" title="Inline code"><svg class="ic"><use href="#i-code"/></svg></button><button type="button" data-pick="link" aria-label="Link" title="Link"><svg class="ic"><use href="#i-link"/></svg></button><button type="button" data-pick="type" aria-haspopup="menu" aria-expanded="false" title="Heading, list or quote">Turn into</button></div>
+        <div class="v-link v-pick" id="visualImage" role="toolbar" aria-label="Picture" hidden><button type="button" data-pic="describe">Description</button><button type="button" data-pic="replace" aria-haspopup="menu" aria-expanded="false">Replace</button><button type="button" data-pic="link">Link</button><button type="button" data-pic="remove">Remove</button></div>
+        <div class="v-link" id="visualLink" role="group" aria-label="Link" hidden><button type="button" data-link="open"></button><button type="button" data-link="edit">Edit</button><button type="button" data-link="remove">Remove</button></div>
+        <div class="v-link v-table" id="visualTable" role="group" aria-label="Table" hidden><button type="button" data-table="row" aria-haspopup="menu" aria-expanded="false">Row</button><button type="button" data-table="col" aria-haspopup="menu" aria-expanded="false">Column</button><button type="button" data-table="delete" aria-label="Delete table" title="Delete table"><svg class="ic"><use href="#i-trash"/></svg></button></div>
+      </section>
       <section class="pane pane-preview" id="previewPane" aria-label="Preview">
         <div class="remote-bar" id="remoteBar" role="status" hidden><svg class="ic"><use href="#i-image"/></svg><span id="remoteMsg"></span><button type="button" class="btn" id="remoteLoad">Load remote images</button></div>
         <article class="md" id="preview"></article>
@@ -263,6 +276,21 @@
       <div class="dlg-actions">
         <button class="btn" value="cancel" type="submit" formnovalidate>Cancel</button>
         <button class="btn primary" value="ok" type="submit" id="promptOk"></button>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="linkDialog" aria-labelledby="linkTitle">
+  <form method="dialog">
+    <div class="dlg-head"><h2 id="linkTitle">Link</h2></div>
+    <div class="dlg-body">
+      <label class="link-field" id="linkTextField">Text<input class="prompt-field" id="linkText" type="text" autocomplete="off"></label>
+      <label class="link-field">Page or address<input class="prompt-field" id="linkHref" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Name of a page, or https://…" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="linkFind"></label>
+      <div class="link-find" id="linkFind" role="listbox" aria-label="Pages and headings" hidden></div>
+      <div class="dlg-actions">
+        <button class="btn" value="cancel" type="submit" formnovalidate>Cancel</button>
+        <button class="btn primary" value="ok" type="submit" id="linkOk">Save</button>
       </div>
     </div>
   </form>
@@ -1852,7 +1880,7 @@ A picture whose file is not where the link points (another letter case, or a doc
 
 ### Callouts
 
-A quote whose first line is one of these five becomes a coloured box. Text after it replaces the title.
+A quote whose first line is one of these five becomes a coloured box. Text after it replaces the title. The toolbar's **Note** button makes one of what is selected, or changes its type.
 
 ```example
 > [!NOTE]
@@ -2067,7 +2095,7 @@ The visible document starts here.
 
 - **/** at the start of a line, after a list or quote marker, or after a space opens the commands: headings, lists, quote, divider, table, code block, a diagram of each type, link, image, front matter, table of contents, callouts, a definition list, bold, italic, strikethrough, inline code, highlight, today's date, now, and a link to a document. Type to narrow it (`/tab`, `/h2`, `/note`).
 - At the start of a line, `#` offers the heading levels, `-` `*` `+` bullets, tasks and dividers, `>` quotes and callouts, `|` the rows of a table, and `` ` `` a code block or diagram (`~` a code block).
-- After an opening fence, the languages: picking one closes the fence.
+- After an opening fence, the languages: picking one closes the fence. After `mermaid`, the types of diagram, each with an example.
 - **Ctrl+Space** (**⌥Space** on a Mac; **Alt+Esc** / ⌥Esc also works) shows what fits at the caret. **Tab** or **Enter** accepts, **Shift+Enter** closes the list and starts a new line, **Esc** closes it.
 
 ### Pasting
