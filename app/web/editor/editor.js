@@ -6121,10 +6121,10 @@ function replacementFor(mt, text) {
 function revealMatch() {
   const m = find.matches[find.cur];
   if (!m) return;
-  if (effView() === 'visual') { vis.find.show(m, findEl.offsetHeight + 26); return; }
+  if (effView() === 'visual') { vis.find.show(m, findEl.offsetTop + findEl.offsetHeight + 16); return; }
   editor.setSelectionRange(m.s, m.e);
   const y = offsetY(editor.value, m.s), lh = parseFloat(getComputedStyle(editor).lineHeight) || 25;
-  const top = edScroll.scrollTop + findEl.offsetHeight + 16, bottom = edScroll.scrollTop + edScroll.clientHeight - lh - 16;
+  const top = edScroll.scrollTop + findEl.offsetTop + findEl.offsetHeight + 6, bottom = edScroll.scrollTop + edScroll.clientHeight - lh - 16;
   if (y < top || y > bottom) edScroll.scrollTop = Math.max(0, Math.round(y - edScroll.clientHeight / 3));
 }
 function refreshFind(reveal) {
@@ -6267,7 +6267,7 @@ let visFindRaf = 0;
 function findPlace() {
   const to = effView() === 'visual' ? panesEl : editorPane;
   if (findEl.parentNode !== to) to.prepend(findEl);
-  const room = to === panesEl && !findEl.hidden ? findEl.offsetHeight + 12 : 0, had = parseFloat(visualPane.style.paddingTop) || 0;
+  const room = to === panesEl && !findEl.hidden ? findEl.offsetTop + findEl.offsetHeight + 2 : 0, had = parseFloat(visualPane.style.paddingTop) || 0;
   if (room === had) return;
   const top = visualPane.scrollTop;
   visualPane.style.paddingTop = room ? room + 'px' : '';
@@ -7060,6 +7060,7 @@ function applyView() {
   if (v !== 'edit' && v !== 'visual' && previewStale) renderPreview();
   if (v === 'visual') visFollow(); else if (v !== 'preview') visToEditor();
   vis.mark(v === 'visual' && focusOn);
+  if (find.open) findPlace();
   if (was !== v) { if (find.open && v === 'preview') closeFind(false); findPlace(); find.pos = v === 'visual' ? null : editor.selectionStart; find.text = null; if (find.open && v !== 'visual') renderEditorHL(); visFind(true); }
   if (was !== v) visToolbar();
   $$('.seg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === v)));

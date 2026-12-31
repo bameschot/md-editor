@@ -561,6 +561,7 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 .focus-exit:hover,.focus-exit:focus-visible{opacity:1;background:var(--hover);color:var(--text)}
 .focus-exit .ic{width:15px;height:15px}
 .app.focus .focus-exit{display:inline-flex}
+.app.focus .panes .find{top:calc(50px + env(safe-area-inset-top))}
 .toolbar .tb-end{margin-left:auto}
 
 /* Find & replace bar (floats over the editor's top-right corner) */
