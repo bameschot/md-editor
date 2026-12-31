@@ -10,7 +10,7 @@ The repository stays the product. It is folders of `.md` files and pictures that
 ## What you can do with it
 
 - **Read** the repository as a site with navigation, a table of contents on each page, search, tags, and a list of the pages that link to each one. See [Reading the site](using/reading-the-site.md).
-- **Write** with a Markdown editor that completes as you type, formats tables, pastes from Word and Google Docs, and draws [Mermaid diagrams](using/diagrams.md) offline. See [Writing and editing](using/writing.md).
+- **Write** in the finished page, as in Word ([the Visual view](using/visual-view.md)), or with a Markdown editor that completes as you type, formats tables, pastes from Word and Google Docs, and draws [Mermaid diagrams](using/diagrams.md) offline. See [Writing and editing](using/writing.md).
 - **Present** any page as slides, or write without distractions in focus mode. See [Presenting and focus mode](using/presenting-and-focus.md).
 - **Work with git without typing git**: automatic commits, a draft branch per person, updates from `main`, a conflict view that works by Markdown block, page history, and one-click publishing through a pull request. See [Working with git](git/README.md).
 - **Share** pages as HTML, PDF or Markdown, or the whole site as static pages with search. See [Exporting, printing and sharing](using/export-and-print.md).

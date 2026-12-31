@@ -25,7 +25,7 @@ ES modules that the server serves as they are, with no build step:
 | `htmlexport.js` | md-editor's HTML export stylesheet and overview, shared with the site export, plus the search every HTML export carries (one source: the page's script is written out from its functions) |
 | `zip.js` | md-editor's ZIP writer, shared with the site export |
 | `mdwrite.js` | new: Markdown from rendered blocks, the way back from `md.js`. For the Visual view |
-| `visual.js` | new: the Visual view, the rendered page typed in (WYSIWYG). Being built: hidden until an address with `?visual` turns it on in that browser (`?visual=off` turns it off) |
+| `visual.js` | new: the Visual view, the rendered page typed in (WYSIWYG). |
 | `vstruct.js` | new: the lines one types in in the Visual view, and the lists, quotes, callouts, code blocks and tables around them: finding, making, moving, joining |
 | `vtable.js` | new: the Visual view's tables: cells, and adding, moving, removing and aligning rows and columns |
 | `vpanels.js` | new: the Visual view's boxes: the source of a diagram, embedded page, definition list or footnote under it, and the page's details above the page |
@@ -88,15 +88,15 @@ Run from the repo root, it would overwrite these files, so it is a record now: c
   text is parsed again and must show what was asked for; if none does, the answer is `null` and the source
   must stay as it is. Refused are marks that touch each other in long chains (`**a***b***c**`), and
   blocks holding something they don't show (a link definition, cells past a table's last column).
-- **The Visual view** (`visual.js`, wired up in `editor.js` under "The Visual view"). A fourth view, not
-  offered yet. The Markdown text stays the document and the textarea always holds it, so saving, history,
+- **The Visual view** (`visual.js`, wired up in `editor.js` under "The Visual view"). A fourth view. The Markdown text stays the document and the textarea always holds it, so saving, history,
   the outline and the commands don't know the difference; every change of the page is written into the text
   at once, only where it changed. One types in lines (`vstruct.js`): paragraphs and headings, also in lists,
   quotes and callouts, a callout's title, code, and a table's cells. What isn't typed in is shown as in the
   preview, and a click opens its source. The browser types and composes inside a line by itself; what crosses lines is
   done in `beforeinput`. Typed Markdown becomes what it means, as a step of its own: Undo or Backspace right
   after it gives back what was typed. A block that can't be written so that it reads back the same is shown,
-  not edited. It has its own undo; when the Markdown is shown again, all of it is one step of the textarea's
+  not edited. The arrow keys select what isn't typed in on their way past it (`past()`), so that all of it can be
+  reached without a mouse. It has its own undo; when the Markdown is shown again, all of it is one step of the textarea's
   undo.
 - **Tables in the Visual view.** A change goes into the source cell by cell (`carryTable()` in `mdwrite.js`): the
   other cells, the spaces around them and rows without outer bars stay as they were written. In a table written

@@ -4,13 +4,13 @@ tags: [editor]
 ---
 # Writing and editing
 
-The editor is a Markdown editor built for documentation. You write plain Markdown; the editor colours it as you type, suggests what fits, and shows the result beside it.
+The editor is a Markdown editor built for documentation. You write plain Markdown; the editor colours it as you type, suggests what fits, and shows the result beside it. Or you type in the finished page, in the [Visual view](visual-view.md), and never see the Markdown.
 
 ## The layout
 
 - **The sidebar** on the left lists the repository's pages and folders. Pin the ones you use most (right-click, **Pin to top**) and drag them into order; sort the rest by last edited, date created or title; filter by tag. The **Outline** tab lists the headings of the open page. Drag the sidebar's edge to resize it.
 - **Tabs** above the editor hold the open pages. A click in the sidebar opens a *preview* tab (in italics) that the next click replaces; edit it, or double-click it, to keep it. Tabs, the open page and folded folders come back after a reload.
-- **Edit, Split and Preview** at the top right show the Markdown, both side by side (scrolling together), or the rendered page. Ticking a task box in the preview ticks it in the text.
+- **Visual, Markdown, Split and Preview** at the top right change the view. [Visual](visual-view.md) is the finished page, to type in. Markdown is the source, Split shows source and result side by side (scrolling together), and Preview is the rendered page to look at. Ticking a task box in the preview ticks it in the text.
 - **The status line** under the editor counts words and characters and estimates the reading time. A **word goal** (⋯ menu, **Set word goal…**) shows your progress towards a length.
 
 ## Suggestions while you type

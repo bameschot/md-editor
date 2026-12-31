@@ -1,5 +1,5 @@
 ---
-order: 7
+order: 8
 tags: [editor]
 ---
 # Keyboard shortcuts
@@ -47,6 +47,18 @@ On a Mac, Ctrl is ⌘ and Alt is ⌥, except where a Mac key is given. The edito
 | Insert commands | `/` at a line start or after a space |
 | Link to a page | `[[` |
 | Leave the editor with Tab | Esc, then Tab |
+
+## In the Visual view
+
+Formatting, lists, find, pages and views work as above. Moving and duplicating lines, folding, and formatting a table or the page are only in the Markdown and Split views. Only here:
+
+| Does | Keys |
+|---|---|
+| Open the source of the selected diagram or embedded page, or of the footnote at the caret | Ctrl+Enter |
+| Close that source | Esc |
+| Go on below a table or code block | Ctrl+Enter |
+| Next row of a table | Enter |
+| To the bar of the table or link at the caret, and back | Esc, then Tab; Esc |
 
 ## Find
 

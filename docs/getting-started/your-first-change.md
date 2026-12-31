@@ -11,7 +11,7 @@ Opening the editor shows the repository as a documentation site. Use the navigat
 
 ## 2. Edit it
 
-Press **Edit** at the top of the page, or `e`. The page opens in the editor, at the same address. Type as you would in any editor: Markdown is coloured as you type, `/` at the start of a line offers headings, lists, tables, diagrams and more, and the preview beside it shows the result. See [Writing and editing](../using/writing.md).
+Press **Edit** at the top of the page, or `e`. The page opens in the editor, at the same address. Would you rather not see Markdown? Choose **Visual** at the top right, and [type in the finished page](../using/visual-view.md). Otherwise type as you would in any editor: Markdown is coloured as you type, `/` at the start of a line offers headings, lists, tables, diagrams and more, and the preview beside it shows the result. See [Writing and editing](../using/writing.md).
 
 ## 3. Let it save
 

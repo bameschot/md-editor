@@ -535,7 +535,24 @@ export const MD = (() => {
     return s.replace(RE_TAG, (all, pre, t) => (/\p{L}/u.test(t)
       ? pre + ph(`<span class="tag" role="button" tabindex="0" data-tag="${esc(t.toLowerCase())}">#${t}</span>`) : all));
   }
+  // Text that means the same wherever it stands (no notes, page links or links by reference) is only worked
+  // out once: a page is parsed again at every key, and nearly all of it is as it was. Two maps: what isn't
+  // asked for while the newer one fills up is forgotten.
+  const KEPT = 6000;
+  let kept = new Map(), older = new Map();
   function inline(src, ctx) {
+    const alone = !src.includes('[') || (!src.includes('[^') && !src.includes('[[') && !hasAny(ctx.refs));
+    if (!alone || src.length > 5000) return inlineNow(src, ctx);
+    const key = (ctx.noTags ? 1 : 0) + (relImg ? 2 : 0) + (keepUrls ? 4 : 0) + src;
+    let html = kept.get(key);
+    if (html !== undefined) return html;
+    html = older.get(key) ?? inlineNow(src, ctx);
+    if (kept.size >= KEPT) { older = kept; kept = new Map(); }
+    kept.set(key, html);
+    return html;
+  }
+  const hasAny = o => { for (const k in o) return true; return false; };
+  function inlineNow(src, ctx) {
     const store = [];
     let s = inl(src, ctx, store);
     for (let guard = 0; s.includes('\u0000') && guard < 20; guard++) s = s.replace(/\u0000(\d+)\u0000/g, (_, i) => store[+i]);

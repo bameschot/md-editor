@@ -138,8 +138,8 @@
         <div class="doc-sub" id="docSub"></div>
       </div>
       <div class="seg" role="group" aria-label="View mode">
-        <button type="button" data-view="visual" aria-pressed="false" hidden>Visual</button>
-        <button type="button" data-view="edit" aria-pressed="false">Edit</button>
+        <button type="button" data-view="visual" aria-pressed="false">Visual</button>
+        <button type="button" data-view="edit" aria-pressed="false" title="Markdown"><span>Markdown</span><svg class="ic"><use href="#i-code"/></svg></button>
         <button type="button" data-view="split" class="seg-split" aria-pressed="true">Split</button>
         <button type="button" data-view="preview" aria-pressed="false">Preview</button>
       </div>
@@ -217,7 +217,8 @@
         title="Drag to resize · double-click to reset"></div>
       <section class="pane pane-visual" id="visualPane" aria-label="Visual editor">
         <section class="v-details" id="visualDetails" aria-label="Page details" hidden><button type="button" class="v-details-head" aria-expanded="false" aria-controls="visualDetailsBody"><svg class="ic"><use href="#i-chev"/></svg><span>Page details</span><span class="v-details-sum"></span></button><div class="v-details-body" id="visualDetailsBody" hidden></div></section>
-        <article class="md" id="visual" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Document" spellcheck="true"></article>
+        <div class="md" id="visual" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Document" aria-describedby="visualHelp" spellcheck="true"></div>
+        <p id="visualHelp" hidden>The finished page, to type in. The arrow keys also select diagrams and other parts; Control or Command and Enter opens the source of the one selected. Escape, then Tab, leaves the text, first for the buttons of the table or link you are in.</p><p class="v-said" id="visualSaid" role="status"></p>
         <div class="v-ask" id="visualAsk" role="listbox" aria-label="Suggestions" hidden></div><datalist id="visualLangs"></datalist>
         <div class="v-link" id="visualLink" role="group" aria-label="Link" hidden><button type="button" data-link="open"></button><button type="button" data-link="edit">Edit</button><button type="button" data-link="remove">Remove</button></div>
         <div class="v-link v-table" id="visualTable" role="group" aria-label="Table" hidden><button type="button" data-table="row" aria-haspopup="menu" aria-expanded="false">Row</button><button type="button" data-table="col" aria-haspopup="menu" aria-expanded="false">Column</button><button type="button" data-table="delete" aria-label="Delete table" title="Delete table"><svg class="ic"><use href="#i-trash"/></svg></button></div>

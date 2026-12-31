@@ -1,0 +1,75 @@
+---
+order: 3
+tags: [editor]
+---
+# The Visual view
+
+**Visual**, the first of the view buttons at the top right, shows the finished page and lets you type in it, as in Word or Google Docs. You don't see any Markdown. The page is still saved as Markdown, and only what you change is rewritten: the rest of the file stays exactly as it was, so a small edit is a small change in git.
+
+You can switch views at any moment. The editor remembers the last one, and a phone has its own choice.
+
+## Formatting
+
+The toolbar, the [keyboard shortcuts](keyboard-shortcuts.md) and `/` work as in the Markdown view. `/` opens everything you can insert: headings, lists, tables, code, callouts, diagrams, pictures, footnotes. `[[` suggests pages to link to.
+
+If you know some Markdown, type it, and it becomes what it means:
+
+| Type | It becomes |
+|---|---|
+| `#` to `######` and a space, at the start of a line | a heading |
+| `-` or `1.` and a space | a list |
+| `[]` and a space | a task |
+| `>` and a space | a quote |
+| `> [!TIP]` and a space, or `NOTE`, `IMPORTANT`, `WARNING`, `CAUTION` | a callout |
+| ```` ``` ```` and Enter, with a language if you like | a code block |
+| `---` and Enter | a divider |
+| `**bold**`, `*italic*`, `~~struck~~`, `==marked==`, `` `code` `` | that formatting |
+
+Not what you meant? **Backspace** or **Ctrl+Z** right after it gives back what you typed.
+
+**Links:** Ctrl+K makes one. With the caret in a link, a small bar opens, changes or removes it. Ctrl-click follows it.
+
+## Lists, quotes and code
+
+- **Enter** starts the next item, and on an empty item leaves the list. **Tab** and **Shift+Tab** move an item in and out.
+- **Enter** on an empty line at the end of a quote or callout leaves it. Click a callout's icon to change its kind.
+- Code is typed straight into its block. The language is in the block's corner. **Ctrl+Enter** goes on below it.
+
+## Tables
+
+- Click a cell and type. **Tab** goes to the next cell and **Enter** to the next row. Both add a row at the end of the table.
+- The bar above the table adds, moves and deletes rows and columns, and aligns columns.
+- Drag over cells to select several, to copy, clear or format them. Cells copied from a spreadsheet paste as cells.
+
+A cell holds one line of text. Markdown tables have no line breaks or merged cells.
+
+## Diagrams, embedded pages and footnotes
+
+These are shown finished. Click one, and its source opens in a box under it. The page follows as you type, and the box says so if there is a mistake. **Done** or **Esc** closes it.
+
+- A **diagram** opens as its Mermaid text, see [Diagrams](diagrams.md).
+- For an **embedded page** you choose which page or section to show.
+- For a **footnote**, click its number.
+- A **definition list** opens as its Markdown.
+
+## Page details
+
+**Page details** above the page has fields for its front matter: title, tags, description, owner and dates. `/details` opens it too. Anything it has no field for stays as it is.
+
+## With the keyboard only
+
+- The arrow keys select a diagram, divider or embedded page on their way past it. **Ctrl+Enter** then opens its source, **Enter** starts a line below it, and **Delete** removes it.
+- **Ctrl+Enter** in a task ticks it. After a footnote's number, it opens the footnote.
+- **Esc**, then **Tab** leaves the text. If the caret is in a table or link, that takes you to the bar with its buttons first; **Esc** goes back to the text.
+
+A screen reader is told what is selected and how to open it.
+
+## Good to know
+
+- Formatting that Markdown has no way to write, such as underlining or colours, isn't offered. When you paste it, the text comes in without it.
+- Blank lines left empty aren't kept. To set parts of a page apart, use a heading or a divider.
+- In rare cases a change can't be written as Markdown. The editor then takes it back and says so.
+- **Find and replace** searches the text you see, so `bold words` is found even where only *bold* is bold. Page details aren't searched. Some matches in embedded pages and diagrams can't be replaced from here; a message says how many were left.
+- Folding, **Format document** and the coloured source are only in the Markdown and Split views.
+- Undo goes back through what you did in this view. In the Markdown view, all of that is undone in one step.
+- On pages longer than about 100 KB of text, typing gets slower here than in the Markdown view.

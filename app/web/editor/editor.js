@@ -365,7 +365,8 @@ To move pages out of the browser, export them: **Export** at the bottom of the s
 - Create a page with the **+** button in the sidebar. The first heading is its title, and the file is named after it.
 - Folders in the sidebar are folders of files. Drag pages into them.
 - Link to another page by typing \`[[\`: the link is written as a normal relative link.
-- Switch between *Edit*, *Split* and *Preview* at the top right; ⋯ has **Present as slides**, **Focus mode**, **Export as HTML** and **Print**.
+- **Visual** at the top right lets you type in the finished page, without seeing any Markdown. *Markdown*, *Split* and *Preview* are the other views.
+- ⋯ has **Present as slides**, **Focus mode**, **Export as HTML** and **Print**.
 - Every page keeps **version history** in this browser: ⋯ → *Version history*.
 
 ## Diagrams
@@ -5438,9 +5439,9 @@ const COMMANDS = () => [
   active && { label: 'Version history', icon: 'history', run: openHistory },
   { label: 'Link graph', icon: 'graph', hint: combo('mod', 'alt', 'G'), run: openGraph },
   active && { label: active.goal ? 'Change word goal…' : 'Set word goal…', icon: 'target', run: setGoal },
-  active && bridge.visual && { label: 'View: Visual', icon: 'file', run: () => setView('visual') },
+  active && { label: 'View: Visual', icon: 'file', run: () => setView('visual') },
   active && effView() === 'visual' && { label: 'Page details', icon: 'file', run: () => setTimeout(() => visDetails.show()) },
-  active && !narrowMQ.matches && { label: bridge.visual ? 'View: Markdown' : 'View: Edit', icon: 'file', run: () => setView('edit') },
+  active && !narrowMQ.matches && { label: 'View: Markdown', icon: 'file', run: () => setView('edit') },
   active && !narrowMQ.matches && { label: 'View: Split', icon: 'file', run: () => setView('split') },
   active && { label: 'View: Preview', icon: 'file', hint: combo('mod', 'alt', 'P'), run: () => setView('preview') },
   active && { label: 'Rename document…', icon: 'file', hint: 'F2', run: () => renameDoc(active.id) },
@@ -7051,7 +7052,7 @@ function toggleTask(line, checked) {
 let focusOn = false, focusFrom = 'edit', focusView = 'edit';     // focus mode shows the editor, or the preview when started from Preview
 const effView = () => {
   const v = focusOn ? focusView : narrowMQ.matches ? (settings.mobileView === 'split' ? 'edit' : settings.mobileView) || 'edit' : settings.view || 'split';
-  return v === 'visual' && !bridge.visual ? 'edit' : v;
+  return v;
 };
 function applyView() {
   const v = effView(), was = app.dataset.view;
@@ -7185,7 +7186,7 @@ $('#focusPvBtn').title = `Focus mode (${combo('mod', 'shift', 'F')})`;
 $('#focusExit').addEventListener('click', () => setFocus(false));
 
 /* =====================================================================
-   The Visual view (visual.js): the rendered page, typed in. bridge.visual says whether it is offered.
+   The Visual view (visual.js): the rendered page, typed in.
    The textarea always holds the same text, so everything else works as in the other views. What was
    changed there becomes one step of the textarea's own undo when the Markdown is shown again.
    ===================================================================== */
@@ -7238,6 +7239,7 @@ const vis = createVisual({
   // (text copied from a Markdown file is pasted as what it means)
   toMd: (html, plain) => (html && pastedMd(html, plain)) || (looksMd(plain) ? plain : null),
   copy: copyCode,
+  bar: () => $('button', [visualTable, visualLink].find(x => !x.hidden) || document.createElement('i')),
   refused: why => toast(why || 'Markdown can’t hold that change, so it was undone.'),
 });
 const visPart = createPart({
@@ -7317,7 +7319,7 @@ function visToolbar() {
   const visual = effView() === 'visual';
   for (const b of $$('#toolbar [data-cmd]')) {
     const off = visual && !VISUAL_CMDS.has(b.dataset.cmd);
-    b.disabled = off; b.title = (TB_TITLES[b.dataset.cmd] || '') + (off ? ' — not in the Visual view yet' : '');
+    b.disabled = off; b.title = (TB_TITLES[b.dataset.cmd] || '') + (off ? ' — not in the Visual view' : '');
     b.removeAttribute('aria-pressed');
   }
   if (visual) visState();
@@ -7327,6 +7329,7 @@ function visState() {
   visDetails.update(vis.text());
   if (focusOn) vis.mark(true);
   const s = vis.state();
+  visSay(s.part);
   for (const k of ['bold', 'italic', 'strike', 'code', 'link']) $(`#toolbar [data-cmd="${k}"]`).setAttribute('aria-pressed', String(k === 'link' ? !!s.link : s.marks.includes(k)));
   $('#toolbar [data-cmd="heading"]').setAttribute('aria-pressed', String(/^h/.test(s.block || '')));
   for (const k of ['ul', 'ol', 'task']) $(`#toolbar [data-cmd="${k}"]`).setAttribute('aria-pressed', String(s.list === k));
@@ -7344,16 +7347,28 @@ function visState() {
   visualLink.style.left = Math.max(8, Math.min(b.left - p.left, p.width - w - 8)) + 'px';
   visualLink.style.top = b.bottom - p.top + visualPane.scrollTop + 6 + 'px';
 }
+// Said by a screen reader when a part that isn't typed in is selected.
+const visSaid = $('#visualSaid');
+let visSays = null;
+function visSay(el) {
+  if (el === visSays) return;
+  visSays = el;
+  const [what, opens] = !el ? [] : el.matches('hr') ? ['Divider'] : el.matches('.mmd') ? ['Diagram', 1] : el.matches('.embed') ? ['Embedded page', 1] : el.matches('dl') ? ['Definition list', 1] : el.matches('.table-wrap') ? ['Table'] : el.matches('.toc') ? ['Table of contents'] : ['Part of the page', 1];
+  visSaid.textContent = what ? `${what} selected.${opens ? ` ${combo('mod', 'Enter')} opens its source.` : ''} Delete removes it.` : '';
+}
+// Its bars, from the keyboard: Esc, then Tab goes to the one that is shown; Esc goes back to the text.
+for (const x of [visualTable, visualLink]) x.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); vis.focus(); } });
 /* ---------- The bar above the table the caret is in ---------- */
 let visTable = null;                             // vis.state().table: {el, r, R, c, C, rows, cols, align}
 function visTableFor(t) {
   visTable = t;
   visualTable.hidden = !t;
   if (!t) return;
-  // Above its right end, or at the top of what is shown while that is further up.
-  const b = t.el.getBoundingClientRect(), p = visualPane.getBoundingClientRect(), h = visualTable.offsetHeight;
-  visualTable.style.left = Math.max(8, b.right - p.left - visualTable.offsetWidth) + 'px';
-  visualTable.style.top = Math.max(8, Math.min(b.top - p.top - h - 5, b.bottom - p.top)) + visualPane.scrollTop + 'px';
+  // Beside its first row if there is room, else above its right end; at the top of what is shown while that is further up.
+  const b = t.el.getBoundingClientRect(), p = visualPane.getBoundingClientRect(), h = visualTable.offsetHeight, w = visualTable.offsetWidth;
+  const right = Math.min(b.right, ($('table', t.el) || t.el).getBoundingClientRect().right), beside = right + 10 + w <= p.left + visualPane.clientWidth - 8;
+  visualTable.style.left = (beside ? right - p.left + 10 : Math.max(8, right - p.left - w)) + 'px';
+  visualTable.style.top = Math.max(8, Math.min(beside ? b.top - p.top + 2 : b.top - p.top - h - 5, b.bottom - p.top)) + visualPane.scrollTop + 'px';
 }
 visualPane.addEventListener('scroll', () => { if (visTable) { if (visTable.el.isConnected) visTableFor(visTable); else visState(); } }, { passive: true });
 visualTable.addEventListener('mousedown', e => e.preventDefault());       // the caret stays in the table
@@ -7467,7 +7482,6 @@ function linkDialog({ text, href, has }) {
 }
 $('#linkDialog').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close('cancel'); });
 $('#linkDialog').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.target.tagName === 'INPUT') { e.preventDefault(); $('#linkDialog').close('ok'); } });
-if (bridge.visual) { $('.seg [data-view="visual"]').hidden = false; $('.seg [data-view="edit"]').textContent = 'Markdown'; }
 
 /* =====================================================================
    Resizable split (fraction of the panes' width given to the editor)
@@ -7619,6 +7633,8 @@ const SHORTCUTS = [
   ['Duplicate line', combo('shift', 'alt', '↓')], ['Wrap a selection in * _ ` ~ = " [ ( {', 'type the character'],
   ['Copy as rich text (the selection, else the document)', combo('mod', 'shift', 'C')],
   ['Leave the editor with Tab', 'Esc, then Tab'],
+  ['Visual view: open the source of the selected diagram or embedded page, or of the footnote at the cursor', combo('mod', 'Enter')],
+  ['Visual view: go on below a table or code block', combo('mod', 'Enter')],
   ['Image viewer (click an image in the preview): zoom, fit, previous / next', '+ / − / 0, ← / →'],
   ['Find', combo('mod', 'F')], ['Replace', isMac ? combo('mod', 'alt', 'F') : combo('mod', 'H')], ['Next / previous match', 'Enter / ' + combo('shift', 'Enter')],
   ['Replace all (in replace field)', combo('mod', 'alt', 'Enter')],

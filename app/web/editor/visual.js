@@ -43,7 +43,7 @@ const ODD = 'span[style],font,p,div,h1,h2,h3,h4,h5,h6';
    link. openPart(el): show the source of a block that
    can't be typed in, or of a footnote (its number, or its text below). askLink({text, href, has}): resolves to {text, href}, {remove: true} or null. refused(): a change
    that Markdown can't hold was taken back. toMd(html, text): pasted text as Markdown, or null: as it is.
-   copy(text, button). text(): the document as it is
+   copy(text, button). bar(): the first button of the bar shown for where the caret is, if any. text(): the document as it is
    by now, if it changed elsewhere meanwhile. mac: ⌘ instead of Ctrl. */
 export function createVisual(h) {
   const { root, pane } = h, D = root.ownerDocument, S = structure(root), T = tables(root, S);
@@ -1321,7 +1321,7 @@ export function createVisual(h) {
   }
 
   /* ---------- What the browser is about to do ---------- */
-  const elsewhere = e => isEl(e.target) && e.target.tagName === 'INPUT';       // a code block's language, a task's box
+  const elsewhere = e => isEl(e.target) && e.target !== root && !!e.target.closest('input,button');       // a code block's language, a task's box, a diagram's buttons
   function target(e) {
     const t = e.getTargetRanges ? e.getTargetRanges()[0] : null;
     if (!t || !root.contains(t.startContainer) || !root.contains(t.endContainer)) return range();
@@ -1449,6 +1449,32 @@ export function createVisual(h) {
   const SHIFT = { KeyX: 'strike', KeyH: 'highlight', Digit7: 'ol', Digit8: 'ul', Digit9: 'task', Period: 'quote' };
   const ALT = { Digit0: 'p', Digit1: 'h1', Digit2: 'h2', Digit3: 'h3', KeyC: 'codeblock' };
   let asText = false, freeTab = false;          // a paste without formatting; Esc, then Tab leaves the page
+  // The arrows stop at what isn't typed in (a diagram, a divider): it is selected on the way past it. Browsers skip it.
+  function past(key, el, line) {
+    const up = /Up|Down/.test(key), r = range(), u0 = line && !el ? line : el && (isIsland(el) ? el : null);
+    if (!u0 || (!el && !r.collapsed)) return false;
+    let dir = /Down|Right/.test(key) ? 1 : -1;
+    if (!up && getComputedStyle(u0).direction === 'rtl') dir = -dir;
+    if (!el) {
+      if (up) {
+        const b = r.getClientRects()[0], all = D.createRange();
+        all.selectNodeContents(line);
+        const rs = [...all.getClientRects()].filter(x => x.height);
+        if (b && b.height && rs.length && (dir > 0 ? Math.max(...rs.map(x => x.bottom)) - b.bottom : b.top - Math.min(...rs.map(x => x.top))) > b.height * .6) return false;
+        if (kind(line) === 'cell') {              // … in a table to the same column, and out of it from its first or last row
+          const rows = T.rowsOf(tableOf(line)), { r: k, c } = T.spotIn(line), row = rows[k + dir], n = measure(line, r.startContainer, r.startOffset);
+          if (row) { const to = row.children[Math.min(c, row.children.length - 1)]; caretAt(to, Math.min(n, size(to))); reveal(); return true; }
+          const last = rows[dir > 0 ? rows.length - 1 : 0].children, to = beside(last[dir > 0 ? last.length - 1 : 0], dir);
+          if (to) { caretAt(to, dir > 0 ? 0 : Infinity); reveal(); }
+          return !!to;
+        }
+      } else if (measure(line, r.startContainer, r.startOffset) !== (dir > 0 ? size(line) : 0)) return false;
+    }
+    const to = beside(u0, dir);
+    if (!el && !(to && isFixed(to))) return false;
+    if (to) { caretAt(to, dir > 0 ? 0 : Infinity); reveal(); }
+    return true;
+  }
   root.addEventListener('keydown', e => {
     if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
     const mod = h.mac ? e.metaKey : e.ctrlKey, k = e.key.toLowerCase();
@@ -1471,6 +1497,7 @@ export function createVisual(h) {
       else { const li = itemOf(line); run(() => { if (!li || !li.classList.contains('task')) return; const x = li.querySelector('input'); x.checked = !x.checked; ticked(li); }); }
       return;
     }
+    if (e.key === 'Tab' && !mod && !e.altKey && !e.shiftKey && leaving) { const b = h.bar(); if (b) { run(() => b.focus()); return; } }
     if (e.key === 'Tab' && !mod && !e.altKey && !leaving && line && kind(line) === 'cell') { run(() => nextCell(e.shiftKey)); return; }
     if (e.key === 'Tab' && !mod && !e.altKey && !leaving && line && (kind(line) === 'code' || itemOf(line))) { run(() => act(() => move(e.shiftKey, true))); return; }
     // To the page's start or end: browsers don't get there from a block selected whole.
@@ -1482,6 +1509,7 @@ export function createVisual(h) {
       const b = el || (line && blockOf(line)), r = range();
       if (b && !b.previousElementSibling && b.parentNode === root && !isPara(b) && (el || (r.collapsed && (unitsIn(b)[0] === line ? !measure(line, r.startContainer, r.startOffset) : e.key === 'ArrowUp' && b === tableOf(line) && !T.spotIn(line).r)))) { run(() => act(() => addAfter(b, true))); return; }
     }
+    if (/^Arrow/.test(e.key) && !e.shiftKey && !e.altKey && !e.ctrlKey && past(e.key, el, line)) { e.preventDefault(); return; }
     // Safari says nothing of a Backspace where the page or a cell begins, so it is taken here.
     if (e.key === 'Backspace' && !el && !e.altKey && line && !auto && !held) {
       const r = range(), b = blockOf(line);
@@ -1617,9 +1645,9 @@ export function createVisual(h) {
     return true;
   }
   function state() {
-    const r = range(), out = { marks: [], block: null, link: null, list: null, quote: false, callout: null, ask: null, table: null };
+    const r = range(), out = { marks: [], block: null, link: null, list: null, quote: false, callout: null, ask: null, table: null, part: null };
     const line = r && lineOf(r.startContainer);
-    if (!line) return out;
+    if (!line) { out.part = r && picked(); return out; }
     const li = itemOf(line), q = line.closest('blockquote'), c = line.closest('.callout');
     out.block = kind(line) === 'text' ? line.tagName.toLowerCase() : { code: 'codeblock', title: 'title', cell: 'table' }[kind(line)];
     if (li) out.list = li.classList.contains('task') ? 'task' : li.parentNode.tagName.toLowerCase();

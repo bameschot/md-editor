@@ -73,7 +73,7 @@ class VisualPage:
         self.page = self.context.new_page()
         self.problems = []
         self.page.on("pageerror", lambda e: self.problems.append(e.stack or str(e)))
-        self.page.goto(f"http://127.0.0.1:{self.server.server_port}/?visual")
+        self.page.goto(f"http://127.0.0.1:{self.server.server_port}/")
         self.page.wait_for_selector("html[data-ready]", state="attached")
         self.page.evaluate(LIB)
 
@@ -398,13 +398,10 @@ class VisualViewTest(VisualPage, unittest.TestCase):
         self.assertEqual(self.page.locator("#visual .v-notes li").count(), 2)
 
     # ---------- the app around it ----------
-    def test_not_offered_without_the_switch(self):
-        self.write("Text\n")
-        self.page.goto(f"http://127.0.0.1:{self.server.server_port}/?visual=off")
-        self.page.wait_for_selector("html[data-ready]", state="attached")
-        expect(self.page.locator('.seg button[data-view="visual"]')).to_be_hidden()
-        expect(self.page.locator('.seg button[data-view="edit"]')).to_have_text("Edit")
-        expect(self.page.locator("#editor")).to_be_visible()
+    def test_it_is_offered_and_not_forced(self):
+        expect(self.page.locator('.seg:has([data-view="visual"]) button')).to_have_text(["Visual", "Markdown", "Split", "Preview"])
+        expect(self.page.locator("#editor")).to_be_visible()                  # (who never chose it starts as before)
+        expect(self.page.locator("#visual")).to_be_hidden()
 
     def test_other_documents(self):
         self.write("# First page\n\nabc\n")
@@ -561,7 +558,7 @@ class VisualViewTest(VisualPage, unittest.TestCase):
                 lambda: self.keys("ControlOrMeta+Shift+Digit9"), lambda: self.keys("ControlOrMeta+Shift+Period"), lambda: self.keys("ControlOrMeta+Alt+c"),
                 lambda: self.keys("Enter", "Enter"), lambda: self.type("- z"), lambda: self.type("**k** `j` "), lambda: self.keys("ControlOrMeta+x"),
                 lambda: self.keys("ControlOrMeta+v"), lambda: (self.keys("Enter"), self.type("> [!NOTE] n")),
-                lambda: self.table(), lambda: self.table(), lambda: self.table(), lambda: self.keys("Shift+ArrowDown", "z"), lambda: self.keys("Shift+ArrowRight", "Shift+ArrowRight", "Delete"),
+                lambda: self.table(), lambda: self.table(), lambda: self.table(), lambda: self.keys("Shift+ArrowDown", "z"), lambda: self.keys("ArrowDown", "ArrowDown", "x"), lambda: self.keys("End", "ArrowRight", "Delete"), lambda: self.keys("ArrowUp", "Enter", "y"), lambda: self.keys("Shift+ArrowRight", "Shift+ArrowRight", "Delete"),
                 lambda: self.part(), lambda: self.part(), lambda: self.part(), lambda: self.keys("Backspace", "Backspace", "x"),
                 lambda: self.replace(), lambda: self.replace()]
         words = iter([("e", "e_", "All"), ("o", "*o", "One"), ("t", "", "One"), ("a", "a b", "All"), ("x y", "y", "All"), ("*", "", "One"), ("e_", "e", "All"), ("a b", "a", "All"), ("n", "[n", "One"), ("'", "`", "All")] * STEPS)

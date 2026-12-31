@@ -364,6 +364,7 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 .seg{display:flex;padding:3px;gap:2px;border-radius:9px;background:var(--hover);flex:none}
 .seg button{height:26px;padding:0 11px;border-radius:7px;font-size:12.5px;font-weight:500;color:var(--muted)}
 .seg button:hover{color:var(--text)}
+.seg [data-view="edit"] .ic{display:none;width:16px;height:16px;vertical-align:-3px}
 .seg button[aria-pressed="true"]{background:var(--panel);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.08)}
 
 /* ===================== Toolbar ===================== */
@@ -438,6 +439,8 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 #visual .v-cell{background:color-mix(in srgb,var(--accent) 18%,transparent)}
 #visual.v-cells .table-wrap ::selection{background:transparent}
 #visual .cb-lang{width:9.5em;field-sizing:content;min-width:3em;max-width:12em;text-align:right;opacity:1;height:24px;padding:0 6px;border:1px solid transparent;border-radius:6px;background:none;color:var(--faint);font:12px var(--font-ui)}
+#visual .cb-lang::placeholder{color:var(--muted);opacity:1}
+.v-said{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media (hover:hover){#visual .codeblock:not(:hover) .cb-lang:not(:focus)::placeholder{color:transparent}}
 #visual .cb-lang:hover,#visual .cb-lang:focus{border-color:var(--border);color:var(--text);background:var(--panel);outline:none}
 #visual.v-empty > p::before{content:'Start writing…';float:left;height:0;color:var(--faint);pointer-events:none}
@@ -574,10 +577,10 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 .find-field.err,.find-field.err:focus-within{border-color:var(--danger);box-shadow:none}
 .find-field input{flex:1;min-width:0;height:100%;border:0;background:transparent;outline:none;padding:0 8px;font-size:13px}
 .find-field input::placeholder{color:var(--faint)}
-.find-opt{height:22px;min-width:24px;padding:0 4px;border-radius:5px;font:600 11.5px/1 var(--font-mono);color:var(--faint)}
+.find-opt{height:22px;min-width:24px;padding:0 4px;border-radius:5px;font:600 11.5px/1 var(--font-mono);color:var(--muted)}
 .find-opt:hover{color:var(--text);background:var(--hover)}
 .find-opt[aria-pressed="true"]{color:var(--accent-text);background:var(--accent-soft)}
-.find-count{min-width:68px;padding:0 4px;text-align:center;white-space:nowrap;font-size:11.5px;color:var(--faint);font-variant-numeric:tabular-nums}
+.find-count{min-width:68px;padding:0 4px;text-align:center;white-space:nowrap;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
 .find-count.err{color:var(--danger)}
 .find .icon-btn{width:28px;height:28px;border-radius:7px;flex:none}
 .find .icon-btn .ic{width:16px;height:16px}
@@ -934,6 +937,10 @@ dialog::backdrop{background:rgba(10,10,20,.32)}
   .app[data-view="edit"] #editor{padding-left:max(48px, calc((100% - 1400px) / 2));padding-right:max(48px, calc((100% - 1400px) / 2))}
   .app[data-view="visual"] .md,.app[data-view="preview"] .md{max-width:calc(1400px + 96px);padding-left:48px;padding-right:48px}
 }
+@media (max-width: 900px){
+  .seg button{padding:0 8px}
+  #gitLabel{display:none}
+}
 @media (max-width: 760px){
   .app,.app.sb-collapsed{grid-template-columns:minmax(0,1fr)}
   .app.sb-collapsed .sidebar{visibility:visible}
@@ -963,6 +970,12 @@ dialog::backdrop{background:rgba(10,10,20,.32)}
   .tab-x{opacity:1;width:20px;height:20px}
   .tab-all{height:32px}
 }
+@media (max-width: 480px){
+  .topbar{gap:3px}
+  .seg [data-view="edit"] span{display:none}
+  .seg [data-view="edit"] .ic{display:inline-block}
+}
+@media (max-width: 340px){.seg button{padding:0 5px}}
 
 /* ===================== Print ===================== */
 @media print{

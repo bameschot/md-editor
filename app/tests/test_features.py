@@ -23,7 +23,7 @@ except ImportError:  # pragma: no cover
     sync_playwright = None
 
 ROOT = Path(__file__).resolve().parents[2]
-SHOTS = ("page", "health", "history", "news", "editor", "commands", "diagram", "graph", "slides", "publish", "conflict")
+SHOTS = ("page", "health", "history", "news", "editor", "visual", "commands", "diagram", "graph", "slides", "publish", "conflict")
 
 
 def make_site(site: Path) -> Path:
