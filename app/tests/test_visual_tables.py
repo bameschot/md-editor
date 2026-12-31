@@ -118,6 +118,8 @@ class VisualTablesTest(Cases, unittest.TestCase):
         self.cases(
             ("the button", "x\n\ny\n", [("caret", "x", 1), ("tool", "table"), ("type", "A")], "x\n\n" + new.format("A") + "\ny\n"),
             ("the menu", "x\n", [("caret", "x", 1), ("keys", "Enter"), ("type", "/table"), ("keys", "Enter"), ("type", "A")], "x\n\n" + new.format("A")),
+            ("after a quote in a list", "- > q\n- b\n", [("caret", "q", 1), ("keys", "Enter", "Enter"), ("tool", "table"), ("type", "A")],
+             "- > q\n\n  | A |  |  |\n  | --- | --- | --- |\n  |  |  |  |\n  |  |  |  |\n- b\n"),
             ("rows by the menu", T, [("caret", "c", 1), ("type", " /row ab"), ("keys", "Escape")], T.replace("c", "c /row ab")),
             ("… chosen", T, [("caret", "c", 1), ("type", "z /below"), ("keys", "Enter"), ("type", "x")], T.replace("c", "cz") + "| x |  |\n"),
         )

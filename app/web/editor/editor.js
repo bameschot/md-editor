@@ -7217,7 +7217,7 @@ function visTableFor(t) {
 visualPane.addEventListener('scroll', () => { if (visTable) { if (visTable.el.isConnected) visTableFor(visTable); else visState(); } }, { passive: true });
 visualTable.addEventListener('mousedown', e => e.preventDefault());       // the caret stays in the table
 const visTableCmds = t => {
-  const n = t.R > t.r ? `${t.R - t.r + 1} rows` : 'row', m = t.C > t.c ? `${t.C - t.c + 1} columns` : 'column', al = x => (t.align === x ? 'check' : 'format');
+  const n = t.R > t.r ? `${t.R - t.r + 1} rows` : 'row', m = t.C > t.c ? `${t.C - t.c + 1} columns` : 'column', al = x => (t.align === x ? 'check' : 'none');
   return {
     row: [['rowAbove', 'Insert row above', 'up'], ['rowBelow', 'Insert row below', 'down'], null, t.r > 0 && ['rowUp', `Move ${n} up`, 'up'], t.R < t.rows - 1 && ['rowDown', `Move ${n} down`, 'down'], null, ['rowDelete', `Delete ${n}`, 'trash']],
     col: [['colBefore', 'Insert column left', 'plus'], ['colAfter', 'Insert column right', 'plus'], null, t.c > 0 && ['colLeft', `Move ${m} left`, 'outdent'], t.C < t.cols - 1 && ['colRight', `Move ${m} right`, 'indent'], null,

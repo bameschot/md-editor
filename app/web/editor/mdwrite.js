@@ -208,6 +208,23 @@ function shapeInline(ts, cell, heading) {
   walk(trimEnds(ts), new Set());
   return runs;
 }
+// A table is looked at whole with every key typed in it, though only one cell changes: what the others say is kept,
+// by their HTML, in two halves of which the older one goes when the newer one is full.
+const CELLS = 8000;
+function cellMemo(make) {
+  let now = new Map(), old = new Map();
+  return (cell, kind = '', ...a) => {
+    const one = cell.childNodes.length === 1 && isText(cell.firstChild), key = kind + (one ? 't' + cell.firstChild.data : 'h' + cell.innerHTML);
+    let v = now.get(key) ?? old.get(key);
+    if (v === undefined) v = make(cell, ...a);
+    if (now.size >= CELLS) { old = now; now = new Map(); }
+    now.set(key, v);
+    return v;
+  };
+}
+const cellShape = cellMemo(c => shapeInline(tokensOf(c.childNodes), true));
+const cellText = cellMemo((c, st) => writeInline([...c.childNodes], { ...st, line: true, cell: true }));
+const styleKey = st => `${st.em}${st.br}${st.all ? 1 : 0} `;
 function shapeOf(b) {
   const line = (nodes, cell) => shapeInline(tokensOf(nodes), cell);
   switch (b.kind) {
@@ -221,7 +238,7 @@ function shapeOf(b) {
     case 'callout': { const own = b.title ? line([...b.title.childNodes], true) : [];       // (without one of its own it shows its type)
       return ['callout', b.type, b.fold, own.length ? own : [['', 'text', typeName(b.type)]], b.body ? shapes(kids(b.body)) : []]; }
     case 'code': return ['code', b.info, b.code.replace(/^\t+/gm, t => '    '.repeat(t.length))];   // as MD.parse() shows tabs
-    case 'table': return ['table', b.align, b.rows.map(r => r.map(c => line([...c.childNodes], true)))];
+    case 'table': return ['table', b.align, b.rows.map(r => r.map(c => cellShape(c)))];
     default: return [b.kind];
   }
 }
@@ -362,9 +379,10 @@ function writeBlocks(list, st, ctx = {}) {
     const lines = writeBlock(b, st, { ...ctx, first: !out.length, after: last && last.kind, mark });
     if (!lines) continue;
     // In a tight list blocks follow each other, but only some lists can begin right after a line of text, and
-    // a paragraph right after most blocks, and much after a table, would be read into them.
+    // a paragraph right after most blocks, a table after a quote or list, and much after a table, would be read
+    // into them.
     if (out.length && (!ctx.tight || (b.kind === 'list' && last.kind === 'p' && !/^(?:[-*+]|1[.)]) +\S/.test(lines[0]))
-      || (b.kind === 'p' && !/^(?:heading|hr|code)$/.test(last.kind)) || (QUOTES.test(b.kind) && QUOTES.test(last.kind)) || last.kind === 'table')) out.push('');
+      || (b.kind === 'p' && !/^(?:heading|hr|code)$/.test(last.kind)) || (QUOTES.test(b.kind) && QUOTES.test(last.kind)) || last.kind === 'table' || (b.kind === 'table' && !/^(?:p|heading|hr|code)$/.test(last.kind)))) out.push('');
     out.push(...lines);
     last = { kind: b.kind, mark };
   }
@@ -396,7 +414,7 @@ function writeBlock(b, st, ctx) {
       return [f + b.info, ...(b.code ? lines : []), f];
     }
     case 'table': {
-      const cells = r => '| ' + b.align.map((_, k) => (r[k] ? writeInline([...r[k].childNodes], { ...st, line: true, cell: true }) : '')).join(' | ') + ' |';
+      const key = styleKey(st), cells = r => '| ' + b.align.map((_, k) => (r[k] ? cellText(r[k], key, st) : '')).join(' | ') + ' |';
       return b.rows.length ? [cells(b.rows[0]), '| ' + b.align.map(a => ({ left: ':--', center: ':-:', right: '--:' }[a] || '---')).join(' | ') + ' |', ...b.rows.slice(1).map(cells)] : null;
     }
     case 'dl': {
@@ -522,7 +540,7 @@ function pairs(a, b) {
 // written in even columns, a changed cell fills its column as before, if it fits. `lines`: its source, without
 // what stands before it in a list or a quote.
 function carryTable(lines, a, b, style) {
-  const say = t => t.rows.map(r => t.align.map((_, k) => (r[k] ? writeInline([...r[k].childNodes], { ...PLAIN, ...style, line: true, cell: true }) : '')));
+  const st = { ...PLAIN, ...style }, key = styleKey(st), say = t => t.rows.map(r => t.align.map((_, k) => (r[k] ? cellText(r[k], key, st) : '')));
   const A = say(a), B = say(b), row = r => r.join('\u0000'), col = (t, k) => t.map(r => r[k]).join('\u0000');
   const rows = pairs(A.map(row), B.map(row)), cols = pairs(a.align.map((_, k) => col(A, k)), b.align.map((_, k) => col(B, k)));
   const src = lines.map(l => {
@@ -588,10 +606,10 @@ function carryInTable(source, was, now, opts) {
 export function rewrite(source, was, now, opts = {}, html = null) {
   const want = shape(now);
   if (want === (html == null ? shape(was) : shapeOfHtml(html))) return source;
-  const next = written(now, want, opts);
-  if (next == null) return null;
   const table = carryInTable(source, was, now, opts);
   if (table != null && shapeOfText(table, opts) === want) return table;
+  const next = written(now, want, opts);
+  if (next == null) return null;
   const style = { ...opts.style, flip: false }, base = html == null ? write(was, style) : writes1(JSON.stringify(style) + html, was, style);
   const kept = carry(base, source, next);
   return shapeOfText(kept, opts) === want ? kept : next;

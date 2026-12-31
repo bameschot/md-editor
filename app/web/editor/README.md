@@ -26,7 +26,8 @@ ES modules that the server serves as they are, with no build step:
 | `zip.js` | md-editor's ZIP writer, shared with the site export |
 | `mdwrite.js` | new: Markdown from rendered blocks, the way back from `md.js`. For the Visual view |
 | `visual.js` | new: the Visual view, the rendered page typed in (WYSIWYG). Being built: hidden until an address with `?visual` turns it on in that browser (`?visual=off` turns it off) |
-| `vstruct.js` | new: the lines one types in in the Visual view, and the lists, quotes, callouts and code blocks around them: finding, making, moving, joining |
+| `vstruct.js` | new: the lines one types in in the Visual view, and the lists, quotes, callouts, code blocks and tables around them: finding, making, moving, joining |
+| `vtable.js` | new: the Visual view's tables: cells, and adding, moving, removing and aligning rows and columns |
 | `vtype.js` | new: which Markdown typed in the Visual view becomes a heading, a list, bold … |
 
 `app/tools/port_editor.py` made the first version and lists every change made to md-editor's code.
@@ -88,12 +89,16 @@ Run from the repo root, it would overwrite these files, so it is a record now: c
   offered yet. The Markdown text stays the document and the textarea always holds it, so saving, history,
   the outline and the commands don't know the difference; every change of the page is written into the text
   at once, only where it changed. One types in lines (`vstruct.js`): paragraphs and headings, also in lists,
-  quotes and callouts, a callout's title, and code. Tables, diagrams and other blocks are shown, and can be
-  selected and deleted whole. The browser types and composes inside a line by itself; what crosses lines is
+  quotes and callouts, a callout's title, code, and a table's cells. Diagrams and other blocks are shown, and
+  can be selected and deleted whole. The browser types and composes inside a line by itself; what crosses lines is
   done in `beforeinput`. Typed Markdown becomes what it means, as a step of its own: Undo or Backspace right
   after it gives back what was typed. A block that can't be written so that it reads back the same is shown,
   not edited. It has its own undo; when the Markdown is shown again, all of it is one step of the textarea's
   undo.
+- **Tables in the Visual view.** A change goes into the source cell by cell (`carryTable()` in `mdwrite.js`): the
+  other cells, the spaces around them and rows without outer bars stay as they were written. In a table written
+  in even columns a changed cell keeps its width while the text fits; other rows are never touched to make
+  room (Format table does that). `MD.parse()` with `edit` notes each table's line (`data-ln`) for it.
 - **Code in lists.** A code block may open on a list item's first line (`` - ``` ``). `MD.parse()` and
   `MD.fences()` skip it as a whole; md-editor took its closing fence for an opening one, so link definitions
   further down weren't found.

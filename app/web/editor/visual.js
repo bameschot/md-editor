@@ -1359,10 +1359,10 @@ export function createVisual(h) {
       const b = el || (line && blockOf(line)), r = range();
       if (b && !b.previousElementSibling && b.parentNode === root && !isPara(b) && (el || (r.collapsed && (unitsIn(b)[0] === line ? !measure(line, r.startContainer, r.startOffset) : e.key === 'ArrowUp' && b === tableOf(line) && !T.spotIn(line).r)))) { run(() => act(() => addAfter(b, true))); return; }
     }
-    // Safari says nothing of a Backspace where the page begins, so it is taken here: a quote, code … opened there.
-    if (e.key === 'Backspace' && !el && !e.altKey && line && !auto && !held && blockOf(line) === root.firstElementChild) {
-      const r = range();
-      if (r.collapsed && unitsIn(blockOf(line))[0] === line && !measure(line, r.startContainer, r.startOffset)) { run(() => act(() => joinBack(line))); return; }
+    // Safari says nothing of a Backspace where the page or a cell begins, so it is taken here.
+    if (e.key === 'Backspace' && !el && !e.altKey && line && !auto && !held) {
+      const r = range(), b = blockOf(line);
+      if (r.collapsed && (kind(line) === 'cell' || (b === root.firstElementChild && unitsIn(b)[0] === line)) && !measure(line, r.startContainer, r.startOffset)) { run(() => act(() => joinBack(line))); return; }
     }
     if (!el) return;
     if (e.key === 'Backspace' || e.key === 'Delete') run(() => act(() => remove(range())));

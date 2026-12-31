@@ -548,11 +548,15 @@ class VisualViewTest(VisualPage, unittest.TestCase):
         rnd = self.page.evaluate_handle(f"() => {{ let s = {SEED}; " + "return n => { s = (s * 1103515245 + 12345) % 2147483648; return Math.floor(s / 65536) % n; }; }")
         place = """(rnd) => { const r = document.querySelector('#visual'), spot = () => { const w = document.createTreeWalker(r, 4), a = []; while (w.nextNode()) if (w.currentNode.parentElement.isContentEditable) a.push(w.currentNode); const n = a[rnd(a.length)]; return n ? [n, rnd(n.length + 1)] : [r, 0]; };
           r.focus(); const a = spot(), b = rnd(4) ? a : rnd(5) ? [a[0], rnd((a[0].length || 0) + 1)] : spot(); getSelection().setBaseAndExtent(...a, ...b); return rnd(33); }"""
+
+        def press(cmd):                                           # (some are off while the caret is in a table)
+            b = self.page.locator(f'#toolbar [data-cmd="{cmd}"]')
+            return b.click() if b.is_enabled() else None
         acts = [lambda: self.type("x y"), lambda: self.type("*_"), lambda: self.keys("Enter"), lambda: self.keys("Backspace"), lambda: self.keys("Delete"),
                 lambda: self.keys("ControlOrMeta+b"), lambda: self.keys("ControlOrMeta+i"), lambda: self.keys("Shift+Enter"), lambda: self.keys("ControlOrMeta+e"),
                 lambda: self.keys("ControlOrMeta+Alt+2"), lambda: self.keys("Backspace", "Backspace"), lambda: self.keys("Enter", "a"),
                 lambda: self.page.locator('#toolbar [data-cmd="hr"]').click(), lambda: self.keys("ControlOrMeta+z"), lambda: self.keys("ControlOrMeta+Shift+x"),
-                lambda: self.keys("Tab"), lambda: self.keys("Shift+Tab"), lambda: self.page.locator('#toolbar [data-cmd="ul"]').click(), lambda: self.keys("ControlOrMeta+Shift+Digit7"),
+                lambda: self.keys("Tab"), lambda: self.keys("Shift+Tab"), lambda: press("ul"), lambda: self.keys("ControlOrMeta+Shift+Digit7"),
                 lambda: self.keys("ControlOrMeta+Shift+Digit9"), lambda: self.keys("ControlOrMeta+Shift+Period"), lambda: self.keys("ControlOrMeta+Alt+c"),
                 lambda: self.keys("Enter", "Enter"), lambda: self.type("- z"), lambda: self.type("**k** `j` "), lambda: self.keys("ControlOrMeta+x"),
                 lambda: self.keys("ControlOrMeta+v"), lambda: (self.keys("Enter"), self.type("> [!NOTE] n")),
@@ -562,8 +566,7 @@ class VisualViewTest(VisualPage, unittest.TestCase):
         def table():
             """What the bar of the table the caret is in offers, one after another; elsewhere a new table."""
             if not self.page.locator("#visualTable").is_visible():
-                b = self.page.locator('#toolbar [data-cmd="table"]')
-                return b.click() if b.is_enabled() and self.md().count("---|") + self.md().count("--- |") < 9 else None
+                return press("table") if self.md().count("---|") + self.md().count("--- |") < 9 else None
             name = next(done)
             self.page.locator(f'#visualTable [data-table="{"row" if name.startswith("row") else "col"}"]').click()
             item = self.page.locator(f'.menu [data-name="{name}"]')
