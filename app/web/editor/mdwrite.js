@@ -7,7 +7,7 @@
    - write(els): Markdown for some block elements, in one plain style.
    - shape(els): what the elements show, as a string. Two blocks with the same shape look the same,
      whatever their Markdown (`*a*` or `_a_`, wrapped or not) or the nesting of their tags.
-   - editable(source, els): whether the block survives being written and read again. One that doesn't
+   - editable(els): whether the block survives being written and read again. One that doesn't
      must not be edited in place, only as source.
    - rewrite(source, was, now): the source with the change from `was` to `now` made in it and the rest
      left as it was written; null when no Markdown shows `now`.
@@ -77,10 +77,14 @@ const inlineOf = b => (b.nodes ? b.nodes : [...b.el.childNodes]);
 // The inline content as tokens: {t: 'text', v}, {t: 'br'}, {t: 'open' | 'close', m, k} (k pairs them),
 // and what is written in one piece: code, link (with its own tokens in `in`), img, wiki, fn, tag.
 let pair = 0;
+// Where the Visual view keeps the caret in an empty mark (bold turned on, nothing typed yet): no text.
+export const HOLDER = '\ufeff';
+const HOLD = /\ufeff/g;
+const TAG = /^#[\p{L}\p{N}_](?:[\p{L}\p{N}_/-]*[\p{L}\p{N}_])?/u;
 function tokensOf(nodes, on = new Set()) {
   const out = [];
   for (const n of nodes) {
-    if (isText(n)) { if (n.data) out.push({ t: 'text', v: n.data }); continue; }
+    if (isText(n)) { const v = n.data.replace(HOLD, ''); if (v) out.push({ t: 'text', v }); continue; }
     if (!isEl(n)) continue;
     const tag = n.tagName, m = INLINE[tag];
     if (tag === 'INPUT' || tag === 'BUTTON' || tag === 'svg') continue;
@@ -89,7 +93,7 @@ function tokensOf(nodes, on = new Set()) {
       const inner = tokensOf(n.childNodes, new Set(on).add(m));
       if (on.has(m)) out.push(...inner); else { const k = ++pair; out.push({ t: 'open', m, k }, ...inner, { t: 'close', m, k }); }
     }
-    else if (tag === 'CODE') { if (n.textContent) out.push({ t: 'code', v: n.textContent }); }
+    else if (tag === 'CODE') { const v = n.textContent.replace(HOLD, ''); if (v) out.push({ t: 'code', v }); }
     else if (tag === 'IMG') {
       const id = attr(n, 'data-img');
       out.push({
@@ -100,7 +104,11 @@ function tokensOf(nodes, on = new Set()) {
     else if (tag === 'SUP' && attr(n, 'data-fn') != null) out.push({ t: 'fn', v: attr(n, 'data-fn') });
     else if (tag === 'A' && attr(n, 'data-wl') != null) out.push({ t: 'wiki', title: attr(n, 'data-wl'), head: attr(n, 'data-wh') || '', show: n.textContent });
     else if (tag === 'A') out.push({ t: 'link', href: attr(n, 'data-dropped') ?? attr(n, 'href') ?? '', title: attr(n, 'title') || '', in: tokensOf(n.childNodes, on) });
-    else if (tag === 'SPAN' && has(n, 'tag')) out.push({ t: 'tag', v: n.textContent });
+    else if (tag === 'SPAN' && has(n, 'tag')) {                          // (typed in, it may be a tag and more text)
+      const v = n.textContent.replace(HOLD, ''), m = TAG.exec(v);
+      if (m) out.push({ t: 'tag', v: m[0] });
+      if (!m || m[0] !== v) out.push({ t: 'text', v: m ? v.slice(m[0].length) : v });
+    }
     else out.push(...tokensOf(n.childNodes, on));
   }
   return tidy(out);
@@ -143,7 +151,17 @@ function tidy(ts) {
       if (p && t.t === 'close' && p.t === 'br') { out.pop(); out.push(t, p); again = true; continue; }
       out.push(t);
     }
-    ts = out;
+    // A tag is one only at the start or after a space, and takes in the letters that follow it.
+    ts = out.map((t, i) => {
+      const p = out[i - 1], n = out[i + 1];
+      if (t.t !== 'tag') return t;
+      if (p && p.t !== 'br' && !(p.t === 'text' && /[\s(]$/.test(p.v))) { again = true; return { t: 'text', v: t.v }; }
+      if (!n || n.t !== 'text') return t;
+      const v = TAG.exec(t.v + n.v)[0];
+      if (v === t.v) return t;
+      again = true; out[i + 1] = { t: 'text', v: n.v.slice(v.length - t.v.length) };
+      return { t: 'tag', v };
+    });
   }
   return ts;
 }
@@ -163,8 +181,8 @@ const wikiShown = t => (t.head ? (t.title ? `${t.title} › ${t.head}` : t.head)
 
 /* ---------- What it looks like ---------- */
 // The inline content as runs of text with the marks on them. Spaces carry no marks, and any run of
-// spaces and line ends is one space, as on screen. `cell`: a line break is a space there.
-function shapeInline(ts, cell) {
+// spaces and line ends is one space, as on screen. `cell`: a line break is a space there; `heading`: tags are text.
+function shapeInline(ts, cell, heading) {
   const runs = [];
   let gap = false;
   const put = (marks, kind, v) => {
@@ -184,7 +202,7 @@ function shapeInline(ts, cell) {
       else if (t.t === 'code') put(marks, 'code', t.v.replace(/\n/g, ' '));
       else if (t.t === 'img') put(marks, 'img', [t.src, t.alt.replace(/\s+/g, ' '), t.title, t.w, t.h]);
       else if (t.t === 'wiki') put(marks, 'wiki', [t.title, t.head, t.show.trim()]);
-      else put(marks, t.t, t.v);
+      else put(marks, heading && t.t === 'tag' ? 'text' : t.t, t.v);
     }
   };
   walk(trimEnds(ts), new Set());
@@ -194,7 +212,7 @@ function shapeOf(b) {
   const line = (nodes, cell) => shapeInline(tokensOf(nodes), cell);
   switch (b.kind) {
     case 'raw': return ['raw', b.md.trim()];
-    case 'heading': return ['h' + b.level, line(inlineOf(b), true)];
+    case 'heading': return ['h' + b.level, shapeInline(tokensOf(inlineOf(b)), true, true)];
     case 'p': return ['p', line(inlineOf(b))];
     // (Not whether a list is loose: that follows from the blank lines its items need, so a change may alter it.)
     case 'list': return [b.ordered ? 'ol' : 'ul', b.ordered ? b.start : 0, b.items.map(li => [checked(li), shapes(kids(li))])];
@@ -358,7 +376,7 @@ function writeBlock(b, st, ctx) {
       const s = writeInline(inlineOf(b), { ...st, line: true, heading: true }).replace(/(^|\s)(#+)$/, '$1\\$2');
       return ['#'.repeat(b.level) + (s && ' ' + s)];
     }
-    case 'hr': return [ctx.li ? '***' : '---'];
+    case 'hr': return [ctx.li || st.flip ? '***' : '---'];
     case 'toc': return ['[TOC]'];
     case 'quote': { const lines = writeBlocks(kids(b.el), st); return (lines.length ? lines : ['']).map(l => (l ? '> ' + l : '>')); }
     case 'callout': {
@@ -444,6 +462,13 @@ export const editable = (els, opts = {}) => written(els, shape(els), opts) != nu
 const WORDS = /[\p{L}\p{N}]+|[ \t]+|\n|[^]/gu;
 const words = s => s.match(WORDS) || [];
 const MAX_WORDS = 20000;
+// Both changed the same place. Where the change only adds something at one side (`more` before `**bold**`, which
+// the source has as `__bold__`), the source's way stays; otherwise the change wins.
+function settle({ base, ours, theirs }) {
+  const b = base.join(''), t = theirs.join('');
+  if (t.endsWith(b)) return t.slice(0, t.length - b.length) + ours.join('');
+  return t.startsWith(b) ? ours.join('') + t.slice(b.length) : t;
+}
 // `base` and `next` are the block before and after the change, both written here; `source` is how the
 // document has it. The change made in the source: a three-way merge by words, the change winning.
 function carry(base, source, next) {
@@ -459,7 +484,7 @@ function carry(base, source, next) {
   if (!B.length) return [...head, ...N, ...tail].join('\n');
   const b = words(B.join('\n')), s = words(S.join('\n')), n = words(N.join('\n'));
   if (Math.max(b.length, s.length, n.length) > MAX_WORDS) return [...head, ...N, ...tail].join('\n');
-  const mid = diff3(b, s, n).map(h => (h.ok || h.conflict.theirs).join('')).join('');
+  const mid = diff3(b, s, n).map(h => (h.ok ? h.ok.join('') : settle(h.conflict))).join('');
   return [...head, ...(N.length ? [mid] : []), ...tail].join('\n');
 }
 // The Markdown of a block (or several) changed from the elements `was`, which `source` gave, to `now`.
@@ -473,7 +498,8 @@ export function rewrite(source, was, now, opts = {}) {
 }
 
 // The document `text` with its blocks i … i+n-1 (of `doc`, its MD.parse(text, {edit: true})) replaced by
-// the elements `now`: {start, end, text}, the range of `text` to replace and with what. n = 0 inserts
+// the elements `now`: {start, end, text}, the range of `text` to replace and with what, `count`, how many
+// blocks that makes, and `doc`, the whole text after it, parsed. n = 0 inserts
 // before block i. null: it can't be written so that everything around it stays what it is; so it is when
 // what stood between two lists goes, which makes them one: replace the lists too then, by the joined one.
 export function replaceBlocks(text, doc, i, n, now, opts = {}) {
@@ -485,12 +511,18 @@ export function replaceBlocks(text, doc, i, n, now, opts = {}) {
   if (old.some(b => b.hidden)) return null;
   const from = old.length ? old[0].a : i < bs.length ? bs[i].a : -1, to = old.length ? old[old.length - 1].b : from;
   const start = from < 0 ? text.length : starts[from], end = old.length ? lineEnd(to - 1) : start;
-  const src = text.slice(start, end).replace(/\r\n?/g, '\n'), was = elements(old.map(b => b.html).join(''));
-  // Between the blocks nothing may be lost either (a definition standing there).
-  for (let k = 1; k < old.length; k++) if (src.split('\n').slice(old[k - 1].b - from, old[k].a - from).some(l => l.trim())) return null;
-  // Beside a list, another one stays apart only with another marker.
+  let src = text.slice(start, end).replace(/\r\n?/g, '\n');
+  const was = elements(old.map(b => b.html).join(''));
+  // What stands between the blocks and isn't shown (definitions of links and notes) stays, after them.
+  const ls = src.split('\n'), kept = [];
+  for (let k = 1; k < old.length; k++) for (let l = old[k - 1].b - from; l < old[k].a - from; l++) if (ls[l].trim()) { kept.push(ls[l]); ls[l] = ''; }
+  if (kept.length) src = ls.join('\n');
+  // Beside a list, another one stays apart only with another marker; a divider at the top, before others, may
+  // only be `***` (`---` would begin front matter).
   for (const flip of [false, true]) {
-    const p = { ...o, style: { ...o.style, flip } }, md = old.length ? rewrite(src, was, now, p) : written(now, shape(now), p);
+    const p = { ...o, style: { ...o.style, flip } };
+    let md = old.length ? rewrite(src, was, now, p) : written(now, shape(now), p);
+    if (md != null && kept.length) md = [md, kept.join('\n')].filter(Boolean).join('\n\n');
     const r = md != null && place(text, doc, i, n, md, now, start, end, eol, opts);
     if (r) return r;
   }
@@ -516,7 +548,7 @@ function place(text, doc, i, n, md, now, start, end, eol, opts) {
     if (now2.length !== before.length - n + count) continue;
     if (!before.slice(0, i).every((x, k) => x === now2[k]) || !before.slice(i + n).every((x, k) => x === now2[i + count + k])) continue;
     if (md && shape(elements(p.blocks.slice(i, i + count).map(b => b.html).join(''))) !== shape(now)) continue;
-    return { start, end, text: put };
+    return { start, end, text: put, count, doc: p };
   }
   return null;
 }

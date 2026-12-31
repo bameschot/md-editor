@@ -415,10 +415,28 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 .app[data-view="edit"] .panes,.app[data-view="preview"] .panes{grid-template-columns:1fr}
 .app[data-view="edit"] .pane-preview,.app[data-view="preview"] .pane-editor{display:none}
 .app[data-view="edit"] .pane-editor{border-right:0}
+.pane-visual{display:none;overflow-y:auto;scrollbar-width:thin}
+.app[data-view="visual"] .panes{grid-template-columns:1fr}
+.app[data-view="visual"] .pane-visual{display:block}
+.app[data-view="visual"] .pane-editor,.app[data-view="visual"] .pane-preview{display:none}
 /* withEditor(): the editor pane shown invisibly for one programmatic edit in Preview view, so execCommand can
    focus it and the change lands in the textarea's native undo history. */
 .app.ed-ghost[data-view] .pane-editor{display:block;position:fixed;left:0;top:0;width:min(100vw,900px);height:100px;opacity:0;pointer-events:none;z-index:-1}
 .app[data-view="preview"] .toolbar{display:none}
+.toolbar [data-cmd]:disabled{opacity:.35;pointer-events:none}
+.toolbar [data-cmd][aria-pressed="true"]{background:var(--hover);color:var(--accent-text)}
+/* The Visual view: the page as in the preview, typed in. Blocks that can't be typed in yet show a frame when selected. */
+#visual{outline:none;caret-color:var(--accent);min-height:100%;box-sizing:border-box}
+#visual > [contenteditable="false"]{cursor:default}
+#visual > .v-picked{outline:2px solid var(--accent);outline-offset:4px;border-radius:4px}
+#visual.v-empty > p::before{content:'Start writing…';float:left;height:0;color:var(--faint);pointer-events:none}
+.v-link{position:absolute;z-index:6;display:flex;gap:2px;max-width:calc(100% - 16px);padding:3px;background:var(--panel);border:1px solid var(--border);border-radius:9px;box-shadow:var(--shadow);font-size:12.5px}
+.v-link[hidden]{display:none}
+.v-link button{height:28px;padding:0 9px;border-radius:6px;color:var(--text);white-space:nowrap}
+.v-link button:hover{background:var(--hover)}
+.v-link [data-link="open"]{overflow:hidden;text-overflow:ellipsis;color:var(--accent-text)}
+.link-field{display:block;margin-bottom:12px;font-size:12.5px;color:var(--muted)}
+.link-field input{margin-top:4px}
 
 #editor{display:block;width:100%;height:100%;resize:none;border:0;outline:none;background:transparent;color:var(--text);
   font:14.5px/25px var(--font-mono);padding:36px max(28px, calc((100% - 720px) / 2)) 35vh;
@@ -478,7 +496,7 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 .app.focus .pane-editor.hl-on .hl-ln.para{opacity:1}
 .app.focus .hl-ln.cur{background:none}
 /* Focus mode in Preview: the same narrow column, nothing dimmed */
-.app.focus[data-view="preview"] .md{max-width:760px;padding-top:14vh;padding-left:28px;padding-right:28px}
+.app.focus[data-view="visual"] .md,.app.focus[data-view="preview"] .md{max-width:760px;padding-top:14vh;padding-left:28px;padding-right:28px}
 .app.focus .pane-preview:focus{outline:none}
 .focus-pv{display:none}
 .app[data-view="preview"] .focus-pv{display:inline-flex}
@@ -857,7 +875,7 @@ dialog::backdrop{background:rgba(10,10,20,.32)}
 @media screen and (min-width: 761px){
   /* ...up to a generous 1400px text column, centred on very wide screens */
   .app[data-view="edit"] #editor{padding-left:max(48px, calc((100% - 1400px) / 2));padding-right:max(48px, calc((100% - 1400px) / 2))}
-  .app[data-view="preview"] .md{max-width:calc(1400px + 96px);padding-left:48px;padding-right:48px}
+  .app[data-view="visual"] .md,.app[data-view="preview"] .md{max-width:calc(1400px + 96px);padding-left:48px;padding-right:48px}
 }
 @media (max-width: 760px){
   .app,.app.sb-collapsed{grid-template-columns:minmax(0,1fr)}
@@ -894,7 +912,7 @@ dialog::backdrop{background:rgba(10,10,20,.32)}
   html,body{height:auto;overflow:visible;background:#fff}
   :root{--text:#111;--muted:#555;--faint:#888;--border:#ddd;--border-strong:#ccc;--code-bg:#f5f5f5;--accent-text:#3333aa;--bg:#fff;
 --mm-node:#eef0ff; --mm-node-stroke:#8b8bdc; --mm-cluster:#f5f5f1; --mm-cluster-stroke:#d9d9d2; --mm-line:#5c5c68; --mm-note:#fff5c4; --mm-note-stroke:#dcc56a; --mm-act:#e2e4fb; --mm-frame:#9a9aa6;--mm-c1:#5b5bd6; --mm-c2:#0f9d8a; --mm-c3:#e8833a; --mm-c4:#d6457a; --mm-c5:#3b82f6; --mm-c6:#a855f7; --mm-c7:#7a9a2e; --mm-c8:#c2410c; --mm-c9:#0891b2; --mm-c10:#be185d;}
-  .sidebar,.scrim,.topbar,.tabbar,.toolbar,.statusbar,.pane-editor,.splitter,.toast,.dropzone,.menu,.cb-bar,.mmd-bar,.mm-float,.empty,.find,.focus-exit,.backlinks,.wl-pop{display:none!important}
+  .sidebar,.scrim,.topbar,.tabbar,.toolbar,.statusbar,.pane-editor,.pane-visual,.splitter,.toast,.dropzone,.menu,.cb-bar,.mmd-bar,.mm-float,.empty,.find,.focus-exit,.backlinks,.wl-pop{display:none!important}
   .app,.main,.panes{display:block!important;height:auto!important}
   .pane-preview{display:block!important;overflow:visible!important}
   .md{max-width:none;padding:0;font-size:11.5pt}

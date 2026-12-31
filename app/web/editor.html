@@ -138,6 +138,7 @@
         <div class="doc-sub" id="docSub"></div>
       </div>
       <div class="seg" role="group" aria-label="View mode">
+        <button type="button" data-view="visual" aria-pressed="false" hidden>Visual</button>
         <button type="button" data-view="edit" aria-pressed="false">Edit</button>
         <button type="button" data-view="split" class="seg-split" aria-pressed="true">Split</button>
         <button type="button" data-view="preview" aria-pressed="false">Preview</button>
@@ -214,6 +215,10 @@
       <div class="splitter" id="splitter" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="editorPane"
         aria-label="Resize editor and preview" aria-valuemin="20" aria-valuemax="80" aria-valuenow="50"
         title="Drag to resize · double-click to reset"></div>
+      <section class="pane pane-visual" id="visualPane" aria-label="Visual editor">
+        <article class="md" id="visual" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Document" spellcheck="true"></article>
+        <div class="v-link" id="visualLink" role="group" aria-label="Link" hidden><button type="button" data-link="open"></button><button type="button" data-link="edit">Edit</button><button type="button" data-link="remove">Remove</button></div>
+      </section>
       <section class="pane pane-preview" id="previewPane" aria-label="Preview">
         <div class="remote-bar" id="remoteBar" role="status" hidden><svg class="ic"><use href="#i-image"/></svg><span id="remoteMsg"></span><button type="button" class="btn" id="remoteLoad">Load remote images</button></div>
         <article class="md" id="preview"></article>
@@ -263,6 +268,20 @@
       <div class="dlg-actions">
         <button class="btn" value="cancel" type="submit" formnovalidate>Cancel</button>
         <button class="btn primary" value="ok" type="submit" id="promptOk"></button>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="linkDialog" aria-labelledby="linkTitle">
+  <form method="dialog">
+    <div class="dlg-head"><h2 id="linkTitle">Link</h2></div>
+    <div class="dlg-body">
+      <label class="link-field">Text<input class="prompt-field" id="linkText" type="text" autocomplete="off"></label>
+      <label class="link-field">Address<input class="prompt-field" id="linkHref" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://… or guide/setup.md"></label>
+      <div class="dlg-actions">
+        <button class="btn" value="cancel" type="submit" formnovalidate>Cancel</button>
+        <button class="btn primary" value="ok" type="submit" id="linkOk">Save</button>
       </div>
     </div>
   </form>

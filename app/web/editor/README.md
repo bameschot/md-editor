@@ -24,7 +24,8 @@ ES modules that the server serves as they are, with no build step:
 | `render.js` | new: Markdown, diagrams and repository pictures outside the editor's preview |
 | `htmlexport.js` | md-editor's HTML export stylesheet and overview, shared with the site export, plus the search every HTML export carries (one source: the page's script is written out from its functions) |
 | `zip.js` | md-editor's ZIP writer, shared with the site export |
-| `mdwrite.js` | new: Markdown from rendered blocks, the way back from `md.js`. Groundwork for a Visual (WYSIWYG) view; nothing uses it yet |
+| `mdwrite.js` | new: Markdown from rendered blocks, the way back from `md.js`. For the Visual view |
+| `visual.js` | new: the Visual view, the rendered page typed in (WYSIWYG). Being built: hidden until an address with `?visual` turns it on in that browser (`?visual=off` turns it off) |
 
 `app/tools/port_editor.py` made the first version and lists every change made to md-editor's code.
 Run from the repo root, it would overwrite these files, so it is a record now: changes are made here.
@@ -81,6 +82,13 @@ Run from the repo root, it would overwrite these files, so it is a record now: c
   text is parsed again and must show what was asked for; if none does, the answer is `null` and the source
   must stay as it is. Refused are marks that touch each other in long chains (`**a***b***c**`), and
   blocks holding something they don't show (a link definition, cells past a table's last column).
+- **The Visual view** (`visual.js`, wired up in `editor.js` under "The Visual view"). A fourth view, not
+  offered yet. The Markdown text stays the document and the textarea always holds it, so saving, history,
+  the outline and the commands don't know the difference; every change of the page is written into the text
+  at once, only where it changed. Paragraphs and headings are edited in place, with marks and links; other
+  blocks are shown, and can be selected and deleted whole. The browser types and composes inside a block by
+  itself; what crosses blocks is done in `beforeinput`. It has its own undo; when the Markdown is shown
+  again, all of it is one step of the textarea's undo.
 - **Backticks.** ``\` `` is a backtick, not the start of code, also in tables, where cells are found by
   `MD.cellBars()` for the parser, Format table and Tab alike.
 - **HTML export** reads the stylesheet's source from `editor.css`, as md-editor read its `<style>`. Exports now

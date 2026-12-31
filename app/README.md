@@ -128,7 +128,7 @@ The browser tests use Playwright, a test-only dependency, and are skipped when i
 
 ```sh
 python3 -m venv .venv-test && .venv-test/bin/pip install playwright && .venv-test/bin/playwright install chromium
-.venv-test/bin/python -m unittest app.tests.test_browser app.tests.test_standalone app.tests.test_features app.tests.test_visual
+.venv-test/bin/python -m unittest app.tests.test_browser app.tests.test_standalone app.tests.test_features app.tests.test_visual app.tests.test_visual_view
 ```
 
 ### At scale

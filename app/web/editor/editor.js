@@ -11,6 +11,7 @@ import { avatarsHtml, othersOn, setActive as presenceActive, startPresence, whoT
 import { startOffline } from './offline.js';
 import { exportPage as exportPageOf, navList } from './htmlexport.js';
 import { makeZip } from './zip.js';
+import { createVisual } from './visual.js';
 
 // Start-up record the ⋯ menu's diagnostics read. The standalone app's boot.js fills it in (its service
 // worker and the install prompt), as md-editor's inline script did; the server has neither.
@@ -676,7 +677,7 @@ function scheduleSave() {
   saveBy ||= Date.now() + SAVE_MAX;
   saveTimer = setTimeout(saveDocsNow, Math.max(0, Math.min(SAVE_IDLE, saveBy - Date.now())));
 }
-function flushSave() { if (saveTimer) saveDocsNow(); }
+function flushSave() { if (active && effView() === 'visual') vis.flush(); if (saveTimer) saveDocsNow(); }
 const saveSettings = () => writeJSON(K_SETTINGS, settings);
 
 /* =====================================================================
@@ -1185,6 +1186,7 @@ function renderPreview() {
   lastHeadings = headings; headingsStale = false; previewStale = false;
   if (settings.sideTab === 'outline') renderOutline();
   renderStats();
+  visFollow();
   requestAnimationFrame(() => { computeAnchors(); if (document.activeElement === editor) queueSync('ed'); });
 }
 // The preview's top-level blocks as last drawn ({html, key, el}; key: the HTML without line numbers).
@@ -1259,7 +1261,7 @@ function pvRenumber(el, html) {
 // current and draw the preview once it is shown again (applyView).
 function scheduleRender() {
   clearTimeout(renderTimer);
-  renderTimer = setTimeout(effView() === 'edit' ? renderHiddenPreview : renderPreview, active && active.content.length > 60000 ? 260 : 90);
+  renderTimer = setTimeout(effView() === 'edit' || effView() === 'visual' ? renderHiddenPreview : renderPreview, active && active.content.length > 60000 ? 260 : 90);
 }
 function renderHiddenPreview() {
   renderTimer = 0;
@@ -1267,6 +1269,7 @@ function renderHiddenPreview() {
   previewStale = headingsStale = true;
   if (settings.sideTab === 'outline') renderOutline();
   renderStats();
+  visFollow();
 }
 
 /* =====================================================================
@@ -1868,6 +1871,7 @@ preview.addEventListener('load', () => { cancelAnimationFrame(resizeRaf); resize
 function lineStart(text, line) { let pos = 0; for (let k = 0; k < line && pos !== -1; k++) { pos = text.indexOf('\n', pos); if (pos !== -1) pos++; } return pos < 0 ? text.length : pos; }
 function goToHeading(id, line) {
   const view = app.dataset.view;
+  if (view === 'visual') { visShowLine(line); if (narrowMQ.matches) closeDrawer(); return; }
   if (view !== 'edit') {
     const el = preview.querySelector('#' + CSS.escape('h-' + id));
     if (el) {
@@ -2132,7 +2136,8 @@ for (const type of ['copy', 'cut']) editor.addEventListener(type, e => {
    Opening / creating / deleting documents
    ===================================================================== */
 function rememberView() {
-  if (active) viewState.set(active.id, { s: editor.selectionStart, e: editor.selectionEnd, ed: edScroll.scrollTop, pv: previewPane.scrollTop, v: hasFolds(editor.value) ? editor.value : null });
+  if (effView() === 'visual') vis.flush();
+  if (active) viewState.set(active.id, { s: editor.selectionStart, e: editor.selectionEnd, ed: edScroll.scrollTop, pv: previewPane.scrollTop, vi: visualPane.scrollTop, v: hasFolds(editor.value) ? editor.value : null });
 }
 function showEmpty(on) {
   app.classList.toggle('no-doc', on);
@@ -2160,8 +2165,8 @@ function openDoc(id, { focus = false, tab = 'open' } = {}) {
     tabFile(id, tab === 'bg' ? 'open' : tab);
   }
   apStack = [];
-  flushSave();
   rememberView();
+  flushSave();
   histFlush();
   checkRename(); wlClose();
   const doc = docs.find(d => d.id === id && !d.deleted);
@@ -2179,6 +2184,7 @@ function openDoc(id, { focus = false, tab = 'open' } = {}) {
   const vs0 = viewState.get(doc.id);
   editor.value = vs0 && vs0.v && unfoldText(vs0.v) === doc.content ? vs0.v : doc.content;
   find.pos = vs0?.s ?? 0;
+  visBase = null;
   renderEditorHL();
   renderPreview();
   renderHeader();
@@ -2187,8 +2193,9 @@ function openDoc(id, { focus = false, tab = 'open' } = {}) {
   requestAnimationFrame(() => {
     expectEd = vs ? vs.ed : 0; edScroll.scrollTop = expectEd;
     expectPv = vs ? vs.pv : 0; previewPane.scrollTop = expectPv;
+    visualPane.scrollTop = vs && vs.vi || 0;
     if (vs) editor.setSelectionRange(vs.s, vs.e); else editor.setSelectionRange(0, 0);
-    if (focus && app.dataset.view !== 'preview') editor.focus({ preventScroll: true });
+    if (focus) focusDoc();
   });
   if (narrowMQ.matches) closeDrawer();
 }
@@ -2437,18 +2444,18 @@ function toggleFolderPin(fid) {
   saveFolders(); renderList();
 }
 function onContentChanged(e) {
-  if (!active) return;
+  if (!active || visReplay) return;
   if (tabPreview === active.id) tabKeep(active.id);        // an edited preview tab stays open
   const before = active.content;
   active.content = unfoldText(editor.value);
   histOnChange(active, before);
   active.updated = Date.now();
-  renderEditorHL();
+  if (effView() === 'visual') { if (e) { visBase ??= before; vis.update(active.content, true); } }   // (a command changed it, or, without e, visual.js did)
+  else renderEditorHL();
   scheduleSave();
   scheduleRender();
   scheduleListRender();
-  wlUpdate();
-  mcOnInput(e);
+  if (e && effView() !== 'visual') { wlUpdate(); mcOnInput(e); }
   clearTimeout(titleTimer); titleTimer = setTimeout(checkRename, 1200);
 }
 let listTimer = 0;
@@ -2808,7 +2815,7 @@ function setHeading(level, toggle) {
     });
   });
 }
-function runCmd(name) { if (!active || app.dataset.view === 'preview') return; const f = CMDS[name]; if (f) f(); }
+function runCmd(name) { if (!active || app.dataset.view === 'preview') return; if (app.dataset.view === 'visual') { vis.cmd(name); return; } const f = CMDS[name]; if (f) f(); }
 
 function handleEnter() {
   const v = editor.value, s = editor.selectionStart;
@@ -4984,6 +4991,7 @@ async function storeImage(file) {
 async function insertImages(files) {
   if (!active || !files.length) return;
   if (effView() === 'preview') setView(narrowMQ.matches ? 'edit' : 'split');
+  if (effView() === 'visual') { const at = vis.sourcePos('after'); editor.setSelectionRange(at, at); }
   const parts = [];
   for (const f of files) {
     try {
@@ -4994,6 +5002,7 @@ async function insertImages(files) {
   }
   if (!parts.length) return;
   const v = editor.value, s = editor.selectionStart, e = editor.selectionEnd;
+  if (effView() === 'visual') { edit(s, e, (s ? '\n\n' : '') + parts.join('\n\n') + (v[e] === '\n' || e === v.length ? '' : '\n\n')); return; }
   const pre = s > 0 && v[s - 1] !== '\n' ? '\n' : '', post = e < v.length && v[e] !== '\n' ? '\n' : '';
   edit(s, e, pre + parts.join('\n') + post);
 }
@@ -5110,7 +5119,7 @@ function copyRich() {
   flushSave();
   const doc = active, md = mdOpts(doc), box = document.createElement('div');
   let plain = doc.content, part = false;
-  const sel = getSelection(), inPv = sel && sel.rangeCount && !sel.isCollapsed && preview.contains(sel.anchorNode) && effView() !== 'edit';
+  const sel = getSelection(), inPv = sel && sel.rangeCount && !sel.isCollapsed && (effView() === 'visual' ? visualEl : preview).contains(sel.anchorNode) && effView() !== 'edit';
   if (inPv) {
     const r = sel.getRangeAt(0);
     box.append(r.cloneContents());
@@ -5391,9 +5400,9 @@ const COMMANDS = () => [
   active && !isTemplate(active) && { label: 'Save document as template', icon: 'copy', run: () => saveAsTemplate(active) },
   active && { label: 'Find and replace', icon: 'replace', hint: isMac ? combo('mod', 'alt', 'F') : combo('mod', 'H'), run: () => { if (effView() === 'preview') setView(narrowMQ.matches ? 'edit' : 'split'); setTimeout(() => openFind(true)); } },
   active && { label: 'Format document', icon: 'format', hint: combo('shift', 'alt', 'F'), run: () => setTimeout(formatAnywhere) },
-  active && effView() !== 'preview' && { label: 'Indent lines', icon: 'indent', hint: combo('mod', ']'), run: () => setTimeout(() => { editor.focus(); runCmd('indent'); }) },
-  active && effView() !== 'preview' && { label: 'Outdent lines', icon: 'outdent', hint: combo('mod', '['), run: () => setTimeout(() => { editor.focus(); runCmd('outdent'); }) },
-  active && effView() !== 'preview' && { label: 'Fold all sections', icon: 'chev', run: () => setTimeout(() => withEditor(foldAll)) },
+  active && !/^(?:preview|visual)$/.test(effView()) && { label: 'Indent lines', icon: 'indent', hint: combo('mod', ']'), run: () => setTimeout(() => { editor.focus(); runCmd('indent'); }) },
+  active && !/^(?:preview|visual)$/.test(effView()) && { label: 'Outdent lines', icon: 'outdent', hint: combo('mod', '['), run: () => setTimeout(() => { editor.focus(); runCmd('outdent'); }) },
+  active && !/^(?:preview|visual)$/.test(effView()) && { label: 'Fold all sections', icon: 'chev', run: () => setTimeout(() => withEditor(foldAll)) },
   active && hasFolds(editor.value) && { label: 'Unfold all', icon: 'chev', run: () => setTimeout(() => withEditor(unfoldAll)) },
   liveFolders().length > 0 && { label: 'Collapse all folders', icon: 'collapse', run: () => collapseAllFolders(true) },
   liveFolders().length > 0 && { label: 'Expand all folders', icon: 'folder', run: () => collapseAllFolders(false) },
@@ -5406,7 +5415,8 @@ const COMMANDS = () => [
   active && { label: 'Version history', icon: 'history', run: openHistory },
   { label: 'Link graph', icon: 'graph', hint: combo('mod', 'alt', 'G'), run: openGraph },
   active && { label: active.goal ? 'Change word goal…' : 'Set word goal…', icon: 'target', run: setGoal },
-  active && !narrowMQ.matches && { label: 'View: Edit', icon: 'file', run: () => setView('edit') },
+  active && bridge.visual && { label: 'View: Visual', icon: 'file', run: () => setView('visual') },
+  active && !narrowMQ.matches && { label: bridge.visual ? 'View: Markdown' : 'View: Edit', icon: 'file', run: () => setView('edit') },
   active && !narrowMQ.matches && { label: 'View: Split', icon: 'file', run: () => setView('split') },
   active && { label: 'View: Preview', icon: 'file', hint: combo('mod', 'alt', 'P'), run: () => setView('preview') },
   active && { label: 'Rename document…', icon: 'file', hint: 'F2', run: () => renameDoc(active.id) },
@@ -6099,7 +6109,7 @@ function refreshFind(reveal) {
   if (reveal) revealMatch();
 }
 function openFind(withReplace) {
-  if (!active || effView() === 'preview') return false;
+  if (!active || effView() === 'preview' || effView() === 'visual') return false;     // (there the browser's own find works)
   unfoldAll();     // matches inside folded sections must be found and replaced too
   const v = editor.value, s = editor.selectionStart, e = editor.selectionEnd, sel = v.slice(s, e);
   if (sel && !sel.includes('\n') && sel.length <= 200) findInput.value = settings.findRegex ? reEscape(sel) : sel;
@@ -6117,7 +6127,7 @@ function closeFind(focusEditor = true) {
   find.open = false; find.matches = []; find.cur = -1; find.text = null;
   findEl.hidden = true;
   renderEditorHL();
-  if (focusEditor && app.dataset.view !== 'preview') {
+  if (focusEditor && app.dataset.view !== 'preview' && app.dataset.view !== 'visual') {
     editor.focus({ preventScroll: true });
     if (m) editor.setSelectionRange(m.s, m.e);
   }
@@ -6871,32 +6881,33 @@ preview.addEventListener('click', e => {
   const bl = e.target.closest('.backlinks [data-open]');
   if (bl) { if (active) tabKeep(active.id); openDoc(bl.dataset.open, { tab: e.ctrlKey || e.metaKey ? 'bg' : 'open' }); return; }
   // A relative link to another document of the repo opens it here (a folder: its README).
-  const rel = active && e.target.closest('a[href]');   // (the parser marks every link to open apart)
-  const to = rel && linkTarget(active, rel.getAttribute('href'));
-  if (to != null) {
-    e.preventDefault();
-    const d = liveDocs().find(x => x._path === to) || liveDocs().find(x => x._path && /^(readme|index)\.md$/i.test(pBase(x._path)) && pDir(x._path) === to.replace(/\/$/, ''));
-    if (!d) { toast('That link points to no document in the repository.'); return; }
-    if (active) tabKeep(active.id);
-    openDoc(d.id, { tab: e.ctrlKey || e.metaKey ? 'bg' : 'open' });
-    const frag = rel.getAttribute('href').split('#')[1];
-    if (frag && !(e.ctrlKey || e.metaKey)) setTimeout(() => { const h = headingsNow().find(x => x.id === decodeURIComponent(frag)); if (h) goToHeading(h.id, h.line); }, 0);
-    return;
-  }
-  const a = e.target.closest('a[href^="#"]');
-  if (a) {
-    e.preventDefault();
-    const id = decodeURIComponent(a.getAttribute('href').slice(1));
-    const h = headingsNow().find(x => x.id === id);
-    if (h) { goToHeading(h.id, h.line); return; }
-    // Footnote references and back-links scroll within the preview.
-    const el = id && preview.querySelector('#' + CSS.escape(id));
-    if (el) {
-      const t = el.getBoundingClientRect().top - previewPane.getBoundingClientRect().top + previewPane.scrollTop - 24;
-      previewPane.scrollTop = Math.max(0, t);
-    }
-  }
+  const a = active && e.target.closest('a[href]');
+  if (a && followLink(a, e.ctrlKey || e.metaKey)) e.preventDefault();
 });
+// A link in the preview or the Visual view to another document or a place in this one (the parser marks
+// every link to open apart): false when it leads elsewhere, which the browser opens.
+function followLink(a, bg) {
+  const href = a.getAttribute('href'), to = linkTarget(active, href);
+  if (to != null) {
+    const d = liveDocs().find(x => x._path === to) || liveDocs().find(x => x._path && /^(readme|index)\.md$/i.test(pBase(x._path)) && pDir(x._path) === to.replace(/\/$/, ''));
+    if (!d) { toast('That link points to no document in the repository.'); return true; }
+    tabKeep(active.id);
+    openDoc(d.id, { tab: bg ? 'bg' : 'open' });
+    const frag = href.split('#')[1];
+    if (frag && !bg) setTimeout(() => { const h = headingsNow().find(x => x.id === decodeURIComponent(frag)); if (h) goToHeading(h.id, h.line); }, 0);
+    return true;
+  }
+  if (!href.startsWith('#')) return false;
+  const id = decodeURIComponent(href.slice(1)), h = headingsNow().find(x => x.id === id);
+  if (h) { goToHeading(h.id, h.line); return true; }
+  // Footnote references and back-links scroll within the preview.
+  const el = id && preview.querySelector('#' + CSS.escape(id));
+  if (el) {
+    const t = el.getBoundingClientRect().top - previewPane.getBoundingClientRect().top + previewPane.scrollTop - 24;
+    previewPane.scrollTop = Math.max(0, t);
+  }
+  return true;
+}
 // Double-click: a zoomed diagram goes back to normal size, one at normal size opens the viewer.
 preview.addEventListener('dblclick', e => {
   const c = e.target.closest('.mmd-canvas'), mmd = c && c.closest('.mmd[data-zk]');
@@ -6929,21 +6940,29 @@ function toggleTask(line, checked) {
 /* =====================================================================
    View mode, theme, sidebar
    ===================================================================== */
-let focusOn = false, focusView = 'edit';     // focus mode shows the editor, or the preview when started from Preview
-const effView = () => (focusOn ? focusView : narrowMQ.matches ? (settings.mobileView === 'preview' ? 'preview' : 'edit') : settings.view || 'split');
+let focusOn = false, focusFrom = 'edit', focusView = 'edit';     // focus mode shows the editor, or the preview when started from Preview
+const effView = () => {
+  const v = focusOn ? focusView : narrowMQ.matches ? (settings.mobileView === 'split' ? 'edit' : settings.mobileView) || 'edit' : settings.view || 'split';
+  return v === 'visual' && !bridge.visual ? 'edit' : v;
+};
 function applyView() {
-  const v = effView();
+  const v = effView(), was = app.dataset.view;
+  if (was === 'visual' && v !== 'visual') { vis.leave(); $('#visualLink').hidden = true; }
   app.dataset.view = v;
-  if (v !== 'edit' && previewStale) renderPreview();
+  if (v !== 'edit' && v !== 'visual' && previewStale) renderPreview();
+  if (v === 'visual') visFollow(); else if (v !== 'preview') visToEditor();
+  if (was !== v) visToolbar();
   $$('.seg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === v)));
   requestAnimationFrame(() => { computeAnchors(); queueSync('ed'); });
 }
 function setView(v) {
+  const from = effView(), at = active && from !== v ? viewPlace(from) : null;
   rememberView();
   if (narrowMQ.matches) settings.mobileView = v; else settings.view = v;
   saveSettings();
   if (v === 'preview') renderPreview();
   applyView();
+  if (at && (from === 'visual' || v === 'visual')) goToPlace(at, v);
   mfUpdate();
 }
 function applyTheme() {
@@ -6981,7 +7000,7 @@ function toggleSidebar() {
 function setFocus(on) {
   if (on === focusOn || (on && !active)) return;
   rememberView();
-  if (on) focusView = effView() === 'preview' ? 'preview' : 'edit';
+  if (on) focusView = /^(?:preview|visual)$/.test(effView()) ? effView() : 'edit';
   focusOn = on;
   closeMenu(); closeDrawer();
   app.classList.toggle('focus', on);
@@ -6996,14 +7015,15 @@ function focusEnter() {
   requestAnimationFrame(() => {
     hlGeometry(); updateCurLine();
     if (!focusOn) return;
-    if (focusView === 'preview') { previewPane.tabIndex = -1; previewPane.focus({ preventScroll: true }); }
+    if (focusView === 'visual') vis.focus();
+    else if (focusView === 'preview') { previewPane.tabIndex = -1; previewPane.focus({ preventScroll: true }); }
     else { editor.focus({ preventScroll: true }); revealCaret(); }
   });
 }
 // Toggle preview (Ctrl+Alt+P) inside focus mode switches between the focused editor and preview.
 function focusToggleView() {
   rememberView();
-  focusView = focusView === 'preview' ? 'edit' : 'preview';
+  if (focusView === 'preview') focusView = focusFrom; else { focusFrom = focusView; focusView = 'preview'; }
   applyView(); mfUpdate();
   focusEnter();
 }
@@ -7052,6 +7072,137 @@ $('#focusBtn').addEventListener('click', () => setFocus(true));
 $('#focusPvBtn').addEventListener('click', () => setFocus(true));
 $('#focusPvBtn').title = `Focus mode (${combo('mod', 'shift', 'F')})`;
 $('#focusExit').addEventListener('click', () => setFocus(false));
+
+/* =====================================================================
+   The Visual view (visual.js): the rendered page, typed in. bridge.visual says whether it is offered.
+   The textarea always holds the same text, so everything else works as in the other views. What was
+   changed there becomes one step of the textarea's own undo when the Markdown is shown again.
+   ===================================================================== */
+const visualEl = $('#visual'), visualPane = $('#visualPane'), visualLink = $('#visualLink');
+let visBase = null;          // the text from before the changes the textarea's undo doesn't know yet
+let visReplay = false, visDoc = null;
+const VISUAL_CMDS = new Set(['heading', 'bold', 'italic', 'strike', 'code', 'link', 'image', 'hr']);
+const vis = createVisual({
+  root: visualEl, pane: visualPane, mac: isMac,
+  opts: () => mdOpts(active),
+  change(before, r, after) {
+    if (editor.value !== before) editor.value = before;       // (sections were folded)
+    visBase ??= before;
+    editor.setRangeText(r.text, r.start, r.end, 'end');
+    if (editor.value !== after) editor.value = after;
+    onContentChanged(null);
+  },
+  decorate(el) {
+    resolveImages(el);
+    if (el.matches('.mmd[data-src]')) { const box = document.createElement('div'); el.replaceWith(box); box.append(el); renderDiagrams(box); box.replaceWith(el); }
+    else renderDiagrams(el);
+  },
+  state: visState,
+  follow: (a, bg) => {
+    if (a.matches('a.wikilink')) followWiki(a.dataset.wl, a.dataset.wh, bg);
+    else if (!followLink(a, bg)) window.open(a.href, '_blank', 'noopener,noreferrer');
+  },
+  askLink: linkDialog,
+  refused: why => toast(why || 'Markdown can’t hold that change, so it was undone.'),
+});
+// Show the open document as it is now, if the view is on.
+function visFollow() {
+  if (!active || effView() !== 'visual') return;
+  if (visDoc !== active.id || (app.dataset.view !== 'visual' && vis.text() !== active.content)) { visDoc = active.id; vis.open(active.content); visState(); return; }
+  if (vis.text() !== active.content && visBase !== null) visBase = active.content;    // changed elsewhere: not for Undo here
+  vis.enter(); vis.update(active.content);
+}
+// The Markdown is shown again: put what changed into the textarea's undo.
+function visToEditor() {
+  if (visBase === null) return;
+  const now = editor.value, was = visBase, top = edScroll.scrollTop;
+  visBase = null;
+  hlGeometry(); renderEditorHL();
+  if (now === was) return;
+  let a = 0, z = 0;
+  while (a < was.length && a < now.length && was[a] === now[a]) a++;
+  while (z < was.length - a && z < now.length - a && was[was.length - 1 - z] === now[now.length - 1 - z]) z++;
+  const put = now.slice(a, now.length - z);
+  if ((put.match(/\n/g) || []).length * srcLines(was).length > EDIT_BUDGET) return;
+  const focus = document.activeElement;
+  visReplay = true;
+  try { editor.value = was; edit(a, was.length - z, put); } finally { visReplay = false; }
+  if (editor.value !== now) editor.value = now;
+  if (focus !== editor) editor.blur();
+  renderEditorHL(); edScroll.scrollTop = top;
+}
+// Where the reader or the caret is, to carry over to another view: a place in the text, and whether to put the caret there.
+function viewPlace(view) {
+  if (view === 'visual') { vis.flush(); return { pos: vis.sourcePos(), line: vis.lineAt(visualPane.getBoundingClientRect().top + 8), caret: vis.has(document.activeElement) }; }
+  const pos = unfoldText(editor.value.slice(0, editor.selectionStart)).length;
+  return { pos, line: view === 'preview' ? presentLine() : null, caret: document.activeElement === editor };
+}
+function goToPlace(at, view) {
+  requestAnimationFrame(() => {
+    if (view === 'visual') {
+      if (at.line != null) visShowLine(at.line);
+      if (at.caret || (at.line == null && !narrowMQ.matches)) { vis.focus(); vis.goTo(at.pos); vis.reveal(); }
+      return;
+    }
+    if (view === 'preview') { const b = [...preview.children].filter(x => x.dataset.line !== undefined && +x.dataset.line <= at.line).pop(); if (b) previewPane.scrollTop += b.getBoundingClientRect().top - previewPane.getBoundingClientRect().top - 16; return; }
+    editor.setSelectionRange(at.pos, at.pos);
+    if (at.caret) editor.focus({ preventScroll: true });
+    updateCurLine(); revealCaret();
+  });
+}
+function visShowLine(line) {
+  const el = vis.elementAt(line);
+  visualPane.scrollTop = el && line ? visualPane.scrollTop + el.getBoundingClientRect().top - visualPane.getBoundingClientRect().top - 16 : 0;
+}
+// Give the document the keyboard, in whichever view it is written.
+function focusDoc() {
+  const v = app.dataset.view;
+  if (v === 'visual') vis.focus(); else if (v !== 'preview') editor.focus({ preventScroll: true });
+}
+const hasDoc = el => el === editor || vis.has(el);
+function visToolbar() {
+  const visual = effView() === 'visual';
+  for (const b of $$('#toolbar [data-cmd]')) {
+    const off = visual && !VISUAL_CMDS.has(b.dataset.cmd);
+    b.disabled = off; b.title = (TB_TITLES[b.dataset.cmd] || '') + (off ? ' — not in the Visual view yet' : '');
+    b.removeAttribute('aria-pressed');
+  }
+  if (visual) visState();
+}
+function visState() {
+  if (effView() !== 'visual') return;
+  const s = vis.state();
+  for (const k of ['bold', 'italic', 'strike', 'code', 'link']) $(`#toolbar [data-cmd="${k}"]`).setAttribute('aria-pressed', String(k === 'link' ? !!s.link : s.marks.includes(k)));
+  $('#toolbar [data-cmd="heading"]').setAttribute('aria-pressed', String(/^h/.test(s.block || '')));
+  const a = s.link;
+  visualLink.hidden = !a;
+  if (!a) return;
+  const open = $('[data-link="open"]', visualLink), to = a.dataset.wl != null ? wikiName(a) : a.dataset.dropped || a.getAttribute('href') || '';
+  open.textContent = to; open.title = `Open ${to} (${combo('mod')}-click)`;
+  const b = a.getClientRects()[0] || a.getBoundingClientRect(), p = visualPane.getBoundingClientRect(), w = visualLink.offsetWidth;
+  visualLink.style.left = Math.max(8, Math.min(b.left - p.left, p.width - w - 8)) + 'px';
+  visualLink.style.top = b.bottom - p.top + visualPane.scrollTop + 6 + 'px';
+}
+const wikiName = a => a.dataset.wl + (a.dataset.wh ? (a.dataset.wl ? ' › ' : '') + a.dataset.wh : '');
+visualLink.addEventListener('mousedown', e => e.preventDefault());        // the caret stays in the link
+visualLink.addEventListener('click', e => {
+  const what = e.target.closest('[data-link]')?.dataset.link, a = vis.state().link;
+  if (what === 'open' && a) { if (a.matches('a.wikilink')) followWiki(a.dataset.wl, a.dataset.wh); else if (!followLink(a, false)) window.open(a.href, '_blank', 'noopener,noreferrer'); }
+  else if (what === 'edit') vis.cmd('link');
+  else if (what === 'remove') vis.cmd('unlink');
+});
+function linkDialog({ text, href, has }) {
+  const dlg = $('#linkDialog'), t = $('#linkText'), u = $('#linkHref');
+  $('#linkTitle').textContent = has ? 'Edit link' : 'Link';
+  t.value = text; u.value = href;
+  dlg.returnValue = '';
+  dlg.showModal();
+  (text ? u : t).focus(); if (text && href) u.select();
+  return new Promise(res => dlg.addEventListener('close', () => res(dlg.returnValue === 'ok' && u.value.trim() ? { text: t.value, href: u.value } : null), { once: true }));
+}
+$('#linkDialog').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close('cancel'); });
+$('#linkDialog').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.target.tagName === 'INPUT') { e.preventDefault(); $('#linkDialog').close('ok'); } });
+if (bridge.visual) { $('.seg [data-view="visual"]').hidden = false; $('.seg [data-view="edit"]').textContent = 'Markdown'; }
 
 /* =====================================================================
    Resizable split (fraction of the panes' width given to the editor)
@@ -7249,6 +7400,7 @@ $('#toolbar').addEventListener('mousedown', e => { if (e.target.closest('[data-c
 $('#toolbar').addEventListener('click', e => {
   const b = e.target.closest('[data-cmd]');
   if (!b) return;
+  if (b.dataset.cmd === 'image' && active && app.dataset.view === 'visual') { $('#imgInput').click(); return; }
   if (b.dataset.cmd === 'image' && active && app.dataset.view !== 'preview') {
     openMenu(b, [
       { label: 'Upload image…', icon: 'upload', action: () => $('#imgInput').click() },
@@ -7708,6 +7860,7 @@ function presPick(outs, text, rel) {
 // The document line to present from: the caret's in the editor (Edit and Split views), else the
 // first preview block in view.
 function presentLine() {
+  if (effView() === 'visual') return vis.line();
   if (effView() !== 'preview') {
     const k = lineOf(editor.value, editor.selectionStart);
     return hasFolds(editor.value) ? viewStarts().starts[k] : k;
@@ -7768,7 +7921,7 @@ function presEnd() {
   document.removeEventListener('fullscreenchange', presFsChange);
   if (document.fullscreenElement === el) document.exitFullscreen().catch(() => {});
   el.remove();
-  if (effView() !== 'preview') editor.focus({ preventScroll: true });
+  focusDoc();
 }
 function presFsChange() { if (pres && !document.fullscreenElement) presEnd(); else presFit(); }
 // A slide's box, not yet in the stage: parsed, diagrams drawn and sized up, pictures resolved.
@@ -7876,7 +8029,7 @@ $('#moreBtn').addEventListener('click', e => {
     hasDiagrams(active) && { label: mmCurveLabel(), icon: 'diagram', action: toggleMmCurve },
     { label: active.goal ? 'Change word goal…' : 'Set word goal…', icon: 'target', action: setGoal },
     { label: apOn() ? 'Auto-close brackets: on' : 'Auto-close brackets: off', icon: apOn() ? 'check' : 'code', action: toggleAutoPair },
-    effView() !== 'preview' && { label: 'Find and replace', icon: 'replace', hint: isMac ? combo('mod', 'alt', 'F') : combo('mod', 'H'), action: () => openFind(true) },
+    effView() !== 'preview' && effView() !== 'visual' && { label: 'Find and replace', icon: 'replace', hint: isMac ? combo('mod', 'alt', 'F') : combo('mod', 'H'), action: () => openFind(true) },
     { label: 'Rename…', icon: 'file', hint: 'F2', action: () => renameDoc(id) },
     { label: active.pinned ? 'Unpin' : 'Pin to top', icon: 'pin', action: () => togglePin(id) },
     { label: 'Duplicate', icon: 'copy', action: () => duplicateDoc(id) },
@@ -7922,10 +8075,10 @@ document.addEventListener('keydown', e => {
   if (!e.ctrlKey && !e.metaKey && e.altKey && e.shiftKey && e.code === 'KeyF' && !e.defaultPrevented && !isTyping(e.target) && !document.querySelector('dialog[open]')) {
     e.preventDefault(); closeMenu(); formatAnywhere(); return;
   }
-  if (e.key === 'F5' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && active && !pres && !document.querySelector('dialog[open]') && !(isTyping(e.target) && e.target !== editor)) {
+  if (e.key === 'F5' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && active && !pres && !document.querySelector('dialog[open]') && !(isTyping(e.target) && !hasDoc(e.target))) {
     e.preventDefault(); closeMenu(); presentHere(); return;
   }
-  if (e.key === 'F2' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !document.querySelector('dialog[open]') && !(isTyping(e.target) && e.target !== editor)) {
+  if (e.key === 'F2' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !document.querySelector('dialog[open]') && !(isTyping(e.target) && !hasDoc(e.target))) {
     const row = document.activeElement && docList.contains(document.activeElement) && document.activeElement.closest('.doc:not(.trashed), .folder');
     if (row && row.dataset.fid) { e.preventDefault(); renameFolder(row.dataset.fid); return; }
     const id = row ? row.dataset.id : active && active.id;
@@ -7958,8 +8111,8 @@ document.addEventListener('keydown', e => {
     e.preventDefault();
     if (!active) return;
     if (focusOn) { focusToggleView(); return; }
-    if (effView() === 'preview') setView(narrowMQ.matches ? 'edit' : (settings.lastView || 'split'));
-    else { if (!narrowMQ.matches) settings.lastView = settings.view; setView('preview'); }
+    if (effView() === 'preview') setView(narrowMQ.matches ? settings.lastMobileView || 'edit' : (settings.lastView || 'split'));
+    else { if (narrowMQ.matches) settings.lastMobileView = effView(); else settings.lastView = settings.view; setView('preview'); }
     return;
   }
   if (e.key === '/' && !mod && !e.altKey && !isTyping(e.target) && !document.querySelector('dialog[open]')) {

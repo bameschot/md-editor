@@ -56,7 +56,7 @@ class VisualTest(unittest.TestCase):
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
         cls.pw = sync_playwright().start()
         exe = os.environ.get("DE_CHROMIUM")
-        cls.browser = cls.pw.chromium.launch(executable_path=exe) if exe else cls.pw.chromium.launch()
+        cls.browser = getattr(cls.pw, os.environ.get("DE_BROWSER", "chromium")).launch(executable_path=exe or None)
 
     @classmethod
     def tearDownClass(cls):
@@ -263,7 +263,7 @@ class VisualTest(unittest.TestCase):
     def test_what_a_document_cannot_have(self):
         self.assertIsNone(self.replace("- a\n\nb\n\n- c\n", 1, 1, ""))                       # the lists would become one
         self.assertEqual(self.replace("- a\n\nb\n\n- c\n", 0, 3, "<ul><li>a</li><li>c</li></ul>"), "- a\n- c\n")
-        self.assertIsNone(self.replace("a\n\n[x]: http://y\n\nb\n", 0, 2, "<p>c</p>"))       # a definition would be lost
+        self.assertEqual(self.replace("a\n\n[x]: http://y\n\nb\n", 0, 2, "<p>c</p>"), "c\n\n[x]: http://y\n")     # a definition stays
 
     # ---------- random input ----------
     def test_random_text_and_blocks(self):
