@@ -3,13 +3,13 @@
 
    They stand in the pane, beside the page and not in it. What they do is also in the toolbar, in a bar or
    under a key, so the ones that only show under a pointer are not reached with Tab. */
-import { isEl } from './vstruct.js';
+import { isEl, altGr } from './vstruct.js';
 
 const NEAR = 26;                                // px around a table in which its handles stay
 
 /* h: root, pane: as for createVisual(); vis(): what that returned. text, picture, link: the bars. menu(anchor, items, back):
-   show a menu. icon(name), combo(...keys), foldKeys: the keys that fold and unfold. follow(a): open a link. tableCmds(state().table): {row, col}.
-   blockItems(): the menu of what a line can be. calloutItems(type, set). diagram(el): the menu of a diagram's buttons.
+   show a menu. icon(name), combo(...keys), mac, foldKeys: the keys that fold and unfold. follow(a): open a link. tableCmds(state().table): {row, col}.
+   blockItems(): the menu of what a line can be. calloutItems(type, set).
    describe(im), replace(im, at): ask for a picture's description, or another picture. openPart(el). say(text): for a screen reader.
    images(files): pictures pasted. toast(text). busy(): something else is shown at the caret. */
 export function createTools(h) {
@@ -35,29 +35,38 @@ export function createTools(h) {
   }
   const mine = () => D.activeElement === root || h.text.contains(D.activeElement) || h.picture.contains(D.activeElement) || !!D.querySelector('.menu');
   function bars() {
-    clearTimeout(wait);
-    const s = now, r = s && h.vis().selected(), im = s && s.image && s.image.isConnected ? s.image : null, some = !!(s && s.text && r && !im && !s.part);
+    clearTimeout(wait); wait = 0;
+    const s = now, r = s && (s.text || s.image) && h.vis().selected(), im = s && s.image && s.image.isConnected ? s.image : null, some = !!(s && s.text && r && !im && !s.part);
     const show = mine() && !down && !h.busy();
     h.picture.hidden = !(show && im); h.text.hidden = !(show && some);
     if (h.text.hidden && h.picture.hidden) return;
+    const at = im ? im.getBoundingClientRect() : boxOfText(r), p = inPane();
+    if ((at.bottom < p.top || at.top > p.bottom) && !(im ? h.picture : h.text).contains(D.activeElement)) { h.picture.hidden = h.text.hidden = true; return; }        // (scrolled away: until it is back)
     if (im) {
       const a = im.closest('a'), l = $('[data-pic="link"]', h.picture);
       l.setAttribute('aria-pressed', String(!!a)); l.toggleAttribute('aria-haspopup', !!a);
-      over(h.picture, im.getBoundingClientRect());
+      over(h.picture, at);
       return;
     }
     for (const b of h.text.querySelectorAll('[data-pick]')) if (b.dataset.pick !== 'type') b.setAttribute('aria-pressed', String(s.marks.includes(b.dataset.pick)));
     $('[data-pick="type"]', h.text).hidden = s.cells || (/^(?:table|title)$/.test(s.block) && !s.wide);
     $('[data-pick="link"]', h.text).hidden = s.wide;
-    over(h.text, r.getBoundingClientRect());
+    over(h.text, at);
+  }
+  // Around what is selected; of many blocks only the first and the last are measured.
+  function boxOfText(r) {
+    const a = h.vis().blockOf(r.startContainer), z = h.vis().blockOf(r.endContainer);
+    if (!a || !z || a === z || a.nextElementSibling === z) return r.getBoundingClientRect();
+    const A = a.getBoundingClientRect(), Z = z.getBoundingClientRect();
+    return { top: A.top, bottom: Z.bottom, left: Math.min(A.left, Z.left), right: Math.max(A.right, Z.right) };
   }
   // While a selection grows, the bar waits.
   function update(s) {
     now = s;
-    clearTimeout(wait);
+    clearTimeout(wait); wait = 0;
     if (s.text && !s.part && !s.image && h.text.hidden && !down) { h.picture.hidden = true; wait = setTimeout(bars, 180); } else bars();
     grips();
-    if (kind === 'touch') {                       // (nothing to point with: the arrow of the heading the caret is in)
+    if (kind !== 'touch') { if (!foldBtn.hidden) foldShow(head && head.isConnected && h.vis().foldable(head) ? head : null); } else {                       // (nothing to point with: the arrow of the heading the caret is in)
       const r = /^h/.test(s.block || '') && !s.wide ? h.vis().caretRange() : null, x = r && h.vis().blockOf(r.startContainer);
       foldShow(x && h.vis().foldable(x) ? x : null);
     }
@@ -93,7 +102,7 @@ export function createTools(h) {
     const t0 = now && now.table, at = over1 && over1.isConnected && cellOf(over1) ? over1 : t0 && t0.el.isConnected ? h.vis().rowsOf(t0.el)[t0.r].children[t0.c] : null;
     const all = [rowGrip, colGrip, addRow, addCol];
     if (drag) return;
-    if (!at) { for (const x of all) x.hidden = true; return; }
+    if (!at || !at.getClientRects().length) { for (const x of all) x.hidden = true; return; }      // (or it is folded)
     const t = h.vis().tableOf(at), { r, c } = h.vis().spotIn(at), w = t.getBoundingClientRect(), tb = $('table', t).getBoundingClientRect(), b = at.getBoundingClientRect(), p = inPane();
     const right = Math.min(tb.right, w.right), mid = (b.left + b.right) / 2;
     for (const x of all) { x._t = t; x._r = r; x._c = c; x.hidden = false; }
@@ -140,8 +149,8 @@ export function createTools(h) {
       aim();
     }
     const stop = () => { if (!drag) return null; const was = drag; clearInterval(was.timer); drag = null; line.hidden = true; pane.classList.remove('v-dragging'); D.removeEventListener('keydown', esc, true); return was; };
-    const esc = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); stop(); grips(); } };
-    let dragged = false;
+    const esc = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); stop(); dragged = true; grips(); } };
+    let dragged = false;                        // (the click that ends a drag, or one given up, opens no menu)
     g.addEventListener('pointerdown', e => {
       if (e.button || !e.isPrimary) return;
       e.preventDefault(); dragged = false;
@@ -193,11 +202,11 @@ export function createTools(h) {
     put(foldBtn, st.direction === 'rtl' ? b.right + 2 : Math.max(inPane().left + 1, b.left - 22), b.top + parseFloat(st.paddingTop) + (lh - 20) / 2);
   }
   foldBtn.addEventListener('click', () => { if (head && head.isConnected) { told(h.vis().fold(head)); foldShow(head); } });
-  pane.addEventListener('scroll', () => { foldBtn.hidden = true; if (!h.text.hidden || !h.picture.hidden) bars(); }, { passive: true });
+  pane.addEventListener('scroll', () => { if (kind !== 'touch') foldBtn.hidden = true; if (now && (now.text || now.image) && !wait) bars(); }, { passive: true });
   const told = x => { if (x) h.say(x.on ? `Section folded: ${x.head.textContent}` : `Section shown: ${x.head.textContent}`); return x; };
   root.addEventListener('keydown', e => {
     if ((e.key === 'F10' && e.shiftKey) || e.key === 'ContextMenu') keyAt = performance.now();
-    if (!(e.ctrlKey || e.metaKey) || !(e.shiftKey || e.altKey) || !/^Bracket(?:Left|Right)$/.test(e.code)) return;
+    if (!(e.ctrlKey || e.metaKey) || !(e.shiftKey || e.altKey) || !/^Bracket(?:Left|Right)$/.test(e.code) || altGr(e, h.mac)) return;
     e.preventDefault();
     if (e.code === 'BracketLeft') told(h.vis().fold(undefined, undefined)); else told(h.vis().fold(undefined, false));
   }, true);
@@ -226,7 +235,7 @@ export function createTools(h) {
   }
   function items(target) {
     const v = h.vis(), s = v.state(), r = v.selected(), sel = !!r, out = [], add = (...x) => { const some = x.filter(Boolean); if (some.length) out.push(...(out.length ? ['-'] : []), ...some); };
-    const own = target && target.closest('.v-notes'), note = target && target.closest(own ? '.footnotes > ol > li' : '.fnref'), a = !sel && s.link, im = s.image, t = s.table;
+    const own = target && target.closest('.v-notes'), note = target && target.closest(own ? '.footnotes > ol > li' : '.fnref'), a = !sel && s.link, im = s.image || (!target && v.picture(true)), t = s.table;      // (from the keyboard: the one beside the caret too)
     if (note && !note.closest('.embed')) add({ name: 'part', label: 'Edit footnote', icon: 'format', action: () => h.openPart(note) });
     if (own) return out;
     if (s.part && !s.part.matches('.table-wrap')) {
@@ -234,7 +243,7 @@ export function createTools(h) {
       add(!plain && { name: 'part', label: p.matches('.mmd') ? 'Edit diagram' : p.matches('.embed') ? 'Change embedded page' : 'Edit source', icon: 'format', hint: h.combo('mod', 'Enter'), action: () => h.openPart(p) });
     }
     if (im) add({ name: 'describe', label: 'Description…', icon: 'format', action: () => h.describe(im) }, { name: 'replace', label: 'Replace…', icon: 'image', action: () => h.replace(im, point) },
-      ...(im.closest('a') ? linkItems(im.closest('a')) : [{ name: 'link', label: 'Link…', icon: 'link', action: () => cmd('link') }]));
+      ...(im.closest('a') ? linkItems(im.closest('a')) : [{ name: 'link', label: 'Link…', icon: 'link', action: () => { v.focus(); v.pickPicture(im); v.cmd('link'); } }]));
     if (a) add(...linkItems(a));
     const any = sel || !!s.part;
     add(any && { name: 'cut', label: 'Cut', icon: 'collapse', hint: h.combo('mod', 'X'), action: exec('cut') }, any && { name: 'copy', label: 'Copy', icon: 'copy', hint: h.combo('mod', 'C'), action: exec('copy') },

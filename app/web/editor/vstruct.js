@@ -9,6 +9,8 @@ import { MD } from './md.js';
 import { elements, HOLDER } from './mdwrite.js';
 
 export const TEXT = /^(?:P|H[1-6])$/;
+// A character typed with AltGr, which Windows reports as Ctrl+Alt: no shortcut. (On a Mac, Option isn't that.)
+export const altGr = (e, mac) => !mac && !!e.getModifierState && e.getModifierState('AltGraph') && (e.key.length === 1 || e.key === 'Dead');
 export const isEl = n => !!n && n.nodeType === 1;
 export const isText = n => !!n && n.nodeType === 3;
 export const isFixed = el => el.contentEditable === 'false';

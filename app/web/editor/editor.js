@@ -14,6 +14,7 @@ import { makeZip } from './zip.js';
 import { createVisual } from './visual.js';
 import { createPart, createDetails } from './vpanels.js';
 import { createTools } from './vtools.js';
+import { altGr } from './vstruct.js';
 // Used by those above only: named here so the browser fetches them along with those, not after reading them.
 import './mdwrite.js';
 import './vstruct.js';
@@ -2131,7 +2132,7 @@ editor.addEventListener('click', () => setTimeout(() => {
   if (isFoldTok(v.slice(ls, ls + 1)) && (v[ls + 1] === '\n' || ls + 1 === v.length)) unfoldAt(ls, true);
 }));
 function foldKey(e) {
-  const mod = e.ctrlKey || e.metaKey;
+  const mod = (e.ctrlKey || e.metaKey) && !altGr(e, isMac);
   if (mod && (e.shiftKey || e.altKey) && (e.code === 'BracketLeft' || e.code === 'BracketRight')) {
     const L = lineOf(editor.value, editor.selectionStart);
     if (e.code === 'BracketRight') { if (!unfoldLine(L)) { const lines = srcLines(editor.value), t = foldTarget(lines, L); if (t >= 0) unfoldLine(t); } }
@@ -3376,7 +3377,7 @@ editor.addEventListener('keydown', e => {
   if (mcKey(e)) { e.preventDefault(); return; }       // Mermaid and Markdown suggestions (and Ctrl+Space)
   if (foldKey(e)) { e.preventDefault(); return; }
   if (!e.metaKey && !e.ctrlKey && !e.altKey && wlKey(e)) { e.preventDefault(); return; }
-  const mod = e.metaKey || e.ctrlKey;
+  const mod = (e.metaKey || e.ctrlKey) && !altGr(e, isMac);
   if (e.key === 'Escape') { tabEscape = true; if (find.open) { closeFind(); e.preventDefault(); } return; }
   if (e.key === 'Tab' && !mod && !e.altKey) {
     if (tabEscape) { tabEscape = false; return; }
@@ -7520,16 +7521,17 @@ const visTableItems = t => Object.fromEntries(Object.entries(visTableCmds(t)).ma
 /* ---------- The tools beside the page (vtools.js) ---------- */
 // What the lines of the selection can be.
 function visBlockItems() {
-  const s = vis.state(), go = (name, arg) => () => { vis.focus(); vis.cmd(name, arg); };
+  const s = vis.state(), go = name => () => { vis.focus(); vis.cmd('turn', name); };
+  const is = s.list || (s.quote && s.block === 'p' ? 'quote' : s.block);
   return [
-    ...[0, 1, 2, 3, 4, 5, 6].map(n => ({ name: n ? 'h' + n : 'p', label: n ? `Heading ${n}` : 'Text', checked: !s.list && s.block === (n ? 'h' + n : 'p'), action: go(n ? 'h' + n : 'p', { exact: true }) })), '-',
-    ...[['ul', 'Bulleted list'], ['ol', 'Numbered list'], ['task', 'Task list']].map(([k, label]) => ({ name: k, label, icon: k, checked: s.list === k, action: go(k) })), '-',
-    { name: 'quote', label: 'Quote', icon: 'quote', checked: s.quote, action: go('quote') },
+    ...[0, 1, 2, 3, 4, 5, 6].map(n => ({ name: n ? 'h' + n : 'p', label: n ? `Heading ${n}` : 'Text', checked: is === (n ? 'h' + n : 'p'), action: go(n ? 'h' + n : 'p') })), '-',
+    ...[['ul', 'Bulleted list'], ['ol', 'Numbered list'], ['task', 'Task list']].map(([k, label]) => ({ name: k, label, icon: k, checked: is === k, action: go(k) })), '-',
+    { name: 'quote', label: 'Quote', icon: 'quote', checked: is === 'quote', action: go('quote') },
   ];
 }
 let visSwap = null;                              // the picture that the next one chosen takes the place of
 const visTools = createTools({
-  root: visualEl, pane: visualPane, vis: () => vis, text: visualText, picture: visualImage, menu: openMenu, icon, combo, toast, foldKeys: FOLD_KEYS,
+  root: visualEl, pane: visualPane, vis: () => vis, text: visualText, picture: visualImage, menu: openMenu, icon, combo, mac: isMac, toast, foldKeys: FOLD_KEYS,
   follow: a => { if (a.matches('a.wikilink')) followWiki(a.dataset.wl, a.dataset.wh); else if (!followLink(a, false)) window.open(a.href, '_blank', 'noopener,noreferrer'); },
   tableCmds: visTableItems, blockItems: visBlockItems, calloutItems,
   openPart: el => { visPart.open(el); if (focusOn) vis.mark(true); },
@@ -7637,10 +7639,11 @@ visualLink.addEventListener('click', e => {
 let linkList = null;                             // {items, sel}
 function linkFind(typed) {
   const s = typed.trim();
-  if (/^(?:[a-z][\w+.-]*:|\/\/|[./\[]|www\.)/i.test(s) || /^[^\s#]+\.[a-z]{2,}(?:[/?#:]|$)/i.test(s) || /@/.test(s)) return null;
+  if (/^(?:[a-z][\w+.-]*:|\/\/|[./\[]|www\.)/i.test(s) || /@/.test(s)) return null;
+  const site = /^[^\s#]+\.[a-z]{2,}(?:[/?#:]|$)/i.test(s);          // example.com, or a page called Node.js: nothing is chosen yet
   const f = wlFind(typed), items = f ? f.items.filter(x => !x.isNew) : [], hq = s.toLowerCase();
   if (hq && !s.includes('#')) items.push(...headsOf(active).filter(x => x.text.toLowerCase().includes(hq)).slice(0, 5).map(x => ({ t: x.text, head: true, level: x.level, id: x.id, d: active })));
-  return items.length ? { items, hl: f ? f.hl : hq, sel: hq ? 0 : -1 } : null;
+  return items.length ? { items, hl: f ? f.hl : hq, sel: hq && !site ? 0 : -1 } : null;
 }
 // Where it leads, as it is written: the file, seen from this page; without a folder, [[Page#Heading]].
 const linkTo = it => (it.d === active ? '#' + it.id : FS && it.d._path ? relLink(docDir(active), it.d._path) + (it.head ? '#' + it.id : '') : `[[${titleFull(it.d)}${it.head ? '#' + it.t : ''}]]`);
@@ -8578,7 +8581,7 @@ document.addEventListener('keydown', e => {
   if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !pres && !document.querySelector('dialog[open]')) {
     e.preventDefault(); closeMenu(); stepTab(e.key === 'ArrowLeft' ? -1 : 1); return;
   }
-  const mod = e.metaKey || e.ctrlKey;
+  const mod = (e.metaKey || e.ctrlKey) && !altGr(e, isMac);
   if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); if (active) { saveDocsNow(); toast('Saved'); } return; }
   // Quick switcher replaces the browser's Print (still in the ⋯ menu); with Shift it opens on commands.
   if (mod && !e.altKey && e.code === 'KeyP') { e.preventDefault(); if (qsDlg.open) qsDlg.close(); else openSwitcher(e.shiftKey ? '>' : ''); return; }

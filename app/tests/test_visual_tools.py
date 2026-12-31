@@ -42,6 +42,10 @@ class VisualToolsTest(VisualPage, unittest.TestCase):
         self.page.locator("#visual " + s).first.click(button="right")
         return self.menu()
 
+    def menu_key(self):
+        self.page.keyboard.press("Shift+F10")
+        self.page.evaluate("""() => { if (!document.querySelector('.menu')) document.querySelector('#visual').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, shiftKey: true })); }""")     # (only Chromium says it of a key from a test)
+
     def visible(self):
         return self.page.evaluate("[...document.querySelectorAll('#visual > *')].filter(x => x.offsetHeight && x.textContent.trim()).map(x => x.textContent.trim()).join('|')")
 
@@ -121,6 +125,45 @@ class VisualToolsTest(VisualPage, unittest.TestCase):
         self.see('[data-pick="type"]', False)                      # (a cell can't be a heading or a list)
         self.page.locator('[data-pick="bold"]').click()
         self.assertIn("**b10**", self.md())
+
+    def test_turn_into(self):
+        """What is picked is what the line is afterwards, also if it was that before."""
+        def ticked():
+            return self.page.evaluate("[...document.querySelectorAll('.menu [aria-checked=true]')].map(b => b.dataset.name).join()")
+        was = {"one\n": "p", "- one\n": "ul", "1. one\n": "ol", "- [ ] one\n": "task", "> one\n": "quote", "## one\n": "h2", "> ## one\n": "h2"}
+        want = {"p": "one\n", "h2": "## one\n", "ul": "- one\n", "ol": "1. one\n", "task": "- [ ] one\n", "quote": "> one\n"}
+        for md, now in was.items():
+            for name, out in want.items():
+                with self.subTest(md=md, to=name):
+                    self.write(md)
+                    self.select("one")
+                    self.page.locator('[data-pick="type"]').click()
+                    self.assertEqual(ticked(), now)
+                    self.pick(name)
+                    if md.startswith("> ") and name != "p" and name != "quote":
+                        out = "> " + out                           # (a quote can hold it)
+                    if now == "ol" and name == "task":
+                        out = "1. [ ] one\n"                       # (as with the toolbar's button)
+                    self.same(out)
+                    self.assertEqual(self.page.evaluate("getSelection().toString()"), "one")
+        self.write("- a\n- b\n  - c\n- d\n")
+        self.caret("b", 0, "d")
+        self.see("#visualText")
+        self.page.locator('[data-pick="type"]').click()
+        self.pick("p")
+        self.same("- a\n\nb\n\nc\n\nd\n")
+        self.keys(UNDO)
+        self.same("- a\n- b\n  - c\n- d\n")
+
+    def test_the_bar_goes_and_comes_with_what_is_selected(self):
+        self.write("Some words\n\n" + "para\n\n" * 80)
+        scroll = "y => { document.querySelector('#visualPane').scrollTop = y; }"
+        self.page.evaluate(scroll, 0)
+        self.select("words")
+        self.page.evaluate(scroll, 1500)
+        self.see("#visualText", False)
+        self.page.evaluate(scroll, 0)
+        self.see("#visualText")
 
     def test_a_picture(self):
         md = 'Text ![old](assets/a.png "T") more\n'
@@ -206,6 +249,33 @@ class VisualToolsTest(VisualPage, unittest.TestCase):
         self.keys("Enter", "Enter")
         self.same("# Setup part\n\n[one ![a](a.png) two](#setup-part)\n")
 
+    def test_a_description_that_a_size_leaves_no_room_for(self):
+        self.write("![[b.png|two|300]] ![x](a.png)\n")
+        for i, want in ((0, "![[b.png|a/b (c)|300]] ![x](a.png)\n"), (1, "![[b.png|a/b (c)|300]] ![a|b \\[c\\]](a.png)\n")):
+            self.page.keyboard.press("ControlOrMeta+Home")
+            self.page.locator("#visual img").nth(i).click(button="right")
+            self.pick("describe")
+            self.page.locator("#promptInput").fill("a|b [c]")
+            self.keys("Enter")
+            self.same(want)
+            if not i:
+                expect(self.page.locator("#toast")).to_contain_text("set size")
+
+    def test_a_task_beside_a_picture_is_ticked(self):
+        self.write("- [ ] do ![a](a.png) it\n")
+        self.caret("do ", 3)
+        self.keys("ControlOrMeta+Enter")
+        self.same("- [x] do ![a](a.png) it\n")
+        self.menu_key()                                            # the menu has what the picture's bar has
+        self.assertLessEqual({"describe", "replace", "link", "remove", "paste"}, set(self.menu()))
+        self.pick("link")
+        self.page.locator("#linkHref").fill("http://x.y")
+        self.keys("Enter")
+        self.same("- [x] do [![a](a.png)](http://x.y) it\n")
+        self.caret("do ", 3)
+        self.keys("Shift+ArrowRight", "ControlOrMeta+Enter")       # selected, it has its bar
+        self.assertEqual(self.page.evaluate("document.activeElement.dataset.pic"), "describe")
+
     # ---------- finding a page to link to ----------
     def test_the_link_dialog_finds_pages_and_headings(self):
         self.write("# Setup guide\n\n## First steps\n")
@@ -247,6 +317,20 @@ class VisualToolsTest(VisualPage, unittest.TestCase):
         self.same("x.example guide\n\n[see](https://x.y)\n")
 
     # ---------- tables ----------
+    def test_a_page_that_is_named_like_an_address(self):
+        self.write("# Node.js guide\n\nword\n")
+        self.caret("word", 0, "word")
+        self.keys("ControlOrMeta+k")
+        self.page.locator("#linkHref").fill("node.js")
+        expect(self.page.locator("#linkFind [role=option]")).to_have_count(1)
+        expect(self.page.locator("#linkFind [aria-selected=true]")).to_have_count(0)
+        self.keys("Enter")                                         # typed as an address, it is one
+        self.same("# Node.js guide\n\n[word](node.js)\n")
+        self.keys(UNDO, "ControlOrMeta+k")
+        self.page.locator("#linkHref").fill("node.js")
+        self.keys("ArrowDown", "Enter", "Enter")
+        self.same("# Node.js guide\n\n[word](#nodejs-guide)\n")
+
     def test_a_row_and_a_column_are_dragged(self):
         self.write("Before\n\n" + TABLE + "\nAfter\n")
         td = self.page.locator("#visual td")
@@ -278,6 +362,19 @@ class VisualToolsTest(VisualPage, unittest.TestCase):
         self.same("| n | v |\n|---|--:|\n| a | 1 |\n| b10 | 2 |\n| b9 | 10 |\n")
         self.page.locator("#visual th").first.hover()
         self.see(".v-grip-row", False)
+
+    def test_escape_ends_a_drag_and_opens_nothing(self):
+        self.write(TABLE)
+        self.page.locator("#visual td").nth(4).hover()
+        self.drag("row", "#visual td >> nth=0")
+        self.keys("Escape")
+        self.page.mouse.up()
+        self.page.wait_for_timeout(60)
+        self.assertEqual(self.menu(), [])
+        self.same(TABLE)
+        self.page.locator("#visual td").nth(4).hover()
+        self.page.locator(".v-grip-row").click()                   # the next click does
+        self.assertIn("rowAbove", self.menu())
 
     def test_rows_and_columns_at_the_edges(self):
         self.write("x\n\n" + TABLE)
@@ -375,6 +472,38 @@ class VisualToolsTest(VisualPage, unittest.TestCase):
         self.type("s")                                             # the heading itself is typed in
         self.same(FOLDS.replace("One", "Ones"))
         self.assertEqual(self.visible(), "Title|intro|Ones|Two|ccc")
+
+    def test_the_arrow_and_the_handles_go_with_the_page(self):
+        self.write("intro\n\n## One\n\n" + TABLE + "\n## Two\n\nb\n")
+        self.page.locator("#visual h2").first.hover()
+        self.see(".v-foldbtn")
+        self.caret("intro", 5)
+        self.keys("Enter")
+        self.type("more")
+        a, b = (self.page.locator(s).first.bounding_box() for s in (".v-foldbtn", "#visual h2"))
+        self.assertTrue(b["y"] <= a["y"] + a["height"] / 2 <= b["y"] + b["height"], (a, b))
+        self.page.locator("#visual td").first.hover()
+        self.see(".v-grip-row")
+        self.caret("One", 3)
+        self.keys("ControlOrMeta+Shift+BracketLeft")
+        self.see(".v-grip-row", False)
+        self.see(".v-add-row", False)
+
+    def test_altgr_types(self):
+        """AltGr is Ctrl+Alt on Windows; where it types a character, that isn't a shortcut."""
+        key = """([s, code, key, altGr]) => { const e = new KeyboardEvent('keydown', { key, code, ctrlKey: true, altKey: true, modifierAltGraph: altGr, bubbles: true, cancelable: true });
+          document.querySelector(s).dispatchEvent(e); return e.defaultPrevented; }"""
+        for view, s in (("visual", "#visual"), ("edit", "#editor")):
+            self.write(FOLDS)
+            self.view(view)
+            if view == "visual":
+                self.caret("aaa", 1)
+            else:
+                self.page.evaluate("document.querySelector('#editor').setSelectionRange(22, 22)")
+            for code, typed in (("BracketRight", "~"), ("BracketLeft", "["), ("KeyC", "ć"), ("Digit2", "²"), ("KeyN", "ń"), ("KeyP", "Dead")):
+                self.assertFalse(self.page.evaluate(key, [s, code, typed, True]), (view, code))
+            self.assertTrue(self.page.evaluate(key, [s, "BracketLeft", "[", False]), view)
+            self.view("visual")
 
     def test_what_is_looked_for_is_unfolded(self):
         self.write(FOLDS)

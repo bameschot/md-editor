@@ -21,7 +21,7 @@
    block is drawn again. */
 import { MD } from './md.js';
 import { elements, elementsOf, editable, replaceBlocks, replaceEach, shape, write as markdown, styleOf, HOLDER } from './mdwrite.js';
-import { structure, isBox, isEl, isText, isFixed, TEXT } from './vstruct.js';
+import { structure, isBox, isEl, isText, isFixed, TEXT, altGr } from './vstruct.js';
 import { tables } from './vtable.js';
 import { finder } from './vfind.js';
 import { startRule, lineRule, inlineRule, SITE } from './vtype.js';
@@ -1139,6 +1139,8 @@ export function createVisual(h) {
       if (!x) { h.refused('That is no address of a picture.'); return; }
       const y = D.importNode(x, true);
       y.alt = (v.alt ?? altOf(im)).replace(/\s+/g, ' ').trim();
+      // (one with a size is written ![[picture|description|size]])
+      if (im.hasAttribute('width') && /[|[\]]/.test(y.alt)) { y.alt = y.alt.replace(/\|/g, '/').replace(/\[/g, '(').replace(/\]/g, ')'); h.refused('The description of a picture with a set size can’t have | or [ ] in it. They were replaced.'); }
       for (const k of ['title', 'width', 'height']) if (im.hasAttribute(k)) y.setAttribute(k, im.getAttribute(k));
       im.replaceWith(y); h.decorate(line); pickPicture(y);
     });
@@ -1259,6 +1261,29 @@ export function createVisual(h) {
       if (task && arg) S.setTask(itemOf(lines[0]), true, true);
     }
     keep(lines);
+  }
+  // What is picked from a list of what a line can be: it is that afterwards, whatever it was. Text is in no list or quote;
+  // a heading or a quote is in no list.
+  function turnInto(name) {
+    const lines = () => { const r = range(); return r ? linesIn(r).filter(l => kind(l) === 'text') : []; };
+    let ls = lines();
+    if (!ls.length) { if (name === 'p') setBlock('p', { exact: true }); return; }          // (code)
+    if (/^(?:ul|ol|task)$/.test(name)) {
+      const is = l => { const li = itemOf(l); return li && (li.classList.contains('task') ? 'task' : li.parentNode.tagName.toLowerCase()) === name; };
+      if (!ls.every(is)) setLists(name);
+      return;
+    }
+    const lis = new Set(ls.map(itemOf).filter(Boolean));
+    if (lis.size) { const keep = keepIn(range(), ls); for (const li of lis) if (li.isConnected) S.unlist(li); keep(ls); }
+    const quoteOf = l => { const q = l.closest('blockquote'); return q && root.contains(q) ? q : null; };
+    if (name === 'p') while (ls.some(quoteOf)) {
+      const keep = keepIn(range(), ls);
+      for (const q of new Set(ls.map(quoteOf).filter(Boolean))) S.lift(q, [...q.children].filter(x => ls.some(l => x.contains(l))));
+      keep(ls);
+    }
+    setBlock(name === 'quote' ? 'p' : name, { exact: true });
+    ls = lines();
+    if (name === 'quote' && !ls.every(quoteOf)) setQuote();
   }
   // The blocks the selection reaches, in the innermost box that holds all of it.
   function blocksIn(r, lines) {
@@ -1660,7 +1685,7 @@ export function createVisual(h) {
   }
   root.addEventListener('keydown', e => {
     if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
-    const mod = h.mac ? e.metaKey : e.ctrlKey, k = e.key.toLowerCase();
+    const mod = (h.mac ? e.metaKey : e.ctrlKey) && !altGr(e, h.mac), k = e.key.toLowerCase();
     const run = fn => { e.preventDefault(); fn(); };
     if (elsewhere(e)) {
       if (e.target.matches('.cb-lang') && (e.key === 'Enter' || e.key === 'Escape')) run(() => { const c = e.target.closest('.codeblock'), code = c.querySelector('code'); if (e.key === 'Escape') e.target.value = c.dataset.info || ''; const to = setInfo(c, e.target.value); away = false; root.focus({ preventScroll: true }); if (to) putCaret(to); else if (code.isConnected) caretAt(code, 0); });
@@ -1677,7 +1702,7 @@ export function createVisual(h) {
     if (mod && !e.altKey && !e.shiftKey && k === 'a') { run(() => { const us = kids().flatMap(unitsIn); select(locate(us[0], 0), endOf(us[us.length - 1])); }); return; }
     const el = picked(), line = lineNow();
     if (mod && e.key === 'Enter') {
-      const x = el || noteHere(), im = !x && picture(true);
+      const x = el || noteHere(), li = line && kind(line) === 'text' && itemOf(line), im = !x && picture(!(li && li.classList.contains('task')));     // (a task is ticked, unless the picture is selected)
       if (x) { run(() => h.openPart(x)); return; }
       if (im) { run(() => { pickPicture(im); tell(); const b = h.bar(); if (b) b.focus(); }); return; }
     }
@@ -1839,7 +1864,7 @@ export function createVisual(h) {
   // The commands that change blocks. What is selected says which.
   const BLOCKS = {
     ul: () => setLists('ul'), ol: arg => setLists('ol', arg), task: arg => setLists('task', arg), quote: setQuote, callout: (t = 'note') => (t === 'off' ? noCallout() : setCallout(t)),
-    codeblock: setCode, indent: () => move(false), outdent: () => move(true), hr: divider, table: newTable,
+    turn: turnInto, codeblock: setCode, indent: () => move(false), outdent: () => move(true), hr: divider, table: newTable,
     ...Object.fromEntries(['rowAbove', 'rowBelow', 'rowUp', 'rowDown', 'rowDelete', 'colBefore', 'colAfter', 'colLeft', 'colRight', 'colDelete', 'alignLeft', 'alignCenter', 'alignRight', 'tableDelete', 'sortUp', 'sortDown'].map(x => [x, () => alter(x)])),
   };
   function run(name, arg) { if (BLOCKS[name]) BLOCKS[name](arg); else if (/^(?:p|h[1-6])$/.test(name)) setBlock(name, arg); else cmd(name); }
@@ -2143,7 +2168,7 @@ export function createVisual(h) {
     mark, same, headings,
     find: finder({ root, pane, S, tail: () => tail, text: () => text, act, newStep, partAt, setPart, each, join, shown: n => { const b = blockOf(n); if (b && hidden(b)) { show(b); h.state(); } } }),
     select: r => { root.focus({ preventScroll: true }); select([r.startContainer, r.startOffset], [r.endContainer, r.endOffset]); },
-    removeSelected: () => { act(() => remove(range())); }, picture: () => picture(), setPicture, altOf, srcOf, pointTo, pasteIn,
+    removeSelected: () => { act(() => remove(range())); }, picture: near => picture(near), pickPicture, setPicture, altOf, srcOf, pointTo, pasteIn,
     // One change to a table: {t, b: {r, R, c, C}, to}. The caret goes with it.
     table: (what, on) => { root.focus({ preventScroll: true }); act(() => alter(what, on)); },
     tableOf: n => tableOf(n), rowsOf: T.rowsOf, spotIn: T.spotIn, toCell: el => { root.focus({ preventScroll: true }); caretAt(el, Infinity); },
