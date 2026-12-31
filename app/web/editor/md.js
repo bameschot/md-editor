@@ -717,7 +717,7 @@ export const MD = (() => {
       const em = !done && para.length === 1 && ctx.embed && /^!\[\[([^\[\]|\n]+?)(?:\|[^\[\]\n]*)?\]\]\s*$/.exec(para[0]);
       const et = em && !isImgName(em[1]) && wikiTarget(em[1], ctx.wiki);
       if (et && et.title) {
-        out += `<div class="embed"${attr(start)}${note(ctx, 'md', para[0].trim())}>${ctx.embed(et.title, et.head)}</div>\n`;
+        out += `<div class="embed"${attr(start)}${note(ctx, 'md', para[0].trim())}${note(ctx, 'ln', lns[start] + 1)}>${ctx.embed(et.title, et.head)}</div>\n`;
         keepUrls = ctx.edit;                      // (embedding parsed another document)
         continue;
       }
@@ -739,8 +739,8 @@ export const MD = (() => {
     return false;
   }
   function defList(lines, lns, i, ctx, at) {
-    const n = lines.length;
-    let html = `<dl${at}>`;
+    const n = lines.length, from = i;
+    let html = '';
     for (;;) {
       while (i < n && !RE_DD.test(lines[i])) { html += `<dt>${inline(lines[i].trim(), ctx)}</dt>`; i++; }
       while (i < n && RE_DD.test(lines[i])) {
@@ -757,7 +757,7 @@ export const MD = (() => {
       if (k < n && k === i && dlAt(lines, k)) continue;
       break;
     }
-    return { html: html + '</dl>\n', next: i };
+    return { html: `<dl${at}${ctx.edit ? note(ctx, 'raw', lines.slice(from, i).join('\n')) : ''}${note(ctx, 'ln', lns[from] + 1)}>${html}</dl>\n`, next: i };
   }
 
   function list(lines, lns, i, ctx, top) {

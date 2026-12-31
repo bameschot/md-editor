@@ -3,7 +3,8 @@
    The Markdown text stays the document. The page shown here is MD.parse() of it, one element per
    top-level block, in a contenteditable element. One types in lines (vstruct.js): paragraphs and headings,
    also in lists, quotes and callouts, a callout's title, the text of code and a table's cells (vtable.js).
-   The blocks that can't be typed in yet (diagrams …) are shown as in the preview: they can be selected and deleted whole.
+   The blocks that can't be typed in (diagrams …) are shown as in the preview: they can be selected and deleted
+   whole, and their source is edited in a box of its own (vpanels.js), which gets and puts it by partAt(), setPart().
 
    - The browser types, corrects and composes inside one line by itself: phones' keyboards and input
      methods only work that way. Whatever crosses lines or changes the structure (Enter, joining, lists,
@@ -38,7 +39,8 @@ const ODD = 'span[style],font,p,div,h1,h2,h3,h4,h5,h6';
    root: the contenteditable element; pane: what scrolls. opts(): the options pages are parsed with.
    change(before, {start, end, text}, after): the text changed here. decorate(el): draw the pictures and
    diagrams in an element. state(): the caret moved, or what it stands in changed. follow(a, newTab): open a
-   link. askLink({text, href, has}): resolves to {text, href}, {remove: true} or null. refused(): a change
+   link. openPart(el): show the source of a block that
+   can't be typed in, or of a footnote (its number, or its text below). askLink({text, href, has}): resolves to {text, href}, {remove: true} or null. refused(): a change
    that Markdown can't hold was taken back. toMd(html, text): pasted text as Markdown, or null: as it is.
    copy(text, button). mac: ⌘ instead of Ctrl. */
 export function createVisual(h) {
@@ -50,6 +52,7 @@ export function createVisual(h) {
   let pre = null;                               // the caret before the change being made
   let composing = false, waiting = null;        // an outside change that came while composing
   let turn = 0;                                 // counts syncs, but a word being composed is one: Undo takes back whole turns
+  let joined = false;                           // what is changed now belongs to the step before
   let on = false, spot = null;                  // spot: where the caret last was
   let auto = null;                              // {at, space}: typed Markdown was turned into what it means; the caret after it
 
@@ -345,7 +348,7 @@ export function createVisual(h) {
   function sync(kind = '', composed = false) {
     note(seen.takeRecords());
     if (!dirty.size && !moved) { pre = null; return; }
-    if (!composing && !composed) turn++;
+    if (!composing && !composed && !joined) turn++;
     if (!composing) clean();
     for (let s, guard = 0; (s = stretch()) && guard < 1000; guard++) {
       if (!write(s, kind)) {
@@ -356,7 +359,7 @@ export function createVisual(h) {
       }
     }
     dirty.clear(); moved = false; pre = null;
-    quiet(ends);
+    quiet(ends); numbers();
     if (stale.size) colourSoon();
     h.state();
   }
@@ -466,7 +469,8 @@ export function createVisual(h) {
     while (e < m - s && a[a.length - 1 - e] === b[b.length - 1 - e]) e++;
     return { at: s, del: a.slice(s, a.length - e), ins: b.slice(s, b.length - e) };
   }
-  function record(r, next, kind) {
+  // `at`: the caret after it, if it isn't in the page then.
+  function record(r, next, kind, at) {
     const now = performance.now(), after = null;
     const d = smallest(text, next);
     // Keys pressed one after another, with the caret left where it was, are taken back together.
@@ -481,7 +485,7 @@ export function createVisual(h) {
     redos = [];
     const l = last;
     // (the page's blocks are only known again when this change is in)
-    queueMicrotask(() => { l.after = l.entry.after = caret(); });
+    queueMicrotask(() => { l.after = l.entry.after = at || caret(); });
     h.change(text, { start: d.at, end: d.at + d.del.length, text: d.ins }, next);
   }
   function step(from, to, back) {
@@ -496,6 +500,118 @@ export function createVisual(h) {
     reveal(); h.state();
   }
   const undo = () => step(undos, redos, true), redo = () => step(redos, undos, false);
+
+  /* ---------- Changed as source ---------- */
+  // What is changed as source between two calls of newStep() is one step for Undo.
+  const newStep = () => { sync(); turn++; };
+  function setSource(next, parsed, at) {
+    sync();
+    if (next === text) return;
+    record(null, next, '', at);
+    if (last.base === next) { undos.pop(); last = null; }                     // (back to what it was)
+    quiet(() => setText(next, parsed)); numbers();
+    h.state();
+  }
+  // A part is a piece of the source that is shown but not typed in: a diagram, an embedded page, a definition
+  // list, a footnote's text, or a whole block of the page. {kind, at: its first line, raw: its lines without
+  // what stands before them in a list or a quote (`pre`), pick: the caret with it selected; k:
+  // the page's block it is in; i: which of that one's parts, or n: how many blocks it has become}
+  const PARTS = '.mmd,.embed,dl', kindOfPart = x => (x.matches('.mmd') ? 'diagram' : x.matches('dl') ? 'dl' : 'embed'), rawOf = x => x.dataset.md ?? x.dataset.raw;
+  const partsIn = els => els.flatMap(e => [...(e.matches(PARTS) ? [e] : []), ...e.querySelectorAll(PARTS)]).filter(x => !(x.parentElement && x.parentElement.closest('.embed')));
+  const linesOf = s => s.split(/\r\n?|\n/), eolOf = s => (/\r\n/.test(s) ? '\r\n' : '\n');
+  const blockLines = (d, ls) => d.blocks.map(b => ls.slice(b.a, b.b).join('\n'));
+  function partAt(el) {
+    sync();
+    const pick = caret(), ls = linesOf(text);
+    if (el.matches('.fnref,.v-notes li')) {
+      const id = el.dataset.fn != null ? el.dataset.fn.toLowerCase() : doc.defs.order[[...el.parentNode.children].indexOf(el)], d = doc.defs.notes[id];
+      if (!d) return null;
+      const first = /^ {0,3}\[\^[^\]\s]+\]:[ \t]?/.exec(ls[d.line])[0];
+      return { kind: 'note', id, ref: el, at: d.line, raw: [...d.lines], pre: d.lines.map((_, k) => (k ? '    ' : /\s$/.test(first) ? first : first + ' ')), pick };
+    }
+    const b = blockOf(el), k = at(b);
+    if (k < 0 || el.matches('hr,.toc')) return null;
+    const { a, b: z, html } = doc.blocks[k], i = partsIn([b]).indexOf(el), x = i >= 0 && !(b === el && el.tagName === 'DL') && partsIn(elements(html))[i];
+    if (x) {
+      const from = x.dataset.ln - 1, raw = rawOf(x).split('\n'), fits = j => ls[from + j] !== undefined && ls[from + j].trimEnd().endsWith(raw[j].trimEnd());
+      if (x.matches('.mmd') && (from + raw.length > z || !fits(raw.length - 1))) raw.pop();        // (its fence isn't closed)
+      if (raw.every((_, j) => fits(j))) return { kind: kindOfPart(x), at: from, raw, pre: raw.map((r, j) => ls[from + j].slice(0, ls[from + j].lastIndexOf(r.trimEnd()))), pick, k, i };
+    }
+    return { kind: 'block', at: a, raw: ls.slice(a, z), pre: ls.slice(a, z).map(() => ''), pick, k, n: 1 };
+  }
+  // Its element on the page now.
+  const refsTo = id => [...root.querySelectorAll('.fnref[data-fn]')].filter(x => x.dataset.fn.toLowerCase() === id && !x.closest('.embed'));
+  const noteEl = p => (tail && tail.querySelectorAll('.footnotes > ol > li')[doc.defs.order.indexOf(p.id)]) || null;
+  function partEl(p) {
+    if (p.kind === 'note') return (p.ref.matches('li') ? noteEl(p) : p.ref.isConnected ? p.ref : refsTo(p.id)[0]) || noteEl(p);
+    const x = items[p.k];
+    return !x ? null : p.kind === 'block' ? items[p.k + p.n - 1].el : partsIn([x.el])[p.i] || null;
+  }
+  // Put other lines in its place. False, and nothing is changed, if it wouldn't be that part any more, or what
+  // stands around it would change.
+  function setPart(p, raw) {
+    sync();
+    const ls = linesOf(text), n = p.raw.length, m = raw.length, min = Math.min(n, m);
+    let a = 0, z = 0;
+    while (a < min && raw[a] === p.raw[a]) a++;
+    while (z < min - Math.max(a, 1) && raw[m - 1 - z] === p.raw[n - 1 - z]) z++;
+    const lead = p.pre.find((x, j) => j && p.raw[j].trim()) ?? (p.kind === 'note' ? '    ' : p.pre[0].replace(/[^>\s]/g, ' '));
+    const pre = raw.map((_, j) => (j < a || !j ? p.pre[j] : j >= m - z ? p.pre[j - m + n] : lead));
+    const out = raw.map((l, j) => (j < a || j >= m - z ? ls[p.at + (j < a ? j : j - m + n)] : l ? pre[j] + l : pre[j].trimEnd()));
+    const next = [...ls.slice(0, p.at), ...out, ...ls.slice(p.at + n)].join(eolOf(text)), parsed = MD.parse(next, { ...o, edit: true });
+    const was = blockLines(doc, ls), now = blockLines(parsed, linesOf(next)), more = now.length - was.length, whole = p.kind === 'block', held = whole ? p.n : 1;
+    if (p.kind === 'note') {
+      const d = parsed.defs.notes[p.id];
+      if (more || !was.every((x, j) => x === now[j]) || !d || d.line !== p.at || d.lines.join('\n').trimEnd() !== raw.join('\n').trimEnd()) return false;
+    } else {
+      if ((whole ? held + more < 1 : more) || !was.every((x, j) => (j >= p.k && j < p.k + held) || x === now[j < p.k ? j : j + more])) return false;
+      const x = !whole && partsIn(elements(parsed.blocks[p.k].html))[p.i];
+      if (!whole && (!x || kindOfPart(x) !== p.kind || rawOf(x).trimEnd() !== raw.join('\n').trimEnd())) return false;
+    }
+    p.raw = raw; p.pre = pre; if (whole) p.n = held + more;
+    setSource(next, parsed, p.pick);
+    return true;
+  }
+  // The part gone. (With a footnote's text go its numbers.)
+  function dropPart(p) {
+    newStep();
+    // (with the blank line that is one too many then)
+    const without = (ls, a) => { const blankAt = j => ls[j] !== undefined && !ls[j].trim(); ls.splice(a, p.raw.length + (blankAt(a - 1) && blankAt(a + p.raw.length) ? 1 : 0)); return ls.join(eolOf(text)); };
+    if (p.kind === 'block' && p.n > 1) { setSource(without(linesOf(text), p.at), null, p.pick); return; }
+    if (p.kind !== 'note') { const el = partEl(p); if (el) act(() => { selectWhole(el); remove(range()); }); return; }
+    const refs = refsTo(p.id).filter(x => lineOf(x.parentNode)), one = refs[0];
+    const at0 = one && { u: lineOf(one.parentNode), n: measure(lineOf(one.parentNode), one, 0) };
+    if (one) { caretAt(at0.u, at0.n); at0.c = caret(); }
+    act(() => { for (const x of refs) { const u = lineOf(x.parentNode); x.remove(); tidy(u); touch(u); } if (one) caretAt(at0.u, at0.n); });
+    const now = linesOf(text), k = now.findIndex((l, j) => j >= p.at - 1 && l.trim() === (p.pre[0] + p.raw[0]).trim());
+    if (k >= 0) setSource(without(now, k), null, at0 && at0.c);
+    if (at0) quiet(() => putCaret(at0.c));
+  }
+  // A new footnote at the caret: its text at the end of the page, its number here. Its number's element.
+  function newNote() {
+    sync(); inside();
+    const r = range(), line = r && lineOf(r.endContainer);
+    if (!line || /^(?:code|title)$/.test(kind(line)) || markOf(r.endContainer, ['CODE', 'A'])) return null;
+    const n = measure(line, r.endContainer, r.endOffset), kept = text.replace(/\s+$/, ''), end = linesOf(kept).length - 1, eol = eolOf(text);
+    const ids = Object.keys(doc.defs.notes).map(Number).filter(x => x > 0), id = String(Math.max(0, ...ids) + 1);
+    const after = Object.values(doc.defs.notes).some(d => d.line <= end && end < d.line + d.lines.length);
+    caretAt(line, n); newStep(); pre = caret();
+    setSource(kept + (kept ? eol + (after ? '' : eol) : '') + `[^${id}]: ${/\n$/.test(text) ? eol : ''}`, null, pre);
+    joined = true;
+    const x = D.createElement('sup'), a = D.createElement('a');
+    x.className = 'fnref'; x.dataset.fn = id; x.contentEditable = 'false'; a.href = '#fn-' + id; a.textContent = '1'; x.append(a);
+    try { act(() => putNodes(line, n, [x])); } finally { joined = false; }
+    if (!refsTo(id).length) { undo(); return null; }
+    return refsTo(id)[0];
+  }
+  // Footnotes are numbered as they come, whatever they are called.
+  function numbers() {
+    if (!doc.defs.order.length) return;
+    quiet(() => { for (const x of root.querySelectorAll('.fnref[data-fn] a')) {
+      const k = doc.defs.order.indexOf(x.parentNode.dataset.fn.toLowerCase()) + 1;
+      if (k && x.textContent !== String(k) && !x.closest('.embed')) x.textContent = k;
+    } });
+  }
 
   /* ---------- Changing the page ---------- */
   // One change made here: the caret before it is kept for Undo. (One made within another is part of it.)
@@ -1184,11 +1300,12 @@ export function createVisual(h) {
   function asking() {
     const r = range(), line = r && r.collapsed && !composing ? lineOf(r.startContainer) : null;
     if (!line || !/^(?:text|cell)$/.test(kind(line)) || markOf(r.startContainer, ['CODE', 'A'])) return null;
-    const before = chars(line).slice(0, measure(line, r.startContainer, r.startOffset));
+    const n0 = measure(line, r.startContainer, r.startOffset), before = chars(line).slice(0, n0);
     let m = /(?:^|[\s(])(\/([\p{L}\p{N}]*))$/u.exec(before);
     if (m) return { kind: 'slash', q: m[2].toLowerCase(), size: m[1].length, cell: kind(line) === 'cell', start: kind(line) === 'text' && !before.slice(0, -m[1].length).trim() };
     m = /\[\[([^[\]|\n\ufffc]*)$/.exec(before);
-    return m && { kind: 'wiki', q: m[1], size: m[1].length + 2 };
+    const whole = m && kind(line) === 'text' && line.tagName === 'P' && before === '!' + m[0] && n0 === size(line);        // (alone in its paragraph: the page itself)
+    return m && { kind: 'wiki', q: m[1], size: m[1].length + (whole ? 3 : 2), embed: whole };
   }
   // What was chosen: takes the place of what was typed to ask for it.
   function answer({ name, arg, md, put: t }) {
@@ -1346,7 +1463,8 @@ export function createVisual(h) {
     const c = !mod ? null : !e.altKey && !e.shiftKey ? KEYS[k] || CODES[e.code] : !e.altKey ? SHIFT[e.code] : !e.shiftKey ? ALT[e.code] : null;
     if (c) { run(() => cmd(c)); return; }
     const el = picked(), line = lineNow();
-    if (mod && e.key === 'Enter' && !el && line) {
+    if (mod && e.key === 'Enter') { const x = el || noteHere(); if (x) { run(() => h.openPart(x)); return; } }
+    if (mod && e.key === 'Enter' && line) {
       if (/^(?:code|cell)$/.test(kind(line))) run(() => act(() => below(boxOf(line))));
       else { const li = itemOf(line); run(() => { if (!li || !li.classList.contains('task')) return; const x = li.querySelector('input'); x.checked = !x.checked; ticked(li); }); }
       return;
@@ -1376,14 +1494,18 @@ export function createVisual(h) {
   });
   root.addEventListener('click', e => {
     if (e.target.matches('.cb-lang')) return;
+    const ref = e.target.closest('.fnref');
+    if (ref && !ref.closest('.embed')) { e.preventDefault(); h.openPart(ref); return; }
     const a = e.target.closest('a[href]');
+    if (a && a.matches('.fn-back') && tail && tail.contains(a)) { e.preventDefault(); toNote(a.closest('li')); return; }
     if (a) { e.preventDefault(); if ((h.mac ? e.metaKey : e.ctrlKey) || S.locked(a)) { h.follow(a, false); return; } }
     const copy = e.target.closest('[data-copy]');
     if (copy) { h.copy(copy.closest('.codeblock').querySelector('code').textContent, copy); return; }
     const icon = e.target.closest('.callout-title > svg');
     if (icon && !S.locked(icon.parentNode)) { const c = icon.closest('.callout'); act(() => S.setType(c, TYPES[(TYPES.indexOf(S.typeOf(c)) + 1) % TYPES.length])); return; }
     const el = blockOf(e.target);
-    if (!el || el === tail) return;
+    if (el && el === tail) { const li = e.target.closest('.footnotes > ol > li'); if (li && (D.getSelection() || {}).isCollapsed !== false) h.openPart(li); return; }
+    if (!el) return;
     const box = e.target.closest('input[type=checkbox]');
     if (box && !S.locked(box.parentNode)) { ticked(box.closest('li')); root.focus({ preventScroll: true }); return; }
     const island = islandOf(e.target);
@@ -1394,7 +1516,22 @@ export function createVisual(h) {
     if (s && !s.isCollapsed && !picked()) return;                             // text selected in it, to copy
     root.focus({ preventScroll: true });
     selectWhole(island);
+    if (!island.matches('hr,.toc')) h.openPart(island);
   });
+  // The caret behind the number of a footnote, from its text below.
+  function toNote(li) {
+    const x = refsTo(doc.defs.order[[...li.parentNode.children].indexOf(li)])[0], l = x && lineOf(x.parentNode);
+    root.focus({ preventScroll: true });
+    if (l) caretAt(l, measure(l, x, 0) + 1); else if (x) selectWhole(blockOf(x));
+    reveal();
+  }
+  // The footnote's number beside the caret, if there is one.
+  function noteHere() {
+    const r = range(), line = lineNow();
+    if (!r || !r.collapsed || !line) return null;
+    const n = measure(line, r.startContainer, r.startOffset);
+    return [...line.querySelectorAll('.fnref')].find(x => { const k = measure(line, x, 0); return n === k || n === k + 1; }) || null;
+  }
   // A task's box was ticked.
   function ticked(li) {
     act(() => { li.classList.toggle('done', [...li.children].find(x => x.tagName === 'INPUT').checked); touch(li); });
@@ -1467,6 +1604,7 @@ export function createVisual(h) {
     if (composing) return false;
     if (name === 'undo') undo(); else if (name === 'redo') redo();
     else if (name === 'link') link();
+    else if (name === 'footnote') { const x = newNote(); if (x) h.openPart(x); else h.refused('A footnote can only stand in text.'); }
     else if (name === 'unlink') act(() => setLink({ remove: true }));
     else if (MARKS[name]) toggle(name);
     else if (BLOCKS[name] || /^(?:p|h[1-6])$/.test(name)) { if (range() && (/^(?:hr|table)$/.test(name) || !picked())) act(() => run(name, arg)); }
@@ -1588,9 +1726,26 @@ export function createVisual(h) {
     if (el) caretAt(el, n);
   }
   const lineBlock = line => { let k = -1; doc.blocks.forEach((b, i) => { if (b.a <= line) k = i; }); return k; };
+  // The caret at a part whose source was edited: the block selected, or behind the footnote's number.
+  function toPart(p) {
+    const el = partEl(p);
+    root.focus({ preventScroll: true });
+    if (!el || el === tail || (tail && tail.contains(el))) { if (!range() && spot) putCaret(spot); return; }
+    const line = lineOf(el.parentNode);
+    if (p.kind === 'note') { if (line) caretAt(line, measure(line, el, 0) + 1); }
+    else if (isFixed(el)) selectWhole(el); else { const u = unitsIn(el).pop(); if (u) caretAt(u, Infinity); }
+  }
+  // A new part at the caret, with its source open.
+  function insertPart(md) {
+    newStep(); insertMd(md);
+    const l = lineNow(), x = l && beside(l, -1);
+    if (x && isFixed(x) && x.matches(PARTS)) h.openPart(x);
+  }
   return {
-    open, update, cmd, state, undo, redo, sourcePos, goTo, reveal, answer, insert: insertMd,
+    insertPart, open, update, cmd, state, undo, redo, sourcePos, goTo, reveal, answer, insert: insertMd,
     flush: () => sync(),
+    partAt, partEl, noteEl, setPart, dropPart, toPart, newStep, setSource,
+    lineEl: el => { const l = lineOf(el.parentNode); return l && kind(l) !== 'cell' && kind(l) !== 'title' ? boxOf(l) : l ? l.closest('.table-wrap,.callout') : islandOf(el) || el; },
     leave: () => { sync(); on = false; },
     enter: () => { on = true; },
     focus: () => { root.focus({ preventScroll: true }); if (!range()) select(locate(unitsIn(root.firstElementChild)[0], 0)); inside(); },

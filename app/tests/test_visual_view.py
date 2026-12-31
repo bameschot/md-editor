@@ -219,7 +219,8 @@ class VisualViewTest(VisualPage, unittest.TestCase):
     def test_blocks_that_cannot_be_typed_in(self):
         md = "Before\n\nTerm\n: What it is\n\nBetween\n\n- c\n\n```mermaid\npie\n```\n"
         self.write(md)
-        self.page.locator("#visual dd").click()
+        self.page.locator("#visual dd").click()                   # (its source opens)
+        self.keys("Escape")
         self.type("zz")                                           # selected whole: typing goes in a new paragraph
         self.same(md.replace("What it is\n", "What it is\n\nzz\n"))
         self.keys("ControlOrMeta+z", "ControlOrMeta+z")
@@ -547,7 +548,7 @@ class VisualViewTest(VisualPage, unittest.TestCase):
         }"""
         rnd = self.page.evaluate_handle(f"() => {{ let s = {SEED}; " + "return n => { s = (s * 1103515245 + 12345) % 2147483648; return Math.floor(s / 65536) % n; }; }")
         place = """(rnd) => { const r = document.querySelector('#visual'), spot = () => { const w = document.createTreeWalker(r, 4), a = []; while (w.nextNode()) if (w.currentNode.parentElement.isContentEditable) a.push(w.currentNode); const n = a[rnd(a.length)]; return n ? [n, rnd(n.length + 1)] : [r, 0]; };
-          r.focus(); const a = spot(), b = rnd(4) ? a : rnd(5) ? [a[0], rnd((a[0].length || 0) + 1)] : spot(); getSelection().setBaseAndExtent(...a, ...b); return rnd(33); }"""
+          r.focus(); const a = spot(), b = rnd(4) ? a : rnd(5) ? [a[0], rnd((a[0].length || 0) + 1)] : spot(); getSelection().setBaseAndExtent(...a, ...b); return rnd(37); }"""
 
         def press(cmd):                                           # (some are off while the caret is in a table)
             b = self.page.locator(f'#toolbar [data-cmd="{cmd}"]')
@@ -560,7 +561,9 @@ class VisualViewTest(VisualPage, unittest.TestCase):
                 lambda: self.keys("ControlOrMeta+Shift+Digit9"), lambda: self.keys("ControlOrMeta+Shift+Period"), lambda: self.keys("ControlOrMeta+Alt+c"),
                 lambda: self.keys("Enter", "Enter"), lambda: self.type("- z"), lambda: self.type("**k** `j` "), lambda: self.keys("ControlOrMeta+x"),
                 lambda: self.keys("ControlOrMeta+v"), lambda: (self.keys("Enter"), self.type("> [!NOTE] n")),
-                lambda: self.table(), lambda: self.table(), lambda: self.table(), lambda: self.keys("Shift+ArrowDown", "z"), lambda: self.keys("Shift+ArrowRight", "Shift+ArrowRight", "Delete")]
+                lambda: self.table(), lambda: self.table(), lambda: self.table(), lambda: self.keys("Shift+ArrowDown", "z"), lambda: self.keys("Shift+ArrowRight", "Shift+ArrowRight", "Delete"),
+                lambda: self.part(), lambda: self.part(), lambda: self.part(), lambda: self.keys("Backspace", "Backspace", "x")]
+        more = iter(["part", "footnote", "part", "note", "drop", "diagram", "details", "part", "note", "below"] * STEPS)
         done = iter(["rowBelow", "colRight", "alignCenter", "colAfter", "rowUp", "rowDelete", "colDelete", "rowAbove", "rowDown", "colBefore", "colLeft", "alignRight"] * STEPS)
 
         def table():
@@ -572,6 +575,32 @@ class VisualViewTest(VisualPage, unittest.TestCase):
             item = self.page.locator(f'.menu [data-name="{name}"]')
             return item.click() if item.count() else self.keys("Escape")
         self.table = table
+
+        def part():
+            """The source of what isn't typed in: a diagram, a footnote; the page's details."""
+            what, box = next(more), self.page.locator(".v-part")
+            if what == "diagram" and self.md().count("mermaid") < 4 and self.page.locator('#toolbar [data-cmd="diagram"]').is_enabled():
+                self.page.locator('#toolbar [data-cmd="diagram"]').click()
+                self.page.locator(".menu .menu-item").last.press("ArrowUp")
+                self.page.locator(".menu .menu-item", has_text="Pie").click()
+            elif what == "footnote" and self.md().count("[^") < 9:
+                self.type(" /footn")
+                self.keys(*(["Enter"] if self.page.locator("#visualAsk").is_visible() else []))
+            elif what == "details":
+                self.page.evaluate("document.querySelector('#visualDetails').hidden || document.querySelector('.v-details-head').click()")
+            else:
+                sel = {"note": "#visual > :not(.v-notes) .fnref", "below": "#visual .v-notes li"}.get(what, "#visual .mmd, #visual dl")
+                self.page.evaluate("s => { const a = [...document.querySelectorAll(s)]; if (a.length) a[Math.floor(a.length / 2)].click(); }", sel)
+            if box.is_visible():
+                field = box.locator("textarea:visible, input:visible")
+                field.press("ControlOrMeta+End")
+                self.page.keyboard.type({"note": " w *k*", "below": "\n\nq"}.get(what, "\n  \"n\" : 3"))
+                if what == "drop":
+                    box.locator('[data-part="delete"]').click()
+                elif self.page.evaluate(check):
+                    self.fail(self.page.evaluate(check))
+                self.keys("Escape")
+        self.part = part
         self.page.evaluate("""() => { window.refused = 0; const t = document.querySelector('#toast');
           new MutationObserver(l => { if (l.some(r => r.addedNodes.length) && t.textContent.includes('can’t hold')) window.refused++; }).observe(t, { childList: true }); }""")
         self.page.evaluate("document.activeElement.blur()")

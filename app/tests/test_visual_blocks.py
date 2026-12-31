@@ -142,6 +142,7 @@ class VisualBlocksTest(Cases, unittest.TestCase):
     def test_what_stands_in_a_list_and_cannot_be_typed_in(self):
         self.write("- a\n\n  ```mermaid\n  pie\n  ```\n- b\n")
         self.page.locator("#visual .mmd").first.click()
+        self.keys("Escape")
         expect(self.page.locator("#visual .mmd.v-picked")).to_have_count(1)
         self.keys("Backspace")
         self.assertRegex(self.md(), r"^- a\n+- b\n$")

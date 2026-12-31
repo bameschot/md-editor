@@ -28,6 +28,8 @@ ES modules that the server serves as they are, with no build step:
 | `visual.js` | new: the Visual view, the rendered page typed in (WYSIWYG). Being built: hidden until an address with `?visual` turns it on in that browser (`?visual=off` turns it off) |
 | `vstruct.js` | new: the lines one types in in the Visual view, and the lists, quotes, callouts, code blocks and tables around them: finding, making, moving, joining |
 | `vtable.js` | new: the Visual view's tables: cells, and adding, moving, removing and aligning rows and columns |
+| `vpanels.js` | new: the Visual view's boxes: the source of a diagram, embedded page, definition list or footnote under it, and the page's details above the page |
+| `frontmatter.js` | new: the fields of a page's front matter, read and changed one at a time |
 | `vtype.js` | new: which Markdown typed in the Visual view becomes a heading, a list, bold … |
 
 `app/tools/port_editor.py` made the first version and lists every change made to md-editor's code.
@@ -89,8 +91,8 @@ Run from the repo root, it would overwrite these files, so it is a record now: c
   offered yet. The Markdown text stays the document and the textarea always holds it, so saving, history,
   the outline and the commands don't know the difference; every change of the page is written into the text
   at once, only where it changed. One types in lines (`vstruct.js`): paragraphs and headings, also in lists,
-  quotes and callouts, a callout's title, code, and a table's cells. Diagrams and other blocks are shown, and
-  can be selected and deleted whole. The browser types and composes inside a line by itself; what crosses lines is
+  quotes and callouts, a callout's title, code, and a table's cells. What isn't typed in is shown as in the
+  preview, and a click opens its source. The browser types and composes inside a line by itself; what crosses lines is
   done in `beforeinput`. Typed Markdown becomes what it means, as a step of its own: Undo or Backspace right
   after it gives back what was typed. A block that can't be written so that it reads back the same is shown,
   not edited. It has its own undo; when the Markdown is shown again, all of it is one step of the textarea's
@@ -99,6 +101,14 @@ Run from the repo root, it would overwrite these files, so it is a record now: c
   other cells, the spaces around them and rows without outer bars stay as they were written. In a table written
   in even columns a changed cell keeps its width while the text fits; other rows are never touched to make
   room (Format table does that). `MD.parse()` with `edit` notes each table's line (`data-ln`) for it.
+- **Source in the Visual view.** A diagram, embedded page, definition list or footnote opens its source in a box
+  under it (`vpanels.js`), as does any block the view can't write back exactly. The box stands beside the page, not
+  in it; the block keeps room for it with a margin. `partAt()` in `visual.js` finds the lines of the document the
+  block stands for and `setPart()` puts others there with every key, but only if the text around them stays what
+  it is; until then the box says so and the page keeps the last text that fitted.
+- **Page details.** `frontmatter.js` rewrites only the lines of the field that changed, so comments, unknown keys
+  and quotes stay. It quotes values so that the editor and the server, which reads YAML more simply
+  (`mdindex.py`), both take them for the same text. Values with more structure are shown as kept, not edited.
 - **Code in lists.** A code block may open on a list item's first line (`` - ``` ``). `MD.parse()` and
   `MD.fences()` skip it as a whole; md-editor took its closing fence for an opening one, so link definitions
   further down weren't found.

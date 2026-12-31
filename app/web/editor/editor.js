@@ -12,6 +12,7 @@ import { startOffline } from './offline.js';
 import { exportPage as exportPageOf, navList } from './htmlexport.js';
 import { makeZip } from './zip.js';
 import { createVisual } from './visual.js';
+import { createPart, createDetails } from './vpanels.js';
 
 // Start-up record the ⋯ menu's diagnostics read. The standalone app's boot.js fills it in (its service
 // worker and the install prompt), as md-editor's inline script did; the server has neither.
@@ -677,7 +678,7 @@ function scheduleSave() {
   saveBy ||= Date.now() + SAVE_MAX;
   saveTimer = setTimeout(saveDocsNow, Math.max(0, Math.min(SAVE_IDLE, saveBy - Date.now())));
 }
-function flushSave() { if (active && effView() === 'visual') vis.flush(); if (saveTimer) saveDocsNow(); }
+function flushSave() { if (active && effView() === 'visual') { visPart.flush(); vis.flush(); } if (saveTimer) saveDocsNow(); }
 const saveSettings = () => writeJSON(K_SETTINGS, settings);
 
 /* =====================================================================
@@ -2136,7 +2137,7 @@ for (const type of ['copy', 'cut']) editor.addEventListener(type, e => {
    Opening / creating / deleting documents
    ===================================================================== */
 function rememberView() {
-  if (effView() === 'visual') vis.flush();
+  if (effView() === 'visual') { visPart.close(); vis.flush(); }
   if (active) viewState.set(active.id, { s: editor.selectionStart, e: editor.selectionEnd, ed: edScroll.scrollTop, pv: previewPane.scrollTop, vi: visualPane.scrollTop, v: hasFolds(editor.value) ? editor.value : null });
 }
 function showEmpty(on) {
@@ -2450,7 +2451,7 @@ function onContentChanged(e) {
   active.content = unfoldText(editor.value);
   histOnChange(active, before);
   active.updated = Date.now();
-  if (effView() === 'visual') { if (e) { visBase ??= before; vis.update(active.content, true); } }   // (a command changed it, or, without e, visual.js did)
+  if (effView() === 'visual') { if (e) { visBase ??= before; visPart.close(); vis.update(active.content, true); } }   // (a command changed it, or, without e, visual.js did)
   else renderEditorHL();
   scheduleSave();
   scheduleRender();
@@ -2815,7 +2816,7 @@ function setHeading(level, toggle) {
     });
   });
 }
-function runCmd(name) { if (!active || app.dataset.view === 'preview') return; if (app.dataset.view === 'visual') { vis.cmd(name); return; } const f = CMDS[name]; if (f) f(); }
+function runCmd(name) { if (!active || app.dataset.view === 'preview') return; if (app.dataset.view === 'visual') { visPart.close(true); vis.cmd(name); return; } const f = CMDS[name]; if (f) f(); }
 
 function handleEnter() {
   const v = editor.value, s = editor.selectionStart;
@@ -5427,6 +5428,7 @@ const COMMANDS = () => [
   { label: 'Link graph', icon: 'graph', hint: combo('mod', 'alt', 'G'), run: openGraph },
   active && { label: active.goal ? 'Change word goal…' : 'Set word goal…', icon: 'target', run: setGoal },
   active && bridge.visual && { label: 'View: Visual', icon: 'file', run: () => setView('visual') },
+  active && effView() === 'visual' && { label: 'Page details', icon: 'file', run: () => setTimeout(() => visDetails.show()) },
   active && !narrowMQ.matches && { label: bridge.visual ? 'View: Markdown' : 'View: Edit', icon: 'file', run: () => setView('edit') },
   active && !narrowMQ.matches && { label: 'View: Split', icon: 'file', run: () => setView('split') },
   active && { label: 'View: Preview', icon: 'file', hint: combo('mod', 'alt', 'P'), run: () => setView('preview') },
@@ -6722,7 +6724,10 @@ zDrag(preview, e => {
 });
 
 /* ---------- Toolbar: insert a starter diagram ---------- */
-function insertDiagram(kind) { insertMermaid(MM.TEMPLATES[kind]); }
+function insertDiagram(kind) {
+  if (active && effView() === 'visual') { visPart.close(true); vis.insertPart('```mermaid\n' + MM.TEMPLATES[kind] + '\n```'); return; }
+  insertMermaid(MM.TEMPLATES[kind]);
+}
 function insertMermaid(src) { insertBlock('```mermaid\n' + src + '\n```', 11 + src.split('\n')[0].length); }
 // Insert a block of lines at the caret's line (or after it), with blank lines around; the caret
 // ends `caret` characters into the block. One edit(), so one undo step.
@@ -6953,7 +6958,7 @@ const effView = () => {
 };
 function applyView() {
   const v = effView(), was = app.dataset.view;
-  if (was === 'visual' && v !== 'visual') { vis.leave(); visualEl.blur(); $('#visualLink').hidden = $('#visualTable').hidden = true; }
+  if (was === 'visual' && v !== 'visual') { visPart.close(); vis.leave(); visualEl.blur(); $('#visualLink').hidden = $('#visualTable').hidden = true; }
   app.dataset.view = v;
   if (v !== 'edit' && v !== 'visual' && previewStale) renderPreview();
   if (v === 'visual') visFollow(); else if (v !== 'preview') visToEditor();
@@ -7087,8 +7092,8 @@ $('#focusExit').addEventListener('click', () => setFocus(false));
 const visualEl = $('#visual'), visualPane = $('#visualPane'), visualLink = $('#visualLink'), visualTable = $('#visualTable');
 let visBase = null;          // the text from before the changes the textarea's undo doesn't know yet
 let visReplay = false, visDoc = null;
-const VISUAL_CMDS = new Set(['heading', 'bold', 'italic', 'strike', 'quote', 'ul', 'ol', 'task', 'indent', 'outdent', 'code', 'codeblock', 'link', 'image', 'hr', 'table']);
-const NOT_IN_CELL = ['heading', 'ul', 'ol', 'task', 'codeblock', 'table'];
+const VISUAL_CMDS = new Set(['heading', 'bold', 'italic', 'strike', 'quote', 'ul', 'ol', 'task', 'indent', 'outdent', 'code', 'codeblock', 'link', 'image', 'hr', 'table', 'diagram']);
+const NOT_IN_CELL = ['heading', 'ul', 'ol', 'task', 'codeblock', 'table', 'diagram'];
 function copyCode(code, btn) {
   const done = () => { btn.textContent = 'Copied'; setTimeout(() => (btn.textContent = 'Copy'), 1400); };
   if (navigator.clipboard) navigator.clipboard.writeText(code).then(done, () => toast('Could not copy to the clipboard.'));
@@ -7105,6 +7110,7 @@ const vis = createVisual({
   },
   decorate(el) {
     resolveImages(el);
+    for (const x of [el, ...el.querySelectorAll('.mmd')]) if (x.dataset.ln && x.matches('.mmd')) x.dataset.ln = 0;       // (a mistake is in line n of the diagram)
     if (el.matches('.mmd[data-src]')) { const box = document.createElement('div'); el.replaceWith(box); box.append(el); renderDiagrams(box); box.replaceWith(el); }
     else renderDiagrams(el);
   },
@@ -7113,18 +7119,33 @@ const vis = createVisual({
     if (a.matches('a.wikilink')) followWiki(a.dataset.wl, a.dataset.wh, bg);
     else if (!followLink(a, bg)) window.open(a.href, '_blank', 'noopener,noreferrer');
   },
+  openPart: el => visPart.open(el),
   askLink: linkDialog,
   // (text copied from a Markdown file is pasted as what it means)
   toMd: (html, plain) => (html && pastedMd(html, plain)) || (looksMd(plain) ? plain : null),
   copy: copyCode,
   refused: why => toast(why || 'Markdown can’t hold that change, so it was undone.'),
 });
+const visPart = createPart({
+  root: visualEl, pane: visualPane, mac: isMac, vis: () => vis, toast, guide: showMermaidRef,
+  drawDiagram(el, src, whole, first) { if (first) mmLast.delete('visual'); mmFill(el, src, whole ? null : 'visual', 0, whole); },
+  pages: typed => { const f = wlFind(typed), hash = typed.includes('#') ? typed.slice(0, typed.indexOf('#') + 1) : ''; return f ? f.items.filter(x => !x.isNew).map(x => (x.head ? hash : '') + x.t) : []; },
+  openPage: to => { const [, t, head] = /^([^#]*)#?(.*)$/.exec(to.trim()); followWiki(t.trim(), head.trim() || undefined); },
+});
+const visDetails = createDetails({ box: $('#visualDetails'), vis: () => vis, focus: () => vis.focus(), scroll: () => { visualPane.scrollTop = 0; } });
+// The buttons above a diagram.
+visualEl.addEventListener('click', e => {
+  const b = e.target.closest('[data-mm]');
+  if (b) mmAction(b.dataset.mm, b.closest('.mmd').querySelector('svg.mm-svg'), null);
+});
 // Show the open document as it is now, if the view is on.
 function visFollow() {
   if (!active || effView() !== 'visual') return;
-  if (visDoc !== active.id || (app.dataset.view !== 'visual' && vis.text() !== active.content)) { visDoc = active.id; vis.open(active.content); visState(); return; }
+  if (visDoc !== active.id || (app.dataset.view !== 'visual' && vis.text() !== active.content)) { visPart.close(); visDoc = active.id; vis.open(active.content); visDetails.update(active.content, true); visState(); return; }
   if (vis.text() !== active.content && visBase !== null) visBase = active.content;    // changed elsewhere: not for Undo here
+  if (vis.text() !== active.content) visPart.close();
   vis.enter(); vis.update(active.content);
+  visDetails.update(vis.text());
 }
 // The Markdown is shown again: put what changed into the textarea's undo.
 function visToEditor() {
@@ -7185,6 +7206,7 @@ function visToolbar() {
 }
 function visState() {
   if (effView() !== 'visual') return;
+  visDetails.update(vis.text());
   const s = vis.state();
   for (const k of ['bold', 'italic', 'strike', 'code', 'link']) $(`#toolbar [data-cmd="${k}"]`).setAttribute('aria-pressed', String(k === 'link' ? !!s.link : s.marks.includes(k)));
   $('#toolbar [data-cmd="heading"]').setAttribute('aria-pressed', String(/^h/.test(s.block || '')));
@@ -7247,13 +7269,18 @@ function visRun(c) {
   if (c.name === 'Link') return { then: () => vis.cmd('link') };
   if (c.name === 'Image') return { then: () => $('#imgInput').click() };
   if (c.name === 'Table of contents' || c.name === 'Foldable callout') return { md: c.ins };
+  if (c.name.startsWith('Diagram: ') || c.name === 'Definition list') return { then: () => vis.insertPart(c.ins) };
+  if (c.name === 'Footnote') return { then: () => vis.cmd('footnote') };
+  if (c.name === 'Page details') return { then: () => visDetails.show() };
+  if (c.name === 'Embed document') return { put: '![[' };
   if (c.name === 'Today' || c.name === 'Now') return { put: c.ins() };
   if (c.name === 'Link to document') return { put: '[[' };
   return null;
 }
 function visAskItems(a) {
-  if (a.kind === 'wiki') { const f = wlFind(a.q); return f && { html: sel => wlHtml(f.items, sel, f.hl), n: f.items.length, take: i => { const it = f.items[i], hash = it.head ? a.q.slice(0, a.q.indexOf('#') + 1) : ''; vis.answer({ md: wlLink(it) || `[[${hash}${it.t}]]` }); } }; }
-  const items = mdCommands(a.start ? '' : 'x ', 1, [''], a.q).map(x => ({ ...x, run: visRun({ name: x.t, ins: x.ins }) })).filter(x => x.run);
+  if (a.kind === 'wiki') { const f = wlFind(a.q); return f && { html: sel => wlHtml(f.items, sel, f.hl), n: f.items.length, take: i => { const it = f.items[i], hash = it.head ? a.q.slice(0, a.q.indexOf('#') + 1) : ''; vis.answer({ md: a.embed ? `![[${hash}${it.t}]]` : wlLink(it) || `[[${hash}${it.t}]]` }); } }; }
+  const more = VIS_MORE.filter(x => x[2] === 'any' || a.start).map(([t, keys]) => ({ t, ...cmdMatch(t, keys, a.q) })).filter(x => 'rank' in x);
+  const items = [...mdCommands(a.start ? '' : 'x ', 1, [''], a.q), ...more].sort((x, y) => x.rank - y.rank).map(x => ({ ...x, run: visRun({ name: x.t, ins: x.ins }) })).filter(x => x.run);
   if (a.cell && visTable) items.unshift(...Object.values(visTableCmds(visTable)).flat().filter(Boolean).map(([name, t]) => ({ t, run: { name }, ...cmdMatch(t, 'table', a.q) })).filter(x => 'rank' in x).sort((x, y) => x.rank - y.rank));
   const mark = x => (x.m ? esc(x.t.slice(0, x.m[0])) + `<mark>${esc(x.t.slice(...x.m))}</mark>` + esc(x.t.slice(x.m[1])) : esc(x.t));
   return items.length ? { html: sel => items.map((x, i) => `<button type="button" class="wl-item mc-item" role="option" data-i="${i}" aria-selected="${i === sel}" tabindex="-1"><span>${mark(x)}</span></button>`).join(''), n: items.length, take: i => { const w = items[i].run; vis.answer(w); if (w.then) w.then(); } } : null;
@@ -7300,6 +7327,8 @@ visAsk.addEventListener('mousedown', e => e.preventDefault());
 visAsk.addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b && visAsking) visAskTake(+b.dataset.i); });
 visualEl.addEventListener('blur', () => { visAskNo = null; visAskClose(); });
 $('#visualLangs').innerHTML = MD_LANGS.map(([l, n]) => `<option value="${esc(l)}">${esc(n)}</option>`).join('');
+// What only this view's list has: [name, words that find it, where it fits (as in MD_CMDS)].
+const VIS_MORE = [['Embed document', 'transclude include page', 'line'], ['Footnote', 'note reference citation', 'any'], ['Page details', 'front matter properties metadata title tags owner description review order', 'any']];
 const wikiName = a => a.dataset.wl + (a.dataset.wh ? (a.dataset.wl ? ' › ' : '') + a.dataset.wh : '');
 visualLink.addEventListener('mousedown', e => e.preventDefault());        // the caret stays in the link
 visualLink.addEventListener('click', e => {
