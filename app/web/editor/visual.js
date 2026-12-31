@@ -1202,10 +1202,11 @@ export function createVisual(h) {
     e.preventDefault();
     const line = lineNow(), r = range(), text1 = line && !crosses(r) && kind(line) !== 'text';
     if (r && !r.collapsed && !crosses(r) && kind(line) === 'text' && /^https?:\/\/\S+$/.test(s.trim()) && !/^https?:\/\//.test(r.toString())) { act(() => { const a = linkOver(range(), s.trim()); if (a) behind(a); }); return; }
-    const md = asText || text1 ? null : f.getData('text/markdown') || h.toMd(html, s);
+    const md = asText || text1 ? null : f.getData('text/markdown') || (copied && copied.text === s.replace(/\r\n?/g, '\n') ? copied.md : h.toMd(html, s));
     if (md) insertMd(md); else if (s) act(() => insert(s));
   });
   // Copied: the text, its Markdown (for pasting here) and what that shows.
+  let copied = null;                            // {text, md} (Firefox may not keep the Markdown)
   function clip(e, away) {
     const r = range();
     if (elsewhere(e) || !r || r.collapsed || !e.clipboardData || (S.locked(r.commonAncestorContainer) && !picked())) return;
@@ -1218,7 +1219,9 @@ export function createVisual(h) {
       md = markdown([...box.children], styleOf(text));
     }
     e.preventDefault();
-    e.clipboardData.setData('text/plain', (one ? plainOf(r.cloneContents()) : String(D.getSelection())).replaceAll(HOLDER, ''));
+    const s = (one ? plainOf(r.cloneContents()) : String(D.getSelection())).replaceAll(HOLDER, '');
+    e.clipboardData.setData('text/plain', s);
+    copied = md ? { text: s.replace(/\r\n?/g, '\n'), md } : null;
     if (md) {
       const t = D.createElement('template');
       t.innerHTML = MD.parse(md, o).html;
@@ -1265,6 +1268,11 @@ export function createVisual(h) {
     if ((e.key === 'ArrowUp' || e.key === 'ArrowLeft') && !e.shiftKey && !e.altKey) {
       const b = el || (line && blockOf(line)), r = range();
       if (b && !b.previousElementSibling && b.parentNode === root && !isPara(b) && (el || (unitsIn(b)[0] === line && r.collapsed && !measure(line, r.startContainer, r.startOffset)))) { run(() => act(() => addAfter(b, true))); return; }
+    }
+    // Safari says nothing of a Backspace where the page begins, so it is taken here: a quote, code … opened there.
+    if (e.key === 'Backspace' && !el && !e.altKey && line && !auto && !held && blockOf(line) === root.firstElementChild) {
+      const r = range();
+      if (r.collapsed && unitsIn(blockOf(line))[0] === line && !measure(line, r.startContainer, r.startOffset)) { run(() => act(() => joinBack(line))); return; }
     }
     if (!el) return;
     if (e.key === 'Backspace' || e.key === 'Delete') run(() => act(() => remove(range())));

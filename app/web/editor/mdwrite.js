@@ -452,8 +452,22 @@ export function elements(html) {
 }
 // opts: what the document is parsed with (wiki, embed, relImg), its `defs`, and `style` (styleOf()).
 function shapeOfText(md, opts) {
-  return shape(elements(MD.parse(md, { ...opts, edit: true }).blocks.map(b => b.html).join('')));
+  return shapeOfHtml(MD.parse(md, { ...opts, edit: true }).blocks.map(b => b.html).join(''));
 }
+// With every key the same few blocks are looked at again and again, as they were and as they are: the last answers.
+const LAST = 12;
+function remember(make) {
+  const got = new Map();
+  return (key, ...a) => {
+    if (got.has(key)) { const v = got.get(key); got.delete(key); got.set(key, v); return v; }
+    const v = make(...a);
+    got.set(key, v);
+    if (got.size > LAST) got.delete(got.keys().next().value);
+    return v;
+  };
+}
+const shapes1 = remember(html => shape(elements(html))), writes1 = remember((els, style) => write(els, style));
+const shapeOfHtml = html => shapes1(html.replace(/ data-(?:line|ln)="\d+"/g, ''), html);
 // Markdown for the elements that shows exactly what they show, or null.
 function written(els, want, opts) {
   for (const all of [false, true]) {
@@ -493,12 +507,14 @@ function carry(base, source, next) {
   return [...head, ...(N.length ? [mid] : []), ...tail].join('\n');
 }
 // The Markdown of a block (or several) changed from the elements `was`, which `source` gave, to `now`.
-export function rewrite(source, was, now, opts = {}) {
+// `html`: what `was` was made from, if known.
+export function rewrite(source, was, now, opts = {}, html = null) {
   const want = shape(now);
-  if (want === shape(was)) return source;
+  if (want === (html == null ? shape(was) : shapeOfHtml(html))) return source;
   const next = written(now, want, opts);
   if (next == null) return null;
-  const kept = carry(write(was, { ...opts.style, flip: false }), source, next);
+  const style = { ...opts.style, flip: false }, base = html == null ? write(was, style) : writes1(JSON.stringify(style) + html, was, style);
+  const kept = carry(base, source, next);
   return shapeOfText(kept, opts) === want ? kept : next;
 }
 
@@ -517,7 +533,7 @@ export function replaceBlocks(text, doc, i, n, now, opts = {}) {
   const from = old.length ? old[0].a : i < bs.length ? bs[i].a : -1, to = old.length ? old[old.length - 1].b : from;
   const start = from < 0 ? text.length : starts[from], end = old.length ? lineEnd(to - 1) : start;
   let src = text.slice(start, end).replace(/\r\n?/g, '\n');
-  const was = elements(old.map(b => b.html).join(''));
+  const html = old.map(b => b.html).join(''), was = elements(html);
   // What stands between the blocks and isn't shown (definitions of links and notes) stays, after them.
   const ls = src.split('\n'), kept = [];
   for (let k = 1; k < old.length; k++) for (let l = old[k - 1].b - from; l < old[k].a - from; l++) if (ls[l].trim()) { kept.push(ls[l]); ls[l] = ''; }
@@ -526,7 +542,7 @@ export function replaceBlocks(text, doc, i, n, now, opts = {}) {
   // only be `***` (`---` would begin front matter).
   for (const flip of [false, true]) {
     const p = { ...o, style: { ...o.style, flip } };
-    let md = old.length ? rewrite(src, was, now, p) : written(now, shape(now), p);
+    let md = old.length ? rewrite(src, was, now, p, html) : written(now, shape(now), p);
     if (md != null && kept.length) md = [md, kept.join('\n')].filter(Boolean).join('\n\n');
     const r = md != null && place(text, doc, i, n, md, now, start, end, eol, opts);
     if (r) return r;
@@ -542,7 +558,7 @@ function place(text, doc, i, n, md, now, start, end, eol, opts) {
   }
   // The other blocks must stay where they were, with the lines they had.
   const others = (parsed, src) => { const ls = src.split(/\r\n?|\n/); return parsed.blocks.map(b => ls.slice(b.a, b.b).join('\n')); };
-  const before = others(doc, text), count = md ? MD.parse(md, { ...opts, defs: doc.defs, edit: true }).blocks.length : 0;
+  const want = shape(now), before = others(doc, text), count = md ? MD.parse(md, { ...opts, defs: doc.defs, edit: true }).blocks.length : 0;
   // As it stands, or else with a blank line on both sides.
   const breaks = x => (x.match(/\r\n?|\n/g) || []).length;
   const lead = top ? '' : '\n'.repeat(Math.max(0, 2 - breaks(/[\r\n]*$/.exec(text.slice(0, start))[0])));
@@ -552,7 +568,7 @@ function place(text, doc, i, n, md, now, start, end, eol, opts) {
     const p = MD.parse(after, { ...opts, edit: true }), now2 = others(p, after);
     if (now2.length !== before.length - n + count) continue;
     if (!before.slice(0, i).every((x, k) => x === now2[k]) || !before.slice(i + n).every((x, k) => x === now2[i + count + k])) continue;
-    if (md && shape(elements(p.blocks.slice(i, i + count).map(b => b.html).join(''))) !== shape(now)) continue;
+    if (md && shapeOfHtml(p.blocks.slice(i, i + count).map(b => b.html).join('')) !== want) continue;
     return { start, end, text: put, count, doc: p };
   }
   return null;

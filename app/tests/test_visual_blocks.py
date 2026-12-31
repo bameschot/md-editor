@@ -224,6 +224,9 @@ class VisualBlocksTest(VisualPage, unittest.TestCase):
         self.caret("end", 3)
         self.keys("ControlOrMeta+v")
         self.same("- \n- d\n\nenda [[P]] `b` c\n")
+        self.page.evaluate("document.querySelector('#visual').addEventListener('paste', e => { const g = e.clipboardData.getData.bind(e.clipboardData); e.clipboardData.getData = t => t === 'text/markdown' ? '' : g(t); }, true)")
+        self.keys("ControlOrMeta+v")                                          # a browser that keeps no Markdown
+        self.same("- \n- d\n\nenda [[P]] `b` ca [[P]] `b` c\n")
 
     # ---------- the caret, and phones ----------
     def test_the_caret_goes_along_between_the_views(self):

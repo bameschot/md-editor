@@ -7233,7 +7233,7 @@ function visAskFor(a) {
   const list = visAskItems(a);
   if (!list) { visAskClose(); return; }
   visAsking = { ...list, sel: 0, key, kind: a.kind };
-  visAsk.className = 'wl-pop v-ask' + (a.kind === 'slash' ? ' mc-pop' : '');
+  visAsk.className = 'v-ask' + (a.kind === 'slash' ? ' v-cmds' : '');
   visAskDraw();
   visAsk.hidden = false; visAsk.scrollTop = 0;
   const r = getSelection().getRangeAt(0), b = r.getClientRects()[0] || r.startContainer.parentElement.getBoundingClientRect(), p = visualPane.getBoundingClientRect(), v = window.visualViewport;

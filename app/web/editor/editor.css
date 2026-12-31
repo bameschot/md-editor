@@ -209,13 +209,13 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 .backlinks button{display:flex;align-items:baseline;gap:8px;width:100%;text-align:left;padding:6px 10px;margin-left:-10px;border-radius:8px;color:var(--accent-text);font-weight:550}
 .backlinks button:hover{background:var(--hover)}
 .backlinks small{color:var(--faint);font-weight:400;font-size:12px}
-.wl-pop{position:absolute;z-index:6;width:300px;max-width:calc(100% - 16px);padding:4px;background:var(--panel);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow)}
+.wl-pop,.v-ask{position:absolute;z-index:6;width:300px;max-width:calc(100% - 16px);padding:4px;background:var(--panel);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow)}
 .wl-item{display:block;width:100%;text-align:left;padding:6px 9px;border-radius:7px;font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wl-item small{display:block;color:var(--faint);font-size:11px;font-weight:400;overflow:hidden;text-overflow:ellipsis}
 .wl-item[aria-selected="true"]{background:var(--accent-soft)}
 .wl-item mark{background:none;color:var(--accent-text);font-weight:650}
 .wl-item .wl-h{color:var(--faint);font-family:var(--font-mono);font-size:11px}
-.mc-pop{width:auto;min-width:200px;max-width:340px;max-height:min(320px,60vh);overflow-y:auto}
+.mc-pop,.v-cmds{width:auto;min-width:200px;max-width:340px;max-height:min(320px,60vh);overflow-y:auto}
 .mc-item{display:flex;align-items:baseline;gap:14px;padding:4px 9px}
 .mc-t{font:500 13px/1.5 var(--font-mono);font-variant-ligatures:none;font-feature-settings:"liga" 0,"calt" 0;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
 .mc-item small{display:inline;flex:none;font-size:11px}
@@ -434,7 +434,8 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 #visual .callout-title > svg{cursor:pointer}
 #visual .codeblock code{display:block;min-height:1.6em;outline:none}
 #visual .cb-bar{opacity:1}
-#visual .cb-lang{width:9.5em;height:24px;padding:0 6px;border:1px solid transparent;border-radius:6px;background:none;color:var(--faint);font:12px var(--font-ui)}
+#visual .cb-lang{width:9.5em;field-sizing:content;min-width:3em;max-width:12em;text-align:right;opacity:1;height:24px;padding:0 6px;border:1px solid transparent;border-radius:6px;background:none;color:var(--faint);font:12px var(--font-ui)}
+@media (hover:hover){#visual .codeblock:not(:hover) .cb-lang:not(:focus)::placeholder{color:transparent}}
 #visual .cb-lang:hover,#visual .cb-lang:focus{border-color:var(--border);color:var(--text);background:var(--panel);outline:none}
 #visual.v-empty > p::before{content:'Start writing…';float:left;height:0;color:var(--faint);pointer-events:none}
 .v-link{position:absolute;z-index:6;display:flex;gap:2px;max-width:calc(100% - 16px);padding:3px;background:var(--panel);border:1px solid var(--border);border-radius:9px;box-shadow:var(--shadow);font-size:12.5px}
