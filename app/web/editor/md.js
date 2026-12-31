@@ -831,6 +831,18 @@ export const MD = (() => {
     }
     return -1;
   }
+  // A code block that opens on a list item's first line (`- ```js`): its last line, or -1. It ends with its
+  // fence, or with its item. (Its closing fence must not be taken for one that opens.)
+  function itemFence(lines, i) {
+    const m = /^( {0,3}(?:(?:[-*+]|\d{1,9}[.)]) +)+)(?:\[[ xX]\] +)?(`{3,}(?!.*`)|~{3,})/.exec(lines[i]);
+    if (!m) return -1;
+    for (let j = i + 1; j < lines.length; j++) {
+      const l = lines[j], c = /^ *(`{3,}|~{3,})[ \t]*$/.exec(l);
+      if (l.trim() && /^ */.exec(l)[0].length < m[1].length) return j - 1;
+      if (c && c[1][0] === m[2][0] && c[1].length >= m[2].length) return j;
+    }
+    return lines.length - 1;
+  }
   // Top-level fenced code blocks, by the same rules as parse(): [{a, b, open, fence, info}] with a the
   // opening line and b the closing one (the last line while unclosed). Front matter is skipped.
   // Everything outside the parser that needs to know what is code (titles, tags, links, Enter, the
@@ -839,6 +851,8 @@ export const MD = (() => {
     const out = [];
     let f = null;
     for (let i = frontMatter(lines) + 1; i < lines.length; i++) {
+      const z = f ? -1 : itemFence(lines, i);
+      if (z >= 0) { i = z; continue; }
       const m = lines[i].match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
       if (!m) continue;
       if (!f) { if (!(m[1][0] === '`' && m[2].includes('`'))) f = { a: i, fence: m[1], info: m[2] }; }
@@ -877,6 +891,8 @@ export const MD = (() => {
         continue;
       }
       if (fence) continue;
+      const z = itemFence(lines, i);
+      if (z >= 0) { i = z; continue; }
       // Footnote definition: [^id]: text, continued by lines indented 4+ spaces
       const fd = l.match(/^ {0,3}\[\^([^\]\s]+)\]:[ \t]?(.*)$/);
       if (fd) {

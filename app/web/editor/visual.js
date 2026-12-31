@@ -1,49 +1,56 @@
 /* The Visual view: the rendered page itself is edited, and the Markdown follows.
 
    The Markdown text stays the document. The page shown here is MD.parse() of it, one element per
-   top-level block, in a contenteditable element. Text, paragraphs and headings are edited in place;
-   every other block (lists, tables, code, diagrams …) is shown as in the preview and not editable
-   yet: it can be selected and deleted whole.
+   top-level block, in a contenteditable element. One types in lines (vstruct.js): paragraphs and headings,
+   also in lists, quotes and callouts, a callout's title and the text of code. The blocks that can't be
+   typed in yet (tables, diagrams …) are shown as in the preview: they can be selected and deleted whole.
 
-   - The browser types, corrects and composes inside one block by itself: phones' keyboards and input
-     methods only work that way. Whatever crosses blocks or changes their structure (Enter, joining,
+   - The browser types, corrects and composes inside one line by itself: phones' keyboards and input
+     methods only work that way. Whatever crosses lines or changes the structure (Enter, joining, lists,
      formatting, pasting, deleting several blocks) is done here, in `beforeinput`.
-   - After every change sync() looks at which blocks the page's elements changed in (a MutationObserver
-     says so), has mdwrite.js write those into the source, and hands the changed range on. It doesn't
-     matter who changed the page, so a browser that does something unexpected is still followed.
+   - After every change sync() looks at which top-level blocks the page's elements changed in (a
+     MutationObserver says so), has mdwrite.js write those into the source, and hands the changed range on. It
+     doesn't matter who changed the page, so a browser that does something unexpected is still followed.
    - What can't be written is taken back: page and source never disagree.
+   - Markdown that is typed (vtype.js) becomes what it means, as a step of its own for Undo.
    - A change from elsewhere (undo, a command, another tab) comes in with update(): only blocks that
      differ are drawn again.
 
    Empty paragraphs aren't in the Markdown: they stay on the page until something is typed or the
-   document is drawn again. */
+   block is drawn again. */
 import { MD } from './md.js';
-import { elements, editable, replaceBlocks, shape, HOLDER } from './mdwrite.js';
+import { elements, editable, replaceBlocks, shape, write as markdown, styleOf, HOLDER } from './mdwrite.js';
+import { structure, isBox, isEl, isText, isFixed, TEXT } from './vstruct.js';
+import { startRule, lineRule, inlineRule } from './vtype.js';
 
-const TEXT = /^(?:P|H[1-6])$/;
 const MARKS = { bold: ['STRONG', 'B'], italic: ['EM', 'I'], strike: ['DEL', 'S', 'STRIKE'], highlight: ['MARK'], code: ['CODE'] };
 const FORMATS = { formatBold: 'bold', formatItalic: 'italic', formatStrikeThrough: 'strike' };
+const TYPES = ['note', 'tip', 'important', 'warning', 'caution'];
 const keyOf = html => html.replace(/ data-(?:line|ln)="\d+"/g, '');
-const isEl = n => !!n && n.nodeType === 1;
-const isText = n => !!n && n.nodeType === 3;
 const TOGETHER = 1000;                          // ms between two keys that Undo takes back together
 const UNDOS = 500;
+const BIG_CODE = 20000;                         // characters of a code block that are not coloured again while typing
+// What browsers leave in a line when they style or join by themselves.
+const ODD = 'span[style],font,p,div,h1,h2,h3,h4,h5,h6';
 
 /* h, what the page around it does:
    root: the contenteditable element; pane: what scrolls. opts(): the options pages are parsed with.
    change(before, {start, end, text}, after): the text changed here. decorate(el): draw the pictures and
    diagrams in an element. state(): the caret moved, or what it stands in changed. follow(a, newTab): open a
    link. askLink({text, href, has}): resolves to {text, href}, {remove: true} or null. refused(): a change
-   that Markdown can't hold was taken back. mac: ⌘ instead of Ctrl. */
+   that Markdown can't hold was taken back. toMd(html, text): pasted text as Markdown, or null: as it is.
+   copy(text, button). mac: ⌘ instead of Ctrl. */
 export function createVisual(h) {
-  const { root, pane } = h, D = root.ownerDocument;
+  const { root, pane } = h, D = root.ownerDocument, S = structure(root);
+  const { blockOf, lineOf, islandOf, isIsland, kind, blank, unitsIn, beside, itemOf, boxOf, make, tidy, setTag } = S;
   let text = '', doc = { blocks: [] }, o = {}, tail = null, tailKey = '';
   let items = [];                               // {el, key, line, fixed} for each of doc.blocks, in order
   let undos = [], redos = [], last = null;      // {at, del, ins, before, after}; `last`: the entry still being added to
   let pre = null;                               // the caret before the change being made
   let composing = false, waiting = null;        // an outside change that came while composing
   let turn = 0;                                 // counts syncs, but a word being composed is one: Undo takes back whole turns
-  let on = false;
+  let on = false, spot = null;                  // spot: where the caret last was
+  let auto = null;                              // {at, space}: typed Markdown was turned into what it means; the caret after it
 
   /* ---------- Which blocks changed ---------- */
   const dirty = new Set();
@@ -54,34 +61,28 @@ export function createVisual(h) {
     for (const r of list) {
       if (r.target === root) { moved = true; continue; }
       const b = blockOf(r.target);
-      if (b && !isFixed(b)) dirty.add(b);
+      if (b && !S.locked(r.target)) dirty.add(b);
     }
   }
   // A change of the page that is not a change of the document.
   function quiet(fn) { note(seen.takeRecords()); try { return fn(); } finally { seen.takeRecords(); } }
 
-  // The child of the root that holds a node.
-  function blockOf(n) { while (n && n.parentNode !== root) n = n.parentNode; return isEl(n) ? n : null; }
-  const isFixed = el => el.contentEditable === 'false';
-  const canType = el => !!el && !isFixed(el) && TEXT.test(el.tagName);
-  const isBlank = el => canType(el) && !el.querySelector('img,sup') && !el.textContent.replaceAll(HOLDER, '').trim();
+  const touch = n => { const b = blockOf(n); if (b) dirty.add(b); };
+  const isPara = el => !!el && !isFixed(el) && TEXT.test(el.tagName);        // a child of the root that is a line itself
+  const isOpen = el => isPara(el) || (!!el && !isFixed(el) && isBox(el));     // … or that is typed in
+  const isBlank = el => isPara(el) && blank(el);
   const at = el => items.findIndex(x => x.el === el);
   const kids = () => [...root.children].filter(x => x !== tail);
-  const make = (tag = 'p') => { const p = D.createElement(tag); p.append(D.createElement('br')); return p; };
 
   /* ---------- Drawing ---------- */
-  function draw(b) {
+  function draw(b, defs = doc.defs) {
     const made = elements(b.html);
     let el = made[0];
     if (made.length !== 1) { el = D.createElement('div'); el.append(...made); }
-    const free = made.length === 1 && TEXT.test(el.tagName) && !b.hidden && editable([el], { ...o, defs: doc.defs });
+    const free = made.length === 1 && !b.hidden && (TEXT.test(el.tagName) || isBox(el)) && editable([el], { ...o, defs });
     el = D.importNode(el, true);
     for (const x of [el, ...el.querySelectorAll('[id]')]) x.removeAttribute('id');     // (the preview has them)
-    if (!free) el.contentEditable = 'false';
-    else {
-      for (const x of el.querySelectorAll('sup')) x.contentEditable = 'false';
-      if (!el.childNodes.length) el.append(D.createElement('br'));
-    }
+    if (free) el = S.prepare(el); else el.contentEditable = 'false';
     h.decorate(el);
     return { el, key: keyOf(b.html), line: b.a, fixed: !free };
   }
@@ -108,7 +109,7 @@ export function createVisual(h) {
     }
     if (tail && root.lastChild !== tail) root.append(tail);
     const k = kids();
-    if (!canType(k[k.length - 1])) root.insertBefore(make(), tail);
+    if (!isPara(k[k.length - 1])) root.insertBefore(make(), tail);
     root.classList.toggle('v-empty', root.children.length === 1 && isBlank(root.firstElementChild) && root.firstElementChild.tagName === 'P');
   }
   function setText(next, parsed) {
@@ -119,7 +120,7 @@ export function createVisual(h) {
     let a = 0, z = 0;
     while (a < n && a < m && same(a, a)) a++;
     while (z < n - a && z < m - a && same(n - 1 - z, m - 1 - z)) z++;
-    items = [...old.slice(0, a), ...doc.blocks.slice(a, n - z).map(draw), ...old.slice(m - z)];
+    items = [...old.slice(0, a), ...doc.blocks.slice(a, n - z).map(b => draw(b)), ...old.slice(m - z)];
     const own = new Set(old.map(x => x.el));
     const now = kids().filter(el => own.has(el) || (isBlank(el) && !dirty.has(el)));     // empty paragraphs beside unchanged blocks stay
     const from = a ? now.indexOf(old[a - 1].el) + 1 : 0, to = z ? now.indexOf(old[m - z].el) : now.length;
@@ -129,16 +130,20 @@ export function createVisual(h) {
   }
 
   /* ---------- The caret ---------- */
-  // Places in a block are counted: a character, a line break, a picture and a footnote's number are one each.
+  // Places in a line are counted: a character, a line break, a picture and a footnote's number are one each.
   const single = n => n.tagName === 'BR' || n.tagName === 'IMG' || n.contentEditable === 'false';
   const len = n => (isText(n) ? n.data.replaceAll(HOLDER, '').length : single(n) ? 1 : [...n.childNodes].reduce((s, c) => s + len(c), 0));
+  // The last place in a line: before a <br> that only holds an empty line open.
+  const holds = z => !!z && z.nodeName === 'BR' && (z.parentNode.closest('.codeblock') || !z.previousSibling || z.previousSibling.nodeName === 'BR');
+  const size = el => (isFixed(el) ? 1 : kind(el) !== 'code' && blank(el) ? 0 : len(el) - (el.lastChild && el.lastChild.nodeName === 'BR' ? 1 : 0));
   function measure(el, node, off) {
     let n = isText(node) ? node.data.slice(0, off).replaceAll(HOLDER, '').length : [...node.childNodes].slice(0, off).reduce((s, c) => s + len(c), 0);
     for (; node !== el; node = node.parentNode) for (let p = node.previousSibling; p; p = p.previousSibling) n += len(p);
-    return n;
+    return kind(el) === 'code' ? Math.min(n, size(el)) : n;
   }
   function locate(el, n) {
-    let left = n, spot = null;
+    if (isFixed(el)) return [el.parentNode, [...el.parentNode.childNodes].indexOf(el) + (n ? 1 : 0)];
+    let left = n, found = null;
     (function walk(e) {
       for (const c of e.childNodes) {
         if (isText(c)) {
@@ -146,19 +151,17 @@ export function createVisual(h) {
           if (left <= l) {
             let k = 0;
             for (let s = left; k < c.data.length && (s > 0 || c.data[k] === HOLDER); k++) if (c.data[k] !== HOLDER) s--;
-            spot = [c, k]; return true;
+            found = [c, k]; return true;
           }
           left -= l;
         } else if (single(c)) {
-          if (!left) { spot = [e, [...e.childNodes].indexOf(c)]; return true; }
+          if (!left) { found = [e, [...e.childNodes].indexOf(c)]; return true; }
           left--;
         } else if (walk(c)) return true;
       }
       return false;
     })(el);
-    if (spot) return spot;
-    const z = el.lastChild;                     // the end, before a <br> that only holds an empty line open
-    return [el, el.childNodes.length - (z && z.nodeName === 'BR' && (!z.previousSibling || z.previousSibling.nodeName === 'BR') ? 1 : 0)];
+    return found || [el, el.childNodes.length - (holds(el.lastChild) ? 1 : 0)];
   }
   function range() {
     const s = D.getSelection();
@@ -166,62 +169,100 @@ export function createVisual(h) {
     const r = s.getRangeAt(0);
     return root.contains(r.startContainer) && root.contains(r.endContainer) ? r : null;
   }
-  // {k, n}: n places into block k of the source. In an empty paragraph, which has none, {k, empty: true}: after block k.
-  function pointOf(node, off) {
-    let el = blockOf(node);
-    if (node === root) { el = root.childNodes[off] || root.lastElementChild; node = el; off = 0; }
-    if (!el) return null;
+  const lineNow = () => { const r = range(); return r && lineOf(r.startContainer); };
+  // The unit a place belongs to, and where in it: {u, n}. A place beside units: the next one's start, or, for
+  // the `end` of a selection (and at the end of a block), the end of the one before.
+  function spotOf(node, off, end) {
+    const l = lineOf(node), is = !l && islandOf(node);
+    if (l) return { u: l, n: measure(l, node, off) };
+    if (is) return { u: is, n: end ? 1 : 0 };
+    let b = blockOf(node);
+    if (!b) {                                   // in the root itself
+      const all = kids(), c = root.childNodes[off], k = c ? all.findIndex(x => x === c || c.compareDocumentPosition(x) & 4) : -1;
+      b = end ? all[k < 0 ? all.length - 1 : k - 1] : all[k] || all[all.length - 1];
+      const us = b ? unitsIn(b) : [];
+      if (!us.length) return null;
+      return end || k < 0 ? { u: us[us.length - 1], n: size(us[us.length - 1]) } : { u: us[0], n: 0 };
+    }
+    const p = D.createRange(), us = unitsIn(b);
+    if (!us.length) return null;
+    p.setStart(node, off); p.collapse(true);
+    const after = u => p.comparePoint(u.parentNode, [...u.parentNode.childNodes].indexOf(u)) >= 0;
+    const k = us.findIndex(after), before = k < 0 ? us[us.length - 1] : us[k - 1];
+    if (end ? !before : k >= 0) { const u = us[k] || beside(us[0], -1); return u && { u, n: 0 }; }
+    return before ? { u: before, n: size(before) } : null;
+  }
+  // An empty paragraph beside others, in a box: not in the Markdown, so gone when the box is drawn again.
+  const isGhost = u => u.tagName === 'P' && u.parentNode !== root && !isFixed(u) && kind(u) === 'text' && blank(u)
+    && [...u.parentNode.children].some(x => x !== u && x.tagName !== 'INPUT' && (!(isPara(x) && blank(x)) || x.compareDocumentPosition(u) & 4));
+  // {k, u, n}: n places into the u-th unit of block k of the source. In an empty paragraph, which has none,
+  // {k, empty: true}: after block k; {k, u, ghost: true}: after its u-th unit.
+  function pointOf(node, off, end) {
+    const p = spotOf(node, off, end);
+    if (!p) return null;
+    const el = blockOf(p.u);
     let k = at(el);
-    if (k >= 0) return { k, n: isFixed(el) ? 0 : measure(el, node, off) };
-    for (let p = el; p && k < 0; p = p.previousElementSibling) k = at(p);
-    return { k, empty: true };
+    if (k < 0) { for (let x = el; x && k < 0; x = x.previousElementSibling) k = at(x); return { k, empty: true }; }
+    const us = unitsIn(el), ghost = isGhost(p.u), u = us.slice(0, us.indexOf(p.u)).filter(x => !isGhost(x)).length;
+    return ghost ? { k, u: u - 1, ghost } : { k, u, n: p.n };
   }
   // {a, z}: the ends of the selection; {pick}: a block selected whole.
-  const caret = () => { const el = picked(), r = range(); return el ? { a: { k: at(el), n: 0 }, pick: true } : r && { a: pointOf(r.startContainer, r.startOffset), z: pointOf(r.endContainer, r.endOffset) }; };
+  const caret = () => {
+    const el = picked(), r = range();
+    if (!r) return null;
+    const a = pointOf(r.startContainer, r.startOffset);
+    return el ? { a, pick: true } : { a, z: r.collapsed ? a : pointOf(r.endContainer, r.endOffset, true) };
+  };
   function placeOf(p) {
     if (!p) return null;
     const x = items[Math.max(0, Math.min(p.k, items.length - 1))], el = x ? x.el : root.firstElementChild;
     if (!el) return null;
     if (p.empty) {
       const next = p.k < 0 ? root.firstElementChild : el.nextElementSibling;
-      if (next && at(next) < 0 && canType(next)) return [next, 0];
-      return canType(el) ? locate(el, p.k < 0 ? 0 : Infinity) : null;
+      if (next && at(next) < 0 && isPara(next)) return [next, 0];
+      const us = isOpen(el) ? unitsIn(el) : [];
+      return !us.length ? null : p.k < 0 ? locate(us[0], 0) : endOf(us[us.length - 1]);
     }
-    if (!canType(el)) return [root, [...root.childNodes].indexOf(el)];
-    return locate(el, p.k >= items.length ? Infinity : p.n);
+    const us = unitsIn(el), real = us.filter(u => !isGhost(u));
+    if (!real.length) return us.length ? locate(us[0], 0) : null;
+    if (p.ghost) { const u = p.u < 0 ? us[0] : us[us.indexOf(real[p.u]) + 1]; return u && isGhost(u) ? locate(u, 0) : endOf(real[Math.max(0, Math.min(p.u, real.length - 1))]); }
+    const u = real[p.u];
+    return p.k >= items.length || !u ? endOf(real[real.length - 1]) : locate(u, p.n);
   }
+  function unitAt(p) { const x = p && items[p.k]; return x ? unitsIn(x.el).filter(u => !isGhost(u))[p.u] || null : null; }
   function putCaret(c) {
-    const x = c && c.pick && items[c.a.k];
-    if (x && x.fixed) { selectWhole(x.el); return; }
+    const x = c && c.pick && unitAt(c.a);
+    if (x && isIsland(x)) { selectWhole(x); return; }
     const a = c && placeOf(c.a), z = c && placeOf(c.z || c.a);
     if (a && z) select(a, z);
   }
   function select(a, z = a) {
     const s = D.getSelection();
-    if (s) s.setBaseAndExtent(a[0], a[1], z[0], z[1]);
+    if (s && a && z) s.setBaseAndExtent(a[0], a[1], z[0], z[1]);
   }
-  const caretAt = (el, n) => select(locate(el, n));
-  function selectWhole(el) { const k = [...root.childNodes].indexOf(el); select([root, k], [root, k + 1]); }
+  const endOf = el => locate(el, Infinity);
+  const caretAt = (el, n) => { if (isFixed(el)) selectWhole(el); else select(locate(el, n)); };
+  function selectWhole(el) { const p = el.parentNode, k = [...p.childNodes].indexOf(el); select([p, k], [p, k + 1]); }
   // The block selected whole, if one that can't be typed in is.
   function picked() {
     const r = range();
-    if (!r || r.startContainer !== root || r.endContainer !== root || r.endOffset !== r.startOffset + 1) return null;
-    const el = root.childNodes[r.startOffset];
-    return isEl(el) && el !== tail && isFixed(el) ? el : null;
+    if (!r || r.startContainer !== r.endContainer || !isEl(r.startContainer) || r.endOffset !== r.startOffset + 1) return null;
+    const el = r.startContainer.childNodes[r.startOffset];
+    return isEl(el) && el !== tail && isIsland(el) ? el : null;
   }
-  // Some browsers put the caret beside the blocks, in the root itself: then into the block there.
+  // Some browsers put the caret beside the lines, in the root or a box: then into the line there.
   function inside() {
     const r = range();
-    if (!r || !r.collapsed || r.startContainer !== root) return;
-    const k = [...root.childNodes], at0 = Math.min(r.startOffset, k.length - 1);
-    const el = canType(k[at0]) ? k[at0] : canType(k[at0 - 1]) ? k[at0 - 1] : null;
-    if (el) select(el === k[at0] && r.startOffset <= at0 ? locate(el, 0) : locate(el, Infinity));
+    if (!r || !r.collapsed || lineOf(r.startContainer) || islandOf(r.startContainer)) return;
+    let p = spotOf(r.startContainer, r.startOffset);
+    if (p && isFixed(p.u)) { const q = spotOf(r.startContainer, r.startOffset, true); p = q && !isFixed(q.u) ? q : null; }
+    if (p) select(locate(p.u, p.n));
   }
   function reveal() {
     const r = range();
     if (!r) return;
     let b = r.getBoundingClientRect();
-    if (!b.height && !b.top) { const el = isEl(r.startContainer) && r.startContainer !== root ? r.startContainer : blockOf(r.startContainer); if (el) b = el.getBoundingClientRect(); }
+    if (!b.height && !b.top) { const el = isEl(r.startContainer) && r.startContainer !== root ? r.startContainer : lineOf(r.startContainer); if (el) b = el.getBoundingClientRect(); }
     const p = pane.getBoundingClientRect();
     if (b.top < p.top + 8) pane.scrollTop -= p.top + 48 - b.top; else if (b.bottom > p.bottom - 24) pane.scrollTop += b.bottom - p.bottom + 72;
   }
@@ -229,21 +270,46 @@ export function createVisual(h) {
   /* ---------- From the page to the Markdown ---------- */
   // What browsers leave behind when they change several blocks or styles themselves, put right.
   function clean() {
-    const odd = [...root.childNodes].some(n => !isEl(n) || (!isFixed(n) && !canType(n)));
-    const styled = [...dirty].filter(b => b.parentNode === root && b.querySelector('span[style],font,p,div,h1,h2,h3,h4,h5,h6'));
-    if (!odd && !styled.length) return;
-    const c = caret();
+    const odd = [...root.childNodes].some(n => !isEl(n) || (!isFixed(n) && !isOpen(n)));
+    const bad = [...dirty].filter(b => b.parentNode === root && isOpen(b) && broken(b));
+    if (!odd && !bad.length) return;
+    const c = caret(), back = marker();
+    if (odd) wrapStray(root, n => isEl(n) && (isFixed(n) || isOpen(n)));
+    for (const b of bad) mend(b);
+    if (!back()) putCaret(c);
+  }
+  const INBOX = n => isEl(n) && (n.tagName === 'INPUT' || isFixed(n) || TEXT.test(n.tagName) || isBox(n));
+  const holdersOf = b => (isBox(b) ? [b, ...b.querySelectorAll('li,blockquote,.callout-body')].filter(x => x.matches('li,blockquote,.callout-body') && !S.locked(x)) : []);
+  const oddIn = u => !isFixed(u) && [...u.querySelectorAll(ODD)].filter(x => x.isContentEditable && !x.className);
+  function broken(b) {
+    if (unitsIn(b).some(u => { const x = oddIn(u); return (x && x.length) || (kind(u) === 'code' && u.querySelector('br') && u.lastChild.nodeName !== 'BR'); })) return true;
+    if (holdersOf(b).some(x => [...x.childNodes].some(n => (isText(n) ? n.data.trim() : !INBOX(n))) || ![...x.children].some(n => n.tagName !== 'INPUT'))) return true;
+    return isBox(b) && [b, ...b.querySelectorAll('.codeblock,.callout-title')].some(x => (x.matches('.codeblock') && !x.querySelector('pre > code')) || (x.matches('.callout-title') && !x.querySelector(':scope > span')));
+  }
+  function wrapStray(box, fine) {
     let run = null;
-    if (odd) for (const n of [...root.childNodes]) {
-      if (isEl(n) && (isFixed(n) || canType(n))) { run = null; continue; }
-      if (isText(n) && !n.data.trim()) { n.remove(); continue; }
-      if (isEl(n) && n.tagName === 'DIV') { const p = D.createElement('p'); p.append(...n.childNodes); n.replaceWith(p); dirty.add(p); run = null; continue; }
+    for (const n of [...box.childNodes]) {
+      if (fine(n)) { run = null; continue; }
+      if (isText(n) && !n.data.trim()) { if (box === root) n.remove(); continue; }
+      if (isEl(n) && n.tagName === 'DIV') { const p = D.createElement('p'); p.append(...n.childNodes); n.replaceWith(p); touch(box === root ? p : box); run = null; continue; }
       if (!run) { run = D.createElement('p'); n.before(run); }
       run.append(n);
     }
-    for (const b of styled) for (const x of b.querySelectorAll('span[style],font,p,div,h1,h2,h3,h4,h5,h6')) if (x.isContentEditable && !x.className) x.replaceWith(...x.childNodes);
-    putCaret(c);
   }
+  function mend(b) {
+    for (const x of holdersOf(b)) { wrapStray(x, INBOX); if (![...x.children].some(n => n.tagName !== 'INPUT')) x.append(make()); }
+    if (isBox(b)) for (const x of [b, ...b.querySelectorAll('.codeblock,.callout-title')]) {
+      if (x.matches('.codeblock') && !x.querySelector('pre > code')) {
+        const p = x.querySelector('pre') || x.appendChild(D.createElement('pre')), c = D.createElement('code');
+        c.append(...p.childNodes); p.append(c); S.codeEnd(c);
+      }
+      if (x.matches('.callout-title') && !x.querySelector(':scope > span')) {
+        const s = D.createElement('span'); s.append(...[...x.childNodes].filter(n => n.nodeName !== 'svg')); x.append(s); s.dataset.name = ''; tidy(s);
+      }
+    }
+    for (const u of unitsIn(b)) if (!isFixed(u)) { for (const x of oddIn(u)) x.replaceWith(...x.childNodes); if (kind(u) === 'code') S.codeEnd(u); }
+  }
+
   // The first stretch of the page that differs from the source: blocks i … i+n-1 are now `els`.
   function stretch() {
     const idx = new Map(items.map((x, k) => [x.el, k]));
@@ -273,24 +339,73 @@ export function createVisual(h) {
     }
     dirty.clear(); moved = false; pre = null;
     quiet(ends);
+    if (stale.size) colourSoon();
     h.state();
   }
-  // Browsers type a no-break space where a plain one wouldn't show. Unless the block had some of its own, they are spaces.
+  // Lists that had to take another marker, because only an empty paragraph stands before them: the one they had.
+  const other = new WeakMap();
+  // Lists as the source has them now: with blank lines between the items, or not.
+  function alike(el, html) {
+    if (!isBox(el) || !/<[uo]l/.test(html)) return;
+    const q = 'ul,ol', now = e => [...(e.matches(q) ? [e] : []), ...e.querySelectorAll(q)], a = now(el), b = now(elements(html)[0]);
+    if (a.length !== b.length) return;
+    a.forEach((x, k) => {
+      x.classList.toggle('loose', b[k].classList.contains('loose'));
+      const was = x.children[0] && x.children[0].dataset.mark, is = b[k].children[0] && b[k].children[0].dataset.mark;
+      if (was && is && was.replace(/\w+/, '') !== is.replace(/\w+/, '')) other.set(x, was);
+      [...x.children].forEach((li, j) => { const m = b[k].children[j]; if (m) li.dataset.mark = m.dataset.mark || ''; });
+    });
+  }
+  // Code typed in is coloured again when there is a moment.
+  const stale = new Set();
+  let colourAt = 0;
+  function noteCode(el) { if (isOpen(el) && isBox(el)) for (const u of unitsIn(el)) if (!isFixed(u) && kind(u) === 'code') stale.add(u); }
+  function colourSoon() { clearTimeout(colourAt); colourAt = setTimeout(colour, 250); }
+  function colour() {
+    if (composing) return;                      // (sync() comes again after it)
+    for (const u of stale) {
+      stale.delete(u);
+      if (!u.isConnected || u.textContent.length > BIG_CODE || dirty.has(blockOf(u))) continue;
+      const html = MD.highlight(u.textContent.replaceAll(HOLDER, ''), (/(?:^|\s)language-(\S+)/.exec(u.className) || [])[1] || '');
+      const t = D.createElement('code'); t.innerHTML = html; S.codeEnd(t);
+      if (t.innerHTML === u.innerHTML) continue;
+      quiet(() => { const c = lineNow() === u ? caret() : null; u.replaceChildren(...t.childNodes); if (c) putCaret(c); });
+    }
+  }
+  // What browsers do to the spaces beside the caret, taken back (in copies): a no-break space where a plain one
+  // wouldn't show, unless the block had some of its own, and a space where the source goes on in the next line.
   const NBSP = /\u00a0/g;
   function plain(els, i, n) {
-    if (!els.some(e => e.textContent.includes('\u00a0')) || doc.blocks.slice(i, i + n).some(b => b.html.includes('\u00a0'))) return els;
-    return els.map(e => {
-      const c = e.cloneNode(true), w = D.createTreeWalker(c, 4);
-      while (w.nextNode()) w.currentNode.data = w.currentNode.data.replace(NBSP, ' ');
-      return c;
-    });
+    const were = doc.blocks.slice(i, i + n), hard = els.some(e => e.textContent.includes('\u00a0')) && !were.some(b => b.html.includes('\u00a0'));
+    const old = were.length === 1 && els.length === 1 && els[0].tagName !== 'DIV' ? elements(were[0].html)[0].textContent : '', wraps = old.trim().includes('\n') && old.length < BIG_CODE;
+    if (!hard && !wraps) return els;
+    const texts = c => { const out = [], w = D.createTreeWalker(c, 4); while (w.nextNode()) out.push(w.currentNode); return out; };
+    const copies = els.map(e => e.cloneNode(true));
+    if (hard) for (const c of copies) for (const x of texts(c)) x.data = x.data.replace(NBSP, ' ');
+    if (wraps) {
+      const list = texts(copies[0]), now = list.map(x => x.data).join(''), same = (a, b) => a === b || (/\s/.test(a) && /\s/.test(b)), put = new Map();
+      let a = 0, z = 0;
+      const back = (k, m) => { if (now[k] === ' ' && old[m] === '\n') put.set(k, 1); };
+      for (; z < now.length && z < old.length && same(now[now.length - 1 - z], old[old.length - 1 - z]); z++) back(now.length - 1 - z, old.length - 1 - z);
+      for (; a < now.length - z && a < old.length - z && same(now[a], old[a]); a++) back(a, a);
+      let at0 = 0;
+      if (put.size) for (const x of list) { const from = at0; at0 += x.data.length; if (!x.parentNode.closest('pre')) x.data = [...x.data.split('')].map((c, k) => (put.has(from + k) ? '\n' : c)).join(''); }
+    }
+    return copies;
   }
   function write({ i, n, els }, kind) {
     let full = els.filter(e => !isBlank(e) && shape([e]) !== '[]');            // (empty ones aren't written)
+    const after = items[i + n];
+    if (full.length && after && other.has(after.el) && !after.fixed) {        // … and which something stands before again
+      const mark = other.get(after.el);
+      other.delete(after.el);
+      for (const li of after.el.children) li.dataset.mark = mark;
+      els = [...els, after.el]; full = [...full, after.el]; n++;
+    }
     let r = replaceBlocks(text, doc, i, n, plain(full, i, n), o), drawn = false;
     // Two lists that meet, now that what stood between them is gone, become one.
     const a = items[i - 1], z = items[i + n];
-    if (!r && !full.length && a && z && /^[UO]L$/.test(a.el.tagName) && a.el.tagName === z.el.tagName) {
+    if (!r && !full.length && a && z && S.isList(a.el) && a.el.tagName === z.el.tagName) {
       const both = elements(doc.blocks[i - 1].html)[0];
       both.append(...elements(doc.blocks[i + n].html)[0].childNodes);
       els = [a.el, ...els, z.el]; i--; n += 2; drawn = true;
@@ -302,17 +417,18 @@ export function createVisual(h) {
     const next = text.slice(0, r.start) + r.text + text.slice(r.end), was = items, c = drawn && caret();
     if (next !== text) record(r, next, kind);
     text = next; doc = r.doc;
-    const made = drawn ? doc.blocks.slice(i, i + r.count).map(draw) : null;
+    const made = drawn ? doc.blocks.slice(i, i + r.count).map(b => draw(b)) : null;
     if (drawn) quiet(() => {
       const before = els.length ? els[els.length - 1].nextSibling : was[i + n] ? was[i + n].el : tail;
       for (const x of made) root.insertBefore(x.el, before);
       for (const e of els) e.remove();
     });
+    if (!made) quiet(() => full.forEach((e, k) => alike(e, doc.blocks[i + k].html)));
     items = doc.blocks.map((b, k) => {
       if (k >= i && k < i + r.count) return made ? made[k - i] : { el: full[k - i], key: keyOf(b.html), line: b.a, fixed: isFixed(full[k - i]) };
       return was[k < i ? k : k - r.count + n];
     });
-    for (const e of els) dirty.delete(e);
+    for (const e of els) { dirty.delete(e); if (!drawn) noteCode(e); }
     if (drawn) quiet(() => { ends(); putCaret(c); });
     // Others that show something else now: contents, footnote numbers.
     doc.blocks.forEach((b, k) => {
@@ -364,158 +480,277 @@ export function createVisual(h) {
   const undo = () => step(undos, redos, true), redo = () => step(redos, undos, false);
 
   /* ---------- Changing the page ---------- */
-  // One change made here: the caret before it is kept for Undo.
-  function act(fn) { inside(); note(seen.takeRecords()); sync(); pre = caret(); fn(); sync(); reveal(); }
-  // A block's leftovers after a part was taken out: no empty marks, and a <br> to hold an empty line open.
-  function tidy(el) {
-    for (const x of [...el.querySelectorAll('strong,b,em,i,del,s,strike,mark,code,a,span')].reverse()) if (!x.childNodes.length || (!x.textContent && !x.querySelector('img,br'))) x.remove();
-    el.normalize();
-    if (!el.childNodes.length || (el.childNodes.length === 1 && isText(el.firstChild) && !el.firstChild.data)) el.replaceChildren(D.createElement('br'));
-    return el;
+  // One change made here: the caret before it is kept for Undo. (One made within another is part of it.)
+  let acting = false;
+  function act(fn) {
+    if (acting) { fn(); return; }
+    inside(); note(seen.takeRecords()); sync();
+    pre = caret(); auto = null; acting = true;
+    const were = new Map([...root.children].map(x => [x, x.nextElementSibling]));
+    try { fn(); } finally { acting = false; }
+    // Lists that meet now that what stood between them is gone become one.
+    for (const x of [...root.children]) {
+      const n = x.nextElementSibling;
+      if (x.isConnected && S.isList(x) && !isFixed(x) && were.has(x) && were.has(n) && were.get(x) !== n && S.isList(n) && !isFixed(n) && n.tagName === x.tagName) { const c = marker(); S.fuse(x); c(); }
+    }
+    sync(); reveal();
+  }
+  // The selection, to put back after elements were moved about.
+  function marker() {
+    const r = range(), s = r && [r.startContainer, r.startOffset], e = r && [r.endContainer, r.endOffset];
+    return () => {
+      const fits = ([n, k]) => root.contains(n) && k <= (isText(n) ? n.length : n.childNodes.length);
+      if (!s || !fits(s) || !fits(e)) return false;
+      select(s, e);
+      return true;
+    };
   }
   const span = (a, b) => { const r = D.createRange(); r.setStart(...a); r.setEnd(...b); return r; };
-  const endOf = el => locate(el, Infinity);
-  // The blocks a range reaches: the first and last child of the root, and whether each is in it whole.
-  function reach(r) {
-    const all = [...root.childNodes], side = (n, off, end) => {
-      if (n === root) return { i: end ? off - 1 : off, whole: true };
-      const el = blockOf(n), i = all.indexOf(el);
-      if (canType(el)) return { i, whole: false };
-      const w = D.createRange(); w.selectNodeContents(el);
-      return { i, whole: end ? r.compareBoundaryPoints(Range.END_TO_END, w) >= 0 : r.compareBoundaryPoints(Range.START_TO_START, w) <= 0, part: true };
-    };
-    return { all, a: side(r.startContainer, r.startOffset, false), z: side(r.endContainer, r.endOffset, true) };
+  const cut = (u, from, to) => { span(locate(u, from), locate(u, to)).deleteContents(); tidy(u); };
+  const crosses = r => { const a = lineOf(r.startContainer); return !a || a !== lineOf(r.endContainer); };
+  // The lines a range reaches. (One it only touches the start of, as three clicks do, is not meant.)
+  function linesIn(r) {
+    const out = [];
+    for (const el of kids()) if (r.intersectsNode(el) && isOpen(el)) for (const u of unitsIn(el)) if (!isFixed(u) && r.intersectsNode(u)) out.push(u);
+    const z = out[out.length - 1];
+    if (out.length > 1 && lineOf(r.endContainer) === z && !measure(z, r.endContainer, r.endOffset)) out.pop();
+    return out;
   }
-  const crosses = r => { const a = blockOf(r.startContainer); return !canType(a) || a !== blockOf(r.endContainer); };
   // Take out what a range holds. Text left on both sides is joined; the caret stays there. A block that can't
-  // be typed in goes only when all of it is selected. Whether there is a paragraph to type in then.
+  // be typed in goes only when all of it is selected. Whether there is a line to type in then.
   function remove(r) {
-    // (three clicks select a paragraph up to the start of the next one, which is not meant)
-    const past = blockOf(r.endContainer);
-    if (canType(past) && past !== blockOf(r.startContainer) && !measure(past, r.endContainer, r.endOffset)) r.setEnd(root, [...root.childNodes].indexOf(past));
     if (r.collapsed) return true;
-    const { all, a, z } = reach(r);
-    if (a.i === z.i && !crosses(r)) {
-      const el = all[a.i], n = measure(el, r.startContainer, r.startOffset);
-      r.deleteContents(); caretAt(tidy(el), n);
+    const a = spotOf(r.startContainer, r.startOffset);
+    let z = spotOf(r.endContainer, r.endOffset, true);
+    if (!a || !z) return true;
+    const ia = isFixed(a.u);
+    if (ia && a.u === z.u && islandOf(r.startContainer) === a.u) return false;                     // inside a table, say
+    // (three clicks select a paragraph up to the start of the next one, which is not meant)
+    if (a.u !== z.u && !isFixed(z.u) && !z.n) { const p = beside(z.u, -1); if (p) z = { u: p, n: size(p) }; }
+    const iz = isFixed(z.u);
+    if (a.u === z.u && !ia) { if (z.n > a.n) cut(a.u, a.n, z.n); caretAt(a.u, a.n); return true; }
+    const mid = [];
+    for (let u = a.u; u && u !== z.u && (u = beside(u, 1)) && u !== z.u;) mid.push(u);
+    const fromTop = !beside(a.u, -1) && (ia || !a.n);
+    let A = ia ? null : a.u, Z = iz ? null : z.u;
+    if (A) cut(A, a.n, Infinity);
+    if (Z) cut(Z, 0, z.n);
+    let hold = null;
+    if (!A && !Z) { hold = make(); boxOf(a.u).before(hold); }
+    const to = A || hold;
+    for (const u of new Set([...mid, ...(ia ? [a.u] : []), ...(iz ? [z.u] : [])])) if (u.isConnected) S.drop(u, to);
+    if (Z && !Z.isConnected) Z = null;
+    if (fromTop && !root.querySelector('hr,img,[contenteditable="false"]:not(input,.cb-bar,.callout-title > svg)') && kids().every(el => unitsIn(el).every(u => kind(u) === 'title' ? !Z && !A : blank(u)))) {
+      const p = make(); root.replaceChildren(p, ...(tail ? [tail] : [])); caretAt(p, 0);        // everything is gone: a plain page again
       return true;
     }
-    if (a.i === z.i && a.part && !(a.whole && z.whole)) return false;       // inside a table, say
-    const first = all[a.i], end = all[z.i], S = canType(first) ? first : null;
-    let E = canType(end) && end !== S ? end : null;
-    let n = S && !a.whole ? measure(S, r.startContainer, r.startOffset) : 0;
-    const from = !a.whole && S ? [r.startContainer, r.startOffset] : null, to = !z.whole && E ? [r.endContainer, r.endOffset] : null;
-    if (to) { span([E, 0], to).deleteContents(); tidy(E); }
-    if (from) { span(from, [S, S.childNodes.length]).deleteContents(); tidy(S); }
-    for (let k = a.i; k <= z.i; k++) {
-      const x = all[k];
-      if (x === tail || (x === first && !a.whole) || (x === end && !z.whole)) continue;
-      x.remove();
+    if (A && Z) {
+      const ka = kind(A), kz = kind(Z), beside1 = A.parentNode === Z.parentNode || (itemOf(A) && itemOf(Z) && itemOf(A).parentNode === itemOf(Z).parentNode);
+      if (ka === 'text' && kz === 'text' && blank(A) && !blank(Z) && beside1) { S.drop(A, Z); caretAt(Z, 0); return true; }
+      if (ka === 'code' ? kz === 'code' : kz === 'text') S.join(A, Z);
+      caretAt(A, a.n);
+      return true;
     }
-    if (E && !E.parentNode) E = null;
-    const keep = S && S.parentNode ? S : null;
-    if (keep && E) {
-      if (isBlank(keep) && !isBlank(E)) { keep.remove(); caretAt(E, 0); return true; }
-      join(keep, E); caretAt(keep, n); return true;
-    }
-    if (keep || E) { caretAt(keep || E, keep ? n : 0); return true; }
-    const p = make();
-    root.insertBefore(p, a.whole ? root.childNodes[a.i] || null : root.childNodes[a.i + 1] || null);
-    caretAt(p, 0);
+    caretAt(A || Z || hold, A ? a.n : 0);
     return true;
   }
-  function trimBreak(el) { const z = el.lastChild; if (z && z.nodeName === 'BR') z.remove(); }
-  function oneLine(el) { for (const x of el.querySelectorAll('br')) if (x.nextSibling || x.parentNode !== el) x.replaceWith(' '); }
-  // Block b's content put at the end of block a, which keeps what it is.
-  function join(a, b) {
-    trimBreak(a);
-    if (isBlank(b)) trimBreak(b);
-    a.append(...b.childNodes);
-    b.remove();
-    if (a.tagName !== 'P') oneLine(a);
-    tidy(a);
+  // A line taken out of the list, quote or callout it begins. Whether there was one.
+  function leaveBox(line) {
+    const p = line.parentNode;
+    if (p.tagName === 'LI') {
+      if (S.firstIn(p) !== line) return false;
+      if (!S.outdent(p)) S.unlist(p);
+    } else if (p.tagName === 'BLOCKQUOTE') { if (S.firstIn(p) !== line) return false; S.lift(p, [line]); }
+    else if (p.classList.contains('callout-body') && blank(line) && S.unitsIn(blockOf(p)).filter(u => p.contains(u)).length === 1) {
+      const c = p.closest('.callout');
+      if (S.isOwnTitle(c)) return false;
+      c.replaceWith(line);
+    } else return false;
+    return true;
   }
-  function setTag(el, tag) {
-    if (el.tagName === tag.toUpperCase()) return el;
-    const x = D.createElement(tag);
-    x.append(...el.childNodes);
-    if (tag !== 'p') oneLine(x);
-    el.replaceWith(x);
-    return tidy(x);
-  }
-  // Backspace at the start of a block, Delete at its end.
-  function joinBack(el) {
-    const p = el.previousElementSibling;
-    if (!p) { if (el.tagName !== 'P') caretAt(setTag(el, 'p'), 0); return; }
+  // Backspace at the start of a line, Delete at its end.
+  function joinBack(line) {
+    const k = kind(line), p = beside(line, -1);
+    if (k === 'title') { const c = line.closest('.callout'), out = S.unwrapCallout(c); caretAt(S.firstIn(out[0]) || out[0], 0); return; }
+    if (k === 'code') {
+      if (blank(line)) { const x = make(); boxOf(line).replaceWith(x); caretAt(x, 0); }
+      else if (p && !isFixed(p) && blank(p)) { S.drop(p, line); caretAt(line, 0); }
+      return;
+    }
+    if (leaveBox(line)) { caretAt(line, 0); return; }
+    if (!p) { if (line.tagName !== 'P') caretAt(setTag(line, 'p'), 0); return; }
     if (isFixed(p)) { selectWhole(p); return; }
-    if (isBlank(p)) { p.remove(); caretAt(el, 0); return; }
-    if (isBlank(el)) { el.remove(); select(endOf(p)); return; }
-    const n = len(p) - (p.lastChild.nodeName === 'BR' ? 1 : 0);
-    join(p, el); caretAt(p, n);
+    if (kind(p) === 'code') { if (blank(line)) S.drop(line, p); select(endOf(p)); return; }
+    if (blank(p) && p.parentNode === line.parentNode) { S.drop(p, line); caretAt(line, 0); return; }
+    const n = size(p);
+    if (blank(line) && kind(p) === 'text') S.drop(line, p); else S.join(p, line);
+    caretAt(p, n);
   }
-  function joinNext(el) {
-    const x = el.nextElementSibling;
-    if (!x || x === tail) return;
-    if (isFixed(x)) { if (isBlank(el)) el.remove(); selectWhole(x); return; }
-    if (isBlank(el)) { el.remove(); caretAt(x, 0); return; }
-    if (isBlank(x)) { x.remove(); return; }
-    const n = len(el) - (el.lastChild.nodeName === 'BR' ? 1 : 0);
-    join(el, x); caretAt(el, n);
+  function joinNext(line) {
+    const x = beside(line, 1), li = itemOf(line);
+    if (!x) return;
+    const alone = blank(line) && kind(line) === 'text' && !(li && li.contains(x));
+    if (alone && (isFixed(x) || kind(x) !== 'text' || !blank(x))) { S.drop(line, x); caretAt(x, 0); return; }
+    if (isFixed(x)) { selectWhole(x); return; }
+    const n = size(line);
+    if (kind(line) === 'code' ? blank(x) && kind(x) === 'text' : kind(x) === 'text' && blank(x)) S.drop(x, line);
+    else if (kind(x) === 'text' && kind(line) !== 'code') S.join(line, x);
+    else return;
+    caretAt(line, n);
   }
   function addAfter(el, before) { const p = make(); if (before) el.before(p); else el.after(p); caretAt(p, 0); }
+  // The line's content from place n on, in a paragraph of its own (not on the page yet).
+  function tailOf(line, n) {
+    const x = D.createElement('p');
+    x.append(span(locate(line, n), [line, line.childNodes.length]).extractContents());
+    if (kind(line) === 'code') x.textContent = x.textContent.replace(/\n/g, ' ');
+    tidy(line); tidy(x);
+    if (blank(x)) x.replaceChildren(D.createElement('br'));
+    return x;
+  }
+  // The caret's line and place, with nothing selected (what was is gone).
+  function here() {
+    const r = range();
+    if (!r || (!r.collapsed && !remove(r))) return null;
+    inside();
+    const q = range(), line = q && lineOf(q.startContainer);
+    return line ? { line, n: measure(line, q.startContainer, q.startOffset) } : null;
+  }
   function split() {
     const island = picked();
     if (island) { addAfter(island); return; }
-    let r = range();
-    if (!r || (!r.collapsed && !remove(r))) return;
-    r = range();
-    const el = r && blockOf(r.startContainer);
-    if (!canType(el)) return;
-    const n = measure(el, r.startContainer, r.startOffset);
-    if (!n && !isBlank(el)) { addAfter(el, true); caretAt(el, 0); return; }
-    const rest = span([r.startContainer, r.startOffset], [el, el.childNodes.length]).extractContents();
-    const x = D.createElement('p');
-    x.append(rest);
-    tidy(el); tidy(x);
-    el.after(x);
-    const y = isBlank(x) ? x : setTag(x, el.tagName.toLowerCase());
-    if (isBlank(y)) y.replaceChildren(D.createElement('br'));
-    caretAt(y, 0);
+    const p = here();
+    if (!p) return;
+    const { line, n } = p, k = kind(line);
+    if (k === 'code') { codeEnter(line, n); return; }
+    if (k === 'title') {
+      const x = tailOf(line, n), body = line.closest('.callout').querySelector('.callout-body'), first = body.firstElementChild;
+      if (blank(x) && first && isPara(first) && blank(first)) caretAt(first, 0); else { body.prepend(x); caretAt(x, 0); }
+      return;
+    }
+    const rule = line.tagName === 'P' && n === size(line) && lineRule(chars(line));
+    if (rule && (rule.cmd !== 'callout' || line.parentNode.tagName === 'BLOCKQUOTE')) { line.replaceChildren(D.createElement('br')); caretAt(line, 0); run(rule.cmd, rule.arg); return; }
+    const up = line.parentNode;
+    if (up.tagName === 'LI') {
+      const first = S.firstIn(up) === line, only = first && ![...up.children].some(x => x !== line && x.tagName !== 'INPUT');
+      if (blank(line) && only) { if (!S.outdent(up)) S.unlist(up); caretAt(line, 0); return; }      // Enter in an empty item leaves the list
+      if (first || blank(line)) {
+        const task = up.classList.contains('task'), rest = [];
+        if (first && !n && !blank(line)) { const li = S.makeItem(); up.before(li); if (task) S.setTask(li, true); caretAt(line, 0); return; }
+        const x = first ? tailOf(line, n) : make();
+        for (let y = line.nextSibling; y; y = y.nextSibling) rest.push(y);
+        const li = S.makeItem(x, ...rest);
+        up.after(li);
+        if (!first) line.remove();
+        if (task) S.setTask(li, true);
+        caretAt(first && !blank(x) ? setTag(x, line.tagName.toLowerCase()) : x, 0);
+        return;
+      }
+    } else if (blank(line) && up.tagName === 'BLOCKQUOTE') { S.lift(up, [line]); caretAt(line, 0); return; }
+    else if (blank(line) && up.classList.contains('callout-body') && !line.nextElementSibling) {
+      const x = line.previousElementSibling ? line : make();
+      up.closest('.callout').after(x); caretAt(x, 0);
+      return;
+    }
+    if (!n && !blank(line)) { addAfter(line, true); caretAt(line, 0); return; }
+    const x = tailOf(line, n);
+    line.after(x);
+    caretAt(blank(x) ? x : setTag(x, line.tagName.toLowerCase()), 0);
+  }
+  // A new line of code begins like the one before it. A third Enter at the end leaves the block.
+  function codeEnter(code, n) {
+    const t = code.textContent, before = t.slice(0, n);
+    if (n === t.length && /\n[ \t]*\n[ \t]*$/.test(before)) { putCode(code, t.replace(/(?:\n[ \t]*){2}$/, '')); addAfter(boxOf(code)); return; }
+    typeCode(code, n, '\n' + /^[ \t]*/.exec(before.slice(before.lastIndexOf('\n') + 1))[0]);
+  }
+  function putCode(code, t) { code.textContent = t; S.codeEnd(code); }
+  function typeCode(code, n, s) {
+    const [c, k] = locate(code, n);
+    if (isText(c)) c.insertData(k, s); else c.insertBefore(D.createTextNode(s), c.childNodes[k] || null);
+    S.codeEnd(code); caretAt(code, n + s.length);
   }
   function lineBreak() {
-    let r = range();
-    if (!r || picked()) return;
-    const el = blockOf(r.startContainer);
-    if (canType(el) && el.tagName !== 'P') { split(); return; }               // (a heading is one line)
-    if (!r.collapsed && !remove(r)) return;
-    r = range();
-    const b = r && blockOf(r.startContainer);
-    if (!canType(b)) return;
-    const br = D.createElement('br');
-    r.insertNode(br);
-    const n = measure(b, br.parentNode, [...br.parentNode.childNodes].indexOf(br)) + 1;
-    if (len(b) === n) b.append(D.createElement('br'));                        // the new line is there, though empty
-    b.normalize();
-    caretAt(b, n);
+    if (picked()) return;
+    const l = lineNow();
+    if (l && kind(l) === 'text' && l.tagName !== 'P') { split(); return; }               // (a heading is one line)
+    const p = here();
+    if (!p) return;
+    const { line, n } = p;
+    if (kind(line) === 'code') { typeCode(line, n, '\n'); return; }
+    if (kind(line) === 'title') { split(); return; }
+    range().insertNode(D.createElement('br'));
+    if (len(line) === n + 1) line.append(D.createElement('br'));                         // the new line is there, though empty
+    line.normalize();
+    caretAt(line, n + 1);
   }
   // Text at the caret (what was selected is gone). Blank lines start new paragraphs, line ends new lines.
   function insert(s) {
     if (picked()) addAfter(picked());
-    let r = range();
-    if (!r || (!r.collapsed && !remove(r))) return;
-    s.replace(/\r\n?/g, '\n').replaceAll(HOLDER, '').replace(/^\n+|\n+$/g, '').split(/\n[ \t]*\n\s*/).forEach((para, k) => {
+    const p = here();
+    if (!p) return;
+    s = s.replace(/\r\n?/g, '\n').replaceAll(HOLDER, '');
+    if (kind(p.line) === 'code') { typeCode(p.line, p.n, s); return; }
+    if (kind(p.line) === 'title') s = s.trim().replace(/\s*\n\s*/g, ' ');
+    s.replace(/^\n+|\n+$/g, '').split(/\n[ \t]*\n\s*/).forEach((para, k) => {
       if (k) split();
-      para.split('\n').forEach((line, j) => {
-        if (j) lineBreak();
-        r = range();
-        const el = blockOf(r.startContainer);
-        if (!line || !canType(el)) return;
-        if (isBlank(el)) { el.replaceChildren(D.createTextNode(line)); caretAt(el, line.length); return; }
-        const n = measure(el, r.startContainer, r.startOffset);
-        r.insertNode(D.createTextNode(line)); el.normalize(); caretAt(el, n + line.length);
-      });
+      para.split('\n').forEach((t, j) => { if (j) lineBreak(); if (t) put(t); });
     });
   }
+  // One line of text at the caret, in the marks it stands in.
+  function put(t) {
+    const r = range(), line = r && lineOf(r.startContainer);
+    if (!line) return;
+    if (kind(line) !== 'code' && blank(line) && !held) { line.replaceChildren(D.createTextNode(t)); caretAt(line, t.length); return; }
+    const n = measure(line, r.startContainer, r.startOffset);
+    r.insertNode(D.createTextNode(t)); line.normalize(); caretAt(line, n + t.length);
+  }
+  // Markdown at the caret: its blocks among the ones here, its first and last paragraph one with the text around.
+  function insertMd(md) {
+    const parsed = MD.parse(md.replaceAll(HOLDER, ''), { ...o, edit: true }), els = parsed.blocks.filter(b => !b.hidden).map(b => draw(b, parsed.defs).el);
+    if (!els.length) return;
+    act(() => {
+      if (picked()) addAfter(picked());
+      if (!range()) { root.focus({ preventScroll: true }); if (spot) putCaret(spot); if (!range()) select(endOf(unitsIn(kids().pop()).pop())); }
+      const p = here();
+      if (!p) return;
+      const { line, n } = p;
+      if (kind(line) !== 'text' || markOf(range().startContainer, ['A', 'CODE'])) { insert(md); return; }
+      if (els.length === 1 && isPara(els[0]) && els[0].tagName === 'P') { putNodes(line, n, [...els[0].childNodes]); return; }
+      const rest = n < size(line) ? tailOf(line, n) : null, li = line.parentNode.tagName === 'LI' ? line.parentNode : null;
+      if (!blank(line) && isPara(els[0]) && els[0].tagName === 'P') { S.trimBreak(line); line.append(...els.shift().childNodes); if (line.tagName !== 'P') S.oneLine(line); tidy(line); }
+      let end = line;
+      if (els.length) {
+        const z = els[els.length - 1];
+        end = isFixed(z) ? z : unitsIn2(z).pop();
+        if (li && els.length === 1 && S.isList(z) && !isFixed(z) && z.tagName === li.parentNode.tagName) {      // items among the items
+          li.after(...z.children);
+          if (blank(line) && li.children.length === 1) li.remove();
+          li.parentNode?.classList.toggle('tasks', !!li.parentNode.querySelector(':scope > .task'));
+        } else { boxOf(line).after(...els); if (blank(line)) S.drop(line, null); }
+      }
+      let k = size(end);
+      if (rest && !blank(rest)) {
+        if (!isFixed(end) && kind(end) === 'text') { S.trimBreak(end); end.append(...rest.childNodes); if (end.tagName !== 'P') S.oneLine(end); tidy(end); }
+        else (isFixed(end) ? end : boxOf(end)).after(rest);
+      }
+      if (isFixed(end)) { const x = end.nextElementSibling; if (isPara(x)) caretAt(x, 0); else addAfter(end); } else caretAt(end, k);
+    });
+  }
+  // The lines in blocks that are not on the page yet.
+  function unitsIn2(el) { root.append(el); try { return unitsIn(el); } finally { el.remove(); } }
+  // Inline elements at place n of a line; the caret goes behind them.
+  function putNodes(line, n, nodes) {
+    while (nodes.length && nodes[nodes.length - 1].nodeName === 'BR') nodes.pop();
+    if (!nodes.length) return;
+    const last = nodes[nodes.length - 1], add = nodes.reduce((s, x) => s + len(x), 0);
+    if (line.tagName !== 'P') for (const x of nodes) if (x.nodeName === 'BR') x.replaceWith(' ');
+    if (blank(line)) line.replaceChildren(...nodes);
+    else { const f = D.createDocumentFragment(); f.append(...nodes); const r = span(locate(line, n), locate(line, n)); r.insertNode(f); }
+    if (isEl(last) && last.tagName !== 'IMG') { behind(last); return; }
+    tidy(line); caretAt(line, n + add);
+  }
+  // The caret behind an element, where what is typed doesn't belong to it.
+  function behind(x) { const t = D.createTextNode(HOLDER); x.after(t); select([t, 1]); held = true; }
 
   /* ---------- Marks ---------- */
   const markOf = (n, tags) => { for (n = isEl(n) ? n : n.parentNode; n && n !== root; n = n.parentNode) if (tags.includes(n.tagName)) return n; return null; };
@@ -546,7 +781,7 @@ export function createVisual(h) {
     }
     return tidy(el);
   }
-  // The pieces of a range that can carry a mark, by block: texts (cut at the range's ends) and pictures.
+  // The pieces of a range that can carry a mark, by line: texts (cut at the range's ends) and pictures.
   function pieces(r) {
     const out = new Map();
     if (isText(r.endContainer) && r.endOffset < r.endContainer.length) { const n = r.endContainer, e = r.endOffset, s = [r.startContainer, r.startOffset]; n.splitText(e); r.setStart(...s); r.setEnd(n, e); }
@@ -554,8 +789,8 @@ export function createVisual(h) {
       const whole = r.endContainer === r.startContainer, n = r.startContainer.splitText(r.startOffset), z = whole ? [n, n.length] : [r.endContainer, r.endOffset];
       r.setStart(n, 0); r.setEnd(...z);
     }
-    for (const el of kids()) {
-      if (!canType(el) || !r.intersectsNode(el)) continue;
+    for (const el of linesIn(r)) {
+      if (kind(el) === 'code') continue;
       const list = [], w = D.createTreeWalker(el, 5);                         // elements and texts
       while (w.nextNode()) {
         const n = w.currentNode;
@@ -568,7 +803,7 @@ export function createVisual(h) {
     }
     return out;
   }
-  // The mark put around these pieces of block `el`, as few and as far out as they allow: `**one *two***`.
+  // The mark put around these pieces of line `el`, as few and as far out as they allow: `**one *two***`.
   function wrap(el, list, tag) {
     const all = new Set(list), leaves = n => (n.childNodes.length ? [...n.childNodes].flatMap(leaves) : [n]);
     const tops = [];
@@ -589,6 +824,7 @@ export function createVisual(h) {
     const r = range(), tags = MARKS[name], tag = tags[0].toLowerCase();
     if (!r || picked()) return;
     if (r.collapsed) { toggleHere(tags, tag); return; }
+    if (kind(lineOf(r.startContainer) || root.firstElementChild) === 'code' && !crosses(r)) return;
     act(() => {
       const c = caret(), by = pieces(r), all = [...by.values()].flat();
       const words = all.filter(n => isText(n) && n.data.trim()), off = words.length > 0 && words.every(n => markOf(n, tags));
@@ -604,11 +840,11 @@ export function createVisual(h) {
   // Nothing selected: what is typed next has the mark, or no longer has it. The caret stands beside a
   // character that isn't there (HOLDER), in the mark or after it, so any keyboard types in the right place.
   function toggleHere(tags, tag) {
-    const r = range(), el = blockOf(r.startContainer);
-    if (!canType(el)) return;
+    const r = range(), el = lineOf(r.startContainer);
+    if (!el || kind(el) === 'code') return;
     quiet(() => {
       const hold = D.createTextNode(HOLDER), m = markOf(r.startContainer, tags);
-      if (isBlank(el)) { const z = el.lastChild; if (z && z.nodeName === 'BR') z.remove(); }
+      if (blank(el)) S.trimBreak(el);
       if (!m) { const x = D.createElement(tag); x.append(hold); r.insertNode(x); }
       else {
         const rest = span([r.startContainer, r.startOffset], [m, m.childNodes.length]).extractContents();
@@ -632,9 +868,9 @@ export function createVisual(h) {
     quiet(() => {
       const c = caret();
       for (const n of out) {
-        const el = blockOf(n);
+        const el = lineOf(n);
         n.data = n.data.replaceAll(HOLDER, '');
-        if (el && canType(el)) { for (let p = n.parentNode; p !== el && !p.textContent && !p.querySelector('br,img'); ) { const q = p.parentNode; p.remove(); p = q; } if (isBlank(el) && !el.querySelector('br')) el.append(D.createElement('br')); }
+        if (el && kind(el) !== 'code') { for (let p = n.parentNode; p !== el && !p.textContent && !p.querySelector('br,img'); ) { const q = p.parentNode; p.remove(); p = q; } if (blank(el) && !el.querySelector('br')) el.append(D.createElement('br')); }
       }
       if (r && here === null) putCaret(c);
     });
@@ -662,12 +898,12 @@ export function createVisual(h) {
     if (/^(?:www\.|(?:[a-z0-9-]+\.)+(?:com|org|net|io|dev|app|edu|gov|eu|info|nl|de|uk|fr|be)(?=[/?#]|$))/i.test(s)) return 'https://' + s;
     return s;
   };
-  async function link() {
+  async function link() {                       // (the page around asks for the text and the address)
     sync();
     const r = range();
     if (!r || picked()) return;
-    const a = linkHere(), el = blockOf(r.startContainer);
-    if (!canType(el) || crosses(r)) { h.refused('Select text in one paragraph to make it a link.'); return; }
+    const a = linkHere(), el = lineOf(r.startContainer);
+    if (!el || kind(el) === 'code' || crosses(r)) { h.refused('Select text in one paragraph to make it a link.'); return; }
     const c = caret(), before = text, sel = a ? a.textContent : r.toString();
     const v = await h.askLink({ text: sel, href: a ? hrefOf(a) : /^(https?:\/\/|www\.)\S+$/.test(sel.trim()) ? sel.trim() : '', has: !!a });
     root.focus({ preventScroll: true });
@@ -675,37 +911,223 @@ export function createVisual(h) {
     putCaret(c);
     if (v) act(() => setLink(v));
   }
+  function linkOver(r, href) {
+    let box = null;
+    for (const [b, list] of pieces(r)) {
+      for (const x of list) { const old = markOf(x, ['A']); if (old) { isolate(old, x); unwrap(old); } }
+      box = D.createElement('a'); setHref(box, href);
+      const whole = span([list[0], 0], [list[list.length - 1], len(list[list.length - 1])]);
+      const code = markOf(whole.startContainer, MARKS.code);
+      if (code && code.contains(whole.endContainer)) { isolate(code, list[0]); code.replaceWith(box); box.append(code); }
+      else { box.append(whole.extractContents()); whole.insertNode(box); }
+      tidy(b);
+    }
+    return box;
+  }
   function setLink(v) {
     const a = linkHere();
-    if (v.remove) { if (a) { const el = blockOf(a), c = caret(); unwrap(a); tidy(el); putCaret(c); } return; }
+    if (v.remove) { if (a) { const el = lineOf(a), c = caret(); unwrap(a); tidy(el); putCaret(c); } return; }
     const href = address(v.href || '');
     if (!href) return;
     const show = (v.text || '').trim() || href;
-    // The caret goes behind the link, where what is typed doesn't belong to it.
-    const behind = x => { const t = D.createTextNode(HOLDER); x.after(t); select([t, 1]); held = true; };
     if (a) { setHref(a, href); if (a.textContent !== show) a.replaceChildren(show); behind(a); return; }
-    const r = range(), el = blockOf(r.startContainer);
+    const r = range(), el = lineOf(r.startContainer);
     let made = null;
     if (!r.collapsed && r.toString() === v.text) {                            // the text keeps its marks
-      for (const [b, list] of pieces(r)) {
-        for (const x of list) { const old = markOf(x, ['A']); if (old) { isolate(old, x); unwrap(old); } }
-        const box = made = D.createElement('a'); setHref(box, href);
-        const whole = span([list[0], 0], [list[list.length - 1], len(list[list.length - 1])]);
-        const code = markOf(whole.startContainer, MARKS.code);
-        if (code && code.contains(whole.endContainer)) { isolate(code, list[0]); code.replaceWith(box); box.append(code); }
-        else { box.append(whole.extractContents()); whole.insertNode(box); }
-        tidy(b);
-      }
+      made = linkOver(r, href);
     } else {
       if (!r.collapsed) r.deleteContents();
       const x = made = D.createElement('a'); setHref(x, href); x.append(show);
-      if (isBlank(el)) el.replaceChildren(x); else range().insertNode(x);
+      if (blank(el)) el.replaceChildren(x); else range().insertNode(x);
       tidy(el);
     }
     if (made && made.isConnected) behind(made);
   }
 
+  /* ---------- Lists, quotes, callouts, code ---------- */
+  // The selection in these lines, to put back in the ones that took their place.
+  function keepIn(r, lines) {
+    const i = lines.indexOf(lineOf(r.startContainer)), j = lines.indexOf(lineOf(r.endContainer)), one = r.collapsed;
+    const n = i < 0 ? 0 : measure(lines[i], r.startContainer, r.startOffset), m = j < 0 ? Infinity : measure(lines[j], r.endContainer, r.endOffset);
+    return now => { const a = now[Math.max(0, i)], z = one ? a : now[j < 0 ? now.length - 1 : j]; select(locate(a, n), locate(z, one ? n : m)); };
+  }
+  function setLists(name, arg) {
+    const r = range(), lines = r ? linesIn(r).filter(l => kind(l) === 'text') : [];
+    if (!lines.length) return;
+    const keep = keepIn(r, lines), tag = name === 'ol' ? 'ol' : 'ul', task = name === 'task', lis = [...new Set(lines.map(itemOf).filter(Boolean))];
+    if (lines.every(itemOf) && lis.every(li => li.parentNode.tagName.toLowerCase() === tag && li.classList.contains('task') === task)) for (const li of lis) S.unlist(li);
+    else {
+      for (const list of new Set(lis.map(li => li.parentNode))) S.setList(list, tag);
+      for (const li of lis) S.setTask(li, task);
+      for (let i = 0; i < lines.length; i++) if (!itemOf(lines[i])) lines[i] = setTag(lines[i], 'p');
+      for (let i = 0, j; i < lines.length; i = j) {
+        for (j = i + 1; j < lines.length && lines[j - 1].nextElementSibling === lines[j]; j++);
+        if (!itemOf(lines[i])) S.toList(lines.slice(i, j), tag, task, name === 'ol' ? arg : undefined);
+      }
+      if (task && arg) S.setTask(itemOf(lines[0]), true, true);
+    }
+    keep(lines);
+  }
+  // The blocks the selection reaches, in the innermost box that holds all of it.
+  function blocksIn(r, lines) {
+    if (lines.length === 1 && kind(lines[0]) === 'text') return lines;
+    let box = r.commonAncestorContainer;
+    if (!isEl(box)) box = box.parentNode;
+    if (box !== root) box = box.closest('li,blockquote,.callout-body') || root;
+    if (!root.contains(box)) box = root;
+    const child = n => { while (n.parentNode !== box) n = n.parentNode; return n; }, all = [...box.children];
+    return all.slice(all.indexOf(child(lines[0])), all.indexOf(child(lines[lines.length - 1])) + 1).filter(x => x.tagName !== 'INPUT');
+  }
+  function setQuote() {
+    const r = range(), lines = r ? linesIn(r) : [];
+    if (!lines.length) return;
+    const c = marker(), quoteOf = l => { const q = l.closest('blockquote'); return q && root.contains(q) ? q : null; };
+    if (lines.every(quoteOf)) for (const q of new Set(lines.map(quoteOf))) S.lift(q, [...q.children].filter(x => lines.some(l => x.contains(l))));
+    else S.quote(blocksIn(r, lines));
+    c();
+  }
+  function setCallout(type) {
+    const r = range(), lines = r ? linesIn(r) : [];
+    if (!lines.length) return;
+    const line = lines[0], old = line.closest('.callout');
+    if (old && root.contains(old)) { S.setType(old, type); return; }
+    const c = S.makeCallout(type), body = c.querySelector('.callout-body'), q = line.parentNode, back = marker();
+    if (q.tagName === 'BLOCKQUOTE' && S.firstIn(q) === line) { body.replaceChildren(...q.childNodes); q.replaceWith(c); }
+    else { const b = blocksIn(r, lines); b[0].before(c); body.replaceChildren(...b); }
+    back();
+  }
+  // What a line says, without its marks.
+  const plainOf = n => (isText(n) ? n.data.replaceAll(HOLDER, '') : n.nodeName === 'BR' ? '\n' : isFixed(n) ? '' : [...n.childNodes].map(plainOf).join(''));
+  function setCode(info = '') {
+    const r = range(), lines = r ? linesIn(r) : [];
+    if (!lines.length) return;
+    if (kind(lines[0]) === 'code') { textOfCode(lines[0]); return; }
+    const from = lines.filter(l => kind(l) === 'text');
+    if (!from.length) return;
+    const t = from.map(l => (blank(l) ? '' : plainOf(l).replace(/\n$/, ''))).join('\n'), box = S.makeCode(info, t), code = box.querySelector('code');
+    from[0].replaceWith(box);
+    for (const l of from.slice(1)) S.drop(l, code);
+    stale.add(code);
+    caretAt(code, Infinity);
+  }
+  function textOfCode(code) {
+    const parts = code.textContent.split(/\n[ \t]*\n/).map(t => { const p = D.createElement('p'); t.split('\n').forEach((l, k) => p.append(...(k ? [D.createElement('br')] : []), l)); return tidy(p); });
+    boxOf(code).replaceWith(...parts);
+    caretAt(parts[0], 0);
+  }
+  function setInfo(box, info) {
+    info = info.replace(/[`\n]/g, '').trim();
+    if ((box.dataset.info || '') === info || !box.isConnected) return;
+    act(() => {
+      const code = box.querySelector('code');
+      box.dataset.info = info; if (info) box.removeAttribute('data-indented');
+      const b = MD.parse(markdown([box]), { edit: true }).blocks[0], lang = MD.fenceLang(info);
+      code.className = lang ? 'language-' + lang : '';
+      touch(box);
+      if (/class="mmd"/.test(b.html)) { const d = draw(b).el; box.replaceWith(d); if (!d.nextElementSibling) d.after(make()); }
+      else { stale.add(code); colourSoon(); }
+    });
+  }
+  // Tab in code: two spaces, or the lines selected moved by them.
+  function shift(back) {
+    const r = range(), code = lineNow();
+    if (!code || crosses(r)) return;
+    const a = measure(code, r.startContainer, r.startOffset), z = measure(code, r.endContainer, r.endOffset), t = code.textContent;
+    if (a === z && !back) { typeCode(code, a, '  '); return; }
+    const ls = t.lastIndexOf('\n', a - 1) + 1, some = t.slice(ls, Math.max(z, ls)), le = z + (t.slice(z).indexOf('\n') + 1 || t.length - z + 1) - 1;
+    let first = 0, all = 0;
+    const next = t.slice(ls, le).split('\n').map((l, k) => { const m = back ? l.replace(/^(?: {1,2}|\t)/, '') : l && '  ' + l, d = m.length - l.length; if (!k) first = d; if (ls + all <= z || some.length) all += d; return m; }).join('\n');
+    putCode(code, t.slice(0, ls) + next + t.slice(le));
+    select(locate(code, Math.max(ls, a + first)), locate(code, Math.max(ls, z + all)));
+  }
+  function move(out, byKey) {
+    const r = range(), lines = r ? linesIn(r) : [];
+    if (lines.length && kind(lines[0]) === 'code') { shift(out); return; }
+    const all = [...new Set(lines.map(itemOf).filter(Boolean))], lis = all.filter(li => !all.some(x => x !== li && x.contains(li))), c = marker();
+    for (const li of lis) if (!out) S.indent(li); else if (!S.outdent(li) && !byKey) S.unlist(li);
+    c();
+  }
+
+  /* ---------- Markdown typed ---------- */
+  // The line's text, one character for each place. What stands in code, a link or a tag is no Markdown.
+  const chars = n => (isText(n) ? n.data.replaceAll(HOLDER, '') : n.nodeName === 'BR' ? '\n' : single(n) ? '\ufffc' : [...n.childNodes].map(c => (isEl(c) && c.matches('a,code,.tag') ? '\ufffc'.repeat(len(c)) : chars(c))).join(''));
+  function typed() {
+    const r = range(), line = r && r.collapsed ? lineOf(r.startContainer) : null;
+    if (!line || kind(line) === 'code' || markOf(r.startContainer, ['CODE', 'A'])) return;
+    const n = measure(line, r.startContainer, r.startOffset), before = chars(line).slice(0, n), li = itemOf(line);
+    const s = line.tagName === 'P' && startRule(before);
+    if (s) {
+      if ((/^[uo]l$/.test(s.cmd) && li && S.firstIn(li) === line) || (s.cmd === 'task' && li && li.classList.contains('task')) || (s.cmd === 'callout' && line.parentNode.tagName !== 'BLOCKQUOTE')) return;
+      became(() => { cut(line, 0, s.len); caretAt(line, 0); if (/^h\d$/.test(s.cmd)) caretAt(setTag(line, s.cmd), 0); else run(s.cmd, s.arg); });
+      return;
+    }
+    const m = inlineRule(before);
+    if (!m || (m.kind === 'tag' && /^H/.test(line.tagName))) return;
+    if (m.size || m.kind === 'link') {
+      if (m.size && markOf(locate(line, m.from + m.size)[0], MARKS[m.kind])) return;
+      if (m.kind === 'link' && (!m.text.trim() || m.text.includes('\ufffc'))) return;
+      const open = m.size || 1, close = m.size || m.href.length + 3;
+      became(() => {
+        cut(line, m.to - close, m.to); cut(line, m.from, m.from + open);
+        const z = m.to - close - open, on = span(locate(line, m.from), locate(line, z));
+        if (m.kind === 'link') { const a = linkOver(on, m.href); if (a) behind(a); return; }
+        for (const [, list] of pieces(on)) { if (m.kind === 'code') for (const x of list) unmark(x, Object.values(MARKS).flat()); wrap(line, m.kind === 'code' ? list.filter(isText) : list, MARKS[m.kind][0].toLowerCase()); }
+        merge(line);
+        const [end] = locate(line, z), mark = markOf(end, MARKS[m.kind]);
+        if (mark) behind(mark); else caretAt(line, z);
+      });
+      return;
+    }
+    const src = before.slice(m.from, m.to);
+    if (src.includes('\ufffc')) return;
+    const b = MD.parse(src, { ...o, edit: true }).blocks[0], p = b && draw(b).el;
+    if (!p || p.tagName !== 'P' || p.children.length !== 1 || p.firstChild !== p.lastChild) return;
+    const x = p.firstChild;
+    became(() => {
+      cut(line, m.from, m.to);
+      if (m.kind === 'image' || m.kind === 'wiki') { putNodes(line, m.from, [x]); if (m.kind === 'image') caretAt(line, m.from + 1); return; }
+      if (blank(line)) line.replaceChildren(x, '\u00a0'); else span(locate(line, m.from), locate(line, m.from)).insertNode(x);
+      caretAt(line, n);
+    });
+  }
+  // Undo, or Backspace right after it, gives back what was typed.
+  function became(fn) {
+    const had = undos.length, r = range(), line = lineOf(r.startContainer), space = /\s$/.test(chars(line).slice(0, measure(line, r.startContainer, r.startOffset)));
+    act(fn);
+    auto = undos.length > had ? { at: JSON.stringify(caret()), space } : null;
+  }
+  function takeBack() {
+    const { space } = auto;
+    auto = null; undo();
+    const r = range(), line = r && lineOf(r.startContainer);
+    if (!space || !line || kind(line) === 'code') return;
+    // (the space at the line's end isn't in the Markdown, but it was typed)
+    const n = measure(line, r.startContainer, r.startOffset);
+    if (n === size(line) && !/\s$/.test(chars(line))) quiet(() => { S.trimBreak(line); line.append('\u00a0'); line.normalize(); caretAt(line, n + 1); });
+  }
+  // A list to choose from while typing: `/` commands and [[links]]. {kind, q, size, start, node}
+  function asking() {
+    const r = range(), line = r && r.collapsed && !composing ? lineOf(r.startContainer) : null;
+    if (!line || kind(line) !== 'text' || markOf(r.startContainer, ['CODE', 'A'])) return null;
+    const before = chars(line).slice(0, measure(line, r.startContainer, r.startOffset));
+    let m = /(?:^|[\s(])(\/([\p{L}\p{N}]*))$/u.exec(before);
+    if (m) return { kind: 'slash', q: m[2].toLowerCase(), size: m[1].length, start: !before.slice(0, -m[1].length).trim() };
+    m = /\[\[([^[\]|\n\ufffc]*)$/.exec(before);
+    return m && { kind: 'wiki', q: m[1], size: m[1].length + 2 };
+  }
+  // What was chosen: takes the place of what was typed to ask for it.
+  function answer({ name, arg, md, put: t }) {
+    const a = asking();
+    if (!a) return;
+    act(() => {
+      const { line, n } = here();
+      cut(line, n - a.size, n); caretAt(line, n - a.size);
+      if (md) insertMd(md); else if (t) insert(t); else run(name, arg);
+    });
+  }
+
   /* ---------- What the browser is about to do ---------- */
+  const elsewhere = e => isEl(e.target) && e.target.tagName === 'INPUT';       // a code block's language, a task's box
   function target(e) {
     const t = e.getTargetRanges ? e.getTargetRanges()[0] : null;
     if (!t || !root.contains(t.startContainer) || !root.contains(t.endContainer)) return range();
@@ -714,6 +1136,7 @@ export function createVisual(h) {
     return r;
   }
   root.addEventListener('beforeinput', e => {
+    if (elsewhere(e)) return;
     const t = e.inputType;
     const mine = fn => { e.preventDefault(); act(fn); };
     if (t === 'historyUndo') { e.preventDefault(); undo(); return; }
@@ -726,14 +1149,17 @@ export function createVisual(h) {
     if (!sel) return;
     if (/^delete/.test(t)) {
       if (t === 'deleteByDrag') { e.preventDefault(); return; }
+      if (auto && t === 'deleteContentBackward' && auto.at === JSON.stringify(caret())) { e.preventDefault(); takeBack(); return; }
       if (held) letGo(true);
       const now = range();
       if (!now.collapsed) { if (crosses(now)) mine(() => remove(range())); else pre = caret(); return; }
-      const el = blockOf(now.startContainer);
-      if (!canType(el)) { e.preventDefault(); return; }
-      const n = measure(el, now.startContainer, now.startOffset), size = isBlank(el) ? 0 : len(el);
-      if (/Backward$/.test(t) && !n) { mine(() => joinBack(el)); return; }
-      if (/Forward$/.test(t) && n >= size) { mine(() => joinNext(el)); return; }
+      const line = lineOf(now.startContainer);
+      if (!line) { e.preventDefault(); return; }
+      const n = measure(line, now.startContainer, now.startOffset), all = size(line);
+      if (/Backward$/.test(t) && !n) { mine(() => joinBack(line)); return; }
+      if (/Forward$/.test(t) && n >= all) { mine(() => joinNext(line)); return; }
+      // (the last character of code or a title: some browsers take the element it is in along)
+      if (all === 1 && kind(line) !== 'text' && e.cancelable) { mine(() => { cut(line, 0, 1); caretAt(line, 0); }); return; }
       pre = caret();
       return;
     }
@@ -743,9 +1169,15 @@ export function createVisual(h) {
       mine(() => insert(e.data || (e.dataTransfer && e.dataTransfer.getData('text/plain')) || ''));
       return;
     }
-    e.preventDefault();                         // lists, colours, dropped text …: not here, or not yet
+    e.preventDefault();                         // colours, dropped text …: not here
   });
-  root.addEventListener('input', e => sync(/^insert/.test(e.inputType || '') ? 'type' : /^delete/.test(e.inputType || '') ? 'delete' : ''));
+  root.addEventListener('input', e => {
+    if (elsewhere(e)) return;
+    const t = e.inputType || '';
+    auto = null;
+    sync(/^insert/.test(t) ? 'type' : /^delete/.test(t) ? 'delete' : '');
+    if (t === 'insertText' && !composing) typed();
+  });
   root.addEventListener('compositionstart', () => {
     const r = range();
     if (picked()) act(() => addAfter(picked())); else if (r && !r.collapsed && crosses(r)) act(() => remove(range()));
@@ -757,53 +1189,119 @@ export function createVisual(h) {
       if (composing) return;
       if (waiting) { const w = waiting; waiting = null; update(...w); return; }
       sync('type', true); letGo();
+      if (stale.size) colourSoon();
+      typed();
+      h.state();
     }, 0);
   });
   root.addEventListener('paste', e => {
     const f = e.clipboardData;
-    if (!f || f.files.length) return;           // (pictures: the page around this takes them)
+    if (elsewhere(e) || !f) return;
+    const s = f.getData('text/plain'), html = f.getData('text/html');
+    if ([...f.files].some(x => /^image\//.test(x.type)) && !s.trim()) return;             // (pictures: the page around this takes them)
     e.preventDefault();
-    const s = f.getData('text/plain');
-    if (s) act(() => insert(s));
+    const line = lineNow(), r = range(), text1 = line && !crosses(r) && kind(line) !== 'text';
+    if (r && !r.collapsed && !crosses(r) && kind(line) === 'text' && /^https?:\/\/\S+$/.test(s.trim()) && !/^https?:\/\//.test(r.toString())) { act(() => { const a = linkOver(range(), s.trim()); if (a) behind(a); }); return; }
+    const md = asText || text1 ? null : f.getData('text/markdown') || h.toMd(html, s);
+    if (md) insertMd(md); else if (s) act(() => insert(s));
   });
+  // Copied: the text, its Markdown (for pasting here) and what that shows.
+  function clip(e, away) {
+    const r = range();
+    if (elsewhere(e) || !r || r.collapsed || !e.clipboardData || (S.locked(r.commonAncestorContainer) && !picked())) return;
+    const one = !crosses(r) && lineOf(r.startContainer), box = D.createElement('div');
+    let n = r.commonAncestorContainer, part = r.cloneContents(), md = '';
+    if (!isEl(n)) n = n.parentNode;
+    if (!one || kind(one) !== 'code') {
+      for (; n !== (one || root); n = n.parentNode) { const c = n.cloneNode(false); c.append(part); part = c; }
+      if (one) { const p = D.createElement('p'); p.append(part); box.append(p); } else box.append(part);
+      md = markdown([...box.children], styleOf(text));
+    }
+    e.preventDefault();
+    e.clipboardData.setData('text/plain', (one ? plainOf(r.cloneContents()) : String(D.getSelection())).replaceAll(HOLDER, ''));
+    if (md) {
+      const t = D.createElement('template');
+      t.innerHTML = MD.parse(md, o).html;
+      for (const x of t.content.querySelectorAll('.cb-bar,.callout-title > svg')) x.remove();
+      e.clipboardData.setData('text/markdown', md);
+      e.clipboardData.setData('text/html', one && t.content.children.length === 1 && t.content.firstElementChild.tagName === 'P' ? t.content.firstElementChild.innerHTML : t.innerHTML);
+    }
+    if (away) act(() => remove(range()));
+  }
+  root.addEventListener('copy', e => clip(e, false));
+  root.addEventListener('cut', e => clip(e, true));
   root.addEventListener('dragstart', e => e.preventDefault());
   root.addEventListener('drop', e => { if (!e.dataTransfer.types.includes('Files')) e.preventDefault(); });
 
   const KEYS = { b: 'bold', i: 'italic', e: 'code', k: 'link' };
-  const SHIFT = { KeyX: 'strike', KeyH: 'highlight' };
-  const ALT = { Digit0: 'p', Digit1: 'h1', Digit2: 'h2', Digit3: 'h3' };
+  const CODES = { BracketRight: 'indent', BracketLeft: 'outdent' };
+  const SHIFT = { KeyX: 'strike', KeyH: 'highlight', Digit7: 'ol', Digit8: 'ul', Digit9: 'task', Period: 'quote' };
+  const ALT = { Digit0: 'p', Digit1: 'h1', Digit2: 'h2', Digit3: 'h3', KeyC: 'codeblock' };
+  let asText = false, freeTab = false;          // a paste without formatting; Esc, then Tab leaves the page
   root.addEventListener('keydown', e => {
     if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
     const mod = h.mac ? e.metaKey : e.ctrlKey, k = e.key.toLowerCase();
     const run = fn => { e.preventDefault(); fn(); };
+    if (elsewhere(e)) {
+      if (e.target.matches('.cb-lang') && (e.key === 'Enter' || e.key === 'Escape')) run(() => { const c = e.target.closest('.codeblock'), code = c.querySelector('code'); if (e.key === 'Escape') e.target.value = c.dataset.info || ''; setInfo(c, e.target.value); root.focus({ preventScroll: true }); if (code.isConnected) caretAt(code, 0); });
+      return;
+    }
+    const leaving = freeTab;
+    if (!/^(Shift|Control|Alt|Meta)$/.test(e.key)) freeTab = e.key === 'Escape';
+    if (mod && e.shiftKey && e.code === 'KeyV') { asText = true; setTimeout(() => (asText = false), 0); return; }
     if (mod && !e.altKey && k === 'z') { run(e.shiftKey ? redo : undo); return; }
     if (mod && !e.altKey && !e.shiftKey && !h.mac && k === 'y') { run(redo); return; }
-    const c = !mod ? null : !e.altKey && !e.shiftKey ? KEYS[k] : !e.altKey ? SHIFT[e.code] : !e.shiftKey ? ALT[e.code] : null;
+    const c = !mod ? null : !e.altKey && !e.shiftKey ? KEYS[k] || CODES[e.code] : !e.altKey ? SHIFT[e.code] : !e.shiftKey ? ALT[e.code] : null;
     if (c) { run(() => cmd(c)); return; }
-    const el = picked();
-    if (!el || mod) return;
+    const el = picked(), line = lineNow();
+    if (mod && e.key === 'Enter' && !el && line) {
+      if (kind(line) === 'code') run(() => act(() => addAfter(boxOf(line))));
+      else { const li = itemOf(line); run(() => { if (!li || !li.classList.contains('task')) return; const x = li.querySelector('input'); x.checked = !x.checked; ticked(li); }); }
+      return;
+    }
+    if (e.key === 'Tab' && !mod && !e.altKey && !leaving && line && (kind(line) === 'code' || itemOf(line))) { run(() => act(() => move(e.shiftKey, true))); return; }
+    if (mod) return;
+    // Something to type in above a list, a quote or code that begins the page.
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowLeft') && !e.shiftKey && !e.altKey) {
+      const b = el || (line && blockOf(line)), r = range();
+      if (b && !b.previousElementSibling && b.parentNode === root && !isPara(b) && (el || (unitsIn(b)[0] === line && r.collapsed && !measure(line, r.startContainer, r.startOffset)))) { run(() => act(() => addAfter(b, true))); return; }
+    }
+    if (!el) return;
     if (e.key === 'Backspace' || e.key === 'Delete') run(() => act(() => remove(range())));
     else if (e.key === 'Enter') run(() => act(() => addAfter(el, e.shiftKey)));
-    else if ((e.key === 'ArrowUp' || e.key === 'ArrowLeft') && !e.shiftKey && !el.previousElementSibling) run(() => act(() => addAfter(el, true)));
   });
+  root.addEventListener('change', e => { if (e.target.matches('.cb-lang')) setInfo(e.target.closest('.codeblock'), e.target.value); });
   root.addEventListener('mousedown', e => {
     const a = e.target.closest('a[href]');
     if (a && (h.mac ? e.metaKey : e.ctrlKey)) e.preventDefault();             // (the click opens it)
+    if (e.target.closest('.callout-title > svg')) e.preventDefault();
   });
   root.addEventListener('click', e => {
+    if (e.target.matches('.cb-lang')) return;
     const a = e.target.closest('a[href]');
-    if (a) { e.preventDefault(); if ((h.mac ? e.metaKey : e.ctrlKey) || a.closest('[contenteditable=false]')) { h.follow(a, false); return; } }
+    if (a) { e.preventDefault(); if ((h.mac ? e.metaKey : e.ctrlKey) || S.locked(a)) { h.follow(a, false); return; } }
+    const copy = e.target.closest('[data-copy]');
+    if (copy) { h.copy(copy.closest('.codeblock').querySelector('code').textContent, copy); return; }
+    const icon = e.target.closest('.callout-title > svg');
+    if (icon && !S.locked(icon.parentNode)) { const c = icon.closest('.callout'); act(() => S.setType(c, TYPES[(TYPES.indexOf(S.typeOf(c)) + 1) % TYPES.length])); return; }
     const el = blockOf(e.target);
-    if (!el || el === tail || !isFixed(el)) return;
-    const box = e.target.closest('input[type=checkbox][data-line]');
-    if (box) { tick(el, box); return; }
+    if (!el || el === tail) return;
+    const box = e.target.closest('input[type=checkbox]');
+    if (box && !S.locked(box.parentNode)) { ticked(box.closest('li')); root.focus({ preventScroll: true }); return; }
+    const island = islandOf(e.target);
+    if (!island) return;
+    if (box && box.dataset.line) { tick(el, box); return; }
     if (e.target.closest('summary,button')) return;
     const s = D.getSelection();
     if (s && !s.isCollapsed && !picked()) return;                             // text selected in it, to copy
     root.focus({ preventScroll: true });
-    selectWhole(el);
+    selectWhole(island);
   });
-  // A task's box: one character of the source.
+  // A task's box was ticked.
+  function ticked(li) {
+    act(() => { li.classList.toggle('done', [...li.children].find(x => x.tagName === 'INPUT').checked); touch(li); });
+  }
+  // … in a list that isn't typed in: one character of the source.
   function tick(el, box) {
     sync();
     const k = at(el), line = +box.dataset.line - items[k].line + doc.blocks[k].a, lines = text.split('\n');
@@ -822,60 +1320,63 @@ export function createVisual(h) {
   D.addEventListener('selectionchange', () => {
     if (!on) return;
     const el = picked();
-    for (const x of root.querySelectorAll(':scope > .v-picked')) if (x !== el) x.classList.remove('v-picked');
+    for (const x of root.querySelectorAll('.v-picked')) if (x !== el) x.classList.remove('v-picked');
     if (el) el.classList.add('v-picked');
-    if (range()) { letGo(); h.state(); }
+    if (range()) { letGo(); if (!composing) spot = caret(); h.state(); }
   });
 
   /* ---------- For the page around it ---------- */
   function setBlock(tag, cycle) {
-    const r = range();
-    if (!r || picked()) return;
-    act(() => {
-      const c = caret(), els = kids().filter(el => canType(el) && r.intersectsNode(el));
-      if (!els.length) return;
-      const now = els[0].tagName.toLowerCase();
-      const to = cycle ? { p: 'h1', h1: 'h2', h2: 'h3' }[now] || 'p' : now === tag ? 'p' : tag;
-      const empty = els.length === 1 && at(els[0]) < 0, made = els.map(el => setTag(el, to));
-      if (empty) { caretAt(made[0], 0); return; }
-      items.forEach(x => { const i = els.indexOf(x.el); if (i >= 0) x.el = made[i]; });
-      for (const x of made) dirty.add(x);
-      putCaret(c);
-    });
+    const r = range(), all = r ? linesIn(r) : [];
+    if (tag === 'p' && all.length && kind(all[0]) === 'code') { textOfCode(all[0]); return; }
+    const els = all.filter(l => kind(l) === 'text');
+    if (!els.length) return;
+    const keep = keepIn(r, els), now = els[0].tagName.toLowerCase();
+    const to = cycle ? { p: 'h1', h1: 'h2', h2: 'h3' }[now] || 'p' : now === tag ? 'p' : tag;
+    const made = els.map(el => setTag(el, to));
+    items.forEach(x => { const i = els.indexOf(x.el); if (i >= 0) { x.el = made[i]; dirty.add(made[i]); } });
+    keep(made);
   }
   function divider() {
-    act(() => {
-      const r = range(), el = picked() || (r && blockOf(r.startContainer)) || root.firstElementChild, line = D.createElement('hr');
-      line.contentEditable = 'false';
-      el.after(line);
-      const next = line.nextElementSibling;
-      if (isBlank(el) && at(el) < 0) el.remove();
-      if (canType(next)) caretAt(next, 0); else addAfter(line);
-    });
+    const r = range(), line = r && lineOf(r.startContainer), rule = D.createElement('hr');
+    const el = picked() || (line && (kind(line) === 'title' ? line.closest('.callout') : boxOf(line))) || root.firstElementChild;
+    rule.contentEditable = 'false';
+    el.after(rule);
+    const next = rule.nextElementSibling;
+    if (el === line && line.tagName === 'P' && blank(line)) line.remove();
+    if (next && isPara(next)) caretAt(next, 0); else addAfter(rule);
   }
-  function cmd(name) {
+  // The commands that change blocks. What is selected says which.
+  const BLOCKS = {
+    ul: () => setLists('ul'), ol: arg => setLists('ol', arg), task: arg => setLists('task', arg), quote: setQuote, callout: (t = 'note') => setCallout(t),
+    codeblock: setCode, indent: () => move(false), outdent: () => move(true), hr: divider, heading: () => setBlock('', true),
+  };
+  function run(name, arg) { if (BLOCKS[name]) BLOCKS[name](arg); else if (/^(?:p|h[1-6])$/.test(name)) setBlock(name); else cmd(name); }
+  function cmd(name, arg) {
     if (composing) return false;
     if (name === 'undo') undo(); else if (name === 'redo') redo();
     else if (name === 'link') link();
     else if (name === 'unlink') act(() => setLink({ remove: true }));
     else if (MARKS[name]) toggle(name);
-    else if (name === 'heading') setBlock('', true);
-    else if (name === 'hr') divider();
-    else if (/^(?:p|h[1-6])$/.test(name)) setBlock(name);
+    else if (BLOCKS[name] || /^(?:p|h[1-6])$/.test(name)) { if (range() && (name === 'hr' || !picked())) act(() => run(name, arg)); }
     else return false;
     return true;
   }
   function state() {
-    const r = range(), out = { marks: [], block: null, link: null };
-    if (!r) return out;
-    const el = blockOf(r.startContainer);
-    if (!canType(el)) return out;
-    out.block = el.tagName.toLowerCase();
+    const r = range(), out = { marks: [], block: null, link: null, list: null, quote: false, callout: null, ask: null };
+    const line = r && lineOf(r.startContainer);
+    if (!line) return out;
+    const li = itemOf(line), q = line.closest('blockquote'), c = line.closest('.callout');
+    out.block = kind(line) === 'text' ? line.tagName.toLowerCase() : kind(line) === 'code' ? 'codeblock' : 'title';
+    if (li) out.list = li.classList.contains('task') ? 'task' : li.parentNode.tagName.toLowerCase();
+    out.quote = !!q && root.contains(q);
+    if (c && root.contains(c)) out.callout = S.typeOf(c);
+    if (kind(line) === 'code') return out;
     // (a selection that starts at the very end of a text starts in what follows)
     let n = r.startContainer;
-    if (!r.collapsed && isText(n) && r.startOffset === n.length) { const w = D.createTreeWalker(el, 4); w.currentNode = n; n = w.nextNode() || n; }
+    if (!r.collapsed && isText(n) && r.startOffset === n.length) { const w = D.createTreeWalker(line, 4); w.currentNode = n; n = w.nextNode() || n; }
     for (const m in MARKS) if (markOf(n, MARKS[m])) out.marks.push(m);
-    if (r.collapsed) out.link = linkHere();
+    if (r.collapsed) { out.link = linkHere(); out.ask = asking(); }
     return out;
   }
   // The text as it is elsewhere. `mine`: changed by the person, so Undo here takes it back; otherwise
@@ -893,61 +1394,83 @@ export function createVisual(h) {
   }
   // Another document (or the same, drawn from nothing).
   function open(next) {
-    composing = false; waiting = null; pre = last = null; undos = []; redos = []; held = false;
+    composing = false; waiting = null; pre = last = spot = auto = null; undos = []; redos = []; held = false; stale.clear();
     o = h.opts(); on = true;
     quiet(() => { items = []; tail = null; tailKey = ''; dirty.clear(); root.replaceChildren(); setText(next); });
   }
   // The place in the source that matches the caret, and back: the same visible characters before it.
   const SPACE = /\s/;
-  function walkSource(k, stop) {                // stop(count, place): whether to stop there
+  const LEAD = /^(?:[ \t]*(?:>|(?:[-*+]|\d+[.)]|\[[ xX]\]|#{1,6})(?=[ \t]|$)))*[ \t]*/;       // what stands before a line's text
+  function walkSource(k, stop) {                // stop(unit, count, place): whether to stop there
     const b = doc.blocks[k], lines = text.split('\n'), start = lines.slice(0, b.a).join('\n').length + (b.a ? 1 : 0), src = lines.slice(b.a, b.b).join('\n');
-    let p = (/^ {0,3}#{1,6}[ \t]+/.exec(src) || [''])[0].length, n = 0;
-    (function walk(e) {
-      for (const c of e.childNodes) {
-        if (isText(c)) for (const ch of c.data.split('')) {
-          if (ch === HOLDER) continue;
-          if (stop(n, start + p)) return true;
-          let q = p;
-          while (q < src.length && !(SPACE.test(ch) ? SPACE.test(src[q]) : src[q] === ch)) q++;
-          if (q < src.length) p = q + 1;
-          n++;
-        } else if (single(c)) { if (stop(n, start + p)) return true; n++; }
-        else if (walk(c)) return true;
+    const nextLine = q => { const i = src.indexOf('\n', q); return i < 0 ? src.length : i + 1; };
+    const rest = q => src.slice(q, src.indexOf('\n', q) < 0 ? src.length : src.indexOf('\n', q));
+    let p = 0, n = 0;
+    const units = unitsIn(items[k].el).filter(u => !isGhost(u));
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i], type = isFixed(u) ? 'island' : kind(u);
+      if (i) p = nextLine(p);
+      for (let l; p < src.length && !(l = rest(p)).slice(LEAD.exec(l)[0].length).trim() && (type !== 'text' || !blank(u)); ) p = nextLine(p);
+      p += LEAD.exec(rest(p))[0].length;
+      n = 0;
+      if (type === 'island') {
+        if (stop(i, 0, start + p)) return { p: start + p, start, end: start + src.length };
+        for (let c = markdown([u]).split('\n').length - 1; c > 0; c--) p = nextLine(p);
+        continue;
       }
-      return false;
-    })(items[k].el);
-    return { n, p: start + p, start, end: start + src.length };
+      let still = false;
+      if (type === 'title') { p += (/^\[![a-z]+\][-+]?[ \t]*/i.exec(rest(p)) || [''])[0].length; still = !S.isOwnTitle(u.closest('.callout')); }
+      if (type === 'code' && /^(?:`{3}|~{3})/.test(rest(p))) p = nextLine(p);
+      const end = (function walk(e) {
+        for (const c of e.childNodes) {
+          if (isText(c)) for (const ch of c.data.split('')) {
+            if (ch === HOLDER) continue;
+            if (stop(i, n, start + p)) return true;
+            let q = p;
+            while (q < src.length && !(SPACE.test(ch) ? SPACE.test(src[q]) : src[q] === ch)) q++;
+            if (q < src.length && !still) p = q + 1;
+            n++;
+          } else if (single(c)) { if (stop(i, n, start + p)) return true; n++; }
+          else if (walk(c)) return true;
+        }
+        return false;
+      })(u);
+      if (end || (n <= size(u) && stop(i, size(u), start + p))) return { p: start + p, start, end: start + src.length };
+      if (type === 'code' && !u.closest('[data-indented]')) p = nextLine(p);
+    }
+    return { p: start + p, start, end: start + src.length };
   }
-  function sourcePos(edge) {
-    sync();
-    const c = caret(), p = c && (edge === 'end' ? c.z : c.a);
+  function placeIn(c, edge) {
+    const p = c && (edge === 'end' ? c.z || c.a : c.a);
     if (!p || !items.length || p.k < 0) return 0;
     const k = Math.min(p.k, items.length - 1);
-    if (items[k].fixed || p.empty || edge === 'after') { const w = walkSource(k, () => false); return items[k].fixed && !p.empty && edge !== 'after' ? w.start : w.end; }
-    let at0 = null;
-    const w = walkSource(k, (n, q) => n >= p.n && ((at0 = q), true));
-    return at0 ?? w.p;
+    if (p.empty || edge === 'after') return walkSource(k, () => false).end;
+    if (p.ghost) return walkSource(k, u => u > p.u).p;
+    return walkSource(k, (u, n) => u > p.u || (u === p.u && n >= p.n)).p;
   }
+  function sourcePos(edge) { sync(); return placeIn(caret(), edge); }
   function goTo(pos) {
-    let k = lineBlock(text.slice(0, pos).split('\n').length - 1);
-    if (k < 0) { select(locate(root.firstElementChild, 0)); return; }
-    if (items[k].fixed) { selectWhole(items[k].el); return; }
-    let n0 = null;
-    const w = walkSource(k, (n, q) => q >= pos && ((n0 = n), true));
-    caretAt(items[k].el, n0 ?? w.n);
+    const k = lineBlock(text.slice(0, pos).split('\n').length - 1);
+    if (k < 0) { select(locate(unitsIn(root.firstElementChild)[0], 0)); return; }
+    let to = null, seen1 = null;
+    walkSource(k, (u, n, q) => { if (q >= pos) { to = [u, n]; return true; } seen1 = [u, n]; return false; });
+    const units = unitsIn(items[k].el).filter(u => !isGhost(u)), [u, n] = to || [units.length - 1, Infinity];
+    // (a place in what isn't typed in: that, selected)
+    const el = to && seen1 && seen1[0] !== u && isFixed(units[seen1[0]]) ? units[seen1[0]] : units[u];
+    if (el) caretAt(el, n);
   }
   const lineBlock = line => { let k = -1; doc.blocks.forEach((b, i) => { if (b.a <= line) k = i; }); return k; };
   return {
-    open, update, cmd, state, undo, redo, sourcePos, goTo, reveal,
+    open, update, cmd, state, undo, redo, sourcePos, goTo, reveal, answer, insert: insertMd,
     flush: () => sync(),
     leave: () => { sync(); on = false; },
     enter: () => { on = true; },
-    focus: () => { root.focus({ preventScroll: true }); if (!range()) select(locate(root.firstElementChild, 0)); inside(); },
+    focus: () => { root.focus({ preventScroll: true }); if (!range()) select(locate(unitsIn(root.firstElementChild)[0], 0)); inside(); },
     has: n => root.contains(n),
     text: () => text,
     selected: () => { const r = range(); return r && !r.collapsed ? r : null; },
     elementAt: line => { const k = lineBlock(line); return k < 0 ? null : items[k].el; },
     lineAt: y => { const k = items.findIndex(x => x.el.getBoundingClientRect().bottom > y); return k < 0 ? 0 : doc.blocks[k].a; },
-    line: () => { const c = caret(); return c && c.a && c.a.k >= 0 && items.length ? doc.blocks[Math.min(c.a.k, items.length - 1)].a : 0; },
+    line: () => text.slice(0, placeIn(caret())).split('\n').length - 1,
   };
 }

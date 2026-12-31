@@ -427,8 +427,15 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 .toolbar [data-cmd][aria-pressed="true"]{background:var(--hover);color:var(--accent-text)}
 /* The Visual view: the page as in the preview, typed in. Blocks that can't be typed in yet show a frame when selected. */
 #visual{outline:none;caret-color:var(--accent);min-height:100%;box-sizing:border-box}
-#visual > [contenteditable="false"]{cursor:default}
-#visual > .v-picked{outline:2px solid var(--accent);outline-offset:4px;border-radius:4px}
+#visual [contenteditable="false"]:not(input){cursor:default}
+#visual .v-picked{outline:2px solid var(--accent);outline-offset:4px;border-radius:4px}
+#visual .callout-title > span{flex:1;min-width:1ch}
+#visual .callout-title > span:has(> br:only-child)::before{content:attr(data-name);float:left;height:0;opacity:.5;pointer-events:none}
+#visual .callout-title > svg{cursor:pointer}
+#visual .codeblock code{display:block;min-height:1.6em;outline:none}
+#visual .cb-bar{opacity:1}
+#visual .cb-lang{width:9.5em;height:24px;padding:0 6px;border:1px solid transparent;border-radius:6px;background:none;color:var(--faint);font:12px var(--font-ui)}
+#visual .cb-lang:hover,#visual .cb-lang:focus{border-color:var(--border);color:var(--text);background:var(--panel);outline:none}
 #visual.v-empty > p::before{content:'Start writing…';float:left;height:0;color:var(--faint);pointer-events:none}
 .v-link{position:absolute;z-index:6;display:flex;gap:2px;max-width:calc(100% - 16px);padding:3px;background:var(--panel);border:1px solid var(--border);border-radius:9px;box-shadow:var(--shadow);font-size:12.5px}
 .v-link[hidden]{display:none}

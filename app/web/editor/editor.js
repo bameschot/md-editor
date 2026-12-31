@@ -3468,7 +3468,9 @@ function htmlToMd(html) {
 function pastedMdSource(md, plain) {
   const f = /^(`{3,})([\w+#-]*)\n[\s\S]*\n\1$/.exec(md);
   if (!f || new RegExp('\n' + f[1] + '[^\n]*\n').test(md.slice(f[1].length + f[2].length, -f[1].length))) return false;
-  if (/^(md|markdown)$/i.test(f[2])) return true;
+  return /^(md|markdown)$/i.test(f[2]) || looksMd(plain);
+}
+function looksMd(plain) {
   const lines = plain.split(/\r?\n/);
   let strong = 0, weak = 0;
   for (const l of lines) {
@@ -3476,6 +3478,12 @@ function pastedMdSource(md, plain) {
     else if (/^\s*([-*+] (\[[ xX]\] )?\S|\d+[.)] \S|> ?\S)/.test(l) || /\*\*\S[^*]*\*\*|\[[^\]\n]+\]\([^)\s]+\)|\[\[[^\]\n]+\]\]/.test(l)) weak++;
   }
   return strong > 0 && strong + weak >= 2 || weak >= 3;
+}
+// Formatted text as Markdown; null: paste the plain text.
+function pastedMd(html, plain) {
+  let md = null;
+  try { md = htmlToMd(html); } catch {}
+  return md && !pastedMdSource(md, plain) ? md : null;
 }
 // Ctrl+Shift+V (⌘⇧V) pastes plain text: the keydown marks the paste that follows.
 let plainPaste = false;
@@ -3501,9 +3509,8 @@ editor.addEventListener('paste', e => {
   }
   const html = e.clipboardData && e.clipboardData.getData('text/html');
   if (!html || plainPaste || plainSpot(s)) return;
-  let md;
-  try { md = htmlToMd(html); } catch { md = null; }
-  if (!md || pastedMdSource(md, e.clipboardData.getData('text/plain') || '')) return;
+  const md = pastedMd(html, e.clipboardData.getData('text/plain') || '');
+  if (!md) return;
   e.preventDefault();
   // Blocks go on lines of their own; one short paragraph pastes inline.
   const v = editor.value, ls = v.lastIndexOf('\n', s - 1) + 1, le = (v.indexOf('\n', en) + 1 || v.length + 1) - 1;
@@ -4020,36 +4027,40 @@ function wlUpdate() {
   if (!m) return wlClose();
   const ln = lineOf(v, s);                       // not in code (a diagram's [[subroutine]])
   if (MD.fences(srcLines(v)).some(f => ln > f.a && ln <= f.b)) return wlClose();
+  const f = wlFind(m[1]);
+  if (!f) return wlClose();
+  wlShow({ start: s - f.back, items: f.items, sel: wlState && wlState.q === f.q ? Math.min(wlState.sel, f.items.length - 1) : 0, q: f.q }, f.hl);
+}
+// The documents or headings for what is typed after [[: {items, q, hl: what to mark in them, back: the length it replaces}, or null.
+function wlFind(typed) {
   // After "#": the headings of that document ([[#…]]: this one).
-  const hash = m[1].indexOf('#');
-  if (hash >= 0 && !docByTitle(m[1].trim())) {
-    const t = m[1].slice(0, hash).trim(), d = t ? docByTitle(t) : active, hq = m[1].slice(hash + 1).trim().toLowerCase();
-    if (!d) return wlClose();
+  const hash = typed.indexOf('#');
+  if (hash >= 0 && !docByTitle(typed.trim())) {
+    const t = typed.slice(0, hash).trim(), d = t ? docByTitle(t) : active, hq = typed.slice(hash + 1).trim().toLowerCase();
+    if (!d) return null;
     const items = headsOf(d).filter(h => !hq || h.text.toLowerCase().includes(hq))
       .sort((a, b) => b.text.toLowerCase().startsWith(hq) - a.text.toLowerCase().startsWith(hq)).slice(0, 8)
       .map(h => ({ t: h.text, head: true, level: h.level, id: h.id, d }));
-    if (!items.length) return wlClose();
-    const sel = wlState && wlState.q === '#' + hq ? Math.min(wlState.sel, items.length - 1) : 0;
-    return wlShow({ start: s - (m[1].length - hash - 1), items, sel, q: '#' + hq }, hq);
+    return items.length ? { items, q: '#' + hq, hl: hq, back: typed.length - hash - 1 } : null;
   }
-  const q = m[1].trim().toLowerCase();
+  const q = typed.trim().toLowerCase();
   const tf = templatesFolder();
   const items = liveDocs().filter(d => d !== active && !isTemplate(d, tf)).map(d => ({ d, t: titleFull(d) }))
     .filter(x => !q || x.t.toLowerCase().includes(q))
     .sort((a, b) => (b.t.toLowerCase().startsWith(q) - a.t.toLowerCase().startsWith(q)) || (b.d.updated - a.d.updated))
     .slice(0, 8);
   const exact = items.some(x => x.t.toLowerCase() === q);
-  if (q && !exact) items.push({ t: m[1].trim(), isNew: true });
-  if (!items.length) return wlClose();
-  const sel = wlState && wlState.q === q ? Math.min(wlState.sel, items.length - 1) : 0;
-  wlShow({ start: s - m[1].length, items, sel, q }, q);
+  if (q && !exact) items.push({ t: typed.trim(), isNew: true });
+  return items.length ? { items, q, hl: q, back: typed.length } : null;
+}
+function wlHtml(items, sel, q) {
+  const hi = t => { const i = q ? t.toLowerCase().indexOf(q) : -1; return i < 0 ? esc(t) : esc(t.slice(0, i)) + `<mark>${esc(t.slice(i, i + q.length))}</mark>` + esc(t.slice(i + q.length)); };
+  return items.map((x, i) => `<button type="button" class="wl-item${x.isNew ? ' wl-new' : ''}" role="option" data-i="${i}" aria-selected="${i === sel}" tabindex="-1">` +
+    (x.isNew ? `Link to new “${esc(x.t)}”<small>Creates it when you follow the link</small>` : x.head ? '<span class="wl-h">' + '#'.repeat(x.level) + '</span> ' + hi(x.t) : hi(x.t) + (folderOf(x.d) ? `<small>${esc(folderPath(x.d.folder))}</small>` : '')) + '</button>').join('');
 }
 function wlShow(st, q) {
   wlState = st;
-  const { items, sel } = st;
-  const hi = t => { const i = q ? t.toLowerCase().indexOf(q) : -1; return i < 0 ? esc(t) : esc(t.slice(0, i)) + `<mark>${esc(t.slice(i, i + q.length))}</mark>` + esc(t.slice(i + q.length)); };
-  wlPop.innerHTML = items.map((x, i) => `<button type="button" class="wl-item${x.isNew ? ' wl-new' : ''}" role="option" data-i="${i}" aria-selected="${i === sel}" tabindex="-1">` +
-    (x.isNew ? `Link to new “${esc(x.t)}”<small>Creates it when you follow the link</small>` : x.head ? '<span class="wl-h">' + '#'.repeat(x.level) + '</span> ' + hi(x.t) : hi(x.t) + (folderOf(x.d) ? `<small>${esc(folderPath(x.d.folder))}</small>` : '')) + '</button>').join('');
+  wlPop.innerHTML = wlHtml(st.items, st.sel, q);
   wlPop.hidden = false;
   const { x, y } = caretXY(wlState.start - 2), lh = parseFloat(getComputedStyle(editor).lineHeight) || 25;
   const top = y - edScroll.scrollTop + lh + 4, h = wlPop.offsetHeight, w = wlPop.offsetWidth;
@@ -4065,14 +4076,13 @@ function wlAccept(i) {
   const end = v.slice(s, s + 2) === ']]' ? s + 2 : s;
   const start = wlState.start;
   wlClose();
-  const open = v.lastIndexOf('[[', start);
-  if (FS && it.d && !it.isNew && open >= 0 && (it.d === active || it.d._path)) {
-    const to = it.d === active ? '' : relLink(docDir(active), it.d._path);
-    const label = it.head ? it.t : titleFull(it.d);
-    edit(open, end, `[${label.replace(/([\[\]\\])/g, '\\$1')}](${to}${it.head ? '#' + it.id : ''})`);
-    return;
-  }
-  edit(start, end, it.t + ']]');
+  const open = v.lastIndexOf('[[', start), md = open >= 0 && wlLink(it);
+  if (md) edit(open, end, md); else edit(start, end, it.t + ']]');
+}
+function wlLink(it) {
+  if (!FS || !it.d || it.isNew || (it.d !== active && !it.d._path)) return null;
+  const to = it.d === active ? '' : relLink(docDir(active), it.d._path), label = it.head ? it.t : titleFull(it.d);
+  return `[${label.replace(/([\[\]\\])/g, '\\$1')}](${to}${it.head ? '#' + it.id : ''})`;
 }
 function wlKey(e) {
   if (!wlState) return false;
@@ -4991,7 +5001,6 @@ async function storeImage(file) {
 async function insertImages(files) {
   if (!active || !files.length) return;
   if (effView() === 'preview') setView(narrowMQ.matches ? 'edit' : 'split');
-  if (effView() === 'visual') { const at = vis.sourcePos('after'); editor.setSelectionRange(at, at); }
   const parts = [];
   for (const f of files) {
     try {
@@ -5001,8 +5010,8 @@ async function insertImages(files) {
     } catch { toast(FS ? 'Could not save that image in the folder.' : window.indexedDB ? 'Could not add that image.' : 'Images need IndexedDB, which this browser does not allow here.'); }
   }
   if (!parts.length) return;
+  if (effView() === 'visual') { vis.insert(parts.join('\n\n')); return; }
   const v = editor.value, s = editor.selectionStart, e = editor.selectionEnd;
-  if (effView() === 'visual') { edit(s, e, (s ? '\n\n' : '') + parts.join('\n\n') + (v[e] === '\n' || e === v.length ? '' : '\n\n')); return; }
   const pre = s > 0 && v[s - 1] !== '\n' ? '\n' : '', post = e < v.length && v[e] !== '\n' ? '\n' : '';
   edit(s, e, pre + parts.join('\n') + post);
 }
@@ -6870,12 +6879,7 @@ preview.addEventListener('click', e => {
   const img = e.target.closest('img');
   if (img && viewableImg(img)) { openImageViewer(img); return; }
   const copy = e.target.closest('[data-copy]');
-  if (copy) {
-    const code = copy.closest('.codeblock').querySelector('code').textContent;
-    const done = () => { copy.textContent = 'Copied'; setTimeout(() => (copy.textContent = 'Copy'), 1400); };
-    if (navigator.clipboard) navigator.clipboard.writeText(code).then(done, () => toast('Could not copy to the clipboard.'));
-    return;
-  }
+  if (copy) { copyCode(copy.closest('.codeblock').querySelector('code').textContent, copy); return; }
   const wl = e.target.closest('a.wikilink');
   if (wl) { e.preventDefault(); followWiki(wl.dataset.wl, wl.dataset.wh, e.ctrlKey || e.metaKey); return; }
   const bl = e.target.closest('.backlinks [data-open]');
@@ -7081,7 +7085,11 @@ $('#focusExit').addEventListener('click', () => setFocus(false));
 const visualEl = $('#visual'), visualPane = $('#visualPane'), visualLink = $('#visualLink');
 let visBase = null;          // the text from before the changes the textarea's undo doesn't know yet
 let visReplay = false, visDoc = null;
-const VISUAL_CMDS = new Set(['heading', 'bold', 'italic', 'strike', 'code', 'link', 'image', 'hr']);
+const VISUAL_CMDS = new Set(['heading', 'bold', 'italic', 'strike', 'quote', 'ul', 'ol', 'task', 'indent', 'outdent', 'code', 'codeblock', 'link', 'image', 'hr']);
+function copyCode(code, btn) {
+  const done = () => { btn.textContent = 'Copied'; setTimeout(() => (btn.textContent = 'Copy'), 1400); };
+  if (navigator.clipboard) navigator.clipboard.writeText(code).then(done, () => toast('Could not copy to the clipboard.'));
+}
 const vis = createVisual({
   root: visualEl, pane: visualPane, mac: isMac,
   opts: () => mdOpts(active),
@@ -7103,6 +7111,9 @@ const vis = createVisual({
     else if (!followLink(a, bg)) window.open(a.href, '_blank', 'noopener,noreferrer');
   },
   askLink: linkDialog,
+  // (text copied from a Markdown file is pasted as what it means)
+  toMd: (html, plain) => (html && pastedMd(html, plain)) || (looksMd(plain) ? plain : null),
+  copy: copyCode,
   refused: why => toast(why || 'Markdown can’t hold that change, so it was undone.'),
 });
 // Show the open document as it is now, if the view is on.
@@ -7174,6 +7185,10 @@ function visState() {
   const s = vis.state();
   for (const k of ['bold', 'italic', 'strike', 'code', 'link']) $(`#toolbar [data-cmd="${k}"]`).setAttribute('aria-pressed', String(k === 'link' ? !!s.link : s.marks.includes(k)));
   $('#toolbar [data-cmd="heading"]').setAttribute('aria-pressed', String(/^h/.test(s.block || '')));
+  for (const k of ['ul', 'ol', 'task']) $(`#toolbar [data-cmd="${k}"]`).setAttribute('aria-pressed', String(s.list === k));
+  $('#toolbar [data-cmd="quote"]').setAttribute('aria-pressed', String(s.quote));
+  $('#toolbar [data-cmd="codeblock"]').setAttribute('aria-pressed', String(s.block === 'codeblock'));
+  visAskFor(s.ask);
   const a = s.link;
   visualLink.hidden = !a;
   if (!a) return;
@@ -7183,6 +7198,74 @@ function visState() {
   visualLink.style.left = Math.max(8, Math.min(b.left - p.left, p.width - w - 8)) + 'px';
   visualLink.style.top = b.bottom - p.top + visualPane.scrollTop + 6 + 'px';
 }
+/* ---------- Choosing while typing in the Visual view: `/` commands, [[ links ---------- */
+const visAsk = $('#visualAsk');
+let visAsking = null, visAskNo = null;          // {items, sel, key}; what was closed with Esc, until something else is asked
+const VIS_RUN = {
+  'Bullet list': ['ul'], 'Numbered list': ['ol'], 'Task list': ['task'], Quote: ['quote'], 'Horizontal rule': ['hr'], 'Code block': ['codeblock'],
+  Bold: ['bold'], Italic: ['italic'], Strikethrough: ['strike'], 'Inline code': ['code'], Highlight: ['highlight'],
+};
+// What a command of the Markdown view's list does here; null: not in this view (yet).
+function visRun(c) {
+  const n = /^Heading (\d)$/.exec(c.name), co = /^Callout: (\w+)$/.exec(c.name);
+  if (n) return { name: 'h' + n[1] };
+  if (co) return { name: 'callout', arg: co[1].toLowerCase() };
+  if (VIS_RUN[c.name]) return { name: VIS_RUN[c.name][0] };
+  if (c.name === 'Link') return { then: () => vis.cmd('link') };
+  if (c.name === 'Image') return { then: () => $('#imgInput').click() };
+  if (c.name === 'Table of contents' || c.name === 'Foldable callout') return { md: c.ins };
+  if (c.name === 'Today' || c.name === 'Now') return { put: c.ins() };
+  if (c.name === 'Link to document') return { put: '[[' };
+  return null;
+}
+function visAskItems(a) {
+  if (a.kind === 'wiki') { const f = wlFind(a.q); return f && { html: sel => wlHtml(f.items, sel, f.hl), n: f.items.length, take: i => { const it = f.items[i], hash = it.head ? a.q.slice(0, a.q.indexOf('#') + 1) : ''; vis.answer({ md: wlLink(it) || `[[${hash}${it.t}]]` }); } }; }
+  const items = mdCommands(a.start ? '' : 'x ', 1, [''], a.q).map(x => ({ ...x, run: visRun({ name: x.t, ins: x.ins }) })).filter(x => x.run);
+  const mark = x => (x.m ? esc(x.t.slice(0, x.m[0])) + `<mark>${esc(x.t.slice(...x.m))}</mark>` + esc(x.t.slice(x.m[1])) : esc(x.t));
+  return items.length ? { html: sel => items.map((x, i) => `<button type="button" class="wl-item mc-item" role="option" data-i="${i}" aria-selected="${i === sel}" tabindex="-1"><span>${mark(x)}</span></button>`).join(''), n: items.length, take: i => { const w = items[i].run; vis.answer(w); if (w.then) w.then(); } } : null;
+}
+function visAskClose() { visAsking = null; visAsk.hidden = true; visualEl.removeAttribute('aria-activedescendant'); }
+function visAskFor(a) {
+  const key = a && a.kind + ':' + a.q;
+  if (!a || !vis.has(document.activeElement)) { visAskNo = null; visAskClose(); return; }
+  if (visAskNo && a.kind === visAskNo) { visAskClose(); return; }
+  if (visAsking && visAsking.key === key) return;
+  const list = visAskItems(a);
+  if (!list) { visAskClose(); return; }
+  visAsking = { ...list, sel: 0, key, kind: a.kind };
+  visAsk.className = 'wl-pop v-ask' + (a.kind === 'slash' ? ' mc-pop' : '');
+  visAskDraw();
+  visAsk.hidden = false; visAsk.scrollTop = 0;
+  const r = getSelection().getRangeAt(0), b = r.getClientRects()[0] || r.startContainer.parentElement.getBoundingClientRect(), p = visualPane.getBoundingClientRect(), v = window.visualViewport;
+  const floor = Math.min(p.bottom, v ? v.offsetTop + v.height : p.bottom), up = b.bottom + 6 + visAsk.offsetHeight > floor - 8 && b.top - p.top > floor - b.bottom;
+  visAsk.style.left = Math.max(8, Math.min(b.left - p.left, p.width - visAsk.offsetWidth - 8)) + 'px';
+  visAsk.style.top = (up ? Math.max(p.top + 8, b.top - 6 - visAsk.offsetHeight) : b.bottom + 6) - p.top + visualPane.scrollTop + 'px';
+}
+function visAskDraw() {
+  visAsk.innerHTML = visAsking.html(visAsking.sel);
+  $$('[role=option]', visAsk).forEach((b, i) => { b.id = 'visAsk' + i; });
+  visualEl.setAttribute('aria-activedescendant', 'visAsk' + visAsking.sel);
+  const b = $('[aria-selected="true"]', visAsk); if (b) b.scrollIntoView({ block: 'nearest' });
+}
+function visAskTake(i) { const a = visAsking; visAskClose(); a.take(i); }
+visualPane.addEventListener('keydown', e => {    // before the view itself sees the key
+  if (!visAsking || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (step) { visAsking.sel = (visAsking.sel + step + visAsking.n) % visAsking.n; visAskDraw(); }
+  else if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) visAskTake(visAsking.sel);
+  else if (e.key === 'Escape') { visAskNo = visAsking.kind; visAskClose(); }
+  else return;
+  e.preventDefault(); e.stopPropagation();
+}, true);
+// (a phone's keyboard may send no key, only the new line)
+visualPane.addEventListener('beforeinput', e => {
+  if (!visAsking || e.inputType !== 'insertParagraph') return;
+  e.preventDefault(); e.stopPropagation(); visAskTake(visAsking.sel);
+}, true);
+visAsk.addEventListener('mousedown', e => e.preventDefault());
+visAsk.addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b && visAsking) visAskTake(+b.dataset.i); });
+visualEl.addEventListener('blur', () => { visAskNo = null; visAskClose(); });
+$('#visualLangs').innerHTML = MD_LANGS.map(([l, n]) => `<option value="${esc(l)}">${esc(n)}</option>`).join('');
 const wikiName = a => a.dataset.wl + (a.dataset.wh ? (a.dataset.wl ? ' › ' : '') + a.dataset.wh : '');
 visualLink.addEventListener('mousedown', e => e.preventDefault());        // the caret stays in the link
 visualLink.addEventListener('click', e => {

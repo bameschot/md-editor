@@ -44,8 +44,8 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         pass
 
 
-@unittest.skipUnless(sync_playwright, "playwright is not installed")
-class VisualViewTest(unittest.TestCase):
+class VisualPage:
+    """The app in a browser with the Visual view on, and what its tests do there."""
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
@@ -72,7 +72,7 @@ class VisualViewTest(unittest.TestCase):
         self.context = self.browser.new_context(**{"viewport": {"width": 1200, "height": 800}, **kw})
         self.page = self.context.new_page()
         self.problems = []
-        self.page.on("pageerror", lambda e: self.problems.append(str(e)))
+        self.page.on("pageerror", lambda e: self.problems.append(e.stack or str(e)))
         self.page.goto(f"http://127.0.0.1:{self.server.server_port}/?visual")
         self.page.wait_for_selector("html[data-ready]", state="attached")
         self.page.evaluate(LIB)
@@ -129,6 +129,13 @@ class VisualViewTest(unittest.TestCase):
     def shown(self):
         return self.page.evaluate("[...document.querySelectorAll('#visual > *')].map(e => e.tagName + ':' + e.textContent.replace(/\\ufeff/g, '').replace(/\\u00a0/g, ' ').trim())")
 
+    def paste(self, text, html=""):
+        self.page.evaluate("""([t, h]) => { const d = new DataTransfer(); d.setData('text/plain', t); if (h) d.setData('text/html', h);
+          document.querySelector('#visual').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }""", [text, html])
+
+
+@unittest.skipUnless(sync_playwright, "playwright is not installed")
+class VisualViewTest(VisualPage, unittest.TestCase):
     # ---------- typing ----------
     def test_typing_changes_only_what_is_typed(self):
         md = "Title\n=====\n\nSome _wrapped_ text\nover two  lines with __bold__.\n\n* one\n* two\n\n| a | b |\n|---|:-:|\n| 1 | 2 |\n"
@@ -160,7 +167,11 @@ class VisualViewTest(unittest.TestCase):
         self.write("x\n")
         self.caret("x", 1)
         self.keys("Backspace")
-        self.type("2 * 3 * 4 and [a](b) `c` <d>")
+        self.type("2 * 3 * 4 and [a](b)")
+        self.keys("Backspace")                                    # (it had become a link)
+        self.type(" `c`")
+        self.keys("Backspace")
+        self.type(" <d>")
         self.view("preview")
         self.assertEqual(self.page.locator("#preview > p").inner_html(), "2 * 3 * 4 and [a](b) `c` &lt;d&gt;")
 
@@ -206,20 +217,21 @@ class VisualViewTest(unittest.TestCase):
         self.assertEqual(self.md().strip(), "Again")
 
     def test_blocks_that_cannot_be_typed_in(self):
-        md = "Before\n\n- a\n- b\n\nBetween\n\n- c\n\n```js\nlet x;\n```\n"
+        table = "| a | b |\n|---|---|\n| 1 | 2 |\n"
+        md = "Before\n\n" + table + "\nBetween\n\n- c\n\n```mermaid\npie\n```\n"
         self.write(md)
-        self.page.locator("#visual li", has_text="a").click()
+        self.page.locator("#visual td", has_text="1").click()
         self.type("zz")                                           # selected whole: typing goes in a new paragraph
-        self.same(md.replace("- b\n", "- b\n\nzz\n"))
+        self.same(md.replace("| 1 | 2 |\n", "| 1 | 2 |\n\nzz\n"))
         self.keys("ControlOrMeta+z", "ControlOrMeta+z")
         self.same(md)
         self.caret("Between", 0)
-        self.keys("Backspace")                                    # first selects the list, then deletes it
+        self.keys("Backspace")                                    # first selects the table, then deletes it
         self.same(md)
         expect(self.page.locator("#visual > .v-picked")).to_have_count(1)
         self.keys("Backspace")
-        self.same("Before\n\nBetween\n\n- c\n\n```js\nlet x;\n```\n")
-        self.assertEqual(self.shown()[-1], "P:")                  # somewhere to go on after the code
+        self.same("Before\n\nBetween\n\n- c\n\n```mermaid\npie\n```\n")
+        self.assertEqual(self.shown()[-1], "P:")                  # somewhere to go on after the diagram
         self.page.locator("#visual > p").last.click()
         self.type("After")
         self.assertTrue(self.md().endswith("```\n\nAfter\n"), self.md())
@@ -260,7 +272,7 @@ class VisualViewTest(unittest.TestCase):
         self.write("aa bb\n\n- x\n\ncc dd\n")
         self.caret("bb", 0, "cc")
         self.keys("ControlOrMeta+b")
-        self.same("aa **bb**\n\n- x\n\n**cc** dd\n")
+        self.same("aa **bb**\n\n- **x**\n\n**cc** dd\n")
         self.keys("ControlOrMeta+z")
         self.same("aa bb\n\n- x\n\ncc dd\n")
 
@@ -414,7 +426,8 @@ class VisualViewTest(unittest.TestCase):
 
     def test_a_picture_is_added(self):
         self.write("One\n\nTwo\n")
-        self.caret("One", 1)
+        self.caret("One", 3)
+        self.keys("Enter")
         png = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000000020001e221bc330000000049454e44ae426082")
         self.page.locator("#imgInput").set_input_files({"name": "dot.png", "mimeType": "image/png", "buffer": png})
         expect(self.page.locator("#visual img")).to_have_count(1)
@@ -452,15 +465,11 @@ class VisualViewTest(unittest.TestCase):
         expect(self.page.locator("#visual")).to_be_visible()
 
     # ---------- pasting, hostile text ----------
-    def paste(self, text, html=""):
-        self.page.evaluate("""([t, h]) => { const d = new DataTransfer(); d.setData('text/plain', t); if (h) d.setData('text/html', h);
-          document.querySelector('#visual').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }""", [text, html])
-
     @unittest.skipIf(BROWSER != "chromium", "only Chromium lets a script make a paste")
     def test_pasting(self):
         self.write("ab\n")
         self.caret("ab", 1)
-        self.paste("one\ntwo\n\nthree *x* " + HOSTILE, "<b>one</b>")
+        self.paste("one\ntwo\n\nthree *x* " + HOSTILE)
         self.assertEqual(self.shown()[0], "P:aonetwo")
         self.view("preview")
         self.assertEqual(self.page.locator("#preview > p").count(), 2)
@@ -523,7 +532,7 @@ class VisualViewTest(unittest.TestCase):
     def test_random_editing_never_leaves_page_and_source_apart(self):
         """Many random edits: after each, the page shows what its Markdown shows, and undoing all of them gives the page back."""
         md = "# Head *one*\n\nPara `code` and **bold** text\nwrapped.\n\n- a\n- b\n\n> quote\n\nMore [link](x.md) here.\n\n```\ncode\n```\n\nLast\\\nline\n"
-        md += "\n| a | b |\n|---|---|\n| 1 | 2 |\n\nA __b *c* d__ e ~~f~~ ==g== #tag <https://a.b> [r][ref] n[^1]\n\n[ref]: r.md 'T'\n\n[^1]: note\n\n1. one\n2. two\n\nSetext\n---\n\n*x* **y** `z`\n"
+        md += "\n- [ ] do\n- [x] done\n  - in *side*\n\n    more\n\n> [!TIP]- T `c`\n> body\n>\n> 1. q\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nA __b *c* d__ e ~~f~~ ==g== #tag <https://a.b> [r][ref] n[^1]\n\n[ref]: r.md 'T'\n\n[^1]: note\n\n1. one\n2. two\n\nSetext\n---\n\n*x* **y** `z`\n"
         self.write(md)
         check = """async () => {
           const W = await import('/editor/mdwrite.js'), { MD } = await import('/editor/md.js');
@@ -537,11 +546,15 @@ class VisualViewTest(unittest.TestCase):
         }"""
         rnd = self.page.evaluate_handle(f"() => {{ let s = {SEED}; " + "return n => { s = (s * 1103515245 + 12345) % 2147483648; return Math.floor(s / 65536) % n; }; }")
         place = """(rnd) => { const r = document.querySelector('#visual'), spot = () => { const w = document.createTreeWalker(r, 4), a = []; while (w.nextNode()) if (w.currentNode.parentElement.isContentEditable) a.push(w.currentNode); const n = a[rnd(a.length)]; return n ? [n, rnd(n.length + 1)] : [r, 0]; };
-          r.focus(); const a = spot(), b = rnd(4) ? a : rnd(5) ? [a[0], rnd((a[0].length || 0) + 1)] : spot(); getSelection().setBaseAndExtent(...a, ...b); return rnd(15); }"""
+          r.focus(); const a = spot(), b = rnd(4) ? a : rnd(5) ? [a[0], rnd((a[0].length || 0) + 1)] : spot(); getSelection().setBaseAndExtent(...a, ...b); return rnd(28); }"""
         acts = [lambda: self.type("x y"), lambda: self.type("*_"), lambda: self.keys("Enter"), lambda: self.keys("Backspace"), lambda: self.keys("Delete"),
                 lambda: self.keys("ControlOrMeta+b"), lambda: self.keys("ControlOrMeta+i"), lambda: self.keys("Shift+Enter"), lambda: self.keys("ControlOrMeta+e"),
                 lambda: self.keys("ControlOrMeta+Alt+2"), lambda: self.keys("Backspace", "Backspace"), lambda: self.keys("Enter", "a"),
-                lambda: self.page.locator('#toolbar [data-cmd="hr"]').click(), lambda: self.keys("ControlOrMeta+z"), lambda: self.keys("ControlOrMeta+Shift+x")]
+                lambda: self.page.locator('#toolbar [data-cmd="hr"]').click(), lambda: self.keys("ControlOrMeta+z"), lambda: self.keys("ControlOrMeta+Shift+x"),
+                lambda: self.keys("Tab"), lambda: self.keys("Shift+Tab"), lambda: self.page.locator('#toolbar [data-cmd="ul"]').click(), lambda: self.keys("ControlOrMeta+Shift+Digit7"),
+                lambda: self.keys("ControlOrMeta+Shift+Digit9"), lambda: self.keys("ControlOrMeta+Shift+Period"), lambda: self.keys("ControlOrMeta+Alt+c"),
+                lambda: self.keys("Enter", "Enter"), lambda: self.type("- z"), lambda: self.type("**k** `j` "), lambda: self.keys("ControlOrMeta+x"),
+                lambda: self.keys("ControlOrMeta+v"), lambda: (self.keys("Enter"), self.type("> [!NOTE] n"))]
         self.page.evaluate("""() => { window.refused = 0; const t = document.querySelector('#toast');
           new MutationObserver(l => { if (l.some(r => r.addedNodes.length) && t.textContent.includes('can’t hold')) window.refused++; }).observe(t, { childList: true }); }""")
         self.page.evaluate("document.activeElement.blur()")

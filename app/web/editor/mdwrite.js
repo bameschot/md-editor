@@ -41,7 +41,7 @@ function kindOf(el) {
   if (has(el, 'callout')) {
     const type = (/(?:^|\s)callout-(note|tip|important|warning|caution)(?:\s|$)/.exec(el.className) || [])[1] || 'note';
     const title = [...el.children].find(x => has(x, 'callout-title')), body = [...el.children].find(x => has(x, 'callout-body'));
-    const fold = t === 'DETAILS' ? attr(el, 'data-fold') || (el.open ? '+' : '-') : '';
+    const fold = attr(el, 'data-fold') || (t === 'DETAILS' ? (el.open ? '+' : '-') : '');      // (the Visual view shows it open, as a <div>)
     return { kind: 'callout', type, fold, title: title && ([...title.children].find(x => x.tagName === 'SPAN') || title), body };
   }
   if (t === 'BLOCKQUOTE') return { kind: 'quote' };
@@ -153,7 +153,7 @@ function tidy(ts) {
     }
     // A tag is one only at the start or after a space, and takes in the letters that follow it.
     ts = out.map((t, i) => {
-      const p = out[i - 1], n = out[i + 1];
+      const p = out[i - 1] && out[i - 1].t === 'text' && !out[i - 1].v ? out[i - 2] : out[i - 1], n = out[i + 1];
       if (t.t !== 'tag') return t;
       if (p && p.t !== 'br' && !(p.t === 'text' && /[\s(]$/.test(p.v))) { again = true; return { t: 'text', v: t.v }; }
       if (!n || n.t !== 'text') return t;
@@ -218,12 +218,14 @@ function shapeOf(b) {
     case 'list': return [b.ordered ? 'ol' : 'ul', b.ordered ? b.start : 0, b.items.map(li => [checked(li), shapes(kids(li))])];
     case 'dl': return ['dl', b.items.map(x => [x.tagName, line([...x.childNodes])])];
     case 'quote': return ['quote', shapes(kids(b.el))];
-    case 'callout': return ['callout', b.type, b.fold, b.title ? line([...b.title.childNodes], true) : [], b.body ? shapes(kids(b.body)) : []];
+    case 'callout': { const own = b.title ? line([...b.title.childNodes], true) : [];       // (without one of its own it shows its type)
+      return ['callout', b.type, b.fold, own.length ? own : [['', 'text', typeName(b.type)]], b.body ? shapes(kids(b.body)) : []]; }
     case 'code': return ['code', b.info, b.code.replace(/^\t+/gm, t => '    '.repeat(t.length))];   // as MD.parse() shows tabs
     case 'table': return ['table', b.align, b.rows.map(r => r.map(c => line([...c.childNodes], true)))];
     default: return [b.kind];
   }
 }
+const typeName = t => t[0].toUpperCase() + t.slice(1);
 const checked = li => { const c = [...li.children].find(x => x.tagName === 'INPUT'); return c ? c.checked : null; };
 // Without empty paragraphs, which can't be written; definition lists in a row are one.
 function shapes(list) {
@@ -260,7 +262,7 @@ function escText(s, prev, next, st) {
     else if (c === '&') e = /^&#?\w+;/.test(rest);                        // a character reference elsewhere
     else if (c === ':') e = /(?:^|[^A-Za-z])https?$/i.test((prev + s.slice(0, i)).slice(-6)) && rest.startsWith('://');
     else if (c === '.') e = /(?:^|\W)www$/i.test((prev + s.slice(0, i)).slice(-4)) && /\S/.test(n);
-    else if (c === '#') e = !st.heading && /^$|[\s(]/.test(p) && /^#[\p{L}\p{N}_]/u.test(rest + next);
+    else if (c === '#') e = !st.heading && /^$|[\s(]/.test(p) && /^#[\p{N}_/-]*\p{L}/u.test(rest + next);
     if (!e && st.all) e = /[\\`*_~=[\]<>#|!&]/.test(c);
     out += e ? '\\' + c : c;
   }
@@ -272,7 +274,7 @@ function escLine(l) {
   let m;
   if (l[0] === LINK) return l.slice(1);
   if ((m = /^\[\^[^\]]+\](?=:)/.exec(l))) return m[0] + '\\' + l.slice(m[0].length);     // a footnote's number, then a colon
-  if (/^(?:#{1,6}(?:\s|$)|>|[-+*](?:\s|$)|=+\s*$|-+\s*$|(?:[-*_][ \t]*){3,}$|~{3}|:\s|:?-[-:| ]*$|\|)/.test(l)) return '\\' + l;
+  if (/^(?:#{1,6}(?:\s|$)|>|[-+*](?:\s|$)|=+\s*$|-+\s*$|([-*_])(?:[ \t]*\1){2,}[ \t]*$|~{3}|:\s|:?-[-:| ]*$|\|)/.test(l)) return '\\' + l;
   if ((m = /^(\d{1,9})([.)])(?=\s|$)/.exec(l))) return m[1] + '\\' + l.slice(m[1].length);
   if (/^\[(?:[ xX]\](?:\s|$)|!|toc\]\s*$|[^\]]+\]:)/i.test(l)) return '\\' + l;
   return l;
@@ -303,7 +305,7 @@ function autolink(t, prev, next, st) {
   if (t.title || t.in.length !== 1 || t.in[0].t !== 'text') return null;
   const u = t.in[0].v;
   if (t.href !== u && t.href !== 'https://' + u && t.href !== 'mailto:' + u) return null;
-  if (/^(?:https?:\/\/|www\.)[^\s<>()"'|\\]*[^\s<>()"'|\\.,:;!?\]*_~&]$/i.test(u) && t.href !== 'mailto:' + u && /^$|[\s("']/.test(prev) && /^$|[\s]/.test(next) && !st.all) return u;
+  if (/^(?:https?:\/\/|www\.)[^\s<>()"'|\\]*[^\s<>()"'|\\.,:;!?\]*_~&]$/i.test(u) && t.href !== 'mailto:' + u && /^$|[\s("']/.test(prev) && /^[.,:;!?]*(?:\s|$)/.test(next) && !st.all) return u;
   if (t.href !== 'https://' + u && /^(?:(?:https?|mailto|ftp):[^\s<>|\\`]+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+)$/i.test(u)) return `<${u}>`;
   return null;
 }
@@ -336,7 +338,7 @@ function writeTokens(ts, st) {
       out += inCell(t.show.trim() === wikiShown(t) ? `[[${to}]]` : `[[${to}|${t.show.trim()}]]`, st);
     }
     else if (t.t === 'tag') out += /^#[\p{L}\p{N}_](?:[\p{L}\p{N}_/-]*[\p{L}\p{N}_])?$/u.test(t.v) && /^$|[\s(]/.test(prev) ? t.v : escText(t.v, prev, next, st);
-    else if (t.t === 'link') out += autolink(t, prev, next, st) ?? (t.in.length ? `[${writeTokens(t.in, { ...st, link: true })}]${dest(t.href, t.title, st)}` : '');
+    else if (t.t === 'link') out += autolink(t, prev, text(ts[i + 1]), st) ?? (t.in.length ? `[${writeTokens(t.in, { ...st, link: true })}]${dest(t.href, t.title, st)}` : '');
   });
   return out;
 }
@@ -359,13 +361,16 @@ function writeBlocks(list, st, ctx = {}) {
     }
     const lines = writeBlock(b, st, { ...ctx, first: !out.length, after: last && last.kind, mark });
     if (!lines) continue;
-    // In a tight list blocks follow each other, but only some lists can begin right after a line of text.
-    if (out.length && (!ctx.tight || (b.kind === 'list' && last.kind === 'p' && !/^(?:[-*+]|1[.)]) +\S/.test(lines[0])))) out.push('');
+    // In a tight list blocks follow each other, but only some lists can begin right after a line of text, and
+    // a paragraph right after most blocks would be read into them.
+    if (out.length && (!ctx.tight || (b.kind === 'list' && last.kind === 'p' && !/^(?:[-*+]|1[.)]) +\S/.test(lines[0]))
+      || (b.kind === 'p' && !/^(?:heading|hr|code)$/.test(last.kind)) || (QUOTES.test(b.kind) && QUOTES.test(last.kind)))) out.push('');
     out.push(...lines);
     last = { kind: b.kind, mark };
   }
   return out;
 }
+const QUOTES = /^(?:quote|callout)$/;
 const indent = (lines, by) => lines.map((l, i) => (i && l ? by + l : l));
 function writeBlock(b, st, ctx) {
   const line = nodes => writeInline([...nodes], { ...st, line: true });
@@ -376,11 +381,11 @@ function writeBlock(b, st, ctx) {
       const s = writeInline(inlineOf(b), { ...st, line: true, heading: true }).replace(/(^|\s)(#+)$/, '$1\\$2');
       return ['#'.repeat(b.level) + (s && ' ' + s)];
     }
-    case 'hr': return [ctx.li || st.flip ? '***' : '---'];
+    case 'hr': return [ctx.li === '*' ? '___' : ctx.li || st.flip ? '***' : '---'];      // (`* ***` is one divider)
     case 'toc': return ['[TOC]'];
     case 'quote': { const lines = writeBlocks(kids(b.el), st); return (lines.length ? lines : ['']).map(l => (l ? '> ' + l : '>')); }
     case 'callout': {
-      const own = b.title ? line(b.title.childNodes) : '', name = b.type[0].toUpperCase() + b.type.slice(1);
+      const own = b.title ? line(b.title.childNodes) : '', name = typeName(b.type);
       const body = b.body ? writeBlocks(kids(b.body), st) : [];
       return [`[!${b.type.toUpperCase()}]${b.fold}${own && own !== name ? ' ' + own : ''}`, ...body].map(l => (l ? '> ' + l : '>'));
     }
@@ -411,7 +416,7 @@ function writeBlock(b, st, ctx) {
       b.items.forEach((li, k) => {
         const space = (/ +$/.exec(marks[k] || marks[k - 1] || marks[0] || '') || [' '])[0];
         const m = (b.ordered ? `${same ? b.start : b.start + k}` : '') + ctx.mark + space, box = checked(li);
-        const body = writeBlocks(kids(li), st, { li: true, tight: !b.loose });
+        const body = writeBlocks(kids(li), st, { li: ctx.mark, tight: !b.loose });
         const lines = body.length ? body : [''];
         if (k && b.loose) out.push('');
         out.push(...indent([m + (box == null ? '' : box ? '[x] ' : '[ ] ') + lines[0], ...lines.slice(1)], ' '.repeat(m.length)).map(l => (l.trim() ? l : '')));
@@ -493,7 +498,7 @@ export function rewrite(source, was, now, opts = {}) {
   if (want === shape(was)) return source;
   const next = written(now, want, opts);
   if (next == null) return null;
-  const kept = carry(write(was, opts.style), source, next);
+  const kept = carry(write(was, { ...opts.style, flip: false }), source, next);
   return shapeOfText(kept, opts) === want ? kept : next;
 }
 
