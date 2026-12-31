@@ -406,7 +406,7 @@ class SiteUITest(BrowserTest):
         p.locator("#visual h1").click()
         p.keyboard.press("End")
         p.keyboard.type(" safely")
-        self.assertEqual(p.locator("#editor").input_value(), was.replace("# Deploying", "# Deploying safely", 1))
+        expect(p.locator("#editor")).to_have_value(was.replace("# Deploying", "# Deploying safely", 1))      # (the field gets it a moment later)
         # The buttons at the top fit on every screen (Done and the menu come last).
         size = p.viewport_size
         for width in (900, 768, 761, 760, 481, 480, 390, 360, 320):

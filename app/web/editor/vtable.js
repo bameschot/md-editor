@@ -50,7 +50,8 @@ export function tables(root, S) {
   }
   // One change to the rows or columns of a box of cells. The place to go on at, {r, c}; null: nothing is
   // left of the table; undefined: nothing to do.
-  function alter(t, what, b) {
+  // `to`: where a dragged row or column shall stand.
+  function alter(t, what, b, to) {
     const trs = rowsOf(t), rows = trs.length, cols = trs[0].children.length, n = b.R - b.r + 1, m = b.C - b.c + 1;
     const put = (r, c = b.c) => { order(t, trs); return { r, c }; };
     const addCol = c => { trs.forEach((x, k) => x.insertBefore(make(k ? 'td' : 'th'), x.children[c] || null)); return { r: b.r, c }; };
@@ -64,6 +65,14 @@ export function tables(root, S) {
       case 'colAfter': return addCol(b.C + 1);
       case 'colLeft': if (!b.c) return undefined; for (const x of trs) x.children[b.C].after(x.children[b.c - 1]); return { r: b.r, c: b.c - 1 };
       case 'colRight': if (b.C === cols - 1) return undefined; for (const x of trs) x.children[b.c].before(x.children[b.C + 1]); return { r: b.r, c: b.c + 1 };
+      case 'rowTo': { if (to === b.r) return undefined; trs.splice(to, 0, ...trs.splice(b.r, 1)); return put(to); }
+      case 'colTo': if (to === b.c) return undefined; for (const x of trs) x.children[to][to > b.c ? 'after' : 'before'](x.children[b.c]); return { r: b.r, c: to };
+      case 'sortUp': case 'sortDown': {                               // (the header stays where it is)
+        const at = trs[b.r], body = sorted(trs.slice(1), b.c, what === 'sortDown');
+        if (body.every((x, k) => x === trs[k + 1])) return undefined;
+        trs.splice(1, body.length, ...body);
+        return put(trs.indexOf(at));
+      }
       case 'colDelete': if (m === cols) return null; for (const x of trs) for (const y of [...x.children].slice(b.c, b.C + 1)) y.remove(); return { r: b.r, c: Math.min(b.c, cols - m - 1) };
       case 'alignLeft': case 'alignCenter': case 'alignRight': {      // (the same once more: none)
         const to = what.slice(5).toLowerCase(), off = trs[0].children.length && Array.from({ length: m }, (_, k) => alignOf(t, b.c + k)).every(x => x === to);
@@ -73,6 +82,17 @@ export function tables(root, S) {
       case 'tableDelete': return null;
     }
     return undefined;
+  }
+  // By what a column's cells say: as numbers if all of them are, else as words, with the numbers in them by size.
+  // Empty cells come last, equal ones stay in order.
+  const PLAIN = /^[-+\u2212]?(?:[$€£¥]\s?)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s?[%€$£¥])?$/, COMMA = /^[-+\u2212]?(?:[$€£¥]\s?)?(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d+)?(?:\s?[%€$£¥])?$/;
+  function sorted(rows, c, down) {
+    const all = rows.map(x => ({ x, v: S.bare(x.children[c]).trim() })), full = all.filter(y => y.v), is = re => full.every(y => re.test(y.v));
+    const read = is(PLAIN) ? s => s.replace(/,/g, '') : is(COMMA) ? s => s.replace(/\./g, '').replace(',', '.') : null;
+    const num = s => +read(s).replace(/\u2212/g, '-').replace(/[^\d.-]/g, ''), words = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    const by = read ? (a, z) => num(a.v) - num(z.v) : (a, z) => words.compare(a.v, z.v);
+    full.sort((a, z) => (down ? by(z, a) : by(a, z)));
+    return [...full, ...all.filter(y => !y.v)].map(y => y.x);
   }
   // Cells' contents (rows of lists of nodes) put in from a cell on; the table grows to hold them.
   function fill(t, r, c, grid) {

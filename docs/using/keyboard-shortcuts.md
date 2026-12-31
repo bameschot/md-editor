@@ -50,7 +50,7 @@ On a Mac, Ctrl is ⌘ and Alt is ⌥, except where a Mac key is given. The edito
 
 ## In the Visual view
 
-Formatting, lists, find, pages and views work as above. Moving and duplicating lines, folding, and formatting a table or the page are only in the Markdown and Split views. Only here:
+Formatting, lists, find, folding, pages and views work as above. Moving and duplicating lines, and formatting a table or the page are only in the Markdown and Split views. Only here:
 
 | Does | Keys |
 |---|---|
@@ -58,7 +58,10 @@ Formatting, lists, find, pages and views work as above. Moving and duplicating l
 | Close that source | Esc |
 | Go on below a table or code block | Ctrl+Enter |
 | Next row of a table | Enter |
-| To the bar of the table or link at the caret, and back | Esc, then Tab; Esc |
+| To the bar of the picture beside the caret | Ctrl+Enter |
+| To the bar of the selected text, or of the table or link at the caret, and back | Esc, then Tab; Esc |
+| Menu for this spot | Shift+F10, or the menu key |
+| The browser's own menu, with spelling | Shift and the right mouse button |
 
 ## Find
 

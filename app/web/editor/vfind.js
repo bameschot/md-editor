@@ -17,7 +17,7 @@ const SKIP = '.mmd-bar,.cb-bar,.mmd-err,.fn-back,.img-fold,.img-bar,.img-bg,styl
 const PIECE = 'text,foreignObject,p,li,dt,dd,td,th,h1,h2,h3,h4,h5,h6,pre,summary,figcaption,div,dl,article';
 
 /* v, from visual.js: root, pane, S (vstruct.js); tail(): the footnotes' element or null; text(); act(fn), newStep(),
-   partAt(el), setPart(p, raw); join(fn): what it changes belongs to the step before; each(blocks, fn): fn changes
+   partAt(el), setPart(p, raw); shown(el): unfold the section it is in; join(fn): what it changes belongs to the step before; each(blocks, fn): fn changes
    lines in these blocks, and all are written at once. False if they can't be: then nothing is changed. */
 export function finder(v) {
   const { root, pane, S } = v, D = root.ownerDocument;
@@ -104,6 +104,7 @@ export function finder(v) {
   }
   // A match in sight, below `top` pixels of the pane.
   function show(m, top) {
+    v.shown(m.p.el);
     for (let d = m.p.at[0].n.parentElement; d && d !== root; d = d.parentElement) if (d.tagName === 'DETAILS') d.open = true;
     const r = rangeOf(m);
     for (let e = r.startContainer.parentElement; e && e !== root; e = e.parentElement) {

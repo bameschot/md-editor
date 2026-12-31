@@ -27,7 +27,8 @@ ES modules that the server serves as they are, with no build step:
 | `mdwrite.js` | new: Markdown from rendered blocks, the way back from `md.js`. For the Visual view |
 | `visual.js` | new: the Visual view, the rendered page typed in (WYSIWYG). |
 | `vstruct.js` | new: the lines one types in in the Visual view, and the lists, quotes, callouts, code blocks and tables around them: finding, making, moving, joining |
-| `vtable.js` | new: the Visual view's tables: cells, and adding, moving, removing and aligning rows and columns |
+| `vtable.js` | new: the Visual view's tables: cells, and adding, moving, sorting, removing and aligning rows and columns |
+| `vtools.js` | new: the Visual view's tools beside the page: the bars over selected text and pictures, a table's handles, the fold button, the menu of the right mouse button |
 | `vpanels.js` | new: the Visual view's boxes: the source of a diagram, embedded page, definition list or footnote under it, and the page's details above the page |
 | `frontmatter.js` | new: the fields of a page's front matter, read and changed one at a time |
 | `vfind.js` | new: find and replace in the Visual view: the text as it is read, not its Markdown |
@@ -98,6 +99,13 @@ Run from the repo root, it would overwrite these files, so it is a record now: c
   not edited. The arrow keys select what isn't typed in on their way past it (`past()`), so that all of it can be
   reached without a mouse. It has its own undo; when the Markdown is shown again, all of it is one step of the textarea's
   undo.
+- **Typing on a long page.** A key within a block parses only that block (`within()` in `mdwrite.js`), if it can mean nothing
+  elsewhere: no heading, footnote, definition or fence, as many lines as before, blank lines around. The result is
+  the same as parsing it all, which `test_visual.py` checks. The textarea gets the text a moment later (`edLater()`);
+  its `value` is right at once, and it is put in before a place in it is used.
+- **Folding in the Visual view** only hides: the headings in `folds` and the blocks under them get a class. Wherever the
+  caret, a match or a jump ends up in what is hidden, it is shown again (`uncover()`), and deleting towards it shows it
+  first, so nothing changes unseen.
 - **Tables in the Visual view.** A change goes into the source cell by cell (`carryTable()` in `mdwrite.js`): the
   other cells, the spaces around them and rows without outer bars stay as they were written. In a table written
   in even columns a changed cell keeps its width while the text fits; other rows are never touched to make

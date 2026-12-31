@@ -634,8 +634,8 @@ class VisualViewTest(VisualPage, unittest.TestCase):
                 lambda: self.part(), lambda: self.part(), lambda: self.part(), lambda: self.keys("Backspace", "Backspace", "x"),
                 lambda: self.replace(), lambda: self.replace()]
         words = iter([("e", "e_", "All"), ("o", "*o", "One"), ("t", "", "One"), ("a", "a b", "All"), ("x y", "y", "All"), ("*", "", "One"), ("e_", "e", "All"), ("a b", "a", "All"), ("n", "[n", "One"), ("'", "`", "All")] * STEPS)
-        more = iter(["part", "footnote", "part", "note", "drop", "diagram", "details", "part", "note", "below"] * STEPS)
-        done = iter(["rowBelow", "colRight", "alignCenter", "colAfter", "rowUp", "rowDelete", "colDelete", "rowAbove", "rowDown", "colBefore", "colLeft", "alignRight"] * STEPS)
+        more = iter(["part", "footnote", "part", "note", "drop", "diagram", "details", "fold", "part", "note", "below", "fold"] * STEPS)
+        done = iter(["rowBelow", "colRight", "alignCenter", "colAfter", "rowUp", "rowDelete", "colDelete", "rowAbove", "rowDown", "colBefore", "colLeft", "sortUp", "alignRight", "sortDown"] * STEPS)
 
         def table():
             """What the bar of the table the caret is in offers, one after another; elsewhere a new table."""
@@ -650,6 +650,8 @@ class VisualViewTest(VisualPage, unittest.TestCase):
         def part():
             """The source of what isn't typed in: a diagram, a footnote; the page's details."""
             what, box = next(more), self.page.locator(".v-part")
+            if what == "fold":
+                return self.keys("ControlOrMeta+Shift+BracketLeft")
             if what == "diagram" and self.md().count("mermaid") < 4 and self.page.locator('#toolbar [data-cmd="diagram"]').is_enabled():
                 self.page.locator('#toolbar [data-cmd="diagram"]').click()
                 self.page.locator(".menu .menu-item").last.press("ArrowUp")

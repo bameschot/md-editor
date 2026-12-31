@@ -13,6 +13,7 @@ import { exportPage as exportPageOf, navList } from './htmlexport.js';
 import { makeZip } from './zip.js';
 import { createVisual } from './visual.js';
 import { createPart, createDetails } from './vpanels.js';
+import { createTools } from './vtools.js';
 // Used by those above only: named here so the browser fetches them along with those, not after reading them.
 import './mdwrite.js';
 import './vstruct.js';
@@ -5164,7 +5165,12 @@ async function imageGC() {
     if (stale.length) await IDB.delMany('images', stale);
   } catch {}
 }
-$('#imgInput').addEventListener('change', () => { const f = Array.from($('#imgInput').files); $('#imgInput').value = ''; insertImages(f); });
+$('#imgInput').addEventListener('change', () => { const f = Array.from($('#imgInput').files), im = visSwap; $('#imgInput').value = ''; visSwap = null; if (im && im.isConnected && f.length) swapImage(im, f[0]); else insertImages(f); });
+$('#imgInput').addEventListener('cancel', () => { visSwap = null; });
+async function swapImage(im, f) {
+  try { const src = FS ? await fsStoreImage(f, active) : 'img:' + await storeImage(f); vis.focus(); if (!vis.setPicture(im, { src })) toast('The text has changed since. Choose the picture again.'); }
+  catch { toast(FS ? 'Could not save that image in the folder.' : 'Could not add that image.'); }
+}
 
 
 /* =====================================================================
@@ -5514,7 +5520,9 @@ const COMMANDS = () => [
   active && !/^(?:preview|visual)$/.test(effView()) && { label: 'Indent lines', icon: 'indent', hint: combo('mod', ']'), run: () => setTimeout(() => { editor.focus(); runCmd('indent'); }) },
   active && !/^(?:preview|visual)$/.test(effView()) && { label: 'Outdent lines', icon: 'outdent', hint: combo('mod', '['), run: () => setTimeout(() => { editor.focus(); runCmd('outdent'); }) },
   active && !/^(?:preview|visual)$/.test(effView()) && { label: 'Fold all sections', icon: 'chev', run: () => setTimeout(() => withEditor(foldAll)) },
-  active && hasFolds(editor.value) && { label: 'Unfold all', icon: 'chev', run: () => setTimeout(() => withEditor(unfoldAll)) },
+  active && effView() === 'visual' && { label: 'Fold all sections', icon: 'chev', run: () => setTimeout(() => { vis.focus(); if (!vis.foldAll(true)) toast('No headings to fold.'); }) },
+  active && effView() === 'visual' && vis.hasFolds() && { label: 'Unfold all', icon: 'chev', run: () => setTimeout(() => { vis.focus(); vis.foldAll(false); }) },
+  active && effView() !== 'visual' && hasFolds(editor.value) && { label: 'Unfold all', icon: 'chev', run: () => setTimeout(() => withEditor(unfoldAll)) },
   liveFolders().length > 0 && { label: 'Collapse all folders', icon: 'collapse', run: () => collapseAllFolders(true) },
   liveFolders().length > 0 && { label: 'Expand all folders', icon: 'folder', run: () => collapseAllFolders(false) },
   hasImages(active) && { label: 'Collapse all images', icon: 'image', run: () => imgcAll(true) },
@@ -7157,7 +7165,7 @@ const effView = () => {
 };
 function applyView() {
   const v = effView(), was = app.dataset.view;
-  if (was === 'visual' && v !== 'visual') { visPart.close(); vis.leave(); visualEl.blur(); $('#visualLink').hidden = $('#visualTable').hidden = true; }
+  if (was === 'visual' && v !== 'visual') { visPart.close(); vis.leave(); visualEl.blur(); $('#visualLink').hidden = $('#visualTable').hidden = true; visTools.hide(); }
   app.dataset.view = v;
   if (v !== 'edit' && v !== 'visual' && previewStale) renderPreview();
   if (v === 'visual') visFollow(); else if (v !== 'preview') visToEditor();
@@ -7291,7 +7299,7 @@ $('#focusExit').addEventListener('click', () => setFocus(false));
    The textarea always holds the same text, so everything else works as in the other views. What was
    changed there becomes one step of the textarea's own undo when the Markdown is shown again.
    ===================================================================== */
-const visualEl = $('#visual'), visualPane = $('#visualPane'), visualLink = $('#visualLink'), visualTable = $('#visualTable');
+const visualEl = $('#visual'), visualPane = $('#visualPane'), visualLink = $('#visualLink'), visualTable = $('#visualTable'), visualText = $('#visualText'), visualImage = $('#visualImage');
 let visBase = null;          // the text from before the changes the textarea's undo doesn't know yet
 let visReplay = false, visDoc = null;
 // While the page is typed in, its text is put into the textarea only now and then: on a long page that takes longer
@@ -7354,7 +7362,7 @@ const vis = createVisual({
   // (text copied from a Markdown file is pasted as what it means)
   toMd: (html, plain) => (html && pastedMd(html, plain)) || (looksMd(plain) ? plain : null),
   copy: copyCode,
-  bar: () => $('button', [visualTable, visualLink].find(x => !x.hidden) || document.createElement('i')),
+  bar: () => $('button', [visualText, visualImage, visualTable, visualLink].find(x => !x.hidden) || document.createElement('i')),
   refused: why => toast(why || 'Markdown can’t hold that change, so it was undone.'),
 });
 const visPart = createPart({
@@ -7456,6 +7464,7 @@ function visState() {
   for (const k of VISUAL_CMDS) $(`#toolbar [data-cmd="${k}"]`).disabled = idle.includes(k);
   visTableFor(s.table);
   visAskFor(s.ask);
+  visTools.update(s);
   const a = s.link;
   visualLink.hidden = !a;
   if (!a) return;
@@ -7484,9 +7493,9 @@ function visTableFor(t) {
   if (!t) return;
   // Beside its first row if there is room, else above its right end; at the top of what is shown while that is further up.
   const b = t.el.getBoundingClientRect(), p = visualPane.getBoundingClientRect(), h = visualTable.offsetHeight, w = visualTable.offsetWidth;
-  const right = Math.min(b.right, ($('table', t.el) || t.el).getBoundingClientRect().right), beside = right + 10 + w <= p.left + visualPane.clientWidth - 8;
-  visualTable.style.left = (beside ? right - p.left + 10 : Math.max(8, right - p.left - w)) + 'px';
-  visualTable.style.top = Math.max(8, Math.min(beside ? b.top - p.top + 2 : b.top - p.top - h - 5, b.bottom - p.top)) + visualPane.scrollTop + 'px';
+  const right = Math.min(b.right, ($('table', t.el) || t.el).getBoundingClientRect().right), beside = right + 24 + w <= p.left + visualPane.clientWidth - 8;
+  visualTable.style.left = (beside ? right - p.left + 24 : Math.max(8, right - p.left - w)) + 'px';
+  visualTable.style.top = Math.max(8, Math.min(beside ? b.top - p.top + 2 : b.top - p.top - h - 17, b.bottom - p.top)) + visualPane.scrollTop + 'px';
 }
 visualPane.addEventListener('scroll', () => { if (visTable) { if (visTable.el.isConnected) visTableFor(visTable); else visState(); } }, { passive: true });
 visualTable.addEventListener('mousedown', e => e.preventDefault());       // the caret stays in the table
@@ -7495,7 +7504,7 @@ const visTableCmds = t => {
   return {
     row: [['rowAbove', 'Insert row above', 'up'], ['rowBelow', 'Insert row below', 'down'], null, t.r > 0 && ['rowUp', `Move ${n} up`, 'up'], t.R < t.rows - 1 && ['rowDown', `Move ${n} down`, 'down'], null, ['rowDelete', `Delete ${n}`, 'trash']],
     col: [['colBefore', 'Insert column left', 'plus'], ['colAfter', 'Insert column right', 'plus'], null, t.c > 0 && ['colLeft', `Move ${m} left`, 'outdent'], t.C < t.cols - 1 && ['colRight', `Move ${m} right`, 'indent'], null,
-      ['alignLeft', 'Align left', al('left')], ['alignCenter', 'Align center', al('center')], ['alignRight', 'Align right', al('right')], null, ['colDelete', `Delete ${m}`, 'trash']],
+      ['alignLeft', 'Align left', al('left')], ['alignCenter', 'Align center', al('center')], ['alignRight', 'Align right', al('right')], null, t.rows > 2 && ['sortUp', 'Sort A to Z', 'down'], t.rows > 2 && ['sortDown', 'Sort Z to A', 'up'], null, ['colDelete', `Delete ${m}`, 'trash']],
     table: [['tableDelete', 'Delete table', 'trash']],
   };
 };
@@ -7503,7 +7512,41 @@ visualTable.addEventListener('click', e => {
   const b = e.target.closest('[data-table]');
   if (!b || !visTable) return;
   if (b.dataset.table === 'delete') { vis.focus(); vis.cmd('tableDelete'); return; }
-  openMenu(b, visTableCmds(visTable)[b.dataset.table].filter(x => x !== false && x !== undefined).map(x => (x ? { name: x[0], label: x[1], icon: x[2], danger: x[2] === 'trash', action: () => { vis.focus(); vis.cmd(x[0]); } } : '-')));
+  openMenu(b, visTableItems(visTable)[b.dataset.table]);
+});
+const visTableItems = t => Object.fromEntries(Object.entries(visTableCmds(t)).map(([k, list]) => [k, list.filter(x => x !== false && x !== undefined)
+  .filter((x, i, a) => x || a[i - 1])               // (one line between groups, however many are left out)
+  .map(x => (x ? { name: x[0], label: x[1], icon: x[2], danger: x[2] === 'trash', action: () => { vis.focus(); vis.cmd(x[0]); } } : '-'))]));
+/* ---------- The tools beside the page (vtools.js) ---------- */
+// What the lines of the selection can be.
+function visBlockItems() {
+  const s = vis.state(), go = (name, arg) => () => { vis.focus(); vis.cmd(name, arg); };
+  return [
+    ...[0, 1, 2, 3, 4, 5, 6].map(n => ({ name: n ? 'h' + n : 'p', label: n ? `Heading ${n}` : 'Text', checked: !s.list && s.block === (n ? 'h' + n : 'p'), action: go(n ? 'h' + n : 'p', { exact: true }) })), '-',
+    ...[['ul', 'Bulleted list'], ['ol', 'Numbered list'], ['task', 'Task list']].map(([k, label]) => ({ name: k, label, icon: k, checked: s.list === k, action: go(k) })), '-',
+    { name: 'quote', label: 'Quote', icon: 'quote', checked: s.quote, action: go('quote') },
+  ];
+}
+let visSwap = null;                              // the picture that the next one chosen takes the place of
+const visTools = createTools({
+  root: visualEl, pane: visualPane, vis: () => vis, text: visualText, picture: visualImage, menu: openMenu, icon, combo, toast, foldKeys: FOLD_KEYS,
+  follow: a => { if (a.matches('a.wikilink')) followWiki(a.dataset.wl, a.dataset.wh); else if (!followLink(a, false)) window.open(a.href, '_blank', 'noopener,noreferrer'); },
+  tableCmds: visTableItems, blockItems: visBlockItems, calloutItems,
+  openPart: el => { visPart.open(el); if (focusOn) vis.mark(true); },
+  copyCode: box => copyCode(box.querySelector('code').textContent, box.querySelector('[data-copy]')),
+  images: files => insertImages(files), busy: () => !!visAsking || !vis.has(getSelection()?.anchorNode),
+  say: s => { visSays = null; visSaid.textContent = s; },
+  async describe(im) {
+    const v = await promptDialog('What the picture shows. It is read to people who can’t see it, and shown when it can’t be loaded.', 'Description', 'Save', [], vis.altOf(im));
+    vis.focus();
+    if (v != null) vis.setPicture(im, { alt: v });
+  },
+  replace(im, at) {
+    openMenu(at, [
+      { name: 'upload', label: 'Upload picture…', icon: 'upload', action: () => { visSwap = im; $('#imgInput').click(); } },
+      { name: 'url', label: 'Picture at an address…', icon: 'link', action: async () => { const v = await promptDialog('Address of the picture', 'https://… or assets/picture.png', 'Replace', [], vis.srcOf(im)); vis.focus(); if (v) vis.setPicture(im, { src: v }); } },
+    ], () => vis.focus());
+  },
 });
 /* ---------- Choosing while typing in the Visual view: `/` commands, [[ links ---------- */
 const visAsk = $('#visualAsk');
@@ -7590,13 +7633,52 @@ visualLink.addEventListener('click', e => {
   else if (what === 'edit') vis.cmd('link');
   else if (what === 'remove') vis.cmd('unlink');
 });
-function linkDialog({ text, href, has }) {
+// Pages, and headings of this one, that what is typed as an address may mean. (`Page#` lists that page's headings.)
+let linkList = null;                             // {items, sel}
+function linkFind(typed) {
+  const s = typed.trim();
+  if (/^(?:[a-z][\w+.-]*:|\/\/|[./\[]|www\.)/i.test(s) || /^[^\s#]+\.[a-z]{2,}(?:[/?#:]|$)/i.test(s) || /@/.test(s)) return null;
+  const f = wlFind(typed), items = f ? f.items.filter(x => !x.isNew) : [], hq = s.toLowerCase();
+  if (hq && !s.includes('#')) items.push(...headsOf(active).filter(x => x.text.toLowerCase().includes(hq)).slice(0, 5).map(x => ({ t: x.text, head: true, level: x.level, id: x.id, d: active })));
+  return items.length ? { items, hl: f ? f.hl : hq, sel: hq ? 0 : -1 } : null;
+}
+// Where it leads, as it is written: the file, seen from this page; without a folder, [[Page#Heading]].
+const linkTo = it => (it.d === active ? '#' + it.id : FS && it.d._path ? relLink(docDir(active), it.d._path) + (it.head ? '#' + it.id : '') : `[[${titleFull(it.d)}${it.head ? '#' + it.t : ''}]]`);
+function linkShow(list = linkFind($('#linkHref').value)) {
+  const box = $('#linkFind'), u = $('#linkHref');
+  linkList = list; box.hidden = !list; u.setAttribute('aria-expanded', String(!!list));
+  box.innerHTML = list ? wlHtml(list.items, list.sel, list.hl) : '';
+  $$('[role=option]', box).forEach((b, i) => { b.id = 'linkFind' + i; });
+  if (list && list.sel >= 0) { u.setAttribute('aria-activedescendant', 'linkFind' + list.sel); $('#linkFind' + list.sel).scrollIntoView({ block: 'nearest' }); } else u.removeAttribute('aria-activedescendant');
+}
+function linkTake(i) {
+  const it = linkList && linkList.items[i], t = $('#linkText'), u = $('#linkHref');
+  if (!it) return;
+  u.value = linkTo(it);
+  if (!t.value.trim()) t.value = it.head ? it.t : titleFull(it.d);
+  linkShow(null); u.focus();
+}
+$('#linkHref').addEventListener('input', () => linkShow());
+$('#linkFind').addEventListener('mousedown', e => e.preventDefault());
+$('#linkFind').addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) linkTake(+b.dataset.i); });
+$('#linkHref').addEventListener('keydown', e => {
+  if (!linkList || e.isComposing) return;
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key], n = linkList.items.length;
+  if (step) { linkList.sel = linkList.sel < 0 ? (step > 0 ? 0 : n - 1) : (linkList.sel + step + n) % n; linkShow(linkList); }
+  else if (e.key === 'Enter' && linkList.sel >= 0) linkTake(linkList.sel);
+  else if (e.key === 'Escape') linkShow(null);
+  else return;
+  e.preventDefault(); e.stopPropagation();
+});
+function linkDialog({ text, href, has, image }) {
   const dlg = $('#linkDialog'), t = $('#linkText'), u = $('#linkHref');
+  $('#linkTextField').hidden = !!image;
   $('#linkTitle').textContent = has ? 'Edit link' : 'Link';
   t.value = text; u.value = href;
   dlg.returnValue = '';
   dlg.showModal();
-  (text ? u : t).focus(); if (text && href) u.select();
+  (text || image ? u : t).focus(); if (href) u.select();
+  linkShow(href ? null : undefined);
   return new Promise(res => dlg.addEventListener('close', () => res(dlg.returnValue === 'ok' && u.value.trim() ? { text: t.value, href: u.value } : null), { once: true }));
 }
 $('#linkDialog').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close('cancel'); });
@@ -7699,6 +7781,7 @@ function openMenu(anchor, items, back) {
   const m = document.createElement('div');
   m.className = 'menu'; m.setAttribute('role', 'menu');
   for (const it of items.filter(Boolean)) {
+    if (it.note) { const s = document.createElement('div'); s.className = 'menu-note'; s.textContent = it.note; m.append(s); continue; }
     if (it === '-') { const s = document.createElement('div'); s.className = 'menu-sep'; m.append(s); continue; }
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'menu-item' + (it.danger ? ' danger' : ''); b.setAttribute('role', it.checked === undefined ? 'menuitem' : 'menuitemradio');
@@ -7711,7 +7794,7 @@ function openMenu(anchor, items, back) {
   (anchor.closest('dialog[open]') || document.body).append(m);    // a modal dialog is above everything else in the page
   const r = anchor.getBoundingClientRect(), mw = m.offsetWidth, mh = m.offsetHeight;
   let left = r.right - mw;
-  if (left < 8 || anchor.closest('#toolbar,.callout')) left = Math.min(r.left, innerWidth - mw - 8);
+  if (left < 8 || anchor.closest('#toolbar,.callout,.v-at')) left = Math.min(r.left, innerWidth - mw - 8);
   let top = r.bottom + 6;
   if (top + mh > innerHeight - 8) top = Math.max(8, r.top - mh - 6);
   m.style.left = left + 'px'; m.style.top = top + 'px';

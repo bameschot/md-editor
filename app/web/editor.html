@@ -222,6 +222,8 @@
         <div class="md" id="visual" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Document" aria-describedby="visualHelp" spellcheck="true"></div>
         <p id="visualHelp" hidden>The finished page, to type in. The arrow keys also select diagrams and other parts; Control or Command and Enter opens the source of the one selected. Escape, then Tab, leaves the text, first for the buttons of the table or link you are in.</p><p class="v-said" id="visualSaid" role="status"></p>
         <div class="v-ask" id="visualAsk" role="listbox" aria-label="Suggestions" hidden></div><datalist id="visualLangs"></datalist>
+        <div class="v-link v-pick" id="visualText" role="toolbar" aria-label="Selected text" hidden><button type="button" data-pick="bold" aria-label="Bold" title="Bold"><svg class="ic"><use href="#i-bold"/></svg></button><button type="button" data-pick="italic" aria-label="Italic" title="Italic"><svg class="ic"><use href="#i-italic"/></svg></button><button type="button" data-pick="highlight" aria-label="Highlight" title="Highlight"><span class="v-mark">A</span></button><button type="button" data-pick="code" aria-label="Inline code" title="Inline code"><svg class="ic"><use href="#i-code"/></svg></button><button type="button" data-pick="link" aria-label="Link" title="Link"><svg class="ic"><use href="#i-link"/></svg></button><button type="button" data-pick="type" aria-haspopup="menu" aria-expanded="false" title="Heading, list or quote">Turn into</button></div>
+        <div class="v-link v-pick" id="visualImage" role="toolbar" aria-label="Picture" hidden><button type="button" data-pic="describe">Description</button><button type="button" data-pic="replace" aria-haspopup="menu" aria-expanded="false">Replace</button><button type="button" data-pic="link">Link</button><button type="button" data-pic="remove">Remove</button></div>
         <div class="v-link" id="visualLink" role="group" aria-label="Link" hidden><button type="button" data-link="open"></button><button type="button" data-link="edit">Edit</button><button type="button" data-link="remove">Remove</button></div>
         <div class="v-link v-table" id="visualTable" role="group" aria-label="Table" hidden><button type="button" data-table="row" aria-haspopup="menu" aria-expanded="false">Row</button><button type="button" data-table="col" aria-haspopup="menu" aria-expanded="false">Column</button><button type="button" data-table="delete" aria-label="Delete table" title="Delete table"><svg class="ic"><use href="#i-trash"/></svg></button></div>
       </section>
@@ -283,8 +285,9 @@
   <form method="dialog">
     <div class="dlg-head"><h2 id="linkTitle">Link</h2></div>
     <div class="dlg-body">
-      <label class="link-field">Text<input class="prompt-field" id="linkText" type="text" autocomplete="off"></label>
-      <label class="link-field">Address<input class="prompt-field" id="linkHref" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://… or guide/setup.md"></label>
+      <label class="link-field" id="linkTextField">Text<input class="prompt-field" id="linkText" type="text" autocomplete="off"></label>
+      <label class="link-field">Page or address<input class="prompt-field" id="linkHref" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Name of a page, or https://…" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="linkFind"></label>
+      <div class="link-find" id="linkFind" role="listbox" aria-label="Pages and headings" hidden></div>
       <div class="dlg-actions">
         <button class="btn" value="cancel" type="submit" formnovalidate>Cancel</button>
         <button class="btn primary" value="ok" type="submit" id="linkOk">Save</button>

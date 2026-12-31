@@ -490,6 +490,36 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 .v-table .ic{width:15px;height:15px;vertical-align:-3px}
 .v-table button[aria-expanded="true"]{background:var(--hover)}
 .v-link [data-link="open"]{overflow:hidden;text-overflow:ellipsis;color:var(--accent-text)}
+/* The tools beside the page (vtools.js) */
+.v-pick button{display:grid;place-items:center;min-width:28px}
+.v-pick button[hidden]{display:none}
+.v-pick .ic{width:15px;height:15px}
+.v-pick button[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent-text)}
+.v-mark{padding:0 4px;border-radius:3px;background:var(--mark,#fde68a);color:#111;font-weight:600;line-height:18px}
+.v-grip,.v-add{position:absolute;z-index:4;display:grid;place-items:center;border-radius:5px;color:var(--muted);touch-action:none}
+.v-grip[hidden],.v-add[hidden]{display:none}
+.v-grip{width:26px;height:13px;background:var(--panel);border:1px solid var(--border);cursor:grab}
+.v-grip-row{width:13px;height:26px}
+.v-grip::before{content:"";position:absolute;inset:-4px}
+.v-grip i{width:12px;height:3px;border-top:1px solid;border-bottom:1px solid}
+.v-grip-row i{width:3px;height:12px;border:solid;border-width:0 1px}
+.v-grip:hover,.v-add:hover{background:var(--hover);color:var(--text)}
+.v-dragging,.v-dragging *{cursor:grabbing!important;user-select:none}
+.v-add{touch-action:manipulation;background:color-mix(in srgb,var(--hover) 55%,transparent)}
+.v-add-row{height:14px}
+.v-add-col{width:14px}
+.v-add .ic{width:12px;height:12px}
+@media (pointer:coarse){.v-grip::before,.v-add::before{content:"";position:absolute;inset:-9px}}
+.v-drop{position:absolute;z-index:4;height:3px;border-radius:2px;background:var(--accent);pointer-events:none}
+.v-drop-col{width:3px}
+.v-drop[hidden]{display:none}
+.v-at{position:absolute;width:0;height:0;pointer-events:none}
+.v-foldbtn[hidden]{display:none}
+#visual .v-hid{display:none!important}
+#visual .v-fold::after{content:"⋯";display:inline-block;margin-inline-start:.5em;padding:0 7px;border:1px solid var(--border);border-radius:6px;background:var(--hover);color:var(--muted);font:600 13px/18px var(--font-ui);vertical-align:middle;cursor:pointer}
+.menu-note{padding:4px 10px 5px;color:var(--faint);font-size:11.5px}
+.link-find{max-height:210px;overflow-y:auto;margin:-14px 0 14px;padding:4px;border:1px solid var(--border);border-radius:9px}
+.link-find[hidden]{display:none}
 .link-field{display:block;margin-bottom:12px;font-size:12.5px;color:var(--muted)}
 .link-field input{margin-top:4px}
 

@@ -29,9 +29,21 @@ If you know some Markdown, type it, and it becomes what it means:
 | `[^1]`, if the page has that footnote | a mark that points to it |
 | `**bold**`, `*italic*`, `***both***`, `~~struck~~`, `==marked==`, `` `code` `` | that formatting |
 
+**Select text** and a small bar appears over it: bold, italic, highlight, code, link, and **Turn into** for a heading, list or quote.
+
 Not what you meant? **Backspace** or **Ctrl+Z** right after it gives back what you typed.
 
-**Links:** Ctrl+K makes one, and so does pasting an address over text. An address you type or paste in the text becomes a link by itself. With the caret in a link, a small bar opens, changes or removes it. Ctrl-click follows it.
+**Links:** Ctrl+K makes one. Type an address, or part of the name of a page or of a heading on this page, and pick it from the list; `Page#` lists the headings of that page. Pasting an address over text makes a link too. An address you type or paste in the text becomes a link by itself. With the caret in a link, a small bar opens, changes or removes it. Ctrl-click follows it.
+
+**Pictures:** click one for its bar. You can write its description, replace it, link it or remove it. From the keyboard, press **Ctrl+Enter** with the caret beside it.
+
+## The right mouse button
+
+It opens a menu with what fits the spot: a link, a picture, a table, code, a heading. For the browser's own menu, with its spelling suggestions, hold **Shift** and click, or use a touch screen's long press as always.
+
+## Folding sections
+
+Point at a heading and click the arrow beside it to hide what is under it. Click the arrow or the **⋯** to show it again. **Ctrl+Shift+[** and **Ctrl+Shift+]** (⌘⌥[ and ⌘⌥] on a Mac) do the same for the section the caret is in, and **Fold all sections** is in the command palette. Folding only changes what you see. Searching, or typing there, shows a section again.
 
 ## Lists, quotes and code
 
@@ -42,7 +54,8 @@ Not what you meant? **Backspace** or **Ctrl+Z** right after it gives back what y
 ## Tables
 
 - Click a cell and type. **Tab** goes to the next cell and **Enter** to the next row. Both add a row at the end of the table.
-- The bar above the table adds, moves and deletes rows and columns, and aligns columns.
+- Point at the table for its handles. The **+** along the bottom and the right side adds a row or column. Drag the handle at the left of a row, or above a column, to move it, or click it for more.
+- The bar above the table adds, moves and deletes rows and columns, aligns columns, and sorts the rows by the column you are in. Numbers sort by size; the header stays on top.
 - Drag over cells to select several, to copy, clear or format them. Cells copied from a spreadsheet paste as cells.
 
 A cell holds one line of text. Markdown tables have no line breaks or merged cells.
@@ -74,6 +87,6 @@ A screen reader is told what is selected and how to open it.
 - Blank lines left empty aren't kept. To set parts of a page apart, use a heading or a divider.
 - In rare cases a change can't be written as Markdown. The editor then takes it back and says so.
 - **Find and replace** searches the text you see, so `bold words` is found even where only *bold* is bold. Page details aren't searched. Some matches in embedded pages and diagrams can't be replaced from here; a message says how many were left.
-- Folding, **Format document** and the coloured source are only in the Markdown and Split views.
+- **Format document** and the coloured source are only in the Markdown and Split views.
 - Undo goes back through what you did in this view. In the Markdown view, all of that is undone in one step.
 - Typing stays quick on long pages. You only start to notice the length above about 1 MB of text.
