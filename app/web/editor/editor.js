@@ -7294,6 +7294,14 @@ $('#focusExit').addEventListener('click', () => setFocus(false));
 const visualEl = $('#visual'), visualPane = $('#visualPane'), visualLink = $('#visualLink'), visualTable = $('#visualTable');
 let visBase = null;          // the text from before the changes the textarea's undo doesn't know yet
 let visReplay = false, visDoc = null;
+// While the page is typed in, its text is put into the textarea only now and then: on a long page that takes longer
+// than all the rest of a key. Whoever asks the textarea gets the text as it is, and it is put in before a place in it is used.
+let edNext = null, edNextAt = 0;
+const edValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+Object.defineProperty(editor, 'value', { configurable: true, get: () => edNext ?? edValue.get.call(editor), set: v => { edNext = null; clearTimeout(edNextAt); edValue.set.call(editor, v); } });
+const edPut = () => { if (edNext !== null) editor.value = edNext; };
+for (const k of ['setSelectionRange', 'setRangeText', 'focus']) editor[k] = (...a) => { edPut(); return HTMLTextAreaElement.prototype[k].apply(editor, a); };
+function edLater(v) { edNext = v; clearTimeout(edNextAt); edNextAt = setTimeout(edPut, 600); }
 const VISUAL_CMDS = new Set(['heading', 'bold', 'italic', 'strike', 'quote', 'ul', 'ol', 'task', 'indent', 'outdent', 'code', 'codeblock', 'link', 'image', 'hr', 'table', 'diagram', 'callout']);
 // The buttons that can do nothing where the caret is.
 const VIS_IDLE = {
@@ -7324,10 +7332,8 @@ const vis = createVisual({
       onContentChanged(null);
       return;
     }
-    if (editor.value !== before) editor.value = before;       // (sections were folded)
     visBase ??= before;
-    editor.setRangeText(r.text, r.start, r.end, 'end');
-    if (editor.value !== after) editor.value = after;
+    edLater(after);
     onContentChanged(null);
   },
   decorate(el) {
@@ -7377,6 +7383,7 @@ function visFollow() {
 }
 // The Markdown is shown again: put what changed into the textarea's undo.
 function visToEditor() {
+  edPut();
   if (visBase === null) return;
   const now = editor.value, was = visBase, top = edScroll.scrollTop;
   visBase = null;

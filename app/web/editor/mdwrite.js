@@ -643,9 +643,7 @@ export function rewrite(source, was, now, opts = {}, html = null) {
 // before block i. null: it can't be written so that everything around it stays what it is; so it is when
 // what stood between two lists goes, which makes them one: replace the lists too then, by the joined one.
 export function replaceBlocks(text, doc, i, n, now, opts = {}) {
-  const o = { style: styleOf(text), ...opts, defs: doc.defs }, bs = doc.blocks, eol = /\r\n/.test(text) ? '\r\n' : '\n';
-  const starts = [0];
-  for (const m of text.matchAll(/\r\n?|\n/g)) starts.push(m.index + m[0].length);
+  const { starts, eol, style } = linesOf(text, doc), o = { style, ...opts, defs: doc.defs }, bs = doc.blocks;
   const lineEnd = l => (l + 1 < starts.length ? starts[l + 1] - (text.slice(0, starts[l + 1]).endsWith('\r\n') ? 2 : 1) : text.length);
   const old = bs.slice(i, i + n);
   if (old.some(b => b.hidden)) return null;
@@ -663,10 +661,45 @@ export function replaceBlocks(text, doc, i, n, now, opts = {}) {
     const p = { ...o, from, style: { ...o.style, flip } };
     let md = old.length ? rewrite(src, was, now, p, html) : written(now, shape(now), p);
     if (md != null && kept.length) md = [md, kept.join('\n')].filter(Boolean).join('\n\n');
+    const alone = md != null && n === 1 && now.length === 1 && within(text, doc, i, md, src, now, start, end, opts);
+    if (alone) return alone;
     const r = md != null && place(text, doc, i, n, md, now, start, end, eol, opts);
     if (r) return r;
   }
   return null;
+}
+// What is known of the text a document was parsed from, kept with it: where its lines start, how they end, its habits.
+const linesIn = new WeakMap();
+function linesOf(text, doc) {
+  let x = linesIn.get(doc);
+  if (!x || x.text !== text) {
+    const starts = [0];
+    for (const m of text.matchAll(/\r\n?|\n/g)) starts.push(m.index + m[0].length);
+    linesIn.set(doc, x = { text, starts, eol: /\r\n/.test(text) ? '\r\n' : '\n', style: styleOf(text) });
+  }
+  return x;
+}
+// Typing changes the text within a block, and nothing else on the page: then only this block is parsed again,
+// however long the page is. So it is when the block has as many lines as before, each with the same marks before
+// its text, and blank lines around it; and when it holds, before and after, nothing that means something
+// elsewhere: a heading (contents, links to it), a footnote, a definition, or a code block that might not end.
+const BEFORE = /^[ \t]*(?:(?:>|(?:[-*+]|\d+[.)]|\[[ xX]\]|#{1,6})(?=[ \t]|$))[ \t]*)*/, FENCED = /^ {0,3}(?:`{3,}|~{3,})/, ELSEWHERE = /\[\^|\[toc\]|^[ >]*\[[^\]]*\]:|`{3}|~{3}/im;
+function within(text, doc, i, md, src, now, start, end, opts) {
+  const b = doc.blocks[i], was = src.split('\n'), next = md.split('\n'), n = was.length, { starts, eol, style } = linesOf(text, doc);
+  if (next.length !== n || b.b - b.a !== n || /<h[1-6]/.test(b.html) || !was.every((l, k) => BEFORE.exec(l)[0] === BEFORE.exec(next[k])[0])) return null;
+  const line = k => text.slice(starts[k], starts[k + 1] ?? text.length).trim();
+  if ((b.a && line(b.a - 1)) || (b.b < starts.length && line(b.b))) return null;
+  if (/^<div class="codeblock"/.test(b.html) && FENCED.test(src)) { if (n < 3 || was[0] !== next[0] || was[n - 1] !== next[n - 1] || !FENCED.test(was[n - 1])) return null; }
+  else if (ELSEWHERE.test(src) || ELSEWHERE.test(md)) return null;
+  const p = MD.parse(md, { ...opts, defs: doc.defs, edit: true, at: b.a }).blocks, x = p[0], tag = /^<\w+(?: class="\w+)?/;
+  if (p.length !== 1 || x.hidden || x.a !== b.a || x.b !== b.b || /<h[1-6]/.test(x.html) || tag.exec(x.html)[0] !== tag.exec(b.html)[0] || shapeOfHtml(x.html) !== shape(now)) return null;
+  const put = eol === '\n' ? md : next.join(eol), blocks = doc.blocks.slice(), made = { ...doc, blocks }, more = put.length - (end - start);
+  blocks[i] = x;
+  const s = starts.slice(0, b.a + 1);
+  for (let k = 0; k < n - 1; k++) s.push(s[b.a + k] + next[k].length + eol.length);
+  for (let k = b.b; k < starts.length; k++) s.push(starts[k] + more);
+  linesIn.set(made, { text: text.slice(0, start) + put + text.slice(end), starts: s, eol, style });
+  return { start, end, text: put, count: 1, doc: made };
 }
 // Many blocks changed at once, each still one block: `now` maps their numbers to their elements. {text, doc},
 // or null if one can't be written so, or the others wouldn't stay what they are.

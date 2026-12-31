@@ -101,7 +101,7 @@ export function createVisual(h) {
   }
   // Footnotes, below everything. Always somewhere to type: a paragraph after a last block that isn't one.
   function ends() {
-    const all = doc.blocks.map(b => b.html).join('').length, notes = doc.html && doc.html.length > all ? doc.html.slice(all) : '';
+    const notes = doc.notes || '';
     if (notes !== tailKey) {
       if (tail) tail.remove();
       tail = null; tailKey = notes;
@@ -438,6 +438,7 @@ export function createVisual(h) {
     if (drawn && composing) return false;
     const next = text.slice(0, r.start) + r.text + text.slice(r.end), was = items, c = drawn && caret();
     if (next !== text) record(r, next, kind);
+    const had = doc.blocks;
     text = next; doc = r.doc;
     const made = drawn ? doc.blocks.slice(i, i + r.count).map(b => draw(b)) : null;
     if (drawn) quiet(() => {
@@ -454,7 +455,7 @@ export function createVisual(h) {
     if (drawn) quiet(() => { ends(); putCaret(c); });
     // Others that show something else now: contents, footnote numbers.
     doc.blocks.forEach((b, k) => {
-      if ((k >= i && k < i + r.count) || dirty.has(items[k].el) || items[k].key === keyOf(b.html)) return;
+      if ((k >= i && k < i + r.count) || b.html === had[k < i ? k : k - r.count + n].html || dirty.has(items[k].el) || items[k].key === keyOf(b.html)) return;
       const x = draw(b);
       quiet(() => items[k].el.replaceWith(x.el));
       items[k] = x;
@@ -465,7 +466,10 @@ export function createVisual(h) {
   /* ---------- Undo ---------- */
   function smallest(a, b) {
     let s = 0, e = 0;
-    const m = Math.min(a.length, b.length);
+    const m = Math.min(a.length, b.length), N = 2048;
+    while (s + N <= m && a.slice(s, s + N) === b.slice(s, s + N)) s += N;             // (much faster than letter by letter)
+    while (s < m && a[s] === b[s]) s++;
+    while (e + N <= m - s && a.slice(a.length - e - N, a.length - e) === b.slice(b.length - e - N, b.length - e)) e += N;
     while (s < m && a[s] === b[s]) s++;
     while (e < m - s && a[a.length - 1 - e] === b[b.length - 1 - e]) e++;
     return { at: s, del: a.slice(s, a.length - e), ins: b.slice(s, b.length - e) };

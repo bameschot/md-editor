@@ -76,4 +76,4 @@ A screen reader is told what is selected and how to open it.
 - **Find and replace** searches the text you see, so `bold words` is found even where only *bold* is bold. Page details aren't searched. Some matches in embedded pages and diagrams can't be replaced from here; a message says how many were left.
 - Folding, **Format document** and the coloured source are only in the Markdown and Split views.
 - Undo goes back through what you did in this view. In the Markdown view, all of that is undone in one step.
-- On pages longer than about 100 KB of text, typing gets slower here than in the Markdown view.
+- Typing stays quick on long pages. You only start to notice the length above about 1 MB of text.

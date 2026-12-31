@@ -152,6 +152,38 @@ class VisualTest(unittest.TestCase):
         self.assertGreater(r["blocks"], 1000)
         self.assertGreater(r["changes"], 2000)
 
+    def test_the_short_way_is_the_same_as_reading_all_of_it(self):
+        """A key within a block parses only that block (within()); what is known of the page is then as after parsing it whole."""
+        hard = ("# T\n\n[toc]\n\npara one two\nthree lines\n\n[ref]: http://x.y\n\nsee [ref] and [^1] foot\n\n- [ ] task one\n- [x] task two\n  more text\n\n"
+                "- [ ] other list\n\n> quote text\n> - in list\n\n```js\nlet code = 1;\n```\n\nTitle here\n===\n\n|abc|def|\n|-|-|\n|one|two|\n\n"
+                "> [!NOTE] Title\n> body text\n\n    indented code\n\n[^1]: note text\n\nlast words\nno blank after\n## Head\n```\nopen code\nmore of it\n")
+        r = self.page.evaluate(r"""pages => {
+          const out = {tried: 0, short: 0, wrong: []}, KEYS = ['x', '*', '#', '[', '`', '|', ':', ' ', '-', '>', '~', '_', ']', '$', '1', '<', '\\', '!', '='];
+          let seed = 7; const rnd = n => { seed = (seed * 48271) % 2147483647; return seed % n; };
+          const known = d => JSON.stringify([d.blocks, d.notes, d.headings, d.defs]);
+          for (const [name, text0] of Object.entries(pages)) {
+            for (const text of name === 'hard' ? [text0, text0.replace(/\n/g, '\r\n')] : [text0]) {
+            const o = {relImg: true, wiki: () => true, embed: t => 'Embedded ' + t}, d = MD.parse(text, {...o, edit: true});
+            for (let i = 0; i < d.blocks.length; i++) for (let k = 0; k < (name === 'hard' ? 120 : 1); k++) {
+              const now = W.elements(d.blocks[i].html), at = now.length ? texts(now[0]).filter(t => t.data.trim() && !t.parentElement.closest('button,.cb-bar,.embed,.toc,.mmd,.wikilink,.fnref')) : [];
+              if (!at.length) continue;
+              const t = at[rnd(at.length)], p = rnd(t.data.length + 1), key = KEYS[rnd(KEYS.length)];
+              t.data = t.data.slice(0, p) + (rnd(5) ? key : '') + t.data.slice(p + (rnd(3) ? 0 : 1));
+              const res = W.replaceBlocks(text, d, i, 1, now, o);
+              out.tried++;
+              if (!res) continue;
+              if (res.doc.headings === d.headings) out.short++;
+              const next = text.slice(0, res.start) + res.text + text.slice(res.end);
+              if (known(res.doc) !== known(MD.parse(next, {...o, edit: true}))) out.wrong.push([name, i, t.data.slice(0, 60)]);
+            }
+            }
+          }
+          return out;
+        }""", {"hard": hard, **{k: v for k, v in pages().items() if len(v) < 30000}})
+        self.assertEqual(r["wrong"][:10], [])
+        self.assertGreater(r["tried"], 2000)
+        self.assertGreater(r["short"], r["tried"] / 3)
+
     # ---------- examples ----------
     def test_the_way_it_was_written_stays(self):
         for md, old, new, want in [

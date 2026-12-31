@@ -895,11 +895,13 @@ export const MD = (() => {
   }
   // A fence's language: the first word of its info string, lower case, braces dropped (```{js}).
   const fenceLang = info => (info.trim().split(/\s+/)[0] || '').toLowerCase().replace(/^\{|\}$/g, '');
+  // opts.at: the document's line that src begins at, to parse one block of it (with opts.defs) as it stands there.
   function parse(src, opts = {}) {
+    const from0 = opts.at || 0;
     // NUL and U+0002 mark places in the HTML while it is made (inl(), [TOC]): never the document's own.
     const lines = src.replace(/[\u0000\u0002]/g, '\ufffd').replace(/\r\n?/g, '\n').split('\n').map(l => l.replace(/^\t+/, t => '    '.repeat(t.length)));
     // Front matter is not shown (its lines are blanked, so data-line numbers stay right).
-    for (let k = frontMatter(lines); k >= 0; k--) lines[k] = '';
+    if (!from0) for (let k = frontMatter(lines); k >= 0; k--) lines[k] = '';
     const names = () => Object.create(null);   // keyed by what the document says: `constructor` is a name like any other
     const ctx = { refs: names(), headings: [], slugs: names(), wiki: opts.wiki, embed: opts.embed, fn: { defs: names(), order: [], refs: names() }, cuts: [], starts: [], nest: 0, edit: !!opts.edit,
       cut: new Set() };                           // lines holding something no block shows: definitions, too many cells
@@ -938,7 +940,7 @@ export const MD = (() => {
         lines[i] = ''; ctx.cut.add(i);
       }
     }
-    let html = blocks(lines, lines.map((_, i) => i), ctx, true);
+    let html = blocks(lines, lines.map((_, i) => i + from0), ctx, true), notes = '';
     // opts.parts: the top-level blocks' HTML one by one as well (the preview patches only those that changed).
     const cuts = ctx.cuts;
     let shown = opts.edit ? cuts.map((c, k) => html.slice(c, k + 1 < cuts.length ? cuts[k + 1] : html.length)) : null;
@@ -953,7 +955,7 @@ export const MD = (() => {
         body = /<\/p>\n?$/.test(body) ? body.replace(/<\/p>\n?$/, ` ${back}</p>\n`) : body + back;
         items += `<li id="fn-${n}">${body}</li>\n`;
       }
-      const notes = `<section class="footnotes" aria-label="Footnotes"><ol>\n${items}</ol></section>\n`;
+      notes = `<section class="footnotes" aria-label="Footnotes"><ol>\n${items}</ol></section>\n`;
       html += notes;
       if (parts) parts.push(notes);
     }
@@ -973,9 +975,9 @@ export const MD = (() => {
       while (b > a + 1 && !lines[b - 1].trim()) b--;
       let hidden = false;
       for (const x of ctx.cut) if (x >= a && x < b) { hidden = true; break; }
-      return { a, b, hidden, html: shown[k] };
+      return { a: a + from0, b: b + from0, hidden, html: shown[k] };
     });
-    return { html, headings: ctx.headings, parts, blocks: at, defs: { refs: ctx.refs, notes: ctx.fn.defs, order: ctx.fn.order } };
+    return { html, notes, headings: ctx.headings, parts, blocks: at, defs: { refs: ctx.refs, notes: ctx.fn.defs, order: ctx.fn.order } };
   }
 
   return { parse, highlight, tokens, safeUrl, isRemote, frontMatter, fences, codeLines, fenceLang, mmNext, mmTokens, wikiTarget, isImgName, cellBars, rowCells, calloutIcons: CALLOUT_ICONS };
