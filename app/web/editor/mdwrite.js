@@ -448,7 +448,7 @@ function writeBlock(b, st, ctx) {
     }
     case 'list': {
       const marks = b.items.map(li => attr(li, 'data-mark') || '');
-      const same = b.ordered && b.items.length > 1 && marks[0] && parseInt(marks[0], 10) === parseInt(marks[1], 10);   // 1. 1. 1.
+      const same = b.ordered && marks[0] && parseInt(marks[0], 10) === parseInt(marks.slice(1).find(Boolean), 10);      // 1. 1. 1. (a new item has no mark)
       const out = [], ctx2 = { li: ctx.mark, tight: !b.loose }, key = JSON.stringify([st, ctx2]);
       b.items.forEach((li, k) => {
         const space = (/ +$/.exec(marks[k] || marks[k - 1] || marks[0] || '') || [' '])[0];
@@ -456,7 +456,7 @@ function writeBlock(b, st, ctx) {
         const body = itemLines(li, key, st, ctx2);
         const lines = body.length ? body : [''];
         if (k && b.loose) out.push('');
-        out.push(...indent([m + (box == null ? '' : box ? '[x] ' : '[ ] ') + lines[0], ...lines.slice(1)], ' '.repeat(m.length)).map(l => (l.trim() ? l : '')));
+        out.push(...indent([m + (box == null ? '' : box ? '[x] ' : '[ ] ') + lines[0], ...lines.slice(1)], ' '.repeat(m.length)));
       });
       return out;
     }

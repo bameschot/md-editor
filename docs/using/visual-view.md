@@ -20,15 +20,18 @@ If you know some Markdown, type it, and it becomes what it means:
 | `-` or `1.` and a space | a list |
 | `[]` and a space | a task |
 | `>` and a space | a quote |
-| `> [!TIP]` and a space, or `NOTE`, `IMPORTANT`, `WARNING`, `CAUTION` | a callout |
+| `> [!TIP]` and a space, or `NOTE`, `IMPORTANT`, `WARNING`, `CAUTION` | a callout; inside a callout, one within it |
 | ```` ``` ```` and Enter, with a language if you like | a code block |
 | ```` ```mermaid ```` | a diagram, of the type you pick from the list |
 | `---` and Enter | a divider |
-| `**bold**`, `*italic*`, `~~struck~~`, `==marked==`, `` `code` `` | that formatting |
+| `[toc]` and Enter | a table of contents |
+| `![[Page]]` and Enter | that page, shown in this one |
+| `[^1]`, if the page has that footnote | a mark that points to it |
+| `**bold**`, `*italic*`, `***both***`, `~~struck~~`, `==marked==`, `` `code` `` | that formatting |
 
 Not what you meant? **Backspace** or **Ctrl+Z** right after it gives back what you typed.
 
-**Links:** Ctrl+K makes one. With the caret in a link, a small bar opens, changes or removes it. Ctrl-click follows it.
+**Links:** Ctrl+K makes one, and so does pasting an address over text. An address you type or paste in the text becomes a link by itself. With the caret in a link, a small bar opens, changes or removes it. Ctrl-click follows it.
 
 ## Lists, quotes and code
 

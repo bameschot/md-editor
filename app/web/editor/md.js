@@ -798,7 +798,7 @@ export const MD = (() => {
     const startLine = i;
     while (i < n) {
       const l = lines[i];
-      if (!l.trim()) { if (cur) { cur.lines.push(''); cur.lns.push(lns[i]); } prevBlank = true; i++; continue; }
+      if (!l.trim()) { if (cur) { cur.lines.push(l.slice(cur.contentIndent)); cur.lns.push(lns[i]); } prevBlank = true; i++; continue; }
       const m = l.match(RE.list);
       const ind = l.match(/^ */)[0].length;
       if (cur && (ind >= cur.contentIndent || (m && ind > cur.markerIndent))) {
@@ -910,7 +910,7 @@ export const MD = (() => {
     let fence = null;
     for (let i = 0; i < lines.length; i++) {
       const l = lines[i];
-      const f = l.match(/^ {0,3}(`{3,}|~{3,})/);
+      const f = l.match(/^ {0,3}(`{3,}(?!.*`)|~{3,})/);
       if (f) {
         if (!fence) fence = f[1];
         else if (f[1][0] === fence[0] && f[1].length >= fence.length && /^ {0,3}[`~]+[ \t]*$/.test(l)) fence = null;

@@ -172,20 +172,25 @@ export function structure(root) {
   function indent(li) {
     const p = li.previousElementSibling;
     if (!p) return false;
+    renumber(li);
     const list = li.parentNode, z = p.lastElementChild;
     if (isList(z) && !isFixed(z) && z.tagName === list.tagName) z.append(li);
     else { const s = shell(list); s.append(li); p.append(s); }
     for (const l of [list, li.parentNode]) l.classList.toggle('tasks', !!l.querySelector(':scope > .task'));
     return true;
   }
-  // Out of the list it is nested in, to stand after the item that held it. The items after it become its own.
+  // The number an item had says nothing where it goes; how its list writes numbers (`1)`) does.
+  function renumber(li) { if (li.dataset.mark) li.dataset.mark = li.dataset.mark.replace(/^\d+/, ''); }
+  // Out of the list it is nested in, to stand after the item that held it. What comes after it in there becomes its own.
   function outdent(li) {
     const list = li.parentNode, outer = list.parentNode;
     if (outer.tagName !== 'LI') return false;
-    const after = [];
+    const after = [], below = [];
     for (let x = li.nextElementSibling; x; x = x.nextElementSibling) after.push(x);
+    for (let x = list.nextElementSibling; x; x = x.nextElementSibling) below.push(x);
     if (after.length) { const s = shell(list); s.append(...after); li.append(s); fuse(s); }
-    if (outer.parentNode.tagName !== list.tagName) li.removeAttribute('data-mark');
+    li.append(...below);
+    if (outer.parentNode.tagName !== list.tagName) li.removeAttribute('data-mark'); else renumber(li);
     outer.after(li);
     prune(list);
     fuse(li.parentNode);
@@ -201,6 +206,9 @@ export function structure(root) {
       const s = shell(list);
       if (list.tagName === 'OL') s.setAttribute('start', (+list.getAttribute('start') || 1) + k);
       s.append(...after); list.after(s);
+      // (its own items go on with the ones after it)
+      const z = nodes[nodes.length - 1];
+      if (isList(z) && !isFixed(z) && z.tagName === s.tagName) { if (s.hasAttribute('start')) z.setAttribute('start', s.getAttribute('start')); z.append(...s.children); s.remove(); z.classList.toggle('tasks', !!z.querySelector(':scope > .task')); }
     }
     list.after(...nodes);
     li.remove(); prune(list);

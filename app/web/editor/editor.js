@@ -3566,6 +3566,8 @@ function pastedMdSource(md, plain) {
 function looksMd(plain) {
   const lines = plain.split(/\r?\n/);
   let strong = 0, weak = 0;
+  if (/^!?\[[^[\]\n]*\]\([^\s()]+(?: "[^"\n]*")?\)$/.test(plain.trim())) return true;                    // a link or picture
+  if (lines.some((l, i) => i && lines[i - 1].includes('|') && l.includes('|') && /^ {0,3}\|?(?: *:?-+:? *\|)* *(?::?-+:? *)?$/.test(l) && /-/.test(l))) return true;      // a table
   for (const l of lines) {
     if (/^ {0,3}(#{1,6} \S|```|~~~|---\s*$|\|? *:?-{3,}:? *\|)/.test(l)) strong++;
     else if (/^\s*([-*+] (\[[ xX]\] )?\S|\d+[.)] \S|> ?\S)/.test(l) || /\*\*\S[^*]*\*\*|\[[^\]\n]+\]\([^)\s]+\)|\[\[[^\]\n]+\]\]/.test(l)) weak++;
@@ -7293,7 +7295,13 @@ const visualEl = $('#visual'), visualPane = $('#visualPane'), visualLink = $('#v
 let visBase = null;          // the text from before the changes the textarea's undo doesn't know yet
 let visReplay = false, visDoc = null;
 const VISUAL_CMDS = new Set(['heading', 'bold', 'italic', 'strike', 'quote', 'ul', 'ol', 'task', 'indent', 'outdent', 'code', 'codeblock', 'link', 'image', 'hr', 'table', 'diagram', 'callout']);
-const NOT_IN_CELL = ['heading', 'ul', 'ol', 'task', 'codeblock', 'table', 'diagram', 'callout'];
+// The buttons that can do nothing where the caret is.
+const VIS_IDLE = {
+  table: ['heading', 'ul', 'ol', 'task', 'codeblock', 'table', 'diagram'],
+  codeblock: ['heading', 'bold', 'italic', 'strike', 'code', 'link', 'ul', 'ol', 'task', 'image', 'diagram'],
+  title: ['heading', 'ul', 'ol', 'task', 'indent', 'outdent', 'codeblock', 'image', 'diagram'],
+  part: ['heading', 'bold', 'italic', 'strike', 'code', 'link', 'quote', 'callout', 'ul', 'ol', 'task', 'indent', 'outdent', 'codeblock'],
+};
 function copyCode(code, btn) {
   const done = () => { btn.textContent = 'Copied'; setTimeout(() => (btn.textContent = 'Copy'), 1400); };
   if (navigator.clipboard) navigator.clipboard.writeText(code).then(done, () => toast('Could not copy to the clipboard.'));
@@ -7437,7 +7445,8 @@ function visState() {
   $('#toolbar [data-cmd="quote"]').setAttribute('aria-pressed', String(s.quote));
   $('#toolbar [data-cmd="callout"]').setAttribute('aria-pressed', String(!!s.callout));
   $('#toolbar [data-cmd="codeblock"]').setAttribute('aria-pressed', String(s.block === 'codeblock'));
-  for (const k of NOT_IN_CELL) $(`#toolbar [data-cmd="${k}"]`).disabled = !!s.table;
+  const idle = s.part ? VIS_IDLE.part : s.wide && !s.table ? [] : [...(VIS_IDLE[s.block] || []), ...(s.block && !s.list && s.block !== 'codeblock' ? ['indent', 'outdent'] : [])];
+  for (const k of VISUAL_CMDS) $(`#toolbar [data-cmd="${k}"]`).disabled = idle.includes(k);
   visTableFor(s.table);
   visAskFor(s.ask);
   const a = s.link;

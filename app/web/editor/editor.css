@@ -690,6 +690,7 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 .md .codeblock{position:relative;background:var(--code-bg);border:1px solid var(--border);border-radius:10px}
 .md .codeblock pre{margin:0;padding:14px 16px;overflow-x:auto;font:13.5px/1.6 var(--font-mono);font-variant-ligatures:none;tab-size:4;scrollbar-width:thin}
 .md .codeblock code{background:none;border:0;padding:0;font:inherit;border-radius:0}
+.cb-bar,.mmd-bar{user-select:none;-webkit-user-select:none}
 .cb-bar{position:absolute;top:6px;right:8px;display:flex;align-items:center;gap:8px;font:500 11px/1 var(--font-ui);color:var(--faint)}
 .cb-lang{text-transform:lowercase;transition:opacity .12s}
 .cb-copy{height:24px;padding:0 8px;border-radius:6px;background:var(--panel);border:1px solid var(--border);color:var(--muted);opacity:0;transition:opacity .12s}

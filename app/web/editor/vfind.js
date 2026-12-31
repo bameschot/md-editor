@@ -55,7 +55,8 @@ export function finder(v) {
     for (const b of root.children) {
       if (b === tail) { for (const li of b.querySelectorAll('.footnotes > ol > li')) readPart(li, out); continue; }
       for (const u of S.unitsIn(b)) {
-        if (!isFixed(u)) out.push(read(u)); else if (!u.matches('hr,.toc')) readPart(u, out);
+        if (!isFixed(u)) { if (S.kind(u) !== 'title' || S.isOwnTitle(u.closest('.callout'))) out.push(read(u)); }      // (`Tip` is no text, but what kind it is)
+        else if (!u.matches('hr,.toc')) readPart(u, out);
       }
     }
     return out;

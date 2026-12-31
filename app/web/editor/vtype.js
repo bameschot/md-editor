@@ -17,10 +17,13 @@ export function lineRule(line) {
   let m;
   if ((m = /^(?:`{3,}|~{3,})\s*([\w+#.-]*)\s*$/.exec(line))) return { cmd: 'codeblock', arg: m[1] };
   if (/^(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) return { cmd: 'hr' };
+  if (/^\[toc\]\s*$/i.test(line)) return { cmd: 'markdown', arg: '[TOC]' };
+  if (/^!\[\[[^[\]|\n]+(?:\|[^[\]\n]*)?\]\]\s*$/.test(line)) return { cmd: 'markdown', arg: line.trim() };          // a page shown in this one
   if ((m = /^\[!(note|tip|important|warning|caution)\]\s*$/i.exec(line))) return { cmd: 'callout', arg: m[1].toLowerCase() };
   return null;
 }
 const MARKS = [
+  [/(^|[^*\\])(\*\*\*)([^\s*](?:[^*]*[^\s*])?)\*\*\*$/, 'both'],
   [/(^|[^*\\])(\*\*)([^\s*](?:[^*]*[^\s*])?)\*\*$/, 'bold'],
   [/(^|[^\w\\])(__)([^\s_](?:[^_]*[^\s_])?)__$/, 'bold'],
   [/(^|[^*\\])(\*)([^\s*](?:[^*]*[^\s*])?)\*$/, 'italic'],
@@ -30,15 +33,19 @@ const MARKS = [
   [/(^|[^`\\])(`)([^`]*[^`\s][^`]*)`$/, 'code'],
 ];
 // What just ended before the caret: {from, to, kind, …} in characters of the line.
+// Whether an address names a place: `www.x.org`, `http://localhost:8000`, not only `www.`.
+export const SITE = /^https?:\/\/[\p{L}\p{N}]|[^./:]\./iu;
 export function inlineRule(before) {
   const z = before.slice(-1), to = before.length;
   let m;
   if (z !== '`' && /^[^`]*(?:`[^`]*`[^`]*)*`[^\s`][^`]*$/.test(before)) return null;       // code begun, not ended yet
   if (z === ')' && (m = /(!?)\[([^[\]\n]*)\]\(([^()\s]+(?:\([^()\s]*\)[^()\s]*)*)\)$/.exec(before)) && (m[2].trim() || m[1])) return { from: m.index, to, kind: m[1] ? 'image' : 'link', text: m[2], href: m[3] };
   if (z === ']' && (m = /\[\[([^[\]|\n]+)(?:\|([^[\]\n]+))?\]\]$/.exec(before)) && before[m.index - 1] !== '!') return { from: m.index, to, kind: 'wiki', page: m[1].trim(), text: (m[2] || '').trim() };
+  if (z === ']' && (m = /\[\^([^\]\s]+)\]$/.exec(before))) return { from: m.index, to, kind: 'note', id: m[1] };
+  if (z === '>' && (m = /<https?:\/\/[^\s<>]+>$/i.exec(before))) return { from: m.index, to, kind: 'address' };
   if (/\s/.test(z)) {
     if ((m = /(^|[\s(])(#[\p{L}\p{N}_](?:[\p{L}\p{N}_/-]*[\p{L}\p{N}_])?)\s$/u.exec(before)) && !/^#\d+$/.test(m[2])) return { from: m.index + m[1].length, to: to - 1, kind: 'tag', text: m[2] };
-    if ((m = /(^|[\s(])((?:https?:\/\/|www\.)[^\s<>()"'|\\]*[^\s<>()"'|\\.,:;!?\]*_~&])[.,:;!?)]*\s$/i.exec(before)) && /[^./:]\./.test(m[2])) return { from: m.index + m[1].length, to: m.index + m[1].length + m[2].length, kind: 'url', text: m[2] };
+    if ((m = /(^|[\s(])((?:https?:\/\/|www\.)[^\s<>()"'|\\]*[^\s<>()"'|\\.,:;!?\]*_~&])[.,:;!?)]*\s$/i.exec(before)) && SITE.test(m[2])) return { from: m.index + m[1].length, to: m.index + m[1].length + m[2].length, kind: 'url', text: m[2] };
     return null;
   }
   for (const [re, kind] of MARKS) if ((m = re.exec(before))) return { from: m.index + m[1].length, to, kind, size: m[2].length };
