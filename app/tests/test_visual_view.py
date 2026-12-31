@@ -20,7 +20,7 @@ from app.tools import build_standalone as bs
 try:
     from playwright.sync_api import expect, sync_playwright
 except ImportError:  # pragma: no cover
-    sync_playwright = None
+    expect = sync_playwright = None
 
 BROWSER = os.environ.get("DE_BROWSER", "chromium")
 SEED, STEPS = int(os.environ.get("DE_SEED", 7)), int(os.environ.get("DE_STEPS", 150))     # of the random edits
