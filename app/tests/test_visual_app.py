@@ -113,6 +113,34 @@ class VisualAppTest(Cases, unittest.TestCase):
         self.type("x")                                            # typed while the bar is open
         self.count("4 of 38")
 
+    def test_a_long_search_waits_for_a_pause(self):
+        """Thousands of matches aren't looked for with every key, but what uses them never sees old ones."""
+        self.write("top\n\n" + "".join(f"## H{i}\n\n{'a cat ' * 40}\n\n" for i in range(60)) + "cat end\n")
+        self.find("cat")
+        self.count("1 of 2401")
+        # As if it took long, however fast this computer is; the clock of the wait is held.
+        slow = """() => { const v = window.now0 ||= performance.now.bind(performance); let n = 0; performance.now = () => v() + 100 * n++;
+          const st = window.st0 ||= window.setTimeout; window.held = []; window.setTimeout = (f, ms, ...a) => (ms === 250 ? (held.push(f), 0x7ffffff) : st(f, ms, ...a)); }"""
+        type_ = "t => { getSelection().setPosition(document.querySelector('#visual p').firstChild, 3); document.querySelector('#visual').focus(); document.execCommand('insertText', false, t); }"
+        self.page.evaluate(slow)
+        self.page.locator("#findInput").fill("cat ")
+        self.page.locator("#findInput").fill("cat")
+        self.count("1 of 2401")
+        self.page.evaluate(type_, " cat")
+        self.page.wait_for_timeout(80)
+        self.count("1 of 2401")
+        self.assertTrue(self.page.evaluate("held.length > 0"))
+        self.page.evaluate("held.pop()()")
+        self.count("2 of 2402")
+        self.page.evaluate(type_, " cat")                         # replaced before the pause: all, the new ones too
+        self.page.wait_for_timeout(80)
+        self.count("2 of 2402")
+        self.page.locator("#findReplToggle").click()
+        self.page.locator("#replInput").fill("dog")
+        self.page.locator("#replAll").click()
+        self.assertNotIn("cat", self.md())
+        self.assertTrue(self.md().startswith("top dog dog\n"), self.md()[:40])
+
     def test_find_where_the_view_changes(self):
         self.write("a *cat*\n\ncat\n")
         self.find("cat")

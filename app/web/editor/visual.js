@@ -20,7 +20,7 @@
    Empty paragraphs aren't in the Markdown: they stay on the page until something is typed or the
    block is drawn again. */
 import { MD } from './md.js';
-import { elements, editable, replaceBlocks, replaceEach, shape, write as markdown, styleOf, HOLDER } from './mdwrite.js';
+import { elements, elementsOf, editable, replaceBlocks, replaceEach, shape, write as markdown, styleOf, HOLDER } from './mdwrite.js';
 import { structure, isBox, isEl, isText, isFixed, TEXT } from './vstruct.js';
 import { tables } from './vtable.js';
 import { finder } from './vfind.js';
@@ -370,7 +370,7 @@ export function createVisual(h) {
   // Lists as the source has them now: with blank lines between the items, or not.
   function alike(el, html) {
     if (!isBox(el) || !/<[uo]l/.test(html)) return;
-    const q = 'ul,ol', now = e => [...(e.matches(q) ? [e] : []), ...e.querySelectorAll(q)], a = now(el), b = now(elements(html)[0]);
+    const q = 'ul,ol', now = e => [...(e.matches(q) ? [e] : []), ...e.querySelectorAll(q)], a = now(el), b = now(elementsOf(html)[0]);
     if (a.length !== b.length) return;
     a.forEach((x, k) => {
       x.classList.toggle('loose', b[k].classList.contains('loose'));
@@ -400,7 +400,7 @@ export function createVisual(h) {
   const NBSP = /\u00a0/g;
   function plain(els, i, n) {
     const were = doc.blocks.slice(i, i + n), hard = els.some(e => e.textContent.includes('\u00a0')) && !were.some(b => b.html.includes('\u00a0'));
-    const old = were.length === 1 && els.length === 1 && els[0].tagName !== 'DIV' ? elements(were[0].html)[0].textContent : '', wraps = old.trim().includes('\n') && old.length < BIG_CODE;
+    const old = were.length === 1 && els.length === 1 && els[0].tagName !== 'DIV' ? elementsOf(were[0].html)[0].textContent : '', wraps = old.trim().includes('\n') && old.length < BIG_CODE;
     if (!hard && !wraps) return els;
     const texts = c => { const out = [], w = D.createTreeWalker(c, 4); while (w.nextNode()) out.push(w.currentNode); return out; };
     const copies = els.map(e => e.cloneNode(true));

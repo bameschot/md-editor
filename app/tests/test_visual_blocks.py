@@ -87,6 +87,10 @@ class VisualBlocksTest(Cases, unittest.TestCase):
             ("a task of an item", "- a\n- b\n", [("caret", "b", 0), ("tool", "task")], "- a\n- [ ] b\n"),
             ("ticked by key", "- [ ] a\n- [ ] b\n", [("caret", "b", 0), ("keys", "ControlOrMeta+Enter")], "- [ ] a\n- [x] b\n"),
             ("ticked by click", "> - [ ] a\n> - [x] b\n", [("click", "input >> nth=1")], "> - [ ] a\n> - [ ] b\n"),
+            # (what a list's items say is remembered by their HTML, which doesn't tell what is ticked)
+            ("ticked, alike", "- [ ] a\n- [ ] a\n- [ ] a\n", [("click", "input >> nth=1"), ("click", "input >> nth=2"), ("click", "input >> nth=1")], "- [ ] a\n- [ ] a\n- [x] a\n"),
+            ("ticked further in", "- a\n  - [ ] b\n- a\n  - [ ] b\n- [x] c\n  - [ ] b\n", [("click", "input >> nth=1"), ("click", "input >> nth=3"), ("caret", "c", 1), ("type", "d")], "- a\n  - [ ] b\n- a\n  - [x] b\n- [x] cd\n  - [x] b\n"),
+            ("… and back", "- a\n  - [ ] b\n", [("click", "input"), ("caret", "b", 1), ("type", "c"), ("click", "input")], "- a\n  - [ ] bc\n"),
         )
 
     # ---------- quotes, callouts, code ----------

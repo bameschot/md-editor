@@ -386,7 +386,16 @@ export const MD = (() => {
     else out = tokens(line, 'mermaidFlat');
     return out.filter(t => t[1]);
   }
+  // (long code is coloured again at every key anywhere in the page: the last ones are kept)
+  const coloured = new Map();
   function highlight(code, name) {
+    if (code.length < 400) return colour(code, name);
+    const key = name + '\n' + code, had = coloured.get(key), html = had ?? colour(code, name);
+    coloured.delete(key); coloured.set(key, html);
+    if (coloured.size > 60) coloured.delete(coloured.keys().next().value);
+    return html;
+  }
+  function colour(code, name) {
     return tokens(code, name).map(([c, t]) => (c ? `<span class="hl-${c}">${esc(t)}</span>` : esc(t))).join('');
   }
 

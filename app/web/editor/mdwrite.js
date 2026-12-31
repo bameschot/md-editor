@@ -225,6 +225,22 @@ function cellMemo(make) {
 const cellShape = cellMemo(c => shapeInline(tokensOf(c.childNodes), true));
 const cellText = cellMemo((c, st) => writeInline([...c.childNodes], { ...st, line: true, cell: true }));
 const styleKey = st => `${st.em}${st.br}${st.all ? 1 : 0} `;
+// The same for a list's items. (Whether a box is ticked isn't in their HTML: an item with boxes further in is looked at each time.)
+function itemMemo(make) {
+  let now = new Map(), old = new Map();
+  return (li, kind = '', ...a) => {
+    const html = li.innerHTML, box = html.indexOf('<input');
+    if (box >= 0 && (checked(li) == null || html.includes('<input', box + 1))) return make(li, ...a);
+    const key = kind + html;
+    let v = now.get(key) ?? old.get(key);
+    if (v === undefined) v = make(li, ...a);
+    if (now.size >= CELLS) { old = now; now = new Map(); }
+    now.set(key, v);
+    return v;
+  };
+}
+const itemShape = itemMemo(li => shapes(kids(li)));
+const itemLines = itemMemo((li, st, ctx) => writeBlocks(kids(li), st, ctx));
 function shapeOf(b) {
   const line = (nodes, cell) => shapeInline(tokensOf(nodes), cell);
   switch (b.kind) {
@@ -232,7 +248,7 @@ function shapeOf(b) {
     case 'heading': return ['h' + b.level, shapeInline(tokensOf(inlineOf(b)), true, true)];
     case 'p': return ['p', line(inlineOf(b))];
     // (Not whether a list is loose: that follows from the blank lines its items need, so a change may alter it.)
-    case 'list': return [b.ordered ? 'ol' : 'ul', b.ordered ? b.start : 0, b.items.map(li => [checked(li), shapes(kids(li))])];
+    case 'list': return [b.ordered ? 'ol' : 'ul', b.ordered ? b.start : 0, b.items.map(li => [checked(li), itemShape(li)])];
     case 'dl': return ['dl', b.items.map(x => [x.tagName, line([...x.childNodes])])];
     case 'quote': return ['quote', shapes(kids(b.el))];
     case 'callout': { const own = b.title ? line([...b.title.childNodes], true) : [];       // (without one of its own it shows its type)
@@ -243,7 +259,7 @@ function shapeOf(b) {
   }
 }
 const typeName = t => t[0].toUpperCase() + t.slice(1);
-const checked = li => { const c = [...li.children].find(x => x.tagName === 'INPUT'); return c ? c.checked : null; };
+const checked = li => { for (let c = li.firstElementChild; c; c = c.nextElementSibling) if (c.tagName === 'INPUT') return c.checked; return null; };
 // Without empty paragraphs, which can't be written; definition lists in a row are one.
 function shapes(list) {
   const out = [];
@@ -329,35 +345,38 @@ function autolink(t, prev, next, st) {
 const DELIM = { strong: '**', del: '~~', mark: '==' };
 function writeTokens(ts, st) {
   const text = t => (t ? { text: t.v, code: '`', br: ' ', link: '[', img: '!', wiki: '[', fn: '[', tag: '#', open: '*', close: '*' }[t.t] : '');
-  let out = '';
+  const out = [], shut = new Map();
+  let last = '';                                // the last character written (reading it off a long text that still grows is slow)
+  const add = s => { if (s) { out.push(s); last = s[s.length - 1]; } };
+  ts.forEach((t, i) => { if (t.t === 'close' && !shut.has(t.k)) shut.set(t.k, i); });
   // `*` beside another `*` can be read two ways, `_` there cannot; but `_` only works between non-letters.
   const em = {};
   ts.forEach((t, i) => {
     if (t.t !== 'open' || t.m !== 'em') return;
-    const j = ts.findIndex(x => x.t === 'close' && x.k === t.k), strong = x => !!x && (x.t === 'open' || x.t === 'close') && x.m === 'strong';
+    const j = shut.get(t.k) ?? -1, strong = x => !!x && (x.t === 'open' || x.t === 'close') && x.m === 'strong';
     const whole = (strong(ts[i - 1]) && strong(ts[j + 1])) || (strong(ts[i + 1]) && strong(ts[j - 1]) && ts[i + 1].k === ts[j - 1].k);
     const crowded = !whole && [ts[i - 1], ts[i + 1], ts[j - 1], ts[j + 1]].some(x => strong(x) || (x && x.t !== 'text' && x.m === 'em'));
     const free = !WORD.test(text(ts[i - 1]).slice(-1)) && !WORD.test(text(ts[j + 1])[0] || '');
     em[t.k] = free && (crowded || st.em === '_') ? '_' : '*';
   });
   ts.forEach((t, i) => {
-    if (!st.line && !st.link && (t.t === 'link' || t.t === 'wiki') && (!out || out.endsWith('\n'))) out += LINK;
-    const prev = out.slice(-1).replace(/[\n\u0002]/, ''), next = text(ts[i + 1])[0] || '';
+    if (!st.line && !st.link && (t.t === 'link' || t.t === 'wiki') && (!last || last === '\n')) add(LINK);
+    const prev = last.replace(/[\n\u0002]/, ''), next = text(ts[i + 1])[0] || '';
     // (two spaces before a line's end would make it a line break)
-    if (t.t === 'text') out += escText(t.v.replace(/[ \t]*\n[ \t\n]*/g, st.line ? ' ' : '\n'), prev, next, st);
-    else if (t.t === 'br') out += st.line ? ' ' : st.br + '\n';
-    else if (t.t === 'open' || t.t === 'close') out += t.m === 'em' ? em[t.k] : DELIM[t.m];
-    else if (t.t === 'code') out += codeSpan(t.v, st);
-    else if (t.t === 'img') out += image(t, st);
-    else if (t.t === 'fn') out += `[^${t.v}]`;
+    if (t.t === 'text') add(escText(t.v.replace(/[ \t]*\n[ \t\n]*/g, st.line ? ' ' : '\n'), prev, next, st));
+    else if (t.t === 'br') add(st.line ? ' ' : st.br + '\n');
+    else if (t.t === 'open' || t.t === 'close') add(t.m === 'em' ? em[t.k] : DELIM[t.m]);
+    else if (t.t === 'code') add(codeSpan(t.v, st));
+    else if (t.t === 'img') add(image(t, st));
+    else if (t.t === 'fn') add(`[^${t.v}]`);
     else if (t.t === 'wiki') {
       const to = t.title + (t.head ? '#' + t.head : '');
-      out += inCell(t.show.trim() === wikiShown(t) ? `[[${to}]]` : `[[${to}|${t.show.trim()}]]`, st);
+      add(inCell(t.show.trim() === wikiShown(t) ? `[[${to}]]` : `[[${to}|${t.show.trim()}]]`, st));
     }
-    else if (t.t === 'tag') out += /^#[\p{L}\p{N}_](?:[\p{L}\p{N}_/-]*[\p{L}\p{N}_])?$/u.test(t.v) && /^$|[\s(]/.test(prev) ? t.v : escText(t.v, prev, next, st);
-    else if (t.t === 'link') out += autolink(t, prev, text(ts[i + 1]), st) ?? (t.in.length ? `[${writeTokens(t.in, { ...st, link: true })}]${dest(t.href, t.title, st)}` : '');
+    else if (t.t === 'tag') add(/^#[\p{L}\p{N}_](?:[\p{L}\p{N}_/-]*[\p{L}\p{N}_])?$/u.test(t.v) && /^$|[\s(]/.test(prev) ? t.v : escText(t.v, prev, next, st));
+    else if (t.t === 'link') add(autolink(t, prev, text(ts[i + 1]), st) ?? (t.in.length ? `[${writeTokens(t.in, { ...st, link: true })}]${dest(t.href, t.title, st)}` : ''));
   });
-  return out;
+  return out.join('');
 }
 function writeInline(nodes, st) {
   const s = writeTokens(trimEnds(tokensOf(nodes)), st);
@@ -430,11 +449,11 @@ function writeBlock(b, st, ctx) {
     case 'list': {
       const marks = b.items.map(li => attr(li, 'data-mark') || '');
       const same = b.ordered && b.items.length > 1 && marks[0] && parseInt(marks[0], 10) === parseInt(marks[1], 10);   // 1. 1. 1.
-      const out = [];
+      const out = [], ctx2 = { li: ctx.mark, tight: !b.loose }, key = JSON.stringify([st, ctx2]);
       b.items.forEach((li, k) => {
         const space = (/ +$/.exec(marks[k] || marks[k - 1] || marks[0] || '') || [' '])[0];
         const m = (b.ordered ? `${same ? b.start : b.start + k}` : '') + ctx.mark + space, box = checked(li);
-        const body = writeBlocks(kids(li), st, { li: ctx.mark, tight: !b.loose });
+        const body = itemLines(li, key, st, ctx2);
         const lines = body.length ? body : [''];
         if (k && b.loose) out.push('');
         out.push(...indent([m + (box == null ? '' : box ? '[x] ' : '[ ] ') + lines[0], ...lines.slice(1)], ' '.repeat(m.length)).map(l => (l.trim() ? l : '')));
@@ -484,7 +503,10 @@ function remember(make) {
     return v;
   };
 }
-const shapes1 = remember(html => shape(elements(html))), writes1 = remember((els, style) => write(els, style));
+// … and their elements, which nobody may change.
+const seen1 = remember(html => elements(html));
+export const elementsOf = html => seen1(html, html);
+const shapes1 = remember(html => shape(elementsOf(html))), writes1 = remember((els, style) => write(els, style));
 const shapeOfHtml = html => shapes1(html.replace(/ data-(?:line|ln)="\d+"/g, ''), html);
 // Markdown for the elements that shows exactly what they show, or null.
 function written(els, want, opts) {
@@ -630,7 +652,7 @@ export function replaceBlocks(text, doc, i, n, now, opts = {}) {
   const from = old.length ? old[0].a : i < bs.length ? bs[i].a : -1, to = old.length ? old[old.length - 1].b : from;
   const start = from < 0 ? text.length : starts[from], end = old.length ? lineEnd(to - 1) : start;
   let src = text.slice(start, end).replace(/\r\n?/g, '\n');
-  const html = old.map(b => b.html).join(''), was = elements(html);
+  const html = old.map(b => b.html).join(''), was = elementsOf(html);
   // What stands between the blocks and isn't shown (definitions of links and notes) stays, after them.
   const ls = src.split('\n'), kept = [];
   for (let k = 1; k < old.length; k++) for (let l = old[k - 1].b - from; l < old[k].a - from; l++) if (ls[l].trim()) { kept.push(ls[l]); ls[l] = ''; }

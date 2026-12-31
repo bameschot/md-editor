@@ -13,6 +13,13 @@ import { exportPage as exportPageOf, navList } from './htmlexport.js';
 import { makeZip } from './zip.js';
 import { createVisual } from './visual.js';
 import { createPart, createDetails } from './vpanels.js';
+// Used by those above only: named here so the browser fetches them along with those, not after reading them.
+import './mdwrite.js';
+import './vstruct.js';
+import './vtable.js';
+import './vfind.js';
+import './vtype.js';
+import './frontmatter.js';
 
 // Start-up record the ⋯ menu's diagnostics read. The standalone app's boot.js fills it in (its service
 // worker and the install prompt), as md-editor's inline script did; the server has neither.
@@ -6160,6 +6167,7 @@ function showFind(withReplace) {
 }
 function closeFind(focusEditor = true) {
   if (!find.open) return;
+  visFindLate();
   const m = find.matches[find.cur];
   find.open = false; find.matches = []; find.cur = -1; find.text = null;
   findEl.hidden = true;
@@ -6181,6 +6189,7 @@ function setReplace(on) {
   if (find.open) findPlace();
 }
 function stepFind(dir) {
+  visFindLate();
   const n = find.matches.length;
   if (!n) return;
   const cur = find.matches[find.cur];
@@ -6208,6 +6217,7 @@ function stepFind(dir) {
   renderEditorHL(); renderFindCount(); revealMatch();
 }
 function replaceOne() {
+  visFindLate();
   const m = find.matches[find.cur];
   if (!m) return;
   if (effView() === 'visual') { visReplace(m); return; }
@@ -6218,6 +6228,7 @@ function replaceOne() {
   if (back && back !== editor && findEl.contains(back)) back.focus({ preventScroll: true });
 }
 function replaceAll() {
+  visFindLate();
   const ms = find.matches;
   if (!ms.length) return;
   if (effView() === 'visual') { visReplace(null); return; }
@@ -6261,8 +6272,15 @@ $('#replOne').addEventListener('click', replaceOne);
 $('#replAll').addEventListener('click', replaceAll);
 /* In the Visual view the page is searched as it is read (vfind.js). find.matches are its matches then, and
    find.pos is where the current one is looked for: a Range (the caret), or a place {i: piece of text, s}. */
-const visFindSee = new MutationObserver(() => { if (!visFindRaf && effView() === 'visual') visFindRaf = requestAnimationFrame(() => { visFindRaf = 0; visFind(true); }); });
-let visFindRaf = 0;
+const visFindSee = new MutationObserver(() => {
+  if (effView() !== 'visual') return;
+  if (visFindTook > 4) { clearTimeout(visFindTimer); visFindTimer = setTimeout(visFindLate, 250); return; }
+  visFindRaf ||= requestAnimationFrame(visFindLate);
+});
+// A search that takes long (a long page, thousands of matches) waits for a pause in the typing. What uses the
+// matches before that asks for them first: visFindLate().
+let visFindRaf = 0, visFindTimer = 0, visFindTook = 0;
+function visFindLate() { if (visFindRaf || visFindTimer) visFind(true); }
 // The bar stands over the page, which is the pane that scrolls: beside it then.
 // The page keeps room for it at its top, so its first lines can be seen too.
 function findPlace() {
@@ -6284,6 +6302,8 @@ function visFindShow() {
 function visFind(keep) {
   const visual = effView() === 'visual', on = visual && (find.open || hlTerms.length > 0);
   visFindSee.disconnect();
+  cancelAnimationFrame(visFindRaf); clearTimeout(visFindTimer); visFindRaf = visFindTimer = 0;
+  const began = performance.now();
   if (!visual && !find.open) { vis.find.paint([], null, []); return; }
   if (on) visFindSee.observe(visualEl, { childList: true, characterData: true, subtree: true });
   if (visual && find.open) {
@@ -6296,6 +6316,7 @@ function visFind(keep) {
     if (ms.length) find.pos = { i: ms[i].i, s: ms[i].s };
   }
   visFindShow();
+  visFindTook = performance.now() - began;
 }
 // The current match replaced, or all of them (null).
 function visReplace(m) {

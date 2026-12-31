@@ -35,6 +35,7 @@ function inline(s) {
 // {end, fields: [{key, a, b, form, v, note, plain}]}, or null when the text has none. a … b: the field's lines;
 // form: 'one' (a value), 'text' (over several lines), 'list' ([a, b]), 'items' (- a); v: a string or strings.
 export function readFields(text) {
+  if (!text.startsWith('---')) return null;     // (asked with every key)
   const lines = text.split(/\r\n?|\n/), end = MD.frontMatter(lines), fields = [];
   if (end < 0) return null;
   for (let i = 1; i < end; i++) {
