@@ -2879,22 +2879,7 @@ function renumberAfter(v, from, ind, dl, n) {
 /* ---------- Tables: format, and Tab / Shift+Tab between cells ---------- */
 const WIDE = /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦\u{1F300}-\u{1FAFF}]/u;
 const textWidth = t => { let w = 0; for (const c of t) w += WIDE.test(c) ? 2 : 1; return w; };
-// Cells of a row, keeping escaped pipes and pipes inside code spans as cell text.
-function rowCells(row) {
-  let t = row.trim();
-  if (t.startsWith('|')) t = t.slice(1);
-  if (t.endsWith('|') && !t.endsWith('\\|')) t = t.slice(0, -1);
-  const cells = []; let cur = '', code = false;
-  for (let k = 0; k < t.length; k++) {
-    const c = t[k];
-    if (c === '\\' && t[k + 1] === '|') { cur += '\\|'; k++; }
-    else if (c === '`') { code = !code; cur += c; }
-    else if (c === '|' && !code) { cells.push(cur.trim()); cur = ''; }
-    else cur += c;
-  }
-  cells.push(cur.trim());
-  return cells;
-}
+const rowCells = MD.rowCells;            // the cells of a row as written, escapes and all
 // Whether the line starting at offset ls is inside a fenced code block (its body or closing fence).
 let fenceMemo = { text: null, list: [] };
 function inFence(v, ls) {
@@ -2939,25 +2924,12 @@ function formatTableLines(lines) {
 }
 // [start, end) of cell `k`'s content in a formatted row (trimmed; empty cells give a caret spot).
 function cellSpan(line, k) {
-  let bars = [], code = false;
-  for (let i = 0; i < line.length; i++) {
-    if (line[i] === '\\' && line[i + 1] === '|') { i++; continue; }
-    if (line[i] === '`') code = !code;
-    else if (line[i] === '|' && !code) bars.push(i);
-  }
+  const bars = MD.cellBars(line);
   const a = bars[k] + 1, b = bars[k + 1];
   const inner = line.slice(a, b), l = inner.length - inner.trimStart().length, t = inner.trim().length;
   return t ? [a + l, a + l + t] : [a + 1, a + 1];
 }
-function cellIndexAt(line, col) {
-  let k = -1, code = false;
-  for (let i = 0; i < col && i < line.length; i++) {
-    if (line[i] === '\\' && line[i + 1] === '|') { i++; continue; }
-    if (line[i] === '`') code = !code;
-    else if (line[i] === '|' && !code) k++;
-  }
-  return Math.max(0, k);
-}
+const cellIndexAt = (line, col) => Math.max(0, MD.cellBars(line).filter(b => b < col).length - 1);
 function formatTable(moveDir = 0) {
   const v = editor.value, s = editor.selectionStart;
   const t = tableAt(v, s);

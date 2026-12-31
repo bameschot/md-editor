@@ -458,12 +458,13 @@ export const MD = (() => {
     const plain = t => { for (let guard = 0; t && t.includes('\u0000') && guard < 20; guard++) t = t.replace(/\u0000(\d+)\u0000/g, (_, i) => textOf(store[+i])); return t && t.replace(/\u0000/g, ''); };
     const lnk = (href, html, title) => ph(link(plain(href), html, plain(title)));
     const img = (src, alt, title) => ph(image(plain(src), plain(alt), plain(title)));
-    s = s.replace(/(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/g, (_, t, c) => {
+    // Escapes and code spans in one pass: a backslash before a backtick makes it text, one inside code is text itself.
+    s = s.replace(/\\([!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])|(`+)([^`]|[^`][\s\S]*?[^`])\2(?!`)/g, (_, e, t, c) => {
+      if (e) return ph(esc(e));
       c = c.replace(/\n/g, ' ');
       if (/^ .* $/.test(c) && c.trim()) c = c.slice(1, -1);
       return ph(`<code>${esc(c)}</code>`);
     });
-    s = s.replace(/\\([!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])/g, (_, c) => ph(esc(c)));
     // [^id] footnote references (only when the note is defined), numbered by first use
     if (ctx.fn && s.includes('[^')) s = s.replace(/\[\^([^\]\s]+)\]/g, (all, id) => {
       const k = id.toLowerCase();
@@ -569,21 +570,28 @@ export const MD = (() => {
     const m = l.match(RE.list);
     return !!(m && m[1].length < 4 && m[4] && m[4].trim() && (!/\d/.test(m[2]) || parseInt(m[2], 10) === 1));
   }
-  function splitRow(row) {
-    let s = row.trim();
-    if (s.startsWith('|')) s = s.slice(1);
-    if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
-    const cells = []; let cur = '', inCode = false;
+  // Where the cells of a table row are separated: every | but an escaped one or one in a code span.
+  function cellBars(s) {
+    const out = [];
     for (let k = 0; k < s.length; k++) {
       const c = s[k];
-      if (c === '\\' && s[k + 1] === '|') { cur += '|'; k++; }
-      else if (c === '`') { inCode = !inCode; cur += c; }
-      else if (c === '|' && !inCode) { cells.push(cur.trim()); cur = ''; }
-      else cur += c;
+      if (c === '\\' && (s[k + 1] === '|' || s[k + 1] === '`' || (s[k + 1] === '\\' && s[k + 2] !== '|'))) k++;
+      else if (c === '`') {
+        const run = /^`+/.exec(s.slice(k))[0], m = new RegExp('(?<!`)' + run + '(?!`)').exec(s.slice(k + run.length));
+        k += run.length - 1 + (m ? m.index + run.length : 0);     // (a run without its partner is text)
+      }
+      else if (c === '|') out.push(k);
     }
-    cells.push(cur.trim());
-    return cells;
+    return out;
   }
+  // The cells' source, still with its escapes.
+  function rowCells(row) {
+    const s = row.trim(), bars = cellBars(s);
+    if (bars[0] !== 0) bars.unshift(-1);
+    if (bars[bars.length - 1] !== s.length - 1 || bars.length === 1) bars.push(s.length);
+    return bars.slice(1).map((b, k) => s.slice(bars[k] + 1, b).trim());
+  }
+  const splitRow = row => rowCells(row).map(c => c.replace(/\\\|/g, '|'));
 
   // Quotes, lists, callouts and notes within each other: past this many (a line of "- - - - …") what is
   // inside is shown as it is written, so that no page can use up the browser's stack.
@@ -899,5 +907,5 @@ export const MD = (() => {
     return { html, headings: ctx.headings, parts };
   }
 
-  return { parse, highlight, tokens, safeUrl, isRemote, frontMatter, fences, codeLines, fenceLang, mmNext, mmTokens, wikiTarget, isImgName };
+  return { parse, highlight, tokens, safeUrl, isRemote, frontMatter, fences, codeLines, fenceLang, mmNext, mmTokens, wikiTarget, isImgName, cellBars, rowCells };
 })();
