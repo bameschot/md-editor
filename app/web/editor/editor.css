@@ -434,6 +434,9 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 #visual .callout-title > svg{cursor:pointer}
 #visual .codeblock code{display:block;min-height:1.6em;outline:none}
 #visual .cb-bar{opacity:1}
+#visual th,#visual td{min-width:3.5em;border:1px solid var(--border)}
+#visual .v-cell{background:color-mix(in srgb,var(--accent) 18%,transparent)}
+#visual.v-cells .table-wrap ::selection{background:transparent}
 #visual .cb-lang{width:9.5em;field-sizing:content;min-width:3em;max-width:12em;text-align:right;opacity:1;height:24px;padding:0 6px;border:1px solid transparent;border-radius:6px;background:none;color:var(--faint);font:12px var(--font-ui)}
 @media (hover:hover){#visual .codeblock:not(:hover) .cb-lang:not(:focus)::placeholder{color:transparent}}
 #visual .cb-lang:hover,#visual .cb-lang:focus{border-color:var(--border);color:var(--text);background:var(--panel);outline:none}
@@ -442,6 +445,9 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 .v-link[hidden]{display:none}
 .v-link button{height:28px;padding:0 9px;border-radius:6px;color:var(--text);white-space:nowrap}
 .v-link button:hover{background:var(--hover)}
+.v-table{z-index:5}
+.v-table .ic{width:15px;height:15px;vertical-align:-3px}
+.v-table button[aria-expanded="true"]{background:var(--hover)}
 .v-link [data-link="open"]{overflow:hidden;text-overflow:ellipsis;color:var(--accent-text)}
 .link-field{display:block;margin-bottom:12px;font-size:12.5px;color:var(--muted)}
 .link-field input{margin-top:4px}

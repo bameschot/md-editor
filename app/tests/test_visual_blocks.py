@@ -13,8 +13,7 @@ from app.tests.test_visual_view import BROWSER, VisualPage, expect, sync_playwri
 UNDO = "ControlOrMeta+z"
 
 
-@unittest.skipUnless(sync_playwright, "playwright is not installed")
-class VisualBlocksTest(VisualPage, unittest.TestCase):
+class Cases(VisualPage):
     def do(self, step):
         """A step: ("caret", text, …), ("keys", key, …), ("type", text), ("tool", command), ("paste", text, html) or ("click", selector)."""
         kind, *a = step
@@ -45,6 +44,9 @@ class VisualBlocksTest(VisualPage, unittest.TestCase):
                     self.keys(UNDO)
                 self.same(md)
 
+
+@unittest.skipUnless(sync_playwright, "playwright is not installed")
+class VisualBlocksTest(Cases, unittest.TestCase):
     # ---------- lists ----------
     def test_typing_in_lists(self):
         self.cases(
@@ -138,13 +140,13 @@ class VisualBlocksTest(VisualPage, unittest.TestCase):
         expect(self.page.locator("#visual .mmd")).to_have_count(1)            # drawn
 
     def test_what_stands_in_a_list_and_cannot_be_typed_in(self):
-        self.write("- a\n\n  | x | y |\n  |---|---|\n  | 1 | 2 |\n- b\n")
-        self.page.locator("#visual td").first.click()
-        expect(self.page.locator("#visual .table-wrap.v-picked")).to_have_count(1)
+        self.write("- a\n\n  ```mermaid\n  pie\n  ```\n- b\n")
+        self.page.locator("#visual .mmd").first.click()
+        expect(self.page.locator("#visual .mmd.v-picked")).to_have_count(1)
         self.keys("Backspace")
         self.assertRegex(self.md(), r"^- a\n+- b\n$")
         self.keys(UNDO)
-        self.assertIn("| 1 | 2 |", self.md())
+        self.assertIn("  pie\n", self.md())
 
     def test_a_page_that_begins_with_a_block(self):
         self.write("- a\n")

@@ -101,7 +101,7 @@ class VisualTest(unittest.TestCase):
               if (seen[k] > 1 || (!seen[k] && l.trim() && k > fm && !def)) out.push([name, k + 1, l]);
             });
             // The same HTML as without `edit`, but for the notes in it.
-            const plain = MD.parse(text, {parts: true}).parts, bare = h => h.replace(/ data-(?:md|info|indented|fold|mark|fn|dropped)="[^"]*"/g, '');
+            const plain = MD.parse(text, {parts: true}).parts, bare = h => h.replace(/ data-(?:md|info|indented|fold|mark|fn|dropped)="[^"]*"/g, '').replace(/(<div class="table-wrap"[^>]*) data-ln="\d+"/g, '$1');
             d.blocks.forEach((b, k) => { if (bare(b.html) !== plain[k]) out.push([name, b.a + 1, 'HTML']); });
           }
           return out;

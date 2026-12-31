@@ -362,9 +362,9 @@ function writeBlocks(list, st, ctx = {}) {
     const lines = writeBlock(b, st, { ...ctx, first: !out.length, after: last && last.kind, mark });
     if (!lines) continue;
     // In a tight list blocks follow each other, but only some lists can begin right after a line of text, and
-    // a paragraph right after most blocks would be read into them.
+    // a paragraph right after most blocks, and much after a table, would be read into them.
     if (out.length && (!ctx.tight || (b.kind === 'list' && last.kind === 'p' && !/^(?:[-*+]|1[.)]) +\S/.test(lines[0]))
-      || (b.kind === 'p' && !/^(?:heading|hr|code)$/.test(last.kind)) || (QUOTES.test(b.kind) && QUOTES.test(last.kind)))) out.push('');
+      || (b.kind === 'p' && !/^(?:heading|hr|code)$/.test(last.kind)) || (QUOTES.test(b.kind) && QUOTES.test(last.kind)) || last.kind === 'table')) out.push('');
     out.push(...lines);
     last = { kind: b.kind, mark };
   }
@@ -506,6 +506,83 @@ function carry(base, source, next) {
   const mid = diff3(b, s, n).map(h => (h.ok ? h.ok.join('') : settle(h.conflict))).join('');
   return [...head, ...(N.length ? [mid] : []), ...tail].join('\n');
 }
+// Which of the things in `a` became which in `b` (as texts): the unchanged ones, wherever they went, then the
+// others in their order.
+function pairs(a, b) {
+  const out = Array(b.length), min = Math.min(a.length, b.length);
+  let s = 0, e = 0;
+  for (; s < min && a[s] === b[s]; s++) out[s] = s;
+  for (; e < min - s && a[a.length - 1 - e] === b[b.length - 1 - e]; e++) out[b.length - 1 - e] = a.length - 1 - e;
+  const left = a.map((_, i) => i).slice(s, a.length - e), need = b.map((_, j) => j).slice(s, b.length - e);
+  for (const j of need) { const k = left.findIndex(i => a[i] === b[j]); if (k >= 0) out[j] = left.splice(k, 1)[0]; }
+  need.filter(j => out[j] === undefined).forEach((j, k) => { if (k < left.length) out[j] = left[k]; });
+  return out;
+}
+// A table changed: every cell that says the same keeps its source, with the spaces around it. In a table
+// written in even columns, a changed cell fills its column as before, if it fits. `lines`: its source, without
+// what stands before it in a list or a quote.
+function carryTable(lines, a, b, style) {
+  const say = t => t.rows.map(r => t.align.map((_, k) => (r[k] ? writeInline([...r[k].childNodes], { ...PLAIN, ...style, line: true, cell: true }) : '')));
+  const A = say(a), B = say(b), row = r => r.join('\u0000'), col = (t, k) => t.map(r => r[k]).join('\u0000');
+  const rows = pairs(A.map(row), B.map(row)), cols = pairs(a.align.map((_, k) => col(A, k)), b.align.map((_, k) => col(B, k)));
+  const src = lines.map(l => {
+    const s = l.trim(), bars = MD.cellBars(s), open = bars[0] === 0, shut = bars.length > (open ? 1 : 0) && bars[bars.length - 1] === s.length - 1;
+    const cuts = [...(open ? [] : [-1]), ...bars, ...(shut ? [] : [s.length])];
+    return { lead: /^\s*/.exec(l)[0], open, shut, bars: bars.join(), cells: cuts.slice(1).map((z, k) => s.slice(cuts[k] + 1, z)) };
+  });
+  const tight = !/^\s/.test(src[1].cells[0]), even = src.every(x => x.bars === src[0].bars && x.lead === src[0].lead);
+  // `t` in the place of `raw`, the source of a cell of that column.
+  const fit = (t, raw, align) => {
+    if (raw === undefined) return t ? ` ${t} ` : '  ';
+    const room = raw.length - 2 - t.length;
+    if (even && room >= 0) { const l = align === 'right' ? room : align === 'center' ? room >> 1 : 0; return ' '.repeat(l + 1) + t + ' '.repeat(room - l + 1); }
+    const side = s => (even ? s.slice(0, 1) : s);
+    if (raw.trim()) return side(/^\s*/.exec(raw)[0]) + t + side(/\s*$/.exec(raw)[0]);
+    return !raw ? t : t ? ` ${t} ` : '  ';
+  };
+  // (a new column of an even table is even too)
+  const wide = b.align.map((_, k) => ' '.repeat(Math.max(3, ...B.map(r => r[k].length)) + 2));
+  const join = (x, cells) => {
+    const open = x.open || !cells[0].trim(), shut = x.shut || !cells[cells.length - 1].trim() || (!open && cells.length === 1);
+    return x.lead + (open ? '|' : '') + cells.join('|') + (shut ? '|' : '');
+  };
+  const out = B.map((r, j) => {
+    const R = rows[j], x = src[R ? R + 1 : 0], cells = r.map((t, k) => {
+      const C = cols[k], raw = C === undefined ? undefined : x.cells[C];
+      if (R !== undefined && C !== undefined && A[R][C] === t) return raw ?? null;            // (null: the row ends before it)
+      return fit(t, raw ?? (even && C === undefined ? wide[k] : undefined), b.align[k]);
+    });
+    while (cells.length > 1 && cells[cells.length - 1] === null) cells.pop();
+    return join(x, cells.map(c => c ?? '  '));
+  });
+  out.splice(1, 0, join(src[1], b.align.map((to, k) => {
+    const C = cols[k], raw = C === undefined ? undefined : src[1].cells[C];
+    if (raw !== undefined && a.align[C] === to) return raw;
+    const l = /^(?:left|center)$/.test(to) ? ':' : '-', z = /^(?:right|center)$/.test(to) ? ':' : '-', side = tight ? '' : ' ';
+    const n = raw === undefined ? (even ? wide[k].length - 2 * side.length : 3) : Math.max(3, raw.trim().length);
+    return raw === undefined ? side + l + '-'.repeat(n - 2) + z + side : fit(l + '-'.repeat(n - 2) + z, raw, '');
+  })));
+  return out;
+}
+// … where it is the only thing in the blocks that changed; `from`: the line of the document the source begins at.
+const tablesIn = els => els.flatMap(e => [...(e.matches('.table-wrap') ? [e] : []), ...e.querySelectorAll('.table-wrap')]);
+function carryInTable(source, was, now, opts) {
+  const as = tablesIn(was), bs = tablesIn(now);
+  if (!as.length || as.length !== bs.length) return null;
+  const say = as.map(t => shape([t])), k = bs.findIndex((t, i) => shape([t]) !== say[i]);
+  if (k < 0 || bs.some((t, i) => i > k && shape([t]) !== say[i])) return null;
+  if (now.length > 1 || now[0] !== bs[k]) {      // nothing beside it
+    const rest = now.map(e => e.cloneNode(true)), t = tablesIn(rest)[k], x = as[k].cloneNode(true);
+    if (rest.includes(t)) rest[rest.indexOf(t)] = x; else t.replaceWith(x);
+    if (shape(rest) !== shape(was)) return null;
+  }
+  const lines = source.split('\n'), at = attr(as[k], 'data-ln') - 1 - (opts.from ?? 0), a = kindOf(as[k]), n = a.rows.length + 1;
+  if (!(at >= 0) || at + n > lines.length || !a.rows.length) return null;
+  const lead = l => /^[ \t>]*/.exec(l)[0], part = lines.slice(at, at + n), next = lead(part[1]);
+  const first = /^(?:[ \t]*(?:>|(?:[-*+]|\d+[.)]|\[[ xX]\])(?=[ \t])))*[ \t]*/.exec(part[0])[0];
+  const out = carryTable(part.map((l, i) => l.slice(i ? lead(l).length : first.length)), a, kindOf(bs[k]), opts.style);
+  return [...lines.slice(0, at), ...out.map((l, i) => (i ? next : first) + l), ...lines.slice(at + n)].join('\n');
+}
 // The Markdown of a block (or several) changed from the elements `was`, which `source` gave, to `now`.
 // `html`: what `was` was made from, if known.
 export function rewrite(source, was, now, opts = {}, html = null) {
@@ -513,6 +590,8 @@ export function rewrite(source, was, now, opts = {}, html = null) {
   if (want === (html == null ? shape(was) : shapeOfHtml(html))) return source;
   const next = written(now, want, opts);
   if (next == null) return null;
+  const table = carryInTable(source, was, now, opts);
+  if (table != null && shapeOfText(table, opts) === want) return table;
   const style = { ...opts.style, flip: false }, base = html == null ? write(was, style) : writes1(JSON.stringify(style) + html, was, style);
   const kept = carry(base, source, next);
   return shapeOfText(kept, opts) === want ? kept : next;
@@ -541,7 +620,7 @@ export function replaceBlocks(text, doc, i, n, now, opts = {}) {
   // Beside a list, another one stays apart only with another marker; a divider at the top, before others, may
   // only be `***` (`---` would begin front matter).
   for (const flip of [false, true]) {
-    const p = { ...o, style: { ...o.style, flip } };
+    const p = { ...o, from, style: { ...o.style, flip } };
     let md = old.length ? rewrite(src, was, now, p, html) : written(now, shape(now), p);
     if (md != null && kept.length) md = [md, kept.join('\n')].filter(Boolean).join('\n\n');
     const r = md != null && place(text, doc, i, n, md, now, start, end, eol, opts);

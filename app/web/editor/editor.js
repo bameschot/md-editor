@@ -4817,19 +4817,21 @@ const mdCells = row => row.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').s
 const mdIsRow = l => /^\s*\|.*\|\s*$/.test(l || '');
 const mdIsSep = l => /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/.test(l || '') && (l || '').includes('-');
 // The commands that fit after `b` (the line's text before the slash), filtered by the typed query q.
+// Whether what was typed asks for a command: {rank, m} (0 best; m: the part of its name that matches), or null.
+function cmdMatch(name, keys, q) {
+  if (!q) return { rank: 0 };
+  const low = name.toLowerCase(), i = low.startsWith(q) ? 0 : low.indexOf(' ' + q) + 1 || -1;      // the name or one of its words
+  if (i >= 0) return { rank: i ? 1 : 0, m: [i, i + q.length] };
+  return keys.split(' ').some(k => k.startsWith(q)) ? { rank: 2, m: null } : null;
+}
 function mdCommands(b, line, lines, q) {
   const spot = { any: true, lead: /^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|>\s*)*$/.test(b), line: /^\s*$/.test(b), top: line === 0 && !b && MD.frontMatter(lines) < 0 };
   const out = [];
   for (const c of MD_CMDS) {
     if (!spot[c.at]) continue;
-    const low = c.name.toLowerCase();
-    let rank = 0, m;
-    if (q) {
-      const i = low.startsWith(q) ? 0 : low.indexOf(' ' + q) + 1 || -1;      // the name or one of its words
-      if (i >= 0) { rank = i ? 1 : 0; m = [i, i + q.length]; }
-      else if (c.keys.split(' ').some(k => k.startsWith(q))) { rank = 2; m = null; }
-      else continue;
-    }
+    const hit = cmdMatch(c.name, c.keys, q);
+    if (!hit) continue;
+    const { rank, m } = hit;
     const hint = typeof c.hint === 'function' ? c.hint() : c.hint;
     out.push({ t: c.name, hint, md: true, name: true, ins: c.ins, sel: c.sel, at: c.at, block: c.block, then: c.then, m, rank });
   }
@@ -6951,7 +6953,7 @@ const effView = () => {
 };
 function applyView() {
   const v = effView(), was = app.dataset.view;
-  if (was === 'visual' && v !== 'visual') { vis.leave(); visualEl.blur(); $('#visualLink').hidden = true; }
+  if (was === 'visual' && v !== 'visual') { vis.leave(); visualEl.blur(); $('#visualLink').hidden = $('#visualTable').hidden = true; }
   app.dataset.view = v;
   if (v !== 'edit' && v !== 'visual' && previewStale) renderPreview();
   if (v === 'visual') visFollow(); else if (v !== 'preview') visToEditor();
@@ -7082,10 +7084,11 @@ $('#focusExit').addEventListener('click', () => setFocus(false));
    The textarea always holds the same text, so everything else works as in the other views. What was
    changed there becomes one step of the textarea's own undo when the Markdown is shown again.
    ===================================================================== */
-const visualEl = $('#visual'), visualPane = $('#visualPane'), visualLink = $('#visualLink');
+const visualEl = $('#visual'), visualPane = $('#visualPane'), visualLink = $('#visualLink'), visualTable = $('#visualTable');
 let visBase = null;          // the text from before the changes the textarea's undo doesn't know yet
 let visReplay = false, visDoc = null;
-const VISUAL_CMDS = new Set(['heading', 'bold', 'italic', 'strike', 'quote', 'ul', 'ol', 'task', 'indent', 'outdent', 'code', 'codeblock', 'link', 'image', 'hr']);
+const VISUAL_CMDS = new Set(['heading', 'bold', 'italic', 'strike', 'quote', 'ul', 'ol', 'task', 'indent', 'outdent', 'code', 'codeblock', 'link', 'image', 'hr', 'table']);
+const NOT_IN_CELL = ['heading', 'ul', 'ol', 'task', 'codeblock', 'table'];
 function copyCode(code, btn) {
   const done = () => { btn.textContent = 'Copied'; setTimeout(() => (btn.textContent = 'Copy'), 1400); };
   if (navigator.clipboard) navigator.clipboard.writeText(code).then(done, () => toast('Could not copy to the clipboard.'));
@@ -7188,6 +7191,8 @@ function visState() {
   for (const k of ['ul', 'ol', 'task']) $(`#toolbar [data-cmd="${k}"]`).setAttribute('aria-pressed', String(s.list === k));
   $('#toolbar [data-cmd="quote"]').setAttribute('aria-pressed', String(s.quote));
   $('#toolbar [data-cmd="codeblock"]').setAttribute('aria-pressed', String(s.block === 'codeblock'));
+  for (const k of NOT_IN_CELL) $(`#toolbar [data-cmd="${k}"]`).disabled = !!s.table;
+  visTableFor(s.table);
   visAskFor(s.ask);
   const a = s.link;
   visualLink.hidden = !a;
@@ -7198,11 +7203,39 @@ function visState() {
   visualLink.style.left = Math.max(8, Math.min(b.left - p.left, p.width - w - 8)) + 'px';
   visualLink.style.top = b.bottom - p.top + visualPane.scrollTop + 6 + 'px';
 }
+/* ---------- The bar above the table the caret is in ---------- */
+let visTable = null;                             // vis.state().table: {el, r, R, c, C, rows, cols, align}
+function visTableFor(t) {
+  visTable = t;
+  visualTable.hidden = !t;
+  if (!t) return;
+  // Above its right end, or at the top of what is shown while that is further up.
+  const b = t.el.getBoundingClientRect(), p = visualPane.getBoundingClientRect(), h = visualTable.offsetHeight;
+  visualTable.style.left = Math.max(8, b.right - p.left - visualTable.offsetWidth) + 'px';
+  visualTable.style.top = Math.max(8, Math.min(b.top - p.top - h - 5, b.bottom - p.top)) + visualPane.scrollTop + 'px';
+}
+visualPane.addEventListener('scroll', () => { if (visTable) { if (visTable.el.isConnected) visTableFor(visTable); else visState(); } }, { passive: true });
+visualTable.addEventListener('mousedown', e => e.preventDefault());       // the caret stays in the table
+const visTableCmds = t => {
+  const n = t.R > t.r ? `${t.R - t.r + 1} rows` : 'row', m = t.C > t.c ? `${t.C - t.c + 1} columns` : 'column', al = x => (t.align === x ? 'check' : 'format');
+  return {
+    row: [['rowAbove', 'Insert row above', 'up'], ['rowBelow', 'Insert row below', 'down'], null, t.r > 0 && ['rowUp', `Move ${n} up`, 'up'], t.R < t.rows - 1 && ['rowDown', `Move ${n} down`, 'down'], null, ['rowDelete', `Delete ${n}`, 'trash']],
+    col: [['colBefore', 'Insert column left', 'plus'], ['colAfter', 'Insert column right', 'plus'], null, t.c > 0 && ['colLeft', `Move ${m} left`, 'outdent'], t.C < t.cols - 1 && ['colRight', `Move ${m} right`, 'indent'], null,
+      ['alignLeft', 'Align left', al('left')], ['alignCenter', 'Align center', al('center')], ['alignRight', 'Align right', al('right')], null, ['colDelete', `Delete ${m}`, 'trash']],
+    table: [['tableDelete', 'Delete table', 'trash']],
+  };
+};
+visualTable.addEventListener('click', e => {
+  const b = e.target.closest('[data-table]');
+  if (!b || !visTable) return;
+  if (b.dataset.table === 'delete') { vis.focus(); vis.cmd('tableDelete'); return; }
+  openMenu(b, visTableCmds(visTable)[b.dataset.table].filter(x => x !== false && x !== undefined).map(x => (x ? { name: x[0], label: x[1], icon: x[2], danger: x[2] === 'trash', action: () => { vis.focus(); vis.cmd(x[0]); } } : '-')));
+});
 /* ---------- Choosing while typing in the Visual view: `/` commands, [[ links ---------- */
 const visAsk = $('#visualAsk');
 let visAsking = null, visAskNo = null;          // {items, sel, key}; what was closed with Esc, until something else is asked
 const VIS_RUN = {
-  'Bullet list': ['ul'], 'Numbered list': ['ol'], 'Task list': ['task'], Quote: ['quote'], 'Horizontal rule': ['hr'], 'Code block': ['codeblock'],
+  'Bullet list': ['ul'], 'Numbered list': ['ol'], 'Task list': ['task'], Quote: ['quote'], 'Horizontal rule': ['hr'], 'Code block': ['codeblock'], Table: ['table'],
   Bold: ['bold'], Italic: ['italic'], Strikethrough: ['strike'], 'Inline code': ['code'], Highlight: ['highlight'],
 };
 // What a command of the Markdown view's list does here; null: not in this view (yet).
@@ -7221,6 +7254,7 @@ function visRun(c) {
 function visAskItems(a) {
   if (a.kind === 'wiki') { const f = wlFind(a.q); return f && { html: sel => wlHtml(f.items, sel, f.hl), n: f.items.length, take: i => { const it = f.items[i], hash = it.head ? a.q.slice(0, a.q.indexOf('#') + 1) : ''; vis.answer({ md: wlLink(it) || `[[${hash}${it.t}]]` }); } }; }
   const items = mdCommands(a.start ? '' : 'x ', 1, [''], a.q).map(x => ({ ...x, run: visRun({ name: x.t, ins: x.ins }) })).filter(x => x.run);
+  if (a.cell && visTable) items.unshift(...Object.values(visTableCmds(visTable)).flat().filter(Boolean).map(([name, t]) => ({ t, run: { name }, ...cmdMatch(t, 'table', a.q) })).filter(x => 'rank' in x).sort((x, y) => x.rank - y.rank));
   const mark = x => (x.m ? esc(x.t.slice(0, x.m[0])) + `<mark>${esc(x.t.slice(...x.m))}</mark>` + esc(x.t.slice(x.m[1])) : esc(x.t));
   return items.length ? { html: sel => items.map((x, i) => `<button type="button" class="wl-item mc-item" role="option" data-i="${i}" aria-selected="${i === sel}" tabindex="-1"><span>${mark(x)}</span></button>`).join(''), n: items.length, take: i => { const w = items[i].run; vis.answer(w); if (w.then) w.then(); } } : null;
 }
@@ -7387,6 +7421,7 @@ function openMenu(anchor, items) {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'menu-item' + (it.danger ? ' danger' : ''); b.setAttribute('role', 'menuitem');
     b.innerHTML = `${icon(it.icon)}<span>${esc(it.label)}</span>${it.hint ? `<kbd>${esc(it.hint)}</kbd>` : ''}`;
+    if (it.name) b.dataset.name = it.name;
     b.addEventListener('click', () => { closeMenu(); it.action(); });
     m.append(b);
   }

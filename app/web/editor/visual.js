@@ -2,8 +2,8 @@
 
    The Markdown text stays the document. The page shown here is MD.parse() of it, one element per
    top-level block, in a contenteditable element. One types in lines (vstruct.js): paragraphs and headings,
-   also in lists, quotes and callouts, a callout's title and the text of code. The blocks that can't be
-   typed in yet (tables, diagrams …) are shown as in the preview: they can be selected and deleted whole.
+   also in lists, quotes and callouts, a callout's title, the text of code and a table's cells (vtable.js).
+   The blocks that can't be typed in yet (diagrams …) are shown as in the preview: they can be selected and deleted whole.
 
    - The browser types, corrects and composes inside one line by itself: phones' keyboards and input
      methods only work that way. Whatever crosses lines or changes the structure (Enter, joining, lists,
@@ -21,6 +21,7 @@
 import { MD } from './md.js';
 import { elements, editable, replaceBlocks, shape, write as markdown, styleOf, HOLDER } from './mdwrite.js';
 import { structure, isBox, isEl, isText, isFixed, TEXT } from './vstruct.js';
+import { tables } from './vtable.js';
 import { startRule, lineRule, inlineRule } from './vtype.js';
 
 const MARKS = { bold: ['STRONG', 'B'], italic: ['EM', 'I'], strike: ['DEL', 'S', 'STRIKE'], highlight: ['MARK'], code: ['CODE'] };
@@ -41,8 +42,8 @@ const ODD = 'span[style],font,p,div,h1,h2,h3,h4,h5,h6';
    that Markdown can't hold was taken back. toMd(html, text): pasted text as Markdown, or null: as it is.
    copy(text, button). mac: ⌘ instead of Ctrl. */
 export function createVisual(h) {
-  const { root, pane } = h, D = root.ownerDocument, S = structure(root);
-  const { blockOf, lineOf, islandOf, isIsland, kind, blank, unitsIn, beside, itemOf, boxOf, make, tidy, setTag } = S;
+  const { root, pane } = h, D = root.ownerDocument, S = structure(root), T = tables(root, S);
+  const { blockOf, lineOf, islandOf, isIsland, kind, blank, unitsIn, beside, itemOf, boxOf, make, tidy, setTag } = S, { tableOf } = T;
   let text = '', doc = { blocks: [] }, o = {}, tail = null, tailKey = '';
   let items = [];                               // {el, key, line, fixed} for each of doc.blocks, in order
   let undos = [], redos = [], last = null;      // {at, del, ins, before, after}; `last`: the entry still being added to
@@ -166,7 +167,8 @@ export function createVisual(h) {
   function range() {
     const s = D.getSelection();
     if (!s || !s.rangeCount) return null;
-    const r = s.getRangeAt(0);
+    let r = s.getRangeAt(0);
+    if (s.rangeCount > 1) { const z = s.getRangeAt(s.rangeCount - 1); r = r.cloneRange(); r.setEnd(z.endContainer, z.endOffset); }     // (Firefox: one for each cell)
     return root.contains(r.startContainer) && root.contains(r.endContainer) ? r : null;
   }
   const lineNow = () => { const r = range(); return r && lineOf(r.startContainer); };
@@ -232,7 +234,7 @@ export function createVisual(h) {
   function unitAt(p) { const x = p && items[p.k]; return x ? unitsIn(x.el).filter(u => !isGhost(u))[p.u] || null : null; }
   function putCaret(c) {
     const x = c && c.pick && unitAt(c.a);
-    if (x && isIsland(x)) { selectWhole(x); return; }
+    if (x && (isIsland(x) || tableOf(x))) { selectWhole(isIsland(x) ? x : tableOf(x)); return; }
     const a = c && placeOf(c.a), z = c && placeOf(c.z || c.a);
     if (a && z) select(a, z);
   }
@@ -243,12 +245,23 @@ export function createVisual(h) {
   const endOf = el => locate(el, Infinity);
   const caretAt = (el, n) => { if (isFixed(el)) selectWhole(el); else select(locate(el, n)); };
   function selectWhole(el) { const p = el.parentNode, k = [...p.childNodes].indexOf(el); select([p, k], [p, k + 1]); }
-  // The block selected whole, if one that can't be typed in is.
+  // The block selected whole, if one that can't be typed in, or a table, is.
   function picked() {
     const r = range();
     if (!r || r.startContainer !== r.endContainer || !isEl(r.startContainer) || r.endOffset !== r.startOffset + 1) return null;
     const el = r.startContainer.childNodes[r.startOffset];
-    return isEl(el) && el !== tail && isIsland(el) ? el : null;
+    return isEl(el) && el !== tail && (isIsland(el) || (el.matches('.table-wrap') && tableOf(el))) ? el : null;
+  }
+  // The cells selected, when it is more than one of a table: {t, r, R, c, C, cells}, all between the first and the last.
+  function cellsNow(r = range()) {
+    if (!r || r.collapsed) return null;
+    const a = spotOf(r.startContainer, r.startOffset), t = a && !isFixed(a.u) && kind(a.u) === 'cell' && tableOf(a.u);
+    if (!t || !t.contains(r.endContainer) || picked()) return null;
+    const z = spotOf(r.endContainer, r.endOffset, true);
+    // (three clicks select a cell up to the start of the next one)
+    if (!z || z.u === a.u || tableOf(z.u) !== t || (!a.n && !z.n && size(a.u) && beside(a.u, 1) === z.u)) return null;
+    const b = T.box(a.u, z.u);
+    return { t, ...b, cells: T.inBox(t, b) };
   }
   // Some browsers put the caret beside the lines, in the root or a box: then into the line there.
   function inside() {
@@ -264,6 +277,11 @@ export function createVisual(h) {
     let b = r.getBoundingClientRect();
     if (!b.height && !b.top) { const el = isEl(r.startContainer) && r.startContainer !== root ? r.startContainer : lineOf(r.startContainer); if (el) b = el.getBoundingClientRect(); }
     const p = pane.getBoundingClientRect();
+    const cell = r.collapsed && lineOf(r.startContainer), wide = cell && kind(cell) === 'cell' && boxOf(cell);
+    if (wide && wide.scrollWidth > wide.clientWidth) {
+      const w = wide.getBoundingClientRect(), c = b.width || b.left ? b : cell.getBoundingClientRect();
+      if (c.left < w.left + 12) wide.scrollLeft -= w.left + 40 - c.left; else if (c.left > w.right - 12) wide.scrollLeft += c.left - w.right + 40;
+    }
     if (b.top < p.top + 8) pane.scrollTop -= p.top + 48 - b.top; else if (b.bottom > p.bottom - 24) pane.scrollTop += b.bottom - p.bottom + 72;
   }
 
@@ -510,35 +528,47 @@ export function createVisual(h) {
   const crosses = r => { const a = lineOf(r.startContainer); return !a || a !== lineOf(r.endContainer); };
   // The lines a range reaches. (One it only touches the start of, as three clicks do, is not meant.)
   function linesIn(r) {
-    const out = [];
+    const some = cellsNow(r), out = [];
+    if (some) return some.cells;
     for (const el of kids()) if (r.intersectsNode(el) && isOpen(el)) for (const u of unitsIn(el)) if (!isFixed(u) && r.intersectsNode(u)) out.push(u);
     const z = out[out.length - 1];
     if (out.length > 1 && lineOf(r.endContainer) === z && !measure(z, r.endContainer, r.endOffset)) out.pop();
     return out;
   }
   // Take out what a range holds. Text left on both sides is joined; the caret stays there. A block that can't
-  // be typed in goes only when all of it is selected. Whether there is a line to type in then.
+  // be typed in, and a table, goes only when all of it is selected; of cells goes what they say. Whether there
+  // is a line to type in then.
   function remove(r) {
     if (r.collapsed) return true;
+    const some = cellsNow(r), pick = picked();
+    const gone = el => { const p = make(); el.replaceWith(p); caretAt(p, 0); return true; };
+    if (pick && !isFixed(pick)) return gone(pick);
+    if (some) {
+      if (some.cells.length === T.cellsOf(some.t).length && T.empty(some.t)) return gone(some.t);
+      for (const x of some.cells) S.drop(x);
+      caretAt(some.cells[0], 0);
+      return true;
+    }
     const a = spotOf(r.startContainer, r.startOffset);
     let z = spotOf(r.endContainer, r.endOffset, true);
     if (!a || !z) return true;
-    const ia = isFixed(a.u);
-    if (ia && a.u === z.u && islandOf(r.startContainer) === a.u) return false;                     // inside a table, say
+    if (isFixed(a.u) && a.u === z.u && islandOf(r.startContainer) === a.u) return false;           // inside a diagram, say
     // (three clicks select a paragraph up to the start of the next one, which is not meant)
     if (a.u !== z.u && !isFixed(z.u) && !z.n) { const p = beside(z.u, -1); if (p) z = { u: p, n: size(p) }; }
-    const iz = isFixed(z.u);
-    if (a.u === z.u && !ia) { if (z.n > a.n) cut(a.u, a.n, z.n); caretAt(a.u, a.n); return true; }
-    const mid = [];
-    for (let u = a.u; u && u !== z.u && (u = beside(u, 1)) && u !== z.u;) mid.push(u);
-    const fromTop = !beside(a.u, -1) && (ia || !a.n);
-    let A = ia ? null : a.u, Z = iz ? null : z.u;
+    if (a.u === z.u && !isFixed(a.u)) { if (z.n > a.n) cut(a.u, a.n, z.n); caretAt(a.u, a.n); return true; }
+    const all = kids().flatMap(unitsIn), i = all.indexOf(a.u), us = all.slice(i, all.indexOf(z.u) + 1), cell = u => !isFixed(u) && kind(u) === 'cell';
+    const tabs = new Map();                     // the tables reached, and whether all of each is
+    for (const u of us) if (cell(u) && !tabs.has(tableOf(u))) {
+      const t = tableOf(u), cs = T.cellsOf(t), f = us.indexOf(cs[0]);
+      tabs.set(t, f >= 0 && f + cs.length <= us.length && !(f === 0 && a.n) && !(cs[cs.length - 1] === z.u && z.n < size(z.u)));
+    }
+    const goes = u => isFixed(u) || (cell(u) && tabs.get(tableOf(u)));
+    let A = goes(a.u) ? null : a.u, Z = goes(z.u) ? null : z.u, hold = null;
+    const fromTop = !i && (!A || !a.n);
     if (A) cut(A, a.n, Infinity);
     if (Z) cut(Z, 0, z.n);
-    let hold = null;
     if (!A && !Z) { hold = make(); boxOf(a.u).before(hold); }
-    const to = A || hold;
-    for (const u of new Set([...mid, ...(ia ? [a.u] : []), ...(iz ? [z.u] : [])])) if (u.isConnected) S.drop(u, to);
+    for (const u of new Set(us.filter(u => u !== A && u !== Z).map(u => (cell(u) && goes(u) ? tableOf(u) : u)))) if (u.isConnected) S.drop(u, A || hold);
     if (Z && !Z.isConnected) Z = null;
     if (fromTop && !root.querySelector('hr,img,[contenteditable="false"]:not(input,.cb-bar,.callout-title > svg)') && kids().every(el => unitsIn(el).every(u => kind(u) === 'title' ? !Z && !A : blank(u)))) {
       const p = make(); root.replaceChildren(p, ...(tail ? [tail] : [])); caretAt(p, 0);        // everything is gone: a plain page again
@@ -547,7 +577,7 @@ export function createVisual(h) {
     if (A && Z) {
       const ka = kind(A), kz = kind(Z), beside1 = A.parentNode === Z.parentNode || (itemOf(A) && itemOf(Z) && itemOf(A).parentNode === itemOf(Z).parentNode);
       if (ka === 'text' && kz === 'text' && blank(A) && !blank(Z) && beside1) { S.drop(A, Z); caretAt(Z, 0); return true; }
-      if (ka === 'code' ? kz === 'code' : kz === 'text') S.join(A, Z);
+      if (ka === 'code' ? kz === 'code' : ka !== 'cell' && kz === 'text') S.join(A, Z);
       caretAt(A, a.n);
       return true;
     }
@@ -570,7 +600,9 @@ export function createVisual(h) {
   }
   // Backspace at the start of a line, Delete at its end.
   function joinBack(line) {
-    const k = kind(line), p = beside(line, -1);
+    const k = kind(line);
+    if (k === 'cell') { const t = tableOf(line); if (T.empty(t)) { const x = make(); t.replaceWith(x); caretAt(x, 0); } return; }
+    const p = beside(line, -1);
     if (k === 'title') { const c = line.closest('.callout'), out = S.unwrapCallout(c); caretAt(S.firstIn(out[0]) || out[0], 0); return; }
     if (k === 'code') {
       if (blank(line)) { const x = make(); boxOf(line).replaceWith(x); caretAt(x, 0); }
@@ -580,7 +612,8 @@ export function createVisual(h) {
     if (leaveBox(line)) { caretAt(line, 0); return; }
     if (!p) { if (line.tagName !== 'P') caretAt(setTag(line, 'p'), 0); return; }
     if (isFixed(p)) { selectWhole(p); return; }
-    if (kind(p) === 'code') { if (blank(line)) S.drop(line, p); select(endOf(p)); return; }
+    if (kind(p) === 'code' || (kind(p) === 'cell' && blank(line))) { if (blank(line)) S.drop(line, p); select(endOf(p)); return; }
+    if (kind(p) === 'cell') { selectWhole(tableOf(p)); return; }
     if (blank(p) && p.parentNode === line.parentNode) { S.drop(p, line); caretAt(line, 0); return; }
     const n = size(p);
     if (blank(line) && kind(p) === 'text') S.drop(line, p); else S.join(p, line);
@@ -588,10 +621,10 @@ export function createVisual(h) {
   }
   function joinNext(line) {
     const x = beside(line, 1), li = itemOf(line);
-    if (!x) return;
+    if (!x || kind(line) === 'cell') return;
     const alone = blank(line) && kind(line) === 'text' && !(li && li.contains(x));
     if (alone && (isFixed(x) || kind(x) !== 'text' || !blank(x))) { S.drop(line, x); caretAt(x, 0); return; }
-    if (isFixed(x)) { selectWhole(x); return; }
+    if (isFixed(x) || kind(x) === 'cell') { selectWhole(isFixed(x) ? x : tableOf(x)); return; }
     const n = size(line);
     if (kind(line) === 'code' ? blank(x) && kind(x) === 'text' : kind(x) === 'text' && blank(x)) S.drop(x, line);
     else if (kind(x) === 'text' && kind(line) !== 'code') S.join(line, x);
@@ -617,11 +650,13 @@ export function createVisual(h) {
     return line ? { line, n: measure(line, q.startContainer, q.startOffset) } : null;
   }
   function split() {
-    const island = picked();
+    const island = picked(), now = lineNow();
     if (island) { addAfter(island); return; }
+    if (now && kind(now) === 'cell' && tableOf(now).contains(range().endContainer)) { cellEnter(now); return; }
     const p = here();
     if (!p) return;
     const { line, n } = p, k = kind(line);
+    if (k === 'cell') { cellEnter(line); return; }
     if (k === 'code') { codeEnter(line, n); return; }
     if (k === 'title') {
       const x = tailOf(line, n), body = line.closest('.callout').querySelector('.callout-body'), first = body.firstElementChild;
@@ -663,6 +698,31 @@ export function createVisual(h) {
     if (n === t.length && /\n[ \t]*\n[ \t]*$/.test(before)) { putCode(code, t.replace(/(?:\n[ \t]*){2}$/, '')); addAfter(boxOf(code)); return; }
     typeCode(code, n, '\n' + /^[ \t]*/.exec(before.slice(before.lastIndexOf('\n') + 1))[0]);
   }
+  // To the cell below. In the last row: a new one, or, if nothing was written in it, out of the table.
+  function cellEnter(cell) {
+    const t = tableOf(cell), { r, c } = T.spotIn(cell), trs = T.rowsOf(t), end = r === trs.length - 1;
+    if (!end) { caretAt(T.cellAt(t, r + 1, c), Infinity); return; }
+    if (!r || ![...trs[r].children].every(blank)) { alter('rowBelow'); return; }
+    if (r > 1) trs[r].remove();
+    below(t);
+  }
+  // Into the empty paragraph after a block, or a new one.
+  function below(el) { const x = el.nextElementSibling; if (isPara(x) && blank(x)) caretAt(x, 0); else addAfter(el); }
+  function nextCell(back) {
+    const line = lineNow(), all = T.cellsOf(tableOf(line)), x = all[all.indexOf(line) + (back ? -1 : 1)];
+    if (x) { sync(); caretAt(x, Infinity); reveal(); } else if (!back) act(() => { alter('rowBelow'); caretAt(lineNow().parentNode.firstElementChild, 0); });
+  }
+  // A change to the table's rows or columns, those of the cells selected (vtable.js).
+  function alter(what) {
+    const line = lineNow() || lineOf((range() || {}).endContainer), t = line && tableOf(line);
+    if (!t) return;
+    const b = cellsNow() || T.box(line, line), at = T.alter(t, what, b);
+    if (at === undefined) return;
+    if (!at) { const p = make(); t.replaceWith(p); caretAt(p, 0); return; }
+    touch(t);
+    const n = b.R - b.r, m = b.C - b.c, a = T.cellAt(t, at.r, at.c), z = /^(?:row(?:Up|Down)|col(?:Left|Right)|align)/.test(what) && (n || m) && T.cellAt(t, at.r + n, at.c + m);
+    if (z) select(locate(a, 0), endOf(z)); else caretAt(a, Infinity);
+  }
   function putCode(code, t) { code.textContent = t; S.codeEnd(code); }
   function typeCode(code, n, s) {
     const [c, k] = locate(code, n);
@@ -672,6 +732,7 @@ export function createVisual(h) {
   function lineBreak() {
     if (picked()) return;
     const l = lineNow();
+    if (l && kind(l) === 'cell') { h.refused('A table cell can only hold one line in Markdown.'); return; }
     if (l && kind(l) === 'text' && l.tagName !== 'P') { split(); return; }               // (a heading is one line)
     const p = here();
     if (!p) return;
@@ -690,7 +751,7 @@ export function createVisual(h) {
     if (!p) return;
     s = s.replace(/\r\n?/g, '\n').replaceAll(HOLDER, '');
     if (kind(p.line) === 'code') { typeCode(p.line, p.n, s); return; }
-    if (kind(p.line) === 'title') s = s.trim().replace(/\s*\n\s*/g, ' ');
+    if (kind(p.line) === 'title' || kind(p.line) === 'cell') s = s.replace(/^\s*\n\s*|\s*\n\s*$/g, '').replace(/\s*\n\s*/g, ' ');
     s.replace(/^\n+|\n+$/g, '').split(/\n[ \t]*\n\s*/).forEach((para, k) => {
       if (k) split();
       para.split('\n').forEach((t, j) => { if (j) lineBreak(); if (t) put(t); });
@@ -714,27 +775,41 @@ export function createVisual(h) {
       const p = here();
       if (!p) return;
       const { line, n } = p;
+      if (kind(line) === 'cell' && !markOf(range().startContainer, ['A', 'CODE'])) { insertInCell(line, n, els); return; }
       if (kind(line) !== 'text' || markOf(range().startContainer, ['A', 'CODE'])) { insert(md); return; }
       if (els.length === 1 && isPara(els[0]) && els[0].tagName === 'P') { putNodes(line, n, [...els[0].childNodes]); return; }
       const rest = n < size(line) ? tailOf(line, n) : null, li = line.parentNode.tagName === 'LI' ? line.parentNode : null;
       if (!blank(line) && isPara(els[0]) && els[0].tagName === 'P') { S.trimBreak(line); line.append(...els.shift().childNodes); if (line.tagName !== 'P') S.oneLine(line); tidy(line); }
-      let end = line;
+      let end = line, shut = false;                                                // shut: nothing to type on in at its end
       if (els.length) {
-        const z = els[els.length - 1];
-        end = isFixed(z) ? z : unitsIn2(z).pop();
+        const z = els[els.length - 1], u = isFixed(z) ? z : unitsIn2(z).pop();
+        shut = isFixed(u) || kind(u) === 'cell'; end = shut ? z : u;
         if (li && els.length === 1 && S.isList(z) && !isFixed(z) && z.tagName === li.parentNode.tagName) {      // items among the items
           li.after(...z.children);
           if (blank(line) && li.children.length === 1) li.remove();
           li.parentNode?.classList.toggle('tasks', !!li.parentNode.querySelector(':scope > .task'));
         } else { boxOf(line).after(...els); if (blank(line)) S.drop(line, null); }
       }
-      let k = size(end);
+      const k = shut ? 0 : size(end);
       if (rest && !blank(rest)) {
-        if (!isFixed(end) && kind(end) === 'text') { S.trimBreak(end); end.append(...rest.childNodes); if (end.tagName !== 'P') S.oneLine(end); tidy(end); }
-        else (isFixed(end) ? end : boxOf(end)).after(rest);
+        if (!shut && kind(end) === 'text') { S.trimBreak(end); end.append(...rest.childNodes); if (end.tagName !== 'P') S.oneLine(end); tidy(end); }
+        else (shut ? end : boxOf(end)).after(rest);
       }
-      if (isFixed(end)) { const x = end.nextElementSibling; if (isPara(x)) caretAt(x, 0); else addAfter(end); } else caretAt(end, k);
+      if (shut) { const x = end.nextElementSibling; if (isPara(x)) caretAt(x, 0); else addAfter(end); } else caretAt(end, k);
     });
+  }
+  // Blocks pasted into a table: a table's cells go into the cells from here on, anything else into this one.
+  function insertInCell(cell, n, els) {
+    const [x] = els, t = tableOf(cell), { r, c } = T.spotIn(cell);
+    if (els.length === 1 && x.matches('.table-wrap') && !isFixed(x)) {
+      const at = T.fill(t, r, c, [...x.querySelectorAll('tr')].map(row => [...row.children].map(y => [...y.childNodes])));
+      touch(t); caretAt(T.cellAt(t, at.r, at.c), Infinity);
+      return;
+    }
+    const nodes = [];
+    for (const u of els.flatMap(el => (isFixed(el) ? [] : unitsIn2(el)))) if (!isFixed(u)) { S.trimBreak(u); nodes.push(...(nodes.length ? [' '] : []), ...(kind(u) === 'code' ? [u.textContent.replace(/\s*\n\s*/g, ' ')] : u.childNodes)); }
+    if (!nodes.length) { h.refused('A table cell can only hold text, links and pictures.'); return; }
+    putNodes(cell, n, nodes.map(y => (typeof y === 'string' ? D.createTextNode(y) : y)));
   }
   // The lines in blocks that are not on the page yet.
   function unitsIn2(el) { root.append(el); try { return unitsIn(el); } finally { el.remove(); } }
@@ -783,9 +858,9 @@ export function createVisual(h) {
   }
   // The pieces of a range that can carry a mark, by line: texts (cut at the range's ends) and pictures.
   function pieces(r) {
-    const out = new Map();
-    if (isText(r.endContainer) && r.endOffset < r.endContainer.length) { const n = r.endContainer, e = r.endOffset, s = [r.startContainer, r.startOffset]; n.splitText(e); r.setStart(...s); r.setEnd(n, e); }
-    if (isText(r.startContainer) && r.startOffset) {
+    const out = new Map(), some = cellsNow(r);
+    if (!some && isText(r.endContainer) && r.endOffset < r.endContainer.length) { const n = r.endContainer, e = r.endOffset, s = [r.startContainer, r.startOffset]; n.splitText(e); r.setStart(...s); r.setEnd(n, e); }
+    if (!some && isText(r.startContainer) && r.startOffset) {
       const whole = r.endContainer === r.startContainer, n = r.startContainer.splitText(r.startOffset), z = whole ? [n, n.length] : [r.endContainer, r.endOffset];
       r.setStart(n, 0); r.setEnd(...z);
     }
@@ -797,7 +872,7 @@ export function createVisual(h) {
         if (!(isText(n) ? n.data : n.tagName === 'IMG') || !n.parentNode.isContentEditable) continue;
         const q = D.createRange();
         if (isText(n)) q.selectNodeContents(n); else q.selectNode(n);
-        if (r.compareBoundaryPoints(Range.START_TO_START, q) <= 0 && r.compareBoundaryPoints(Range.END_TO_END, q) >= 0) list.push(n);
+        if (some || r.compareBoundaryPoints(Range.START_TO_START, q) <= 0 && r.compareBoundaryPoints(Range.END_TO_END, q) >= 0) list.push(n);
       }
       if (list.length) out.set(el, list);
     }
@@ -1108,10 +1183,10 @@ export function createVisual(h) {
   // A list to choose from while typing: `/` commands and [[links]]. {kind, q, size, start, node}
   function asking() {
     const r = range(), line = r && r.collapsed && !composing ? lineOf(r.startContainer) : null;
-    if (!line || kind(line) !== 'text' || markOf(r.startContainer, ['CODE', 'A'])) return null;
+    if (!line || !/^(?:text|cell)$/.test(kind(line)) || markOf(r.startContainer, ['CODE', 'A'])) return null;
     const before = chars(line).slice(0, measure(line, r.startContainer, r.startOffset));
     let m = /(?:^|[\s(])(\/([\p{L}\p{N}]*))$/u.exec(before);
-    if (m) return { kind: 'slash', q: m[2].toLowerCase(), size: m[1].length, start: !before.slice(0, -m[1].length).trim() };
+    if (m) return { kind: 'slash', q: m[2].toLowerCase(), size: m[1].length, cell: kind(line) === 'cell', start: kind(line) === 'text' && !before.slice(0, -m[1].length).trim() };
     m = /\[\[([^[\]|\n\ufffc]*)$/.exec(before);
     return m && { kind: 'wiki', q: m[1], size: m[1].length + 2 };
   }
@@ -1200,26 +1275,40 @@ export function createVisual(h) {
     const s = f.getData('text/plain'), html = f.getData('text/html');
     if ([...f.files].some(x => /^image\//.test(x.type)) && !s.trim()) return;             // (pictures: the page around this takes them)
     e.preventDefault();
-    const line = lineNow(), r = range(), text1 = line && !crosses(r) && kind(line) !== 'text';
-    if (r && !r.collapsed && !crosses(r) && kind(line) === 'text' && /^https?:\/\/\S+$/.test(s.trim()) && !/^https?:\/\//.test(r.toString())) { act(() => { const a = linkOver(range(), s.trim()); if (a) behind(a); }); return; }
+    const line = lineNow(), r = range(), text1 = line && !crosses(r) && /^(?:code|title)$/.test(kind(line));
+    if (r && !r.collapsed && !crosses(r) && !text1 && /^https?:\/\/\S+$/.test(s.trim()) && !/^https?:\/\//.test(r.toString())) { act(() => { const a = linkOver(range(), s.trim()); if (a) behind(a); }); return; }
+    const cells = !asText && line && kind(line) === 'cell' && !html && /\t/.test(s) && s.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n').map(l => l.split('\t'));
+    if (cells) { act(() => { const q = here(); if (q) insertInCell(q.line, q.n, [gridOf(cells)]); }); return; }
     const md = asText || text1 ? null : f.getData('text/markdown') || (copied && copied.text === s.replace(/\r\n?/g, '\n') ? copied.md : h.toMd(html, s));
     if (md) insertMd(md); else if (s) act(() => insert(s));
   });
+  function gridOf(rows) {
+    const t = T.fresh(rows.length, Math.max(...rows.map(x => x.length)));
+    T.rowsOf(t).forEach((x, i) => rows[i].forEach((v, j) => { if (v.trim()) x.children[j].replaceChildren(v.trim()); }));
+    return t;
+  }
   // Copied: the text, its Markdown (for pasting here) and what that shows.
   let copied = null;                            // {text, md} (Firefox may not keep the Markdown)
   function clip(e, away) {
     const r = range();
     if (elsewhere(e) || !r || r.collapsed || !e.clipboardData || (S.locked(r.commonAncestorContainer) && !picked())) return;
-    const one = !crosses(r) && lineOf(r.startContainer), box = D.createElement('div');
-    let n = r.commonAncestorContainer, part = r.cloneContents(), md = '';
+    const one = !crosses(r) && lineOf(r.startContainer), some = cellsNow(r), box = D.createElement('div'), all = r.cloneRange();
+    const rowAt = x => { const l = lineOf(x); return l && kind(l) === 'cell' ? l.parentNode : null; };
+    if (!one && !some) {                                                      // (of a table reached, whole rows)
+      if (rowAt(r.startContainer)) all.setStartBefore(rowAt(r.startContainer));
+      if (rowAt(r.endContainer)) all.setEndAfter(rowAt(r.endContainer));
+    }
+    let n = all.commonAncestorContainer, part = all.cloneContents(), md = '';
     if (!isEl(n)) n = n.parentNode;
-    if (!one || kind(one) !== 'code') {
+    if (some) md = markdown([T.part(some.t, some)], styleOf(text));
+    else if (!one || kind(one) !== 'code') {
       for (; n !== (one || root); n = n.parentNode) { const c = n.cloneNode(false); c.append(part); part = c; }
       if (one) { const p = D.createElement('p'); p.append(part); box.append(p); } else box.append(part);
       md = markdown([...box.children], styleOf(text));
     }
     e.preventDefault();
-    const s = (one ? plainOf(r.cloneContents()) : String(D.getSelection())).replaceAll(HOLDER, '');
+    const row = x => [...x.children].map(c => plainOf(c).replace(/\s+/g, ' ').trim()).join('\t');
+    const s = (some ? T.rowsOf(T.part(some.t, some)).map(row).join('\n') : one ? plainOf(r.cloneContents()) : String(D.getSelection())).replaceAll(HOLDER, '');
     e.clipboardData.setData('text/plain', s);
     copied = md ? { text: s.replace(/\r\n?/g, '\n'), md } : null;
     if (md) {
@@ -1258,16 +1347,17 @@ export function createVisual(h) {
     if (c) { run(() => cmd(c)); return; }
     const el = picked(), line = lineNow();
     if (mod && e.key === 'Enter' && !el && line) {
-      if (kind(line) === 'code') run(() => act(() => addAfter(boxOf(line))));
+      if (/^(?:code|cell)$/.test(kind(line))) run(() => act(() => below(boxOf(line))));
       else { const li = itemOf(line); run(() => { if (!li || !li.classList.contains('task')) return; const x = li.querySelector('input'); x.checked = !x.checked; ticked(li); }); }
       return;
     }
+    if (e.key === 'Tab' && !mod && !e.altKey && !leaving && line && kind(line) === 'cell') { run(() => nextCell(e.shiftKey)); return; }
     if (e.key === 'Tab' && !mod && !e.altKey && !leaving && line && (kind(line) === 'code' || itemOf(line))) { run(() => act(() => move(e.shiftKey, true))); return; }
     if (mod) return;
     // Something to type in above a list, a quote or code that begins the page.
     if ((e.key === 'ArrowUp' || e.key === 'ArrowLeft') && !e.shiftKey && !e.altKey) {
       const b = el || (line && blockOf(line)), r = range();
-      if (b && !b.previousElementSibling && b.parentNode === root && !isPara(b) && (el || (unitsIn(b)[0] === line && r.collapsed && !measure(line, r.startContainer, r.startOffset)))) { run(() => act(() => addAfter(b, true))); return; }
+      if (b && !b.previousElementSibling && b.parentNode === root && !isPara(b) && (el || (r.collapsed && (unitsIn(b)[0] === line ? !measure(line, r.startContainer, r.startOffset) : e.key === 'ArrowUp' && b === tableOf(line) && !T.spotIn(line).r)))) { run(() => act(() => addAfter(b, true))); return; }
     }
     // Safari says nothing of a Backspace where the page begins, so it is taken here: a quote, code … opened there.
     if (e.key === 'Backspace' && !el && !e.altKey && line && !auto && !held && blockOf(line) === root.firstElementChild) {
@@ -1330,6 +1420,10 @@ export function createVisual(h) {
     const el = picked();
     for (const x of root.querySelectorAll('.v-picked')) if (x !== el) x.classList.remove('v-picked');
     if (el) el.classList.add('v-picked');
+    const some = cellsNow(), now = new Set(some ? some.cells : []);
+    for (const x of root.querySelectorAll('.v-cell')) if (!now.has(x)) x.classList.remove('v-cell');
+    for (const x of now) x.classList.add('v-cell');
+    root.classList.toggle('v-cells', !!some);
     if (range()) { letGo(); if (!composing) spot = caret(); h.state(); }
   });
 
@@ -1349,15 +1443,24 @@ export function createVisual(h) {
     const r = range(), line = r && lineOf(r.startContainer), rule = D.createElement('hr');
     const el = picked() || (line && (kind(line) === 'title' ? line.closest('.callout') : boxOf(line))) || root.firstElementChild;
     rule.contentEditable = 'false';
-    el.after(rule);
+    placeAt(line, el, rule);
     const next = rule.nextElementSibling;
-    if (el === line && line.tagName === 'P' && blank(line)) line.remove();
     if (next && isPara(next)) caretAt(next, 0); else addAfter(rule);
+  }
+  // A block after the one the caret is in, or in its place if nothing is written there.
+  function placeAt(line, el, x) { el.after(x); if (el === line && line.tagName === 'P' && blank(line)) line.remove(); }
+  function newTable() {
+    const r = range(), line = r && lineOf(r.startContainer), t = T.fresh(3, 3);
+    if (line && kind(line) === 'cell') return;
+    const el = picked() || (line && (kind(line) === 'title' ? line.closest('.callout') : boxOf(line))) || root.firstElementChild;
+    placeAt(line, el, t);
+    caretAt(T.cellsOf(t)[0], 0);
   }
   // The commands that change blocks. What is selected says which.
   const BLOCKS = {
     ul: () => setLists('ul'), ol: arg => setLists('ol', arg), task: arg => setLists('task', arg), quote: setQuote, callout: (t = 'note') => setCallout(t),
-    codeblock: setCode, indent: () => move(false), outdent: () => move(true), hr: divider, heading: () => setBlock('', true),
+    codeblock: setCode, indent: () => move(false), outdent: () => move(true), hr: divider, heading: () => setBlock('', true), table: newTable,
+    ...Object.fromEntries(['rowAbove', 'rowBelow', 'rowUp', 'rowDown', 'rowDelete', 'colBefore', 'colAfter', 'colLeft', 'colRight', 'colDelete', 'alignLeft', 'alignCenter', 'alignRight', 'tableDelete'].map(x => [x, () => alter(x)])),
   };
   function run(name, arg) { if (BLOCKS[name]) BLOCKS[name](arg); else if (/^(?:p|h[1-6])$/.test(name)) setBlock(name); else cmd(name); }
   function cmd(name, arg) {
@@ -1366,19 +1469,23 @@ export function createVisual(h) {
     else if (name === 'link') link();
     else if (name === 'unlink') act(() => setLink({ remove: true }));
     else if (MARKS[name]) toggle(name);
-    else if (BLOCKS[name] || /^(?:p|h[1-6])$/.test(name)) { if (range() && (name === 'hr' || !picked())) act(() => run(name, arg)); }
+    else if (BLOCKS[name] || /^(?:p|h[1-6])$/.test(name)) { if (range() && (/^(?:hr|table)$/.test(name) || !picked())) act(() => run(name, arg)); }
     else return false;
     return true;
   }
   function state() {
-    const r = range(), out = { marks: [], block: null, link: null, list: null, quote: false, callout: null, ask: null };
+    const r = range(), out = { marks: [], block: null, link: null, list: null, quote: false, callout: null, ask: null, table: null };
     const line = r && lineOf(r.startContainer);
     if (!line) return out;
     const li = itemOf(line), q = line.closest('blockquote'), c = line.closest('.callout');
-    out.block = kind(line) === 'text' ? line.tagName.toLowerCase() : kind(line) === 'code' ? 'codeblock' : 'title';
+    out.block = kind(line) === 'text' ? line.tagName.toLowerCase() : { code: 'codeblock', title: 'title', cell: 'table' }[kind(line)];
     if (li) out.list = li.classList.contains('task') ? 'task' : li.parentNode.tagName.toLowerCase();
     out.quote = !!q && root.contains(q);
     if (c && root.contains(c)) out.callout = S.typeOf(c);
+    if (out.block === 'table') {
+      const t = tableOf(line), b = cellsNow(r) || T.box(line, line), trs = T.rowsOf(t);
+      out.table = { el: t, ...b, rows: trs.length, cols: trs[0].children.length, align: T.alignOf(t, b.c) };
+    }
     if (kind(line) === 'code') return out;
     // (a selection that starts at the very end of a text starts in what follows)
     let n = r.startContainer;
@@ -1413,14 +1520,27 @@ export function createVisual(h) {
     const b = doc.blocks[k], lines = text.split('\n'), start = lines.slice(0, b.a).join('\n').length + (b.a ? 1 : 0), src = lines.slice(b.a, b.b).join('\n');
     const nextLine = q => { const i = src.indexOf('\n', q); return i < 0 ? src.length : i + 1; };
     const rest = q => src.slice(q, src.indexOf('\n', q) < 0 ? src.length : src.indexOf('\n', q));
-    let p = 0, n = 0;
+    let p = 0, n = 0, row = null, lim = src.length;            // row: the table's row being read, {tr, p}
     const units = unitsIn(items[k].el).filter(u => !isGhost(u));
+    // The start and the end of a cell's text in its row's line.
+    const cellIn = u => {
+      const l = rest(row.p), lead = (row.k ? /^[ \t>]*/ : LEAD).exec(l)[0].length, s = l.slice(lead).trimEnd(), bars = MD.cellBars(s), c = [...u.parentNode.children].indexOf(u);
+      if (bars[0] !== 0) bars.unshift(-1);
+      const a = c < bars.length ? bars[c] + 1 : s.length, t = s.slice(a, bars[c + 1] ?? s.length);
+      p = row.p + lead + a + (t.trim() ? t.length - t.trimStart().length : Math.min(1, t.length)); lim = row.p + lead + a + t.trimEnd().length;
+      lim = Math.max(lim, p);
+    };
     for (let i = 0; i < units.length; i++) {
       const u = units[i], type = isFixed(u) ? 'island' : kind(u);
-      if (i) p = nextLine(p);
-      for (let l; p < src.length && !(l = rest(p)).slice(LEAD.exec(l)[0].length).trim() && (type !== 'text' || !blank(u)); ) p = nextLine(p);
-      p += LEAD.exec(rest(p))[0].length;
-      n = 0;
+      lim = src.length; n = 0;
+      if (type === 'cell' && row && row.t === tableOf(u)) {
+        if (row.tr !== u.parentNode) { row.p = nextLine(row.p); if (!row.k++) row.p = nextLine(row.p); row.tr = u.parentNode; }      // (past the line under the header)
+        cellIn(u);
+      } else {
+        if (i) p = nextLine(p);
+        for (let l; p < src.length && !(l = rest(p)).slice(LEAD.exec(l)[0].length).trim() && (type !== 'text' || !blank(u)); ) p = nextLine(p);
+        if (type === 'cell') { row = { t: tableOf(u), tr: u.parentNode, p, k: 0 }; cellIn(u); } else p += LEAD.exec(rest(p))[0].length;
+      }
       if (type === 'island') {
         if (stop(i, 0, start + p)) return { p: start + p, start, end: start + src.length };
         for (let c = markdown([u]).split('\n').length - 1; c > 0; c--) p = nextLine(p);
@@ -1435,8 +1555,8 @@ export function createVisual(h) {
             if (ch === HOLDER) continue;
             if (stop(i, n, start + p)) return true;
             let q = p;
-            while (q < src.length && !(SPACE.test(ch) ? SPACE.test(src[q]) : src[q] === ch)) q++;
-            if (q < src.length && !still) p = q + 1;
+            while (q < lim && !(SPACE.test(ch) ? SPACE.test(src[q]) : src[q] === ch)) q++;
+            if (q < lim && !still) p = q + 1;
             n++;
           } else if (single(c)) { if (stop(i, n, start + p)) return true; n++; }
           else if (walk(c)) return true;

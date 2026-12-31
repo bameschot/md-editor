@@ -671,7 +671,7 @@ export const MD = (() => {
           const align = delim.map(d => d.startsWith(':') && d.endsWith(':') ? 'center' : d.endsWith(':') ? 'right' : d.startsWith(':') ? 'left' : '');
           const cell = (tag, c, k) => `<${tag}${align[k] ? ` style="text-align:${align[k]}"` : ''}>${inline(c, ctx)}</${tag}>`;
           const start = i;
-          let html = `<div class="table-wrap"${attr(start)}><table><thead><tr>${head.map((c, k) => cell('th', c, k)).join('')}</tr></thead><tbody>`;
+          let html = `<div class="table-wrap"${attr(start)}${ctx.edit ? ` data-ln="${lns[start] + 1}"` : ''}><table><thead><tr>${head.map((c, k) => cell('th', c, k)).join('')}</tr></thead><tbody>`;
           i += 2;
           while (i < n && lines[i].trim() && (lines[i].includes('|') || !isBlockStart(lines[i])) && !RE.fence.test(lines[i]) && !RE.quote.test(lines[i])) {
             const row = splitRow(lines[i]);

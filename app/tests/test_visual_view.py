@@ -217,16 +217,15 @@ class VisualViewTest(VisualPage, unittest.TestCase):
         self.assertEqual(self.md().strip(), "Again")
 
     def test_blocks_that_cannot_be_typed_in(self):
-        table = "| a | b |\n|---|---|\n| 1 | 2 |\n"
-        md = "Before\n\n" + table + "\nBetween\n\n- c\n\n```mermaid\npie\n```\n"
+        md = "Before\n\nTerm\n: What it is\n\nBetween\n\n- c\n\n```mermaid\npie\n```\n"
         self.write(md)
-        self.page.locator("#visual td", has_text="1").click()
+        self.page.locator("#visual dd").click()
         self.type("zz")                                           # selected whole: typing goes in a new paragraph
-        self.same(md.replace("| 1 | 2 |\n", "| 1 | 2 |\n\nzz\n"))
+        self.same(md.replace("What it is\n", "What it is\n\nzz\n"))
         self.keys("ControlOrMeta+z", "ControlOrMeta+z")
         self.same(md)
         self.caret("Between", 0)
-        self.keys("Backspace")                                    # first selects the table, then deletes it
+        self.keys("Backspace")                                    # first selects the block, then deletes it
         self.same(md)
         expect(self.page.locator("#visual > .v-picked")).to_have_count(1)
         self.keys("Backspace")
@@ -548,7 +547,7 @@ class VisualViewTest(VisualPage, unittest.TestCase):
         }"""
         rnd = self.page.evaluate_handle(f"() => {{ let s = {SEED}; " + "return n => { s = (s * 1103515245 + 12345) % 2147483648; return Math.floor(s / 65536) % n; }; }")
         place = """(rnd) => { const r = document.querySelector('#visual'), spot = () => { const w = document.createTreeWalker(r, 4), a = []; while (w.nextNode()) if (w.currentNode.parentElement.isContentEditable) a.push(w.currentNode); const n = a[rnd(a.length)]; return n ? [n, rnd(n.length + 1)] : [r, 0]; };
-          r.focus(); const a = spot(), b = rnd(4) ? a : rnd(5) ? [a[0], rnd((a[0].length || 0) + 1)] : spot(); getSelection().setBaseAndExtent(...a, ...b); return rnd(28); }"""
+          r.focus(); const a = spot(), b = rnd(4) ? a : rnd(5) ? [a[0], rnd((a[0].length || 0) + 1)] : spot(); getSelection().setBaseAndExtent(...a, ...b); return rnd(33); }"""
         acts = [lambda: self.type("x y"), lambda: self.type("*_"), lambda: self.keys("Enter"), lambda: self.keys("Backspace"), lambda: self.keys("Delete"),
                 lambda: self.keys("ControlOrMeta+b"), lambda: self.keys("ControlOrMeta+i"), lambda: self.keys("Shift+Enter"), lambda: self.keys("ControlOrMeta+e"),
                 lambda: self.keys("ControlOrMeta+Alt+2"), lambda: self.keys("Backspace", "Backspace"), lambda: self.keys("Enter", "a"),
@@ -556,7 +555,20 @@ class VisualViewTest(VisualPage, unittest.TestCase):
                 lambda: self.keys("Tab"), lambda: self.keys("Shift+Tab"), lambda: self.page.locator('#toolbar [data-cmd="ul"]').click(), lambda: self.keys("ControlOrMeta+Shift+Digit7"),
                 lambda: self.keys("ControlOrMeta+Shift+Digit9"), lambda: self.keys("ControlOrMeta+Shift+Period"), lambda: self.keys("ControlOrMeta+Alt+c"),
                 lambda: self.keys("Enter", "Enter"), lambda: self.type("- z"), lambda: self.type("**k** `j` "), lambda: self.keys("ControlOrMeta+x"),
-                lambda: self.keys("ControlOrMeta+v"), lambda: (self.keys("Enter"), self.type("> [!NOTE] n"))]
+                lambda: self.keys("ControlOrMeta+v"), lambda: (self.keys("Enter"), self.type("> [!NOTE] n")),
+                lambda: self.table(), lambda: self.table(), lambda: self.table(), lambda: self.keys("Shift+ArrowDown", "z"), lambda: self.keys("Shift+ArrowRight", "Shift+ArrowRight", "Delete")]
+        done = iter(["rowBelow", "colRight", "alignCenter", "colAfter", "rowUp", "rowDelete", "colDelete", "rowAbove", "rowDown", "colBefore", "colLeft", "alignRight"] * STEPS)
+
+        def table():
+            """What the bar of the table the caret is in offers, one after another; elsewhere a new table."""
+            if not self.page.locator("#visualTable").is_visible():
+                b = self.page.locator('#toolbar [data-cmd="table"]')
+                return b.click() if b.is_enabled() and self.md().count("---|") + self.md().count("--- |") < 9 else None
+            name = next(done)
+            self.page.locator(f'#visualTable [data-table="{"row" if name.startswith("row") else "col"}"]').click()
+            item = self.page.locator(f'.menu [data-name="{name}"]')
+            return item.click() if item.count() else self.keys("Escape")
+        self.table = table
         self.page.evaluate("""() => { window.refused = 0; const t = document.querySelector('#toast');
           new MutationObserver(l => { if (l.some(r => r.addedNodes.length) && t.textContent.includes('can’t hold')) window.refused++; }).observe(t, { childList: true }); }""")
         self.page.evaluate("document.activeElement.blur()")

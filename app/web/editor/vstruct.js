@@ -1,8 +1,8 @@
 /* The structure of the page in the Visual view (visual.js): lines, and the boxes they stand in.
 
    A line is an element that holds text one types in: a paragraph or heading (in the page, a list item, a
-   quote or a callout), a callout's title, the text of a code block. An island is a block that can't be typed
-   in (a table, a diagram …). Both together, in order, are the units of the page.
+   quote or a callout), a callout's title, the text of a code block, a table's cell. An island is a block that
+   can't be typed in (a diagram, a picture of a page …). Both together, in order, are the units of the page.
 
    Everything here only moves elements about. The Markdown follows by itself (visual.js, sync()). */
 import { MD } from './md.js';
@@ -12,10 +12,10 @@ export const TEXT = /^(?:P|H[1-6])$/;
 export const isEl = n => !!n && n.nodeType === 1;
 export const isText = n => !!n && n.nodeType === 3;
 export const isFixed = el => el.contentEditable === 'false';
-const LINES = 'p,h1,h2,h3,h4,h5,h6,.callout-title > span,.codeblock code';
+const LINES = 'p,h1,h2,h3,h4,h5,h6,.callout-title > span,.codeblock code,td,th';
 // (Marked by prepare() here. What else isn't typed in, such as a task's box, only belongs to a line.)
 const ISLANDS = '[contenteditable="false"]:not(input,sup,svg,.cb-bar)';
-const BOX = '.callout,.codeblock,ul,ol,blockquote';
+const BOX = '.callout,.codeblock,.table-wrap,ul,ol,blockquote';
 export const isBox = el => isEl(el) && el.matches(BOX);
 const isList = el => isEl(el) && /^[UO]L$/.test(el.tagName);
 
@@ -32,7 +32,7 @@ export function structure(root) {
   }
   const islandOf = n => { for (let e = isEl(n) ? n : n.parentNode; e && e !== root; e = e.parentNode) if (e.matches(ISLANDS)) { let up = e; for (let x = e.parentNode; x && x !== root; x = x.parentNode) if (x.matches && x.matches(ISLANDS)) up = x; return up; } return null; };
   const isIsland = el => isEl(el) && islandOf(el) === el;
-  const kind = line => (line.tagName === 'CODE' ? 'code' : line.tagName === 'SPAN' ? 'title' : 'text');
+  const kind = line => (line.tagName === 'CODE' ? 'code' : line.tagName === 'SPAN' ? 'title' : /^T[DH]$/.test(line.tagName) ? 'cell' : 'text');
   const bare = el => el.textContent.replaceAll(HOLDER, '');
   const blank = line => (kind(line) === 'code' ? !bare(line) : !line.querySelector('img,sup') && !bare(line).trim());
   // The units in one child of the root.
@@ -51,7 +51,7 @@ export function structure(root) {
   }
   const itemOf = n => { const e = (isEl(n) ? n : n.parentNode).closest('li'); return e && root.contains(e) ? e : null; };
   const firstIn = box => unitsIn(blockOf(box)).find(u => box.contains(u)) || null;
-  const boxOf = line => (kind(line) === 'code' ? line.closest('.codeblock') : line);          // the element that goes with a line
+  const boxOf = line => (kind(line) === 'code' ? line.closest('.codeblock') : kind(line) === 'cell' ? line.closest('.table-wrap') : line);          // the element that goes with a line
 
   /* ---------- Making ---------- */
   const make = (tag = 'p') => { const p = D.createElement(tag); p.append(D.createElement('br')); return p; };
@@ -66,10 +66,10 @@ export function structure(root) {
       if (d === el) el = c;
     }
     const all = q => [...(el.matches(q) ? [el] : []), ...el.querySelectorAll(q)];
-    for (const x of all('.table-wrap,.mmd,.embed,.toc,hr,dl,[data-md]')) x.contentEditable = 'false';
+    for (const x of all('.mmd,.embed,.toc,hr,dl,[data-md]')) x.contentEditable = 'false';
     for (const x of all('input,sup,.cb-bar,.callout-title > svg')) x.setAttribute('contenteditable', 'false');
     for (const x of all('li,blockquote,.callout-body')) if (![...x.children].some(c => c.tagName !== 'INPUT')) x.append(make());
-    for (const x of all('p,h1,h2,h3,h4,h5,h6,.callout-title > span')) if (!x.childNodes.length) x.append(D.createElement('br'));
+    for (const x of all('p,h1,h2,h3,h4,h5,h6,.callout-title > span,td,th')) if (!x.childNodes.length) x.append(D.createElement('br'));
     for (const c of all('.callout')) titleOf(c).dataset.name = name(typeOf(c));
     for (const x of all('.codeblock')) {
       const code = codeEnd(x.querySelector('code')), bar = x.querySelector('.cb-bar'), old = bar.querySelector('.cb-lang'), i = D.createElement('input');
@@ -142,11 +142,13 @@ export function structure(root) {
       el.remove(); el = up;
     }
   }
-  // Take a line out. What else its list item held goes behind the line `to`.
+  // Take a line out (for a cell: what it says; a whole table goes when it is given itself). What else its list
+  // item held goes behind the line `to`.
   function drop(line, to) {
     if (kind(line) === 'title') { unwrapCallout(line.closest('.callout'), true); return; }
+    if (kind(line) === 'cell') { line.replaceChildren(D.createElement('br')); return; }
     const box = boxOf(line), up = box.parentNode, li = up.tagName === 'LI' ? up : null, rest = [];
-    if (li && firstIn(li) === line && !(to && li.contains(to))) for (let x = box.nextSibling; x; x = x.nextSibling) rest.push(x);
+    if (li && line.contains(firstIn(li)) && !(to && li.contains(to))) for (let x = box.nextSibling; x; x = x.nextSibling) rest.push(x);
     if (rest.length && !to) { box.replaceWith(make()); return; }
     box.remove();
     if (rest.length) {
