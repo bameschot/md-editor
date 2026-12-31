@@ -24,6 +24,7 @@ ES modules that the server serves as they are, with no build step:
 | `render.js` | new: Markdown, diagrams and repository pictures outside the editor's preview |
 | `htmlexport.js` | md-editor's HTML export stylesheet and overview, shared with the site export, plus the search every HTML export carries (one source: the page's script is written out from its functions) |
 | `zip.js` | md-editor's ZIP writer, shared with the site export |
+| `mdwrite.js` | new: Markdown from rendered blocks, the way back from `md.js`. Groundwork for a Visual (WYSIWYG) view; nothing uses it yet |
 
 `app/tools/port_editor.py` made the first version and lists every change made to md-editor's code.
 Run from the repo root, it would overwrite these files, so it is a record now: changes are made here.
@@ -74,6 +75,14 @@ Run from the repo root, it would overwrite these files, so it is a record now: c
 - **Content Security Policy.** Scripts and stylesheets load only from the server; inline style
   *attributes* are allowed (`style-src-attr 'unsafe-inline'`), because the diagram renderer and a few
   rows draw with them. No inline `<style>` or script.
+- **Block positions.** `MD.parse(text, {edit: true})` also returns `blocks` (each top-level block's source
+  lines and HTML) and notes in that HTML what it would lose (`data-mark`, `data-info`, …). `mdwrite.js`
+  writes a changed block back: only the change goes into the source, the rest stays as it was written. Every
+  text is parsed again and must show what was asked for; if none does, the answer is `null` and the source
+  must stay as it is. Refused are marks that touch each other in long chains (`**a***b***c**`), and
+  blocks holding something they don't show (a link definition, cells past a table's last column).
+- **Backticks.** ``\` `` is a backtick, not the start of code, also in tables, where cells are found by
+  `MD.cellBars()` for the parser, Format table and Tab alike.
 - **HTML export** reads the stylesheet's source from `editor.css`, as md-editor read its `<style>`. Exports now
   carry a search box: md-editor's exports allowed no script at all; these allow exactly the search script, by
   its hash, and still no requests. A several-document export searches by document.

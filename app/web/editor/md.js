@@ -401,12 +401,15 @@ export const MD = (() => {
   function link(href, textHtml, title) {
     const h = safeUrl(href);
     const ext = !h.startsWith('#');
-    return `<a href="${esc(h)}"${title ? ` title="${esc(title)}"` : ''}${ext ? ' target="_blank" rel="noopener noreferrer"' : ''}>${textHtml}</a>`;
+    return `<a href="${esc(h)}"${dropped(href, h)}${title ? ` title="${esc(title)}"` : ''}${ext ? ' target="_blank" rel="noopener noreferrer"' : ''}>${textHtml}</a>`;
   }
   // img:<id> refers to an image stored in IndexedDB; the app fills in its src after rendering.
   // With opts.relImg (a folder workspace) a relative path is resolved by the app too (data-rel).
   // A path from the folder's top ("/images/a.png") counts as relative too; "//host/…" does not.
   let relImg = false;
+  // With opts.edit, an address that was not let through is kept as text, for writing the Markdown again.
+  let keepUrls = false;
+  const dropped = (was, now) => (keepUrls && now === '#' && (was || '').trim() !== '#' ? ` data-dropped="${esc((was || '').trim())}"` : '');
   const image = (src, alt, title, size = '') => {
     const rel = (src || '').trim();
     const rest = `alt="${esc(alt)}"${title ? ` title="${esc(title)}"` : ''}${size} loading="lazy">`;
@@ -415,7 +418,7 @@ export const MD = (() => {
     if (local) return `<img data-img="${esc(local[1])}" ${rest}`;
     const u = safeUrl(src, true);
     // A picture on another site is not loaded until the document allows it (resolveImages()).
-    return `<img ${isRemote(u) ? 'data-remote' : 'src'}="${esc(u)}" ${rest}`;
+    return `<img ${isRemote(u) ? 'data-remote' : 'src'}="${esc(u)}"${dropped(src, u)} ${rest}`;
   };
   // Would loading this address reach another site? Resolved the way the browser will (so `/\host`,
   // tabs and other tricks count), anything but this page's own site, data: and blob: is remote.
@@ -473,7 +476,7 @@ export const MD = (() => {
       if (n < 0) n = ctx.fn.order.push(k) - 1;
       n++;
       const r = ctx.fn.refs[k] = (ctx.fn.refs[k] || 0) + 1;
-      return ph(`<sup class="fnref" id="fnref-${n}${r > 1 ? '-' + r : ''}"><a href="#fn-${n}" aria-label="Footnote ${n}">${n}</a></sup>`);
+      return ph(`<sup class="fnref"${note(ctx, 'fn', id)} id="fnref-${n}${r > 1 ? '-' + r : ''}"><a href="#fn-${n}" aria-label="Footnote ${n}">${n}</a></sup>`);
     });
     // [[Title]] / [[Title|label]] links to other documents, [[Title#Heading]] to a section of one and
     // [[#Heading]] to a section of this one. A ![[embed]] inside other text is shown as a link.
@@ -540,6 +543,9 @@ export const MD = (() => {
   }
 
   /* ---------- Blocks ---------- */
+  // opts.edit (the Visual view): what the HTML would lose and mdwrite.js needs to write the Markdown
+  // again, as attributes. Everything else (which of * and _, line breaks, padding) it takes from the source.
+  const note = (ctx, name, v) => (ctx.edit ? ` data-${name}="${esc(v)}"` : '');
   const textOf = html => html.replace(/<[^>]+>/g, '').replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[e]);
   // [[…]] text -> { title, head }: the part before the first # names the document (empty: this one),
   // the rest a heading. A title that itself contains # (an existing "C# notes") wins over the split.
@@ -608,23 +614,25 @@ export const MD = (() => {
     while (i < n) {
       const line = lines[i];
       if (!line.trim()) { i++; continue; }
-      if (top) ctx.cuts.push(out.length);         // where each top-level block starts (parse()'s `parts`)
+      if (top) { ctx.cuts.push(out.length); ctx.starts.push(i); }   // where each top-level block starts (parse()'s `parts`)
 
       // Fenced code
       if ((m = line.match(RE.fence)) && !(m[2][0] === '`' && m[3].includes('`'))) {
         const ind = m[1].length, fence = m[2], info = m[3].trim(), start = i, body = [];
         const strip = new RegExp('^ {0,' + ind + '}');
+        let closed = false;
         i++;
         while (i < n) {
           const c = lines[i].match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
-          if (c && c[1][0] === fence[0] && c[1].length >= fence.length) { i++; break; }
+          if (c && c[1][0] === fence[0] && c[1].length >= fence.length) { i++; closed = true; break; }
           body.push(lines[i].replace(strip, ''));
           i++;
         }
         const lng = fenceLang(info);
         // Diagram: the app draws it into this placeholder with renderDiagrams().
-        if (lng === 'mermaid') { out += `<div class="mmd"${attr(start)} data-ln="${lns[start] + 1}" data-src="${esc(body.join('\n'))}"></div>\n`; continue; }
-        out += `<div class="codeblock"${attr(start)}><div class="cb-bar">${lng ? `<span class="cb-lang">${esc(lng)}</span>` : ''}` +
+        const raw = () => lines.slice(start, i).join('\n') + (closed ? '' : '\n' + fence);
+        if (lng === 'mermaid') { out += `<div class="mmd"${attr(start)}${ctx.edit ? note(ctx, 'md', raw()) : ''} data-ln="${lns[start] + 1}" data-src="${esc(body.join('\n'))}"></div>\n`; continue; }
+        out += `<div class="codeblock"${attr(start)}${note(ctx, 'info', info)}><div class="cb-bar">${lng ? `<span class="cb-lang">${esc(lng)}</span>` : ''}` +
           `<button type="button" class="cb-copy" data-copy>Copy</button></div><pre><code${lng ? ` class="language-${esc(lng)}"` : ''}>` +
           `${highlight(body.join('\n'), lng)}</code></pre></div>\n`;
         continue;
@@ -649,7 +657,7 @@ export const MD = (() => {
           const kind = co[1].toLowerCase(), title = co[3].trim() ? inline(co[3].trim(), ctx) : kind[0].toUpperCase() + kind.slice(1);
           const body = `<div class="callout-body">${blocks(inner.slice(1), innerLn.slice(1), ctx, false)}</div>`;
           out += co[2]
-            ? `<details class="callout callout-${kind}"${attr(start)}${co[2] === '+' ? ' open' : ''}><summary class="callout-title">${CALLOUT_ICONS[kind]}<span>${title}</span></summary>${body}</details>\n`
+            ? `<details class="callout callout-${kind}"${attr(start)}${note(ctx, 'fold', co[2])}${co[2] === '+' ? ' open' : ''}><summary class="callout-title">${CALLOUT_ICONS[kind]}<span>${title}</span></summary>${body}</details>\n`
             : `<div class="callout callout-${kind}"${attr(start)}><div class="callout-title">${CALLOUT_ICONS[kind]}<span>${title}</span></div>${body}</div>\n`;
           continue;
         }
@@ -667,6 +675,7 @@ export const MD = (() => {
           i += 2;
           while (i < n && lines[i].trim() && (lines[i].includes('|') || !isBlockStart(lines[i])) && !RE.fence.test(lines[i]) && !RE.quote.test(lines[i])) {
             const row = splitRow(lines[i]);
+            if (row.length > head.length) ctx.cut.add(lns[i]);     // cells past the last column are not shown
             html += '<tr>' + head.map((_, k) => cell('td', row[k] || '', k)).join('') + '</tr>';
             i++;
           }
@@ -679,7 +688,7 @@ export const MD = (() => {
         const start = i, body = [];
         while (i < n && (RE.indented.test(lines[i]) || !lines[i].trim())) { body.push(lines[i].replace(RE.indented, '')); i++; }
         while (body.length && !body[body.length - 1].trim()) body.pop();
-        out += `<div class="codeblock"${attr(start)}><div class="cb-bar"><button type="button" class="cb-copy" data-copy>Copy</button></div><pre><code>${esc(body.join('\n'))}</code></pre></div>\n`;
+        out += `<div class="codeblock"${attr(start)}${note(ctx, 'info', '')}${note(ctx, 'indented', '1')}><div class="cb-bar"><button type="button" class="cb-copy" data-copy>Copy</button></div><pre><code>${esc(body.join('\n'))}</code></pre></div>\n`;
         continue;
       }
       // List
@@ -707,7 +716,11 @@ export const MD = (() => {
       }
       const em = !done && para.length === 1 && ctx.embed && /^!\[\[([^\[\]|\n]+?)(?:\|[^\[\]\n]*)?\]\]\s*$/.exec(para[0]);
       const et = em && !isImgName(em[1]) && wikiTarget(em[1], ctx.wiki);
-      if (et && et.title) { out += `<div class="embed"${attr(start)}>${ctx.embed(et.title, et.head)}</div>\n`; continue; }
+      if (et && et.title) {
+        out += `<div class="embed"${attr(start)}${note(ctx, 'md', para[0].trim())}>${ctx.embed(et.title, et.head)}</div>\n`;
+        keepUrls = ctx.edit;                      // (embedding parsed another document)
+        continue;
+      }
       if (!done && para.length) out += `<p${attr(start)}>${inline(para.join('\n').replace(/[ \t]+$/, ''), ctx)}</p>\n`;
     }
     return out;
@@ -771,7 +784,7 @@ export const MD = (() => {
         if (cur && prevBlank) loose = true;
         let spaces = m[3] ? m[3].length : 1;
         if (spaces > 4) spaces = 1;
-        cur = { markerIndent: ind, contentIndent: ind + m[2].length + spaces, lines: [m[4] || ''], lns: [lns[i]] };
+        cur = { mark: m[2] + ' '.repeat(spaces), markerIndent: ind, contentIndent: ind + m[2].length + spaces, lines: [m[4] || ''], lns: [lns[i]] };
         items.push(cur);
         prevBlank = false; i++; continue;
       }
@@ -789,10 +802,10 @@ export const MD = (() => {
       if (tm) {
         const checked = tm[1] !== ' ';
         body = [body[0].slice(tm[0].length), ...body.slice(1)];
-        html += `<li class="task${checked ? ' done' : ''}"><input type="checkbox" data-line="${it.lns[0]}"${checked ? ' checked' : ''} aria-label="Toggle task">` +
+        html += `<li class="task${checked ? ' done' : ''}"${note(ctx, 'mark', it.mark)}><input type="checkbox" data-line="${it.lns[0]}"${checked ? ' checked' : ''} aria-label="Toggle task">` +
           blocks(body, it.lns, ctx, false) + '</li>\n';
       } else {
-        html += '<li>' + blocks(body, it.lns, ctx, false) + '</li>\n';
+        html += `<li${note(ctx, 'mark', it.mark)}>` + blocks(body, it.lns, ctx, false) + '</li>\n';
       }
     }
     return { html: html + `</${tag}>\n`, next: i };
@@ -848,8 +861,12 @@ export const MD = (() => {
     // Front matter is not shown (its lines are blanked, so data-line numbers stay right).
     for (let k = frontMatter(lines); k >= 0; k--) lines[k] = '';
     const names = () => Object.create(null);   // keyed by what the document says: `constructor` is a name like any other
-    const ctx = { refs: names(), headings: [], slugs: names(), wiki: opts.wiki, embed: opts.embed, fn: { defs: names(), order: [], refs: names() }, cuts: [], nest: 0 };
+    const ctx = { refs: names(), headings: [], slugs: names(), wiki: opts.wiki, embed: opts.embed, fn: { defs: names(), order: [], refs: names() }, cuts: [], starts: [], nest: 0, edit: !!opts.edit,
+      cut: new Set() };                           // lines holding something no block shows: definitions, too many cells
+    // opts.defs: another parse's link and footnote definitions (its `defs`), to render one block of that text alone.
+    if (opts.defs) { Object.assign(ctx.refs, opts.defs.refs); Object.assign(ctx.fn.defs, opts.defs.notes); ctx.fn.order = opts.defs.order.slice(); }
     relImg = !!opts.relImg;
+    keepUrls = !!opts.edit;
     let fence = null;
     for (let i = 0; i < lines.length; i++) {
       const l = lines[i];
@@ -868,7 +885,7 @@ export const MD = (() => {
         while (j < lines.length && (/^ {4}/.test(lines[j]) || (!lines[j].trim() && j + 1 < lines.length && /^ {4}\S/.test(lines[j + 1])))) { body.push(lines[j].replace(/^ {4}/, '')); j++; }
         const k = fd[1].toLowerCase();
         if (!ctx.fn.defs[k]) ctx.fn.defs[k] = { lines: body, line: from };
-        for (let x = from; x < j; x++) lines[x] = '';
+        for (let x = from; x < j; x++) { if (lines[x].trim()) ctx.cut.add(x); lines[x] = ''; }
         i = j - 1;
         continue;
       }
@@ -876,15 +893,16 @@ export const MD = (() => {
       if (m) {
         const key = m[1].toLowerCase().trim().replace(/\s+/g, ' ');
         if (!ctx.refs[key]) ctx.refs[key] = { href: m[2], title: m[3] || m[4] || m[5] || '' };
-        lines[i] = '';
+        lines[i] = ''; ctx.cut.add(i);
       }
     }
     let html = blocks(lines, lines.map((_, i) => i), ctx, true);
     // opts.parts: the top-level blocks' HTML one by one as well (the preview patches only those that changed).
     const cuts = ctx.cuts;
+    let shown = opts.edit ? cuts.map((c, k) => html.slice(c, k + 1 < cuts.length ? cuts[k + 1] : html.length)) : null;
     let parts = opts.parts ? cuts.map((c, k) => html.slice(c, k + 1 < cuts.length ? cuts[k + 1] : html.length)).filter(x => x.trim()) : null;
     // Footnotes in order of first reference (notes may reference further notes).
-    if (ctx.fn.order.length) {
+    if (ctx.fn.order.length && !opts.defs) {
       let items = '';
       for (let k = 0; k < ctx.fn.order.length; k++) {
         const d = ctx.fn.defs[ctx.fn.order[k]], n = k + 1;
@@ -903,8 +921,19 @@ export const MD = (() => {
       const toc = x => x.split('\u0002TOC\u0002').join('<p class="toc-title">Contents</p>' + list);
       html = toc(html);
       if (parts) parts = parts.map(toc);
+      if (shown) shown = shown.map(toc);
     }
-    return { html, headings: ctx.headings, parts };
+    if (!opts.edit) return { html, headings: ctx.headings, parts };
+    // opts.edit: the top-level blocks with their source lines, [a, b) without the blank lines after them.
+    // `hidden`: something among those lines is not shown (a definition, cells past a table's last column).
+    const at = ctx.starts.map((a, k) => {
+      let b = k + 1 < ctx.starts.length ? ctx.starts[k + 1] : lines.length;
+      while (b > a + 1 && !lines[b - 1].trim()) b--;
+      let hidden = false;
+      for (const x of ctx.cut) if (x >= a && x < b) { hidden = true; break; }
+      return { a, b, hidden, html: shown[k] };
+    });
+    return { html, headings: ctx.headings, parts, blocks: at, defs: { refs: ctx.refs, notes: ctx.fn.defs, order: ctx.fn.order } };
   }
 
   return { parse, highlight, tokens, safeUrl, isRemote, frontMatter, fences, codeLines, fenceLang, mmNext, mmTokens, wikiTarget, isImgName, cellBars, rowCells };
