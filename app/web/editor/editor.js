@@ -8290,7 +8290,7 @@ $('#moreBtn').addEventListener('click', e => {
     hasDiagrams(active) && { label: mmCurveLabel(), icon: 'diagram', action: toggleMmCurve },
     { label: active.goal ? 'Change word goal…' : 'Set word goal…', icon: 'target', action: setGoal },
     { label: apOn() ? 'Auto-close brackets: on' : 'Auto-close brackets: off', icon: apOn() ? 'check' : 'code', action: toggleAutoPair },
-    effView() !== 'preview' && effView() !== 'visual' && { label: 'Find and replace', icon: 'replace', hint: isMac ? combo('mod', 'alt', 'F') : combo('mod', 'H'), action: () => openFind(true) },
+    effView() !== 'preview' && { label: 'Find and replace', icon: 'replace', hint: isMac ? combo('mod', 'alt', 'F') : combo('mod', 'H'), action: () => openFind(true) },
     { label: 'Rename…', icon: 'file', hint: 'F2', action: () => renameDoc(id) },
     { label: active.pinned ? 'Unpin' : 'Pin to top', icon: 'pin', action: () => togglePin(id) },
     { label: 'Duplicate', icon: 'copy', action: () => duplicateDoc(id) },

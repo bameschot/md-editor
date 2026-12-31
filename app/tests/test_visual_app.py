@@ -277,6 +277,11 @@ class VisualAppTest(Cases, unittest.TestCase):
         self.page.wait_for_timeout(100)
         self.type("!")
         self.assertIn("- q!\n", self.md())
+        self.page.locator("#moreBtn").click()                     # from the menu too
+        self.page.locator(".menu .menu-item", has_text="Present from this slide").click()
+        expect(self.page.locator(".pr-count")).to_have_text("2 / 3")
+        self.keys("Escape")
+        expect(self.page.locator(".pr-count")).to_have_count(0)
         self.page.locator("#visual .mmd").click()                 # also from a diagram's source
         self.keys("Shift+F5")
         expect(self.page.locator(".pr-count")).to_have_text("2 / 3")
@@ -356,7 +361,12 @@ class VisualAppTest(Cases, unittest.TestCase):
         self.context.close()
         self.start(viewport={"width": 360, "height": 740}, is_mobile=True, has_touch=True)
         self.write("The first cat\n\n" + LONG + "cat\n")
-        self.find("cat", "dog")
+        self.page.locator("#moreBtn").tap()                       # (a phone has no Ctrl+F)
+        self.page.locator(".menu .menu-item", has_text="Find and replace").tap()
+        expect(self.page.locator("#findInput")).to_be_focused()
+        self.page.locator("#findInput").fill("cat")
+        self.page.locator("#replInput").fill("dog")
+        self.count("1 of 2")
         bar, p = self.page.locator("#find").bounding_box(), self.page.locator("#visual > p").first.bounding_box()
         self.assertTrue(bar["x"] >= 0 and bar["x"] + bar["width"] <= 360, bar)
         self.assertGreaterEqual(p["y"], bar["y"] + bar["height"])         # the first line isn't behind the bar
