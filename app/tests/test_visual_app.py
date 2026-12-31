@@ -214,6 +214,7 @@ class VisualAppTest(Cases, unittest.TestCase):
         self.write(LONG + "> # In a quote\n\n- # In a list\n")
         self.page.locator('.sb-tabs [data-tab="outline"]').click()
         self.page.locator(".ol-item", has_text="H20").click()
+        self.page.wait_for_timeout(100)
         y = self.page.evaluate("[...document.querySelectorAll('#visual h2')][20].getBoundingClientRect().top - document.querySelector('#visualPane').getBoundingClientRect().top")
         self.assertTrue(0 < y < 60, y)
         self.type("My ")
@@ -222,6 +223,9 @@ class VisualAppTest(Cases, unittest.TestCase):
         self.page.locator(".ol-item", has_text="In a list").click()
         self.type("x")
         self.assertIn("- # xIn a list\n", self.md())
+
+    def box_done(self):
+        self.page.locator('.v-part [data-part="done"]').click()
 
     def opacity(self, want):
         for _ in range(40):
@@ -244,13 +248,13 @@ class VisualAppTest(Cases, unittest.TestCase):
         self.page.locator("#visual .mmd").click()
         expect(self.page.locator(".v-part")).to_be_visible()
         self.opacity("000100")
-        self.keys("Escape")
+        self.box_done()                                           # (Esc also ends the full screen, and with it focus mode, in some browsers)
         self.caret("One", 0, "Two")
         self.opacity("110000")
         self.keys("ControlOrMeta+f")
         self.page.locator("#findInput").fill("End")
         self.count("1 of 1")
-        self.keys("Escape")
+        self.page.locator("#findClose").click()
         self.opacity("000010")
         self.keys("Escape")
         expect(self.page.locator("#app.focus")).to_have_count(0)

@@ -1875,7 +1875,11 @@ function goToHeading(id, line) {
   if (view === 'visual') {
     const k = headingsNow().findIndex(h => h.id === id), hs = vis.headings(), el = hs.length === headingsNow().length ? hs[k] : null;
     visPart.close();
-    if (el) { visualPane.scrollTop += el.getBoundingClientRect().top - visualPane.getBoundingClientRect().top - 24; if (!narrowMQ.matches) vis.goToLine(el); }
+    if (el) {
+      const show = () => { visualPane.scrollTop += el.getBoundingClientRect().top - visualPane.getBoundingClientRect().top - 24; };
+      if (!narrowMQ.matches) vis.goToLine(el);
+      show(); requestAnimationFrame(show);         // (Safari first shows where the caret was before)
+    }
     else visShowLine(line);
     if (narrowMQ.matches) closeDrawer();
     return;
