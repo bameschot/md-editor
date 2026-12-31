@@ -293,7 +293,10 @@ class VisualViewTest(VisualPage, unittest.TestCase):
     def test_headings(self):
         self.write("One\n\nTwo\n")
         self.caret("One", 1)
-        self.page.locator('#toolbar [data-cmd="heading"]').click()
+        button, menu = self.page.locator('#toolbar [data-cmd="heading"]'), self.page.locator(".menu")
+        button.click()
+        self.assertEqual(menu.locator(".menu-item span").all_inner_texts(), ["Text", *(f"Heading {n}" for n in range(1, 7))])
+        menu.locator('[data-name="h1"]').click()
         self.same("# One\n\nTwo\n")
         self.at("O|ne")
         self.keys("ControlOrMeta+Alt+2")
@@ -303,6 +306,49 @@ class VisualViewTest(VisualPage, unittest.TestCase):
         self.page.locator('#toolbar [data-cmd="hr"]').click()
         self.type("n")
         self.same("One\n\n---\n\nnTwo\n")
+
+    def test_the_list_of_headings(self):
+        self.write("One\n\n- Two\n\nThree\n")
+        button, menu = self.page.locator('#toolbar [data-cmd="heading"]'), self.page.locator(".menu")
+        ticked = menu.locator('[aria-checked="true"]')
+        def pick(name, was):
+            button.click()
+            expect(ticked).to_have_attribute("data-name", was)
+            menu.locator(f'[data-name="{name}"]').click()
+            expect(menu).to_have_count(0)
+        self.caret("One", 1)
+        for n in (6, 5, 4, 3, 2, 1):
+            pick(f"h{n}", f"h{n + 1}" if n < 6 else "p")
+            self.same("#" * n + " One\n\n- Two\n\nThree\n")
+            self.at("O|ne")
+        pick("h1", "h1")                      # the same again stays
+        self.same("# One\n\n- Two\n\nThree\n")
+        self.type("x")                                            # and one goes on typing there
+        self.same("# Oxne\n\n- Two\n\nThree\n")
+        pick("p", "h1")
+        self.same("Oxne\n\n- Two\n\nThree\n")
+        self.keys("ControlOrMeta+z")
+        self.same("# Oxne\n\n- Two\n\nThree\n")
+        self.caret("Oxne", 0, "Three")          # several, of which the first is one already
+        pick("h1", "h1")
+        self.assertIn("# Three\n", self.md())
+        self.assertTrue(self.md().startswith("# Oxne\n"), self.md())
+        self.write("a\n")                                         # by key
+        self.caret("a", 1)
+        button.focus()
+        self.keys("Enter", "ArrowDown", "ArrowDown", "Enter")
+        self.type("b")
+        self.same("## ab\n")
+        button.click()                                            # closed again: nothing changed
+        button.click()
+        expect(menu).to_have_count(0)
+        self.same("## ab\n")
+        self.view("edit")                                         # the Markdown view's button goes through them
+        self.page.locator("#editor").focus()
+        button.click()
+        expect(menu).to_have_count(0)
+        self.assertEqual(self.md(), "### ab\n")
+        self.assertIsNone(button.get_attribute("aria-haspopup"))
 
     def test_links(self):
         self.write("See the guide now. A [[Page]] too.\n")

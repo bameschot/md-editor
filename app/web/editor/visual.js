@@ -1598,13 +1598,14 @@ export function createVisual(h) {
   });
 
   /* ---------- For the page around it ---------- */
-  function setBlock(tag, cycle) {
+  // `exact`: this tag (picked from a list), also if the first line has it; otherwise that takes it away.
+  function setBlock(tag, { cycle, exact } = {}) {
     const r = range(), all = r ? linesIn(r) : [];
     if (tag === 'p' && all.length && kind(all[0]) === 'code') { textOfCode(all[0]); return; }
     const els = all.filter(l => kind(l) === 'text');
     if (!els.length) return;
     const keep = keepIn(r, els), now = els[0].tagName.toLowerCase();
-    const to = cycle ? { p: 'h1', h1: 'h2', h2: 'h3' }[now] || 'p' : now === tag ? 'p' : tag;
+    const to = cycle ? { p: 'h1', h1: 'h2', h2: 'h3' }[now] || 'p' : now === tag && !exact ? 'p' : tag;
     const made = els.map(el => setTag(el, to));
     items.forEach(x => { const i = els.indexOf(x.el); if (i >= 0) { x.el = made[i]; dirty.add(made[i]); } });
     keep(made);
@@ -1629,10 +1630,10 @@ export function createVisual(h) {
   // The commands that change blocks. What is selected says which.
   const BLOCKS = {
     ul: () => setLists('ul'), ol: arg => setLists('ol', arg), task: arg => setLists('task', arg), quote: setQuote, callout: (t = 'note') => setCallout(t),
-    codeblock: setCode, indent: () => move(false), outdent: () => move(true), hr: divider, heading: () => setBlock('', true), table: newTable,
+    codeblock: setCode, indent: () => move(false), outdent: () => move(true), hr: divider, heading: () => setBlock('', { cycle: true }), table: newTable,
     ...Object.fromEntries(['rowAbove', 'rowBelow', 'rowUp', 'rowDown', 'rowDelete', 'colBefore', 'colAfter', 'colLeft', 'colRight', 'colDelete', 'alignLeft', 'alignCenter', 'alignRight', 'tableDelete'].map(x => [x, () => alter(x)])),
   };
-  function run(name, arg) { if (BLOCKS[name]) BLOCKS[name](arg); else if (/^(?:p|h[1-6])$/.test(name)) setBlock(name); else cmd(name); }
+  function run(name, arg) { if (BLOCKS[name]) BLOCKS[name](arg); else if (/^(?:p|h[1-6])$/.test(name)) setBlock(name, arg); else cmd(name); }
   function cmd(name, arg) {
     if (composing) return false;
     if (name === 'undo') undo(); else if (name === 'redo') redo();

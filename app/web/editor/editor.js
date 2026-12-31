@@ -7340,9 +7340,12 @@ function visToolbar() {
   const visual = effView() === 'visual';
   for (const b of $$('#toolbar [data-cmd]')) {
     const off = visual && !VISUAL_CMDS.has(b.dataset.cmd);
-    b.disabled = off; b.title = (TB_TITLES[b.dataset.cmd] || '') + (off ? ' — not in the Visual view' : '');
+    b.disabled = off; b.title = (visual && b.dataset.cmd === 'heading' ? 'Heading' : TB_TITLES[b.dataset.cmd] || '') + (off ? ' — not in the Visual view' : '');
     b.removeAttribute('aria-pressed');
   }
+  // (there it opens the list of levels)
+  const hd = $('#toolbar [data-cmd="heading"]');
+  if (visual) hd.setAttribute('aria-haspopup', 'menu'); else { hd.removeAttribute('aria-haspopup'); hd.removeAttribute('aria-expanded'); }
   if (visual) visState();
 }
 function visState() {
@@ -7602,8 +7605,9 @@ function openMenu(anchor, items) {
   for (const it of items.filter(Boolean)) {
     if (it === '-') { const s = document.createElement('div'); s.className = 'menu-sep'; m.append(s); continue; }
     const b = document.createElement('button');
-    b.type = 'button'; b.className = 'menu-item' + (it.danger ? ' danger' : ''); b.setAttribute('role', 'menuitem');
-    b.innerHTML = `${icon(it.icon)}<span>${esc(it.label)}</span>${it.hint ? `<kbd>${esc(it.hint)}</kbd>` : ''}`;
+    b.type = 'button'; b.className = 'menu-item' + (it.danger ? ' danger' : ''); b.setAttribute('role', it.checked === undefined ? 'menuitem' : 'menuitemradio');
+    if (it.checked !== undefined) b.setAttribute('aria-checked', String(it.checked));
+    b.innerHTML = `${icon(it.icon || (it.checked ? 'check' : 'none'))}<span>${esc(it.label)}</span>${it.hint ? `<kbd>${esc(it.hint)}</kbd>` : ''}`;
     if (it.name) b.dataset.name = it.name;
     b.addEventListener('click', () => { closeMenu(); it.action(); });
     m.append(b);
@@ -7703,6 +7707,14 @@ $('#toolbar').addEventListener('mousedown', e => { if (e.target.closest('[data-c
 $('#toolbar').addEventListener('click', e => {
   const b = e.target.closest('[data-cmd]');
   if (!b) return;
+  if (b.dataset.cmd === 'heading' && active && effView() === 'visual') {
+    const now = vis.state().block;
+    openMenu(b, [0, 1, 2, 3, 4, 5, 6].map(n => {
+      const tag = n ? 'h' + n : 'p';
+      return { name: tag, label: n ? `Heading ${n}` : 'Text', checked: now === tag, hint: n < 4 ? combo('mod', 'alt', String(n)) : '', action: () => { vis.focus(); vis.cmd(tag, { exact: true }); } };
+    }));
+    return;
+  }
   if (b.dataset.cmd === 'image' && active && app.dataset.view === 'visual') { $('#imgInput').click(); return; }
   if (b.dataset.cmd === 'image' && active && app.dataset.view !== 'preview') {
     openMenu(b, [

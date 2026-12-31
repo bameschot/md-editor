@@ -289,6 +289,13 @@ class VisualBlocksTest(Cases, unittest.TestCase):
         self.page.locator("#visualAsk [role=option]", has_text="Task list").tap()
         self.type("t")
         self.assertTrue(self.md().endswith("end\n\n- [ ] t\n"), self.md())
+        self.page.locator('#toolbar [data-cmd="heading"]').tap()    # the list of headings fits too
+        box = self.page.locator(".menu").bounding_box()
+        self.assertGreaterEqual(box["x"], 0)
+        self.assertLessEqual(box["x"] + box["width"], 360)
+        self.page.locator('.menu [data-name="h4"]').tap()
+        self.type("u")
+        self.assertIn("#### tu\n", self.md())
 
 
 if __name__ == "__main__":

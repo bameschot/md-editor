@@ -10,7 +10,7 @@ You can switch views at any moment. The editor remembers the last one, and a pho
 
 ## Formatting
 
-The toolbar, the [keyboard shortcuts](keyboard-shortcuts.md) and `/` work as in the Markdown view. `/` opens everything you can insert: headings, lists, tables, code, callouts, diagrams, pictures, footnotes. `[[` suggests pages to link to.
+The toolbar, the [keyboard shortcuts](keyboard-shortcuts.md) and `/` work as in the Markdown view. The **H** button opens a list to pick from: plain text or a heading of level 1 to 6. `/` opens everything you can insert: headings, lists, tables, code, callouts, diagrams, pictures, footnotes. `[[` suggests pages to link to.
 
 If you know some Markdown, type it, and it becomes what it means:
 
