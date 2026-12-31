@@ -242,13 +242,28 @@ export function createVisual(h) {
     const a = c && placeOf(c.a), z = c && placeOf(c.z || c.a);
     if (a && z) select(a, z);
   }
+  let whole = null;                             // the block that selectWhole() selected, until something else is
   function select(a, z = a) {
     const s = D.getSelection();
+    whole = null;
     if (s && a && z) s.setBaseAndExtent(a[0], a[1], z[0], z[1]);
   }
   const endOf = el => locate(el, Infinity);
   const caretAt = (el, n) => { if (isFixed(el)) selectWhole(el); else select(locate(el, n)); };
-  function selectWhole(el) { const p = el.parentNode, k = [...p.childNodes].indexOf(el); select([p, k], [p, k + 1]); }
+  function selectWhole(el) { const p = el.parentNode, k = [...p.childNodes].indexOf(el); select([p, k], [p, k + 1]); whole = el; }
+  // Where there is no text right beside the block selected, Chromium puts the caret at the page's start (or nowhere) at
+  // any key or command, and when the page gets the keyboard: then the block is selected again.
+  function again() {
+    if (whole && !root.contains(whole)) whole = null;
+    if (!whole || !on || D.activeElement !== root) return;
+    const r = range(), p = r && r.collapsed && spotOf(r.startContainer, r.startOffset);
+    if (!r || (r.collapsed && r.startContainer === root)) { selectWhole(whole); return; }
+    if (!p || p.n) return;
+    const us = kids().flatMap(unitsIn);
+    if (us.slice(0, us.indexOf(p.u)).every(isFixed)) selectWhole(whole);
+  }
+  root.addEventListener('keydown', again, true);
+  root.addEventListener('pointerdown', () => { whole = null; }, true);
   // The block selected whole, if one that can't be typed in, or a table, is.
   function picked() {
     const r = range();
@@ -1160,7 +1175,7 @@ export function createVisual(h) {
     const a = linkHere(), el = lineOf(r.startContainer);
     if (!el || kind(el) === 'code' || crosses(r)) { h.refused('Select text in one paragraph to make it a link.'); return; }
     const c = caret(), before = text, sel = a ? a.textContent : r.toString();
-    const v = await h.askLink({ text: sel, href: a ? hrefOf(a) : /^(https?:\/\/|www\.)\S+$/.test(sel.trim()) ? sel.trim() : '', has: !!a, image: !!picture() });
+    const v = await h.askLink({ text: sel, href: a ? hrefOf(a) : /^(https?:\/\/|www\.)\S+$/.test(sel.trim()) ? sel.trim() : '', has: !!a, image: !!(a || r.cloneContents()).querySelector('img') });
     root.focus({ preventScroll: true });
     if (text !== before) return;                // changed meanwhile, elsewhere
     putCaret(c);
@@ -1535,14 +1550,14 @@ export function createVisual(h) {
       tell();
     }, 0);
   });
-  root.addEventListener('paste', e => {
+  function pasted(e) {
     const f = e.clipboardData;
     if (elsewhere(e) || !f) return;
     const s = f.getData('text/plain');
     if ([...f.files].some(x => /^image\//.test(x.type)) && !s.trim()) return;             // (pictures: the page around this takes them)
     e.preventDefault();
     pasteIn(s, f.getData('text/html'), f.getData('text/markdown'));
-  });
+  }
   function pasteIn(s, html, own) {
     if (/^https?:\/\/\S+$/.test(s.trim())) snug();
     const line = lineNow(), r = range(), text1 = line && !crosses(r) && /^(?:code|title)$/.test(kind(line));
@@ -1559,6 +1574,11 @@ export function createVisual(h) {
   }
   // Copied: the text, its Markdown (for pasting here) and what that shows.
   let copied = null;                            // {text, md} (Firefox may not keep the Markdown)
+  // The text selected, with what is folded in it.
+  function shownText() {
+    root.classList.toggle('v-all', folds.size > 0);
+    try { return String(D.getSelection()); } finally { root.classList.remove('v-all'); }
+  }
   function clip(e, away) {
     const r = range();
     if (elsewhere(e) || !r || r.collapsed || !e.clipboardData || (S.locked(r.commonAncestorContainer) && !picked())) return;
@@ -1585,7 +1605,7 @@ export function createVisual(h) {
     }
     e.preventDefault();
     const row = x => [...x.children].map(c => plainOf(c).replace(/\s+/g, ' ').trim()).join('\t');
-    const s = (some ? T.rowsOf(T.part(some.t, some)).map(row).join('\n') : one ? plainOf(r.cloneContents()) : String(D.getSelection())).replaceAll(HOLDER, '');
+    const s = (some ? T.rowsOf(T.part(some.t, some)).map(row).join('\n') : one ? plainOf(r.cloneContents()) : shownText()).replaceAll(HOLDER, '');
     e.clipboardData.setData('text/plain', s);
     copied = md ? { text: s.replace(/\r\n?/g, '\n'), md } : null;
     if (md) {
@@ -1597,8 +1617,12 @@ export function createVisual(h) {
     }
     if (away) act(() => remove(range()));
   }
-  root.addEventListener('copy', e => clip(e, false));
-  root.addEventListener('cut', e => clip(e, true));
+  const boards = { copy: e => clip(e, false), cut: e => clip(e, true), paste: pasted };
+  for (const t in boards) {
+    root.addEventListener(t, e => { again(); boards[t](e); });
+    // (Chromium tells the document alone where there is no text beside the block selected)
+    D.addEventListener(t, e => { if (!root.contains(e.target) && whole && on && D.activeElement === root) { again(); boards[t](e); } });
+  }
   root.addEventListener('dragstart', e => e.preventDefault());
   root.addEventListener('drop', e => { if (!e.dataTransfer.types.includes('Files')) e.preventDefault(); });
 
@@ -1688,6 +1712,7 @@ export function createVisual(h) {
     if (!el) return;
     if (e.key === 'Backspace' || e.key === 'Delete') run(() => act(() => remove(range())));
     else if (e.key === 'Enter') run(() => act(() => addAfter(el, e.shiftKey)));
+    else if (/^(?:Arrow|Page|Home|End)/.test(e.key)) whole = null;                // (the browser moves the caret)
   });
   root.addEventListener('change', e => { if (e.target.matches('.cb-lang')) setInfo(e.target.closest('.codeblock'), e.target.value); });
   root.addEventListener('mousedown', e => {
@@ -1769,6 +1794,7 @@ export function createVisual(h) {
   });
   D.addEventListener('selectionchange', () => {
     if (!on) return;
+    again();
     if (open1) finish();
     const el = picked();
     for (const x of root.querySelectorAll('.v-picked')) if (x !== el) x.classList.remove('v-picked');
@@ -1832,7 +1858,7 @@ export function createVisual(h) {
   // Over more than two blocks: there is text in it, without reading it all.
   const far = r => { const a = blockOf(r.startContainer), z = blockOf(r.endContainer); return !a || !z || (a !== z && a.nextElementSibling !== z); };
   function state() {
-    const r = range(), out = { marks: [], block: null, link: null, list: null, quote: false, callout: null, ask: null, table: null, part: null, wide: false, image: null, text: false };
+    const r = range(), out = { marks: [], block: null, link: null, list: null, quote: false, callout: null, ask: null, table: null, part: null, wide: false, cells: false, image: null, text: false };
     const line = r && lineOf(r.startContainer);
     if (!line) { out.part = r && picked(); return out; }
     out.wide = !r.collapsed && crosses(r);
@@ -1842,7 +1868,8 @@ export function createVisual(h) {
     out.quote = !!q && root.contains(q);
     if (c && root.contains(c)) out.callout = S.typeOf(c);
     if (out.block === 'table') {
-      const t = tableOf(line), b = cellsNow(r) || T.box(line, line), trs = T.rowsOf(t);
+      const t = tableOf(line), some = cellsNow(r), b = some || T.box(line, line), trs = T.rowsOf(t);
+      out.cells = !!some;
       out.table = { el: t, ...b, rows: trs.length, cols: trs[0].children.length, align: T.alignOf(t, b.c) };
     }
     out.image = picture();
@@ -2116,7 +2143,7 @@ export function createVisual(h) {
     mark, same, headings,
     find: finder({ root, pane, S, tail: () => tail, text: () => text, act, newStep, partAt, setPart, each, join, shown: n => { const b = blockOf(n); if (b && hidden(b)) { show(b); h.state(); } } }),
     select: r => { root.focus({ preventScroll: true }); select([r.startContainer, r.startOffset], [r.endContainer, r.endOffset]); },
-    picture: () => picture(), setPicture, altOf, srcOf, pointTo, pasteIn,
+    removeSelected: () => { act(() => remove(range())); }, picture: () => picture(), setPicture, altOf, srcOf, pointTo, pasteIn,
     // One change to a table: {t, b: {r, R, c, C}, to}. The caret goes with it.
     table: (what, on) => { root.focus({ preventScroll: true }); act(() => alter(what, on)); },
     tableOf: n => tableOf(n), rowsOf: T.rowsOf, spotIn: T.spotIn, toCell: el => { root.focus({ preventScroll: true }); caretAt(el, Infinity); },
@@ -2133,6 +2160,7 @@ export function createVisual(h) {
     focus: () => {
       const had = range(), was = spot;
       root.focus({ preventScroll: true });
+      again();
       if (!had && was) putCaret(was);
       if (!range()) select(locate(unitsIn(root.firstElementChild)[0], 0));
       inside();

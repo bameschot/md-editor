@@ -114,6 +114,14 @@ class VisualToolsTest(VisualPage, unittest.TestCase):
         self.see("#visualText", False)
 
     # ---------- pictures ----------
+    def test_the_bar_over_cells(self):
+        self.write("x\n\n" + TABLE)
+        self.caret("b10", 0, "a")
+        self.see("#visualText")
+        self.see('[data-pick="type"]', False)                      # (a cell can't be a heading or a list)
+        self.page.locator('[data-pick="bold"]').click()
+        self.assertIn("**b10**", self.md())
+
     def test_a_picture(self):
         md = 'Text ![old](assets/a.png "T") more\n'
         self.write(md)
@@ -178,6 +186,25 @@ class VisualToolsTest(VisualPage, unittest.TestCase):
             self.page.locator("#promptInput").fill("new")
             self.keys("Enter")
             self.same(want)
+
+    def test_a_picture_linked_to_a_page_stays(self):
+        md = "# Setup part\n\n%s x\n"
+        for name, was, want in (("new", "![a](a.png)", "[![a](a.png)](#setup-part)"), ("changed", "[![a](a.png)](http://x.y)", "[![a](a.png)](#setup-part)")):
+            with self.subTest(name):
+                self.write(md % was)
+                self.page.locator("#visual img").click()
+                self.page.locator('[data-pic="link"]').click()
+                if name == "changed":
+                    self.pick("linkEdit")
+                self.page.locator("#linkHref").fill("setup")
+                self.keys("Enter", "Enter")
+                self.same(md % want)
+        self.write("# Setup part\n\none ![a](a.png) two\n")          # a picture among selected text
+        self.caret("one ", 0, " two")
+        self.keys("ControlOrMeta+k")
+        self.page.locator("#linkHref").fill("setup")
+        self.keys("Enter", "Enter")
+        self.same("# Setup part\n\n[one ![a](a.png) two](#setup-part)\n")
 
     # ---------- finding a page to link to ----------
     def test_the_link_dialog_finds_pages_and_headings(self):
@@ -372,6 +399,16 @@ class VisualToolsTest(VisualPage, unittest.TestCase):
         self.assertEqual(self.visible(), "Title|intro|One|aaa|Sub|bbb|Two|ccc")
         self.same(FOLDS)
 
+    def test_what_is_folded_is_copied_too(self):
+        self.write(FOLDS)
+        self.caret("One", 3)
+        self.keys("ControlOrMeta+Shift+BracketLeft")
+        self.caret("One", 0, "Two")
+        got = self.page.evaluate("() => { const d = new DataTransfer(); clip('copy', d); return d.getData('text/plain'); }")
+        for x in ("One", "aaa", "bbb", "Two"):
+            self.assertIn(x, got)
+        self.assertEqual(self.visible(), "Title|intro|One|Two|ccc")
+
     # ---------- the right mouse button ----------
     def test_the_menu_fits_the_spot(self):
         self.write("Text with [a link](http://x.y) in\n\n```js\ncode\n```\n\n## Head\n\npara\n\n> [!TIP]\n> tip\n\n" + TABLE + "\n---\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nlast\n")
@@ -405,6 +442,35 @@ class VisualToolsTest(VisualPage, unittest.TestCase):
         self.page.mouse.click(*b, button="right")
         self.pick("bold")
         self.same("Some **words** here\n")
+
+    def test_the_menu_deletes_the_block_it_is_for(self):
+        mmd, toc, page, rule = "```mermaid\nflowchart LR\nA-->B\n```\n\n", "[toc]\n\n", "![[None]]\n\n", "---\n\n"
+        n = 0
+        for s, before, block, after in ((".mmd", toc, mmd, page), (".mmd", rule, mmd, rule), (".mmd", "", mmd, page), (".embed", mmd, page, mmd), (".toc", rule, toc, mmd), ("hr", "", rule, toc), (".mmd", "", mmd, "")):
+            for how in ("remove", "cut", "Escape", "ControlOrMeta+x"):
+                with self.subTest(block=s, before=before, after=after, how=how):
+                    n += 1
+                    self.write(f"aa\n\n{before}{block}{after}zz{n}\n")
+                    self.right(s)
+                    if how not in ("remove", "cut"):               # … and what was selected still is, once it is closed
+                        self.keys("Escape", "Delete" if how == "Escape" else how)
+                    else:
+                        self.pick(how)
+                    self.same(f"aa\n\n{before}{after}zz{n}\n")
+
+    def test_a_block_selected_with_no_text_beside_it(self):
+        """Chromium moves the selection to the page's first text at any key then."""
+        mmd = "```mermaid\nflowchart LR\nA-->B\n```\n\n"
+        for n, (keys, want) in enumerate(((["Shift", "Delete"], ""), (["ControlOrMeta+c", "Backspace"], ""), (["Enter", "x"], mmd + "x\n\n"), (["ArrowDown", "Delete"], None))):
+            with self.subTest(keys):
+                self.write(f"aa\n\n[toc]\n\n{mmd}![[None]]\n\nz{n}\n")
+                self.right(".mmd")
+                self.keys("Escape", *keys)
+                self.same(f"aa\n\n[toc]\n\n{mmd}z{n}\n" if want is None else f"aa\n\n[toc]\n\n{want}![[None]]\n\nz{n}\n")
+        self.write(f"[toc]\n\n{mmd}![[None]]\n\nend\n")            # … nor any before it
+        self.right(".mmd")
+        self.keys("Escape", "Delete")
+        self.same("[toc]\n\n![[None]]\n\nend\n")
 
     def test_the_menu_with_shift_is_the_browsers(self):
         self.write("text\n")

@@ -7655,7 +7655,7 @@ function linkTake(i) {
   const it = linkList && linkList.items[i], t = $('#linkText'), u = $('#linkHref');
   if (!it) return;
   u.value = linkTo(it);
-  if (!t.value.trim()) t.value = it.head ? it.t : titleFull(it.d);
+  if (!t.value.trim() && !$('#linkTextField').hidden) t.value = it.head ? it.t : titleFull(it.d);
   linkShow(null); u.focus();
 }
 $('#linkHref').addEventListener('input', () => linkShow());
@@ -7672,14 +7672,14 @@ $('#linkHref').addEventListener('keydown', e => {
 });
 function linkDialog({ text, href, has, image }) {
   const dlg = $('#linkDialog'), t = $('#linkText'), u = $('#linkHref');
-  $('#linkTextField').hidden = !!image;
+  $('#linkTextField').hidden = !!image;                 // (a picture keeps its place)
   $('#linkTitle').textContent = has ? 'Edit link' : 'Link';
   t.value = text; u.value = href;
   dlg.returnValue = '';
   dlg.showModal();
   (text || image ? u : t).focus(); if (href) u.select();
   linkShow(href ? null : undefined);
-  return new Promise(res => dlg.addEventListener('close', () => res(dlg.returnValue === 'ok' && u.value.trim() ? { text: t.value, href: u.value } : null), { once: true }));
+  return new Promise(res => dlg.addEventListener('close', () => res(dlg.returnValue === 'ok' && u.value.trim() ? { text: image ? text : t.value, href: u.value } : null), { once: true }));
 }
 $('#linkDialog').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close('cancel'); });
 $('#linkDialog').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.target.tagName === 'INPUT') { e.preventDefault(); $('#linkDialog').close('ok'); } });

@@ -47,7 +47,7 @@ export function createTools(h) {
       return;
     }
     for (const b of h.text.querySelectorAll('[data-pick]')) if (b.dataset.pick !== 'type') b.setAttribute('aria-pressed', String(s.marks.includes(b.dataset.pick)));
-    $('[data-pick="type"]', h.text).hidden = /^(?:table|title)$/.test(s.block) && !s.wide;
+    $('[data-pick="type"]', h.text).hidden = s.cells || (/^(?:table|title)$/.test(s.block) && !s.wide);
     $('[data-pick="link"]', h.text).hidden = s.wide;
     over(h.text, r.getBoundingClientRect());
   }
@@ -250,7 +250,7 @@ export function createTools(h) {
     if (hd && v.foldable(hd)) add({ name: 'fold', label: v.folded(hd) ? 'Show this section' : 'Fold this section', icon: 'chev', hint: h.foldKeys[v.folded(hd) ? 1 : 0], action: () => { v.focus(); told(v.fold(hd)); } });
     if (s.block && !sel && !t && !/^(?:codeblock|title)$/.test(s.block)) add({ name: 'type', label: 'Turn into…', icon: 'format', action: () => h.menu(point, h.blockItems(), () => v.focus()) });
     if (s.callout && box && !sel) add({ name: 'callout', label: 'Kind of note…', icon: 'note', action: () => h.menu(point, h.calloutItems(s.callout, x => cmd('callout', x)), () => v.focus()) });
-    if (im || s.part) add({ name: 'remove', label: 'Delete', icon: 'trash', danger: true, action: () => { if (im) { v.focus(); v.setPicture(im, { remove: true }); } else exec('delete')(); } });
+    if (im || s.part) add({ name: 'remove', label: 'Delete', icon: 'trash', danger: true, action: () => { v.focus(); if (im) v.setPicture(im, { remove: true }); else v.removeSelected(); } });
     return out;
   }
   root.addEventListener('contextmenu', e => {
