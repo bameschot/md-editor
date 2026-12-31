@@ -318,14 +318,14 @@ class VisualViewTest(VisualPage, unittest.TestCase):
             expect(menu).to_have_count(0)
         self.caret("One", 1)
         for n in (6, 5, 4, 3, 2, 1):
-            pick(f"h{n}", f"h{n + 1}" if n < 6 else "p")
+            pick(f"h{n}", f"h{n + 1}" if n < 6 else "h0")
             self.same("#" * n + " One\n\n- Two\n\nThree\n")
             self.at("O|ne")
         pick("h1", "h1")                      # the same again stays
         self.same("# One\n\n- Two\n\nThree\n")
         self.type("x")                                            # and one goes on typing there
         self.same("# Oxne\n\n- Two\n\nThree\n")
-        pick("p", "h1")
+        pick("h0", "h1")
         self.same("Oxne\n\n- Two\n\nThree\n")
         self.keys("ControlOrMeta+z")
         self.same("# Oxne\n\n- Two\n\nThree\n")
@@ -343,12 +343,36 @@ class VisualViewTest(VisualPage, unittest.TestCase):
         button.click()
         expect(menu).to_have_count(0)
         self.same("## ab\n")
-        self.view("edit")                                         # the Markdown view's button goes through them
-        self.page.locator("#editor").focus()
-        button.click()
-        expect(menu).to_have_count(0)
-        self.assertEqual(self.md(), "### ab\n")
-        self.assertIsNone(button.get_attribute("aria-haspopup"))
+
+    def test_the_list_of_headings_in_the_markdown_view(self):
+        self.write("One\n\nTwo\n\nThree\n")
+        self.view("edit")
+        button, menu, area = self.page.locator('#toolbar [data-cmd="heading"]'), self.page.locator(".menu"), self.page.locator("#editor")
+        put = "([a, z]) => { const e = document.querySelector('#editor'); e.focus(); e.setSelectionRange(a, z); }"
+        def pick(n, was, a=None, z=None):
+            if a is not None:
+                self.page.evaluate(put, [a, a if z is None else z])
+            button.click()
+            expect(menu.locator('[aria-checked="true"]')).to_have_attribute("data-name", f"h{was}")
+            menu.locator(f'[data-name="h{n}"]').click()
+            expect(menu).to_have_count(0)
+            expect(area).to_be_focused()
+        pick(4, 0, 1)
+        self.assertEqual(area.input_value(), "#### One\n\nTwo\n\nThree\n")
+        pick(4, 4)                                                # the same again stays
+        self.type("x")                                            # and one goes on typing there
+        self.assertEqual(area.input_value(), "#### Oxne\n\nTwo\n\nThree\n")
+        pick(2, 4, 6, 13)                                         # several
+        self.assertEqual(area.input_value(), "## Oxne\n\n## Two\n\nThree\n")
+        self.keys("ControlOrMeta+z")
+        self.assertEqual(area.input_value(), "#### Oxne\n\nTwo\n\nThree\n")
+        pick(0, 4, 6)
+        self.assertEqual(area.input_value(), "Oxne\n\nTwo\n\nThree\n")
+        pick(6, 0, 5)                                             # an empty line
+        self.type("new")
+        self.assertEqual(area.input_value(), "Oxne\n###### new\nTwo\n\nThree\n")
+
+
 
     def test_links(self):
         self.write("See the guide now. A [[Page]] too.\n")

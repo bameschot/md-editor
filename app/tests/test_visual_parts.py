@@ -98,6 +98,11 @@ class VisualPartsTest(Cases, unittest.TestCase):
         self.page.locator('#toolbar [data-cmd="hr"]').click()     # a command: after the diagram
         expect(self.box).to_be_hidden()
         self.assertIn("```\n\n---\n\nend", self.md())
+        self.do(("open", ".mmd", "pie"))
+        self.page.locator('#toolbar [data-cmd="heading"]').click()    # the list of headings: the box is done with
+        expect(self.box).to_be_hidden()
+        expect(self.page.locator(".menu")).to_be_visible()
+        self.assertIn("```mermaid\npie\n```", self.md())
 
     def test_views_and_documents_change_with_a_box_open(self):
         self.write(D)

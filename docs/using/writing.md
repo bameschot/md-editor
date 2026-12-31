@@ -27,7 +27,7 @@ Brackets and quotes close themselves (turn this off in the ⋯ menu), and typing
 
 ## Formatting and tidying
 
-- The **toolbar** and the [keyboard shortcuts](keyboard-shortcuts.md) cover bold, italic, strikethrough, highlight, inline code, links, headings, lists, tasks, quotes and code blocks.
+- The **toolbar** and the [keyboard shortcuts](keyboard-shortcuts.md) cover bold, italic, strikethrough, highlight, inline code, links, headings, lists, tasks, quotes and code blocks. The **H** button opens a list to pick from: plain text or a heading of level 1 to 6.
 - **Tab** and **Shift+Tab** indent and outdent list items, and move between table cells.
 - **Format table** (Ctrl+Alt+T) lines a table's columns up. **Format document** (Shift+Alt+F) tidies the whole page, diagrams included.
 - **Alt+↑ / Alt+↓** move a line, **Shift+Alt+↓** duplicates it.

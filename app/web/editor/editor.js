@@ -2753,12 +2753,6 @@ const CMDS = {
   italic: () => wrapSel('*', '*', 'italic text'),
   strike: () => wrapSel('~~', '~~', 'text'),
   code: () => wrapSel('`', '`', 'code'),
-  heading: () => {
-    const v = editor.value, ls = v.lastIndexOf('\n', editor.selectionStart - 1) + 1;
-    const m = v.slice(ls).match(/^\s{0,3}(#{1,6})\s/);
-    const cur = m ? m[1].length : 0;
-    setHeading(cur >= 3 ? 0 : cur + 1);
-  },
   h1: () => setHeading(1, true), h2: () => setHeading(2, true), h3: () => setHeading(3, true),
   quote: () => transformLines(lines => {
     const ne = lines.filter(l => l.trim());
@@ -2829,11 +2823,26 @@ function setHeading(level, toggle) {
     const cur = first ? first[1].length : 0;
     const target = toggle && cur === level ? 0 : level;
     return lines.map(l => {
-      if (!l.trim()) return l;
+      if (!l.trim()) return target && lines.length === 1 ? '#'.repeat(target) + ' ' : l;      // (an empty line: one goes on to type it)
       const body = l.replace(/^\s{0,3}#{1,6}\s+/, '').replace(/^\s+/, '');
       return target ? '#'.repeat(target) + ' ' + body : body;
     });
   });
+}
+// The level of the heading at the caret, 0: none.
+function headingLevel() {
+  const v = editor.value, m = /^ {0,3}(#{1,6})[ \t]/.exec(v.slice(v.lastIndexOf('\n', editor.selectionStart - 1) + 1));
+  return m ? m[1].length : 0;
+}
+// The toolbar's button: a list of the levels, for the lines that are selected.
+function headingMenu(b) {
+  const visual = app.dataset.view === 'visual';
+  if (visual) visPart.close(true);
+  const block = visual ? vis.state().block : '', now = !visual ? headingLevel() : block === 'p' ? 0 : +(/^h(\d)$/.exec(block) || [])[1];
+  openMenu(b, [0, 1, 2, 3, 4, 5, 6].map(n => ({
+    name: 'h' + n, label: n ? `Heading ${n}` : 'Text', checked: now === n, hint: n < 4 && (n || visual) ? combo('mod', 'alt', String(n)) : '',
+    action: () => { if (visual) { vis.focus(); vis.cmd(n ? 'h' + n : 'p', { exact: true }); } else setHeading(n); },
+  })));
 }
 function runCmd(name) { if (!active || app.dataset.view === 'preview') return; if (app.dataset.view === 'visual') { visPart.close(true); vis.cmd(name); return; } const f = CMDS[name]; if (f) f(); }
 
@@ -7340,12 +7349,9 @@ function visToolbar() {
   const visual = effView() === 'visual';
   for (const b of $$('#toolbar [data-cmd]')) {
     const off = visual && !VISUAL_CMDS.has(b.dataset.cmd);
-    b.disabled = off; b.title = (visual && b.dataset.cmd === 'heading' ? 'Heading' : TB_TITLES[b.dataset.cmd] || '') + (off ? ' — not in the Visual view' : '');
+    b.disabled = off; b.title = (TB_TITLES[b.dataset.cmd] || '') + (off ? ' — not in the Visual view' : '');
     b.removeAttribute('aria-pressed');
   }
-  // (there it opens the list of levels)
-  const hd = $('#toolbar [data-cmd="heading"]');
-  if (visual) hd.setAttribute('aria-haspopup', 'menu'); else { hd.removeAttribute('aria-haspopup'); hd.removeAttribute('aria-expanded'); }
   if (visual) visState();
 }
 function visState() {
@@ -7687,7 +7693,7 @@ $('#keysDialog').addEventListener('click', e => { if (e.target === e.currentTarg
    Wiring
    ===================================================================== */
 const TB_TITLES = {
-  heading: 'Heading (cycles H1–H3)', bold: `Bold (${combo('mod', 'B')})`, italic: `Italic (${combo('mod', 'I')})`,
+  heading: 'Heading', bold: `Bold (${combo('mod', 'B')})`, italic: `Italic (${combo('mod', 'I')})`,
   strike: `Strikethrough (${combo('mod', 'shift', 'X')})`, quote: `Quote (${combo('mod', 'shift', '.')})`,
   ul: `Bulleted list (${combo('mod', 'shift', '8')})`, ol: `Numbered list (${combo('mod', 'shift', '7')})`,
   task: `Task list (${combo('mod', 'shift', '9')})`, indent: `Indent (${combo('mod', ']')})`, outdent: `Outdent (${combo('mod', '[')})`, code: `Inline code (${combo('mod', 'E')})`,
@@ -7707,14 +7713,7 @@ $('#toolbar').addEventListener('mousedown', e => { if (e.target.closest('[data-c
 $('#toolbar').addEventListener('click', e => {
   const b = e.target.closest('[data-cmd]');
   if (!b) return;
-  if (b.dataset.cmd === 'heading' && active && effView() === 'visual') {
-    const now = vis.state().block;
-    openMenu(b, [0, 1, 2, 3, 4, 5, 6].map(n => {
-      const tag = n ? 'h' + n : 'p';
-      return { name: tag, label: n ? `Heading ${n}` : 'Text', checked: now === tag, hint: n < 4 ? combo('mod', 'alt', String(n)) : '', action: () => { vis.focus(); vis.cmd(tag, { exact: true }); } };
-    }));
-    return;
-  }
+  if (b.dataset.cmd === 'heading') { if (active && app.dataset.view !== 'preview') headingMenu(b); return; }
   if (b.dataset.cmd === 'image' && active && app.dataset.view === 'visual') { $('#imgInput').click(); return; }
   if (b.dataset.cmd === 'image' && active && app.dataset.view !== 'preview') {
     openMenu(b, [
