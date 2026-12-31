@@ -15,9 +15,9 @@ PIE = '```mermaid\npie\n"a" : 1\n```\n'
 ALL = "ControlOrMeta+a"
 LINK = "ControlOrMeta+k"
 # Copies what is selected and gives its text and Markdown; what was copied stays for `REPASTE`.
-COPY = """() => { const d = window.clip = new DataTransfer(); document.querySelector('#visual').dispatchEvent(new ClipboardEvent('copy', { clipboardData: d, bubbles: true, cancelable: true }));
+COPY = """() => { const d = window.held = new DataTransfer(); clip('copy', d);
   return [d.getData('text/plain'), d.getData('text/markdown')]; }"""
-REPASTE = "() => document.querySelector('#visual').dispatchEvent(new ClipboardEvent('paste', { clipboardData: clip, bubbles: true, cancelable: true }))"
+REPASTE = "clip('paste', held)"
 IDLE = "() => [...document.querySelectorAll('#toolbar [data-cmd]')].filter(b => b.disabled).map(b => b.dataset.cmd)"
 
 

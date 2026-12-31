@@ -1285,6 +1285,7 @@ export function createVisual(h) {
   function setInfo(box, info) {                   // where the diagram is, if it becomes one
     info = info.replace(/[`\n]/g, '').trim();
     if ((box.dataset.info || '') === info || !box.isConnected) return;
+    const a = pointOf(box.querySelector('code'), 0);      // (a diagram gets the same place)
     let to = null;
     act(() => {
       const code = box.querySelector('code');
@@ -1292,7 +1293,7 @@ export function createVisual(h) {
       const b = MD.parse(markdown([box]), { edit: true }).blocks[0], lang = MD.fenceLang(info);
       code.className = lang ? 'language-' + lang : '';
       touch(box);
-      if (/class="mmd"/.test(b.html)) { const d = draw(b).el; box.replaceWith(d); if (!d.nextElementSibling) d.after(make()); selectWhole(d); to = caret(); }
+      if (/class="mmd"/.test(b.html)) { const d = draw(b).el; box.replaceWith(d); if (!d.nextElementSibling) d.after(make()); to = { a, pick: true }; }
       else { stale.add(code); colourSoon(); }
     });
     return to;

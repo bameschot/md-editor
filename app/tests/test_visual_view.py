@@ -35,6 +35,8 @@ LIB = """() => {
     document.querySelector('#visual').focus();
     getSelection().setBaseAndExtent(n, i + at, m, to === null ? j : j + to.length);
   };
+  // (Firefox empties the data of a ClipboardEvent that a script makes, so it is put on a plain one)
+  window.clip = (type, d) => { const e = new Event(type, { bubbles: true, cancelable: true }); Object.defineProperty(e, 'clipboardData', { value: d }); document.querySelector('#visual').dispatchEvent(e); };
   window.where = () => { const s = getSelection(), r = document.createRange(); let b = s.focusNode; if (!b || b.id === 'visual') return '|'; while (b.parentNode.id !== 'visual') b = b.parentNode; r.setStart(b, 0); r.setEnd(s.focusNode, s.focusOffset); return r.toString().replace(/\\ufeff/g, '') + '|' + b.textContent.replace(/\\ufeff/g, '').slice(r.toString().replace(/\\ufeff/g, '').length); };
 }"""
 
@@ -131,7 +133,7 @@ class VisualPage:
 
     def paste(self, text, html=""):
         self.page.evaluate("""([t, h]) => { const d = new DataTransfer(); d.setData('text/plain', t); if (h) d.setData('text/html', h);
-          document.querySelector('#visual').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }""", [text, html])
+          clip('paste', d); }""", [text, html])
 
 
 @unittest.skipUnless(sync_playwright, "playwright is not installed")
