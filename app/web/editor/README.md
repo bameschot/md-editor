@@ -30,6 +30,7 @@ ES modules that the server serves as they are, with no build step:
 | `vtable.js` | new: the Visual view's tables: cells, and adding, moving, removing and aligning rows and columns |
 | `vpanels.js` | new: the Visual view's boxes: the source of a diagram, embedded page, definition list or footnote under it, and the page's details above the page |
 | `frontmatter.js` | new: the fields of a page's front matter, read and changed one at a time |
+| `vfind.js` | new: find and replace in the Visual view: the text as it is read, not its Markdown |
 | `vtype.js` | new: which Markdown typed in the Visual view becomes a heading, a list, bold … |
 
 `app/tools/port_editor.py` made the first version and lists every change made to md-editor's code.
@@ -106,6 +107,15 @@ Run from the repo root, it would overwrite these files, so it is a record now: c
   in it; the block keeps room for it with a margin. `partAt()` in `visual.js` finds the lines of the document the
   block stands for and `setPart()` puts others there with every key, but only if the text around them stays what
   it is; until then the box says so and the page keeps the last text that fitted.
+- **Find in the Visual view.** The bar is the same one, but it searches the page's text line by line (`vfind.js`):
+  `bold words` is found in `**bold** words`, and what is put there takes the formatting of the first character it
+  replaces. Diagrams, embedded pages, definition lists and footnotes are searched as shown; there a match is replaced
+  in the source, and only if the source holds the text as often as the page shows it. Matches are painted with the
+  CSS Custom Highlight API. The front matter isn't searched here. Many blocks are written at once (`replaceEach()`).
+- **Changed elsewhere while open in the Visual view.** `update()` keeps the caret at its text, the page where it is on
+  the screen, and an open box if its part is still as it was. While a word is being composed the page can't be drawn
+  again: what is typed is merged into the new text line by line (`change()` in `editor.js`). Where both changed the
+  same lines the typed ones stay, and the others go to the version history.
 - **Page details.** `frontmatter.js` rewrites only the lines of the field that changed, so comments, unknown keys
   and quotes stay. It quotes values so that the editor and the server, which reads YAML more simply
   (`mdindex.py`), both take them for the same text. Values with more structure are shown as kept, not edited.

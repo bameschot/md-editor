@@ -536,6 +536,8 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 :is(.hl,.hl-snip) .tbl{color:var(--faint)}
 :is(.hl,.hl-snip) mark{background:var(--mark);color:inherit;border-radius:2px}
 :is(.hl,.hl-snip) mark.cur{background:var(--mark-cur)}
+::highlight(v-find),::highlight(v-terms){background-color:var(--mark)}
+::highlight(v-find-cur){background-color:var(--mark-cur)}
 .mirror{position:absolute;top:0;left:0;visibility:hidden;pointer-events:none;white-space:pre-wrap;overflow-wrap:break-word;word-wrap:break-word;border:0;box-sizing:border-box;z-index:-1}
 
 /* Focus mode: no chrome, a narrow centred column, everything but the current paragraph dimmed */
@@ -549,6 +551,9 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 /* Focus mode in Preview: the same narrow column, nothing dimmed */
 .app.focus[data-view="visual"] .md,.app.focus[data-view="preview"] .md{max-width:760px;padding-top:14vh;padding-left:28px;padding-right:28px}
 .app.focus .pane-preview:focus{outline:none}
+#visual > *{transition:opacity .18s}
+.app.focus #visual:has(> .v-now) > :not(.v-now,.v-open,:has(.v-open)){opacity:.32}
+.app[data-view="visual"] .panes{position:relative}
 .focus-pv{display:none}
 .app[data-view="preview"] .focus-pv{display:inline-flex}
 .focus-exit{position:fixed;top:calc(12px + env(safe-area-inset-top));right:14px;z-index:30;display:none;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:8px;

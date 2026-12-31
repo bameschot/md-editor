@@ -134,6 +134,15 @@ export function createPart(h) {
     h.vis().newStep();
     if (focus) h.vis().toPart(was);
   }
+  // The document changed elsewhere: the box stays if its part is still there as it was. Else it goes, and what
+  // it held is in the document's history.
+  function again() {
+    if (!p) return;
+    const now = h.vis().same(p);
+    if (now) { Object.assign(p, now); drawn(); return; }
+    p = null; letGo(); box.hidden = true;
+    h.toast('This was changed elsewhere meanwhile, so its box was closed.');
+  }
   function offer() { if (field === line) q('datalist').replaceChildren(...h.pages(line.value).map(t => { const o = document.createElement('option'); o.value = t; return o; })); }
 
   box.addEventListener('input', e => {
@@ -168,7 +177,7 @@ export function createPart(h) {
   box.addEventListener('focusout', e => { if (p && !pressed && e.relatedTarget && !box.contains(e.relatedTarget) && !e.relatedTarget.closest('dialog')) close(); });
   const sizes = new ResizeObserver(() => place());
   sizes.observe(box); sizes.observe(h.root);
-  return { open, close, flush: () => { if (timer) put(); }, isOpen: () => !!p };
+  return { open, close, again, line: () => (p ? p.at : null), flush: () => { if (timer) put(); }, isOpen: () => !!p };
 }
 
 /* ---------- The page's details ---------- */

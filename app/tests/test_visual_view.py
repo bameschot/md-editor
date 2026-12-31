@@ -548,7 +548,7 @@ class VisualViewTest(VisualPage, unittest.TestCase):
         }"""
         rnd = self.page.evaluate_handle(f"() => {{ let s = {SEED}; " + "return n => { s = (s * 1103515245 + 12345) % 2147483648; return Math.floor(s / 65536) % n; }; }")
         place = """(rnd) => { const r = document.querySelector('#visual'), spot = () => { const w = document.createTreeWalker(r, 4), a = []; while (w.nextNode()) if (w.currentNode.parentElement.isContentEditable) a.push(w.currentNode); const n = a[rnd(a.length)]; return n ? [n, rnd(n.length + 1)] : [r, 0]; };
-          r.focus(); const a = spot(), b = rnd(4) ? a : rnd(5) ? [a[0], rnd((a[0].length || 0) + 1)] : spot(); getSelection().setBaseAndExtent(...a, ...b); return rnd(37); }"""
+          r.focus(); const a = spot(), b = rnd(4) ? a : rnd(5) ? [a[0], rnd((a[0].length || 0) + 1)] : spot(); getSelection().setBaseAndExtent(...a, ...b); return rnd(39); }"""
 
         def press(cmd):                                           # (some are off while the caret is in a table)
             b = self.page.locator(f'#toolbar [data-cmd="{cmd}"]')
@@ -562,7 +562,9 @@ class VisualViewTest(VisualPage, unittest.TestCase):
                 lambda: self.keys("Enter", "Enter"), lambda: self.type("- z"), lambda: self.type("**k** `j` "), lambda: self.keys("ControlOrMeta+x"),
                 lambda: self.keys("ControlOrMeta+v"), lambda: (self.keys("Enter"), self.type("> [!NOTE] n")),
                 lambda: self.table(), lambda: self.table(), lambda: self.table(), lambda: self.keys("Shift+ArrowDown", "z"), lambda: self.keys("Shift+ArrowRight", "Shift+ArrowRight", "Delete"),
-                lambda: self.part(), lambda: self.part(), lambda: self.part(), lambda: self.keys("Backspace", "Backspace", "x")]
+                lambda: self.part(), lambda: self.part(), lambda: self.part(), lambda: self.keys("Backspace", "Backspace", "x"),
+                lambda: self.replace(), lambda: self.replace()]
+        words = iter([("e", "e_", "All"), ("o", "*o", "One"), ("t", "", "One"), ("a", "a b", "All"), ("x y", "y", "All"), ("*", "", "One"), ("e_", "e", "All"), ("a b", "a", "All"), ("n", "[n", "One"), ("'", "`", "All")] * STEPS)
         more = iter(["part", "footnote", "part", "note", "drop", "diagram", "details", "part", "note", "below"] * STEPS)
         done = iter(["rowBelow", "colRight", "alignCenter", "colAfter", "rowUp", "rowDelete", "colDelete", "rowAbove", "rowDown", "colBefore", "colLeft", "alignRight"] * STEPS)
 
@@ -601,6 +603,18 @@ class VisualViewTest(VisualPage, unittest.TestCase):
                     self.fail(self.page.evaluate(check))
                 self.keys("Escape")
         self.part = part
+
+        def replace():
+            q, put, which = next(words)
+            self.keys("ControlOrMeta+f")
+            self.page.locator("#findInput").fill(q)
+            if not self.page.locator("#replInput").is_visible():
+                self.page.locator("#findReplToggle").click()
+            self.page.locator("#replInput").fill(put)
+            if self.page.locator(f"#repl{which}").is_enabled():
+                self.page.locator(f"#repl{which}").click()
+            self.page.locator("#findInput").press("Escape")
+        self.replace = replace
         self.page.evaluate("""() => { window.refused = 0; const t = document.querySelector('#toast');
           new MutationObserver(l => { if (l.some(r => r.addedNodes.length) && t.textContent.includes('can’t hold')) window.refused++; }).observe(t, { childList: true }); }""")
         self.page.evaluate("document.activeElement.blur()")

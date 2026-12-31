@@ -20,9 +20,10 @@
    Empty paragraphs aren't in the Markdown: they stay on the page until something is typed or the
    block is drawn again. */
 import { MD } from './md.js';
-import { elements, editable, replaceBlocks, shape, write as markdown, styleOf, HOLDER } from './mdwrite.js';
+import { elements, editable, replaceBlocks, replaceEach, shape, write as markdown, styleOf, HOLDER } from './mdwrite.js';
 import { structure, isBox, isEl, isText, isFixed, TEXT } from './vstruct.js';
 import { tables } from './vtable.js';
+import { finder } from './vfind.js';
 import { startRule, lineRule, inlineRule } from './vtype.js';
 
 const MARKS = { bold: ['STRONG', 'B'], italic: ['EM', 'I'], strike: ['DEL', 'S', 'STRIKE'], highlight: ['MARK'], code: ['CODE'] };
@@ -42,7 +43,8 @@ const ODD = 'span[style],font,p,div,h1,h2,h3,h4,h5,h6';
    link. openPart(el): show the source of a block that
    can't be typed in, or of a footnote (its number, or its text below). askLink({text, href, has}): resolves to {text, href}, {remove: true} or null. refused(): a change
    that Markdown can't hold was taken back. toMd(html, text): pasted text as Markdown, or null: as it is.
-   copy(text, button). mac: ⌘ instead of Ctrl. */
+   copy(text, button). text(): the document as it is
+   by now, if it changed elsewhere meanwhile. mac: ⌘ instead of Ctrl. */
 export function createVisual(h) {
   const { root, pane } = h, D = root.ownerDocument, S = structure(root), T = tables(root, S);
   const { blockOf, lineOf, islandOf, isIsland, kind, blank, unitsIn, beside, itemOf, boxOf, make, tidy, setTag } = S, { tableOf } = T;
@@ -50,7 +52,7 @@ export function createVisual(h) {
   let items = [];                               // {el, key, line, fixed} for each of doc.blocks, in order
   let undos = [], redos = [], last = null;      // {at, del, ins, before, after}; `last`: the entry still being added to
   let pre = null;                               // the caret before the change being made
-  let composing = false, waiting = null;        // an outside change that came while composing
+  let composing = false, waiting = null;        // {mine}: an outside change that came while composing
   let turn = 0;                                 // counts syncs, but a word being composed is one: Undo takes back whole turns
   let joined = false;                           // what is changed now belongs to the step before
   let on = false, spot = null;                  // spot: where the caret last was
@@ -527,7 +529,7 @@ export function createVisual(h) {
       const id = el.dataset.fn != null ? el.dataset.fn.toLowerCase() : doc.defs.order[[...el.parentNode.children].indexOf(el)], d = doc.defs.notes[id];
       if (!d) return null;
       const first = /^ {0,3}\[\^[^\]\s]+\]:[ \t]?/.exec(ls[d.line])[0];
-      return { kind: 'note', id, ref: el, at: d.line, raw: [...d.lines], pre: d.lines.map((_, k) => (k ? '    ' : /\s$/.test(first) ? first : first + ' ')), pick };
+      return { kind: 'note', el, id, ref: el, at: d.line, raw: [...d.lines], pre: d.lines.map((_, k) => (k ? '    ' : /\s$/.test(first) ? first : first + ' ')), pick };
     }
     const b = blockOf(el), k = at(b);
     if (k < 0 || el.matches('hr,.toc')) return null;
@@ -535,9 +537,9 @@ export function createVisual(h) {
     if (x) {
       const from = x.dataset.ln - 1, raw = rawOf(x).split('\n'), fits = j => ls[from + j] !== undefined && ls[from + j].trimEnd().endsWith(raw[j].trimEnd());
       if (x.matches('.mmd') && (from + raw.length > z || !fits(raw.length - 1))) raw.pop();        // (its fence isn't closed)
-      if (raw.every((_, j) => fits(j))) return { kind: kindOfPart(x), at: from, raw, pre: raw.map((r, j) => ls[from + j].slice(0, ls[from + j].lastIndexOf(r.trimEnd()))), pick, k, i };
+      if (raw.every((_, j) => fits(j))) return { kind: kindOfPart(x), el, at: from, raw, pre: raw.map((r, j) => ls[from + j].slice(0, ls[from + j].lastIndexOf(r.trimEnd()))), pick, k, i };
     }
-    return { kind: 'block', at: a, raw: ls.slice(a, z), pre: ls.slice(a, z).map(() => ''), pick, k, n: 1 };
+    return { kind: 'block', el, at: a, raw: ls.slice(a, z), pre: ls.slice(a, z).map(() => ''), pick, k, n: 1 };
   }
   // Its element on the page now.
   const refsTo = id => [...root.querySelectorAll('.fnref[data-fn]')].filter(x => x.dataset.fn.toLowerCase() === id && !x.closest('.embed'));
@@ -1379,8 +1381,8 @@ export function createVisual(h) {
     composing = false;
     setTimeout(() => {                          // (some browsers change the text once more after this)
       if (composing) return;
-      if (waiting) { const w = waiting; waiting = null; update(...w); return; }
       sync('type', true); letGo();
+      if (waiting) { const { mine } = waiting; waiting = null; update(h.text(), mine); return; }     // (what was typed is in it)
       if (stale.size) colourSoon();
       typed();
       h.state();
@@ -1471,6 +1473,9 @@ export function createVisual(h) {
     }
     if (e.key === 'Tab' && !mod && !e.altKey && !leaving && line && kind(line) === 'cell') { run(() => nextCell(e.shiftKey)); return; }
     if (e.key === 'Tab' && !mod && !e.altKey && !leaving && line && (kind(line) === 'code' || itemOf(line))) { run(() => act(() => move(e.shiftKey, true))); return; }
+    // To the page's start or end: browsers don't get there from a block selected whole.
+    const far = el && mod && !e.shiftKey && !e.altKey && { [h.mac ? 'ArrowUp' : 'Home']: 1, [h.mac ? 'ArrowDown' : 'End']: -1 }[e.key];
+    if (far) { run(() => { const us = kids().flatMap(unitsIn), u = far > 0 ? us[0] : us[us.length - 1]; caretAt(u, far > 0 ? 0 : Infinity); reveal(); }); return; }
     if (mod) return;
     // Something to type in above a list, a quote or code that begins the page.
     if ((e.key === 'ArrowUp' || e.key === 'ArrowLeft') && !e.shiftKey && !e.altKey) {
@@ -1633,17 +1638,46 @@ export function createVisual(h) {
     return out;
   }
   // The text as it is elsewhere. `mine`: changed by the person, so Undo here takes it back; otherwise
-  // what could be undone no longer fits.
+  // what could be undone no longer fits. The caret, and what is seen, stay at the text they are at.
   function update(next, mine = false) {
-    if (composing) { if (next !== text) waiting = [next, mine]; return; }
+    if (composing) { if (next !== text) waiting = { mine }; return; }
+    const had = text;
     sync();
+    if (text !== had) next = h.text();
     o = h.opts();
     if (next === text) return;
-    const c = caret();
-    if (mine) { undos.push({ ...smallest(text, next), before: c, after: c }); redos = []; } else { undos = []; redos = []; }
+    const c = caret(), keep = [follow(c, next), follow(spot, next)], d = smallest(text, next), pin = pinned();
     last = null;
-    quiet(() => { setText(next); putCaret(c); });
+    quiet(() => { setText(next); numbers(); putCaret(keep[0]()); });
+    if (spot) spot = keep[1]();
+    if (mine) { undos.push({ ...d, before: c, after: c && caret() }); redos = []; } else { undos = []; redos = []; }
+    pin();
     h.state();
+  }
+  // A caret, to be found again in the text that comes: in the same element, or where the text around it went.
+  function follow(c, next) {
+    if (!c) return () => null;
+    const d = smallest(text, next), was = items;
+    const ends = ['a', 'z'].filter(e => c[e]).map(e => {
+      const p = c[e], x = was[p.k];
+      if (p.k < 0) return () => p;
+      const pos = x ? placeIn({ a: p }) : 0;
+      return () => {
+        const k = x ? at(x.el) : -1;
+        if (k >= 0) return { ...p, k };
+        const to = pos <= d.at ? pos : pos >= d.at + d.del.length ? pos + d.ins.length - d.del.length : d.at + Math.min(pos - d.at, d.ins.length);
+        const b = lineBlock(text.slice(0, to).split('\n').length - 1);
+        return b < 0 ? { k: 0, u: 0, n: 0 } : { k: b, ...unitOf(b, to) };
+      };
+    });
+    return () => { const [a, z] = ends.map(f => f()); return { a, z: z || a, ...(c.pick ? { pick: true } : {}) }; };
+  }
+  // Keeps what is on the screen where it is, whatever is drawn above it.
+  function pinned() {
+    const top = pane.getBoundingClientRect().top;
+    if (!pane.scrollTop) return () => {};
+    const seen1 = [...root.children].map(el => [el, el.getBoundingClientRect()]).filter(([, b]) => b.bottom > top).slice(0, 40).map(([el, b]) => [el, b.top]);
+    return () => { const x = seen1.find(([el]) => el.parentNode === root); if (x) pane.scrollTop += x[0].getBoundingClientRect().top - x[1]; };
   }
   // Another document (or the same, drawn from nothing).
   function open(next) {
@@ -1714,7 +1748,13 @@ export function createVisual(h) {
     if (p.ghost) return walkSource(k, u => u > p.u).p;
     return walkSource(k, (u, n) => u > p.u || (u === p.u && n >= p.n)).p;
   }
-  function sourcePos(edge) { sync(); return placeIn(caret(), edge); }
+  function sourcePos(edge) { sync(); return placeIn(caret() || spot, edge); }
+  // The unit of block k and the place in it that a place in the source is at.
+  function unitOf(k, pos) {
+    let to = null;
+    walkSource(k, (u, n, q) => { if (q >= pos) { to = { u, n }; return true; } return false; });
+    return to || { u: unitsIn(items[k].el).filter(u => !isGhost(u)).length - 1, n: Infinity };
+  }
   function goTo(pos) {
     const k = lineBlock(text.slice(0, pos).split('\n').length - 1);
     if (k < 0) { select(locate(unitsIn(root.firstElementChild)[0], 0)); return; }
@@ -1735,25 +1775,69 @@ export function createVisual(h) {
     if (p.kind === 'note') { if (line) caretAt(line, measure(line, el, 0) + 1); }
     else if (isFixed(el)) selectWhole(el); else { const u = unitsIn(el).pop(); if (u) caretAt(u, Infinity); }
   }
+  // The part again, after the text changed elsewhere; null if it isn't as it was.
+  function same(p) {
+    const el = p.kind === 'note' ? noteEl(p) && (p.ref.isConnected ? p.ref : p.ref.matches('li') ? noteEl(p) : refsTo(p.id)[0] || noteEl(p)) : null, raw = p.raw.join('\n');
+    const all = p.kind === 'note' ? [el] : p.kind === 'block' ? items.filter(x => x.fixed).map(x => x.el) : partsIn(items.map(x => x.el));
+    const now = all.filter(Boolean).map(partAt).filter(x => x && x.kind === p.kind && x.raw.join('\n') === raw);
+    return now.sort((x, y) => (y.el === p.el) - (x.el === p.el) || Math.abs(x.at - p.at) - Math.abs(y.at - p.at))[0] || null;
+  }
   // A new part at the caret, with its source open.
   function insertPart(md) {
     newStep(); insertMd(md);
     const l = lineNow(), x = l && beside(l, -1);
     if (x && isFixed(x) && x.matches(PARTS)) h.openPart(x);
   }
+  // Lines in these blocks changed by fn, and written at once.
+  function each(blocks, fn) {
+    sync();
+    const now = new Map(blocks.map(b => [at(b), b]));
+    quiet(fn);
+    const r = now.has(-1) ? null : replaceEach(text, doc, new Map([...now].map(([k, b]) => [k, plain([b], k, 1)[0]])), o);
+    if (r) { setSource(r.text, r.doc); return true; }
+    for (const b of blocks) dirty.add(b);
+    quiet(() => setText(text, doc)); numbers();
+    return false;
+  }
+  function join(fn) { joined = true; try { fn(); } finally { joined = false; } }
+  // The headings in order, as the outline has them.
+  const headings = () => [...root.querySelectorAll('h1,h2,h3,h4,h5,h6')].filter(x => !x.closest('.embed,.v-notes'));
+  // The blocks the caret or the selection is in, marked: in focus mode the others are dimmed.
+  let near = [];
+  function mark(show) {
+    const r = show && range(), a = r && r.collapsed && blockOf(r.startContainer), p = picked(), part = show && root.querySelector('.v-open');
+    if (show && !r && !part) { if (near.some(x => x.isConnected)) return; }
+    const now = part ? [blockOf(part)] : !r ? [] : p ? [blockOf(p)] : a ? [a] : kids().filter(x => r.intersectsNode(x));
+    for (const x of near) if (!now.includes(x)) { x.classList.remove('v-now'); if (!x.className) x.removeAttribute('class'); }
+    for (const x of now) x.classList.add('v-now');
+    near = now;
+  }
   return {
+    mark, same, headings,
+    find: finder({ root, pane, S, tail: () => tail, text: () => text, act, newStep, partAt, setPart, each, join }),
+    select: r => { root.focus({ preventScroll: true }); select([r.startContainer, r.startOffset], [r.endContainer, r.endOffset]); },
+    pick: el => { root.focus({ preventScroll: true }); if (el.parentNode && !(tail && tail.contains(el))) selectWhole(el); },
+    goToLine: el => { const l = lineOf(el); if (l) { root.focus({ preventScroll: true }); caretAt(l, 0); } },
     insertPart, open, update, cmd, state, undo, redo, sourcePos, goTo, reveal, answer, insert: insertMd,
     flush: () => sync(),
     partAt, partEl, noteEl, setPart, dropPart, toPart, newStep, setSource,
     lineEl: el => { const l = lineOf(el.parentNode); return l && kind(l) !== 'cell' && kind(l) !== 'title' ? boxOf(l) : l ? l.closest('.table-wrap,.callout') : islandOf(el) || el; },
     leave: () => { sync(); on = false; },
     enter: () => { on = true; },
-    focus: () => { root.focus({ preventScroll: true }); if (!range()) select(locate(unitsIn(root.firstElementChild)[0], 0)); inside(); },
+    // (the caret where it last was)
+    focus: () => {
+      const had = range(), was = spot;
+      root.focus({ preventScroll: true });
+      if (!had && was) putCaret(was);
+      if (!range()) select(locate(unitsIn(root.firstElementChild)[0], 0));
+      inside();
+    },
     has: n => root.contains(n),
     text: () => text,
+    caretRange: () => { const r = range(); if (r) return r.cloneRange(); const p = spot && placeOf(spot.a), x = p && D.createRange(); if (x) x.setStart(...p); return x || null; },
     selected: () => { const r = range(); return r && !r.collapsed ? r : null; },
     elementAt: line => { const k = lineBlock(line); return k < 0 ? null : items[k].el; },
     lineAt: y => { const k = items.findIndex(x => x.el.getBoundingClientRect().bottom > y); return k < 0 ? 0 : doc.blocks[k].a; },
-    line: () => text.slice(0, placeIn(caret())).split('\n').length - 1,
+    line: () => text.slice(0, placeIn(caret() || spot)).split('\n').length - 1,
   };
 }

@@ -646,6 +646,24 @@ export function replaceBlocks(text, doc, i, n, now, opts = {}) {
   }
   return null;
 }
+// Many blocks changed at once, each still one block: `now` maps their numbers to their elements. {text, doc},
+// or null if one can't be written so, or the others wouldn't stay what they are.
+export function replaceEach(text, doc, now, opts = {}) {
+  const o = { style: { ...styleOf(text), flip: false }, ...opts, defs: doc.defs }, eol = /\r\n/.test(text) ? '\r\n' : '\n', ls = text.split(/\r\n?|\n/);
+  const out = [];
+  let l = 0;
+  for (const [k, el] of [...now].sort((x, y) => x[0] - y[0])) {
+    const b = doc.blocks[k];
+    if (b.hidden) return null;
+    const md = rewrite(ls.slice(b.a, b.b).join('\n'), elements(b.html), [el], { ...o, from: b.a }, b.html);
+    if (!md) return null;
+    out.push(...ls.slice(l, b.a), md.split('\n').join(eol)); l = b.b;
+  }
+  const next = [...out, ...ls.slice(l)].join(eol), parsed = MD.parse(next, { ...opts, edit: true }), ls2 = next.split(/\r\n?|\n/);
+  const fits = parsed.blocks.length === doc.blocks.length && parsed.blocks.every((b, k) => (now.has(k) ? shapeOfHtml(b.html) === shape([now.get(k)])
+    : ls2.slice(b.a, b.b).join('\n') === ls.slice(doc.blocks[k].a, doc.blocks[k].b).join('\n')));
+  return fits ? { text: next, doc: parsed } : null;
+}
 // replaceBlocks() with the Markdown known: how it fits between its neighbours, or null.
 function place(text, doc, i, n, md, now, start, end, eol, opts) {
   const top = !text.slice(0, start).trim(), last = !text.slice(end).trim(), ends = /[\r\n]$/.test(text);

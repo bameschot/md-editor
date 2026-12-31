@@ -5,7 +5,7 @@ import { MM } from './mm.js';
 import { session, store, root, logout, config, standalone, filesKnown, filesMark, forgetListing } from './backend.js';
 import { startGit } from './git.js';
 import { bridge } from './bridge.js';
-import { diffLines } from './diff.js';
+import { diff3, diffLines } from './diff.js';
 import { api } from './api.js';
 import { avatarsHtml, othersOn, setActive as presenceActive, startPresence, whoText } from './presence.js';
 import { startOffline } from './offline.js';
@@ -1357,7 +1357,7 @@ let hlLines = [], hlCur = -1, hlTerms = [], hlCache = new Map();
 let hlFor = null, hlSrc = [], hlSt = [], hlFm = -2, hlFull = true, hlSig = '';
 // Find & replace state. `matches` are [s, e) offsets in editor.value (plus the exec result
 // for regex replacements); `pos` is the offset the current match is pinned to across edits.
-const find = { open: false, q: '', re: null, err: '', matches: [], capped: false, text: null, sig: '', cur: -1, pos: 0 };
+const find = { open: false, q: '', re: null, err: '', matches: [], capped: false, text: null, sig: '', cur: -1, pos: 0, from: null };      // (from: where typing in the bar searches from, in the Visual view)
 const HL_PROPS = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing', 'wordSpacing', 'tabSize',
   'paddingTop', 'paddingBottom', 'textTransform', 'textIndent', 'fontVariantLigatures', 'fontFeatureSettings'];
 function hlGeometry() {
@@ -1580,7 +1580,7 @@ function renderEditorLines() {
   if (hlRaw) { hlIn.replaceChildren(); hlEls = []; hlRaw = false; }
   const lines = text.split('\n'), N = lines.length, fmEnd = MD.frontMatter(lines);
   // Find-bar matches (global offsets) replace the sidebar-search marks while the bar has a query.
-  const fm = find.open && find.re ? find.matches : null;
+  const fm = find.open && find.re && effView() !== 'visual' ? find.matches : null;
   // A full pass when what every line depends on changed (find marks, search terms, front matter,
   // diagram errors: hlFull); otherwise start at the first changed line and stop as soon as the
   // scanner state matches the last pass again in the unchanged tail.
@@ -1799,7 +1799,7 @@ function setHlTerms() {
   const q = search.value.trim().toLowerCase();
   const terms = q ? q.split(/\s+/).filter(Boolean) : [];
   if (terms.join('\u0001') === hlTerms.join('\u0001')) return;
-  hlTerms = terms; hlCache.clear(); renderEditorHL();
+  hlTerms = terms; hlCache.clear(); renderEditorHL(); visFind();
 }
 editor.addEventListener('scroll', hlScroll, { passive: true });
 document.addEventListener('selectionchange', () => { if (document.activeElement === editor) updateCurLine(); });
@@ -1872,7 +1872,14 @@ preview.addEventListener('load', () => { cancelAnimationFrame(resizeRaf); resize
 function lineStart(text, line) { let pos = 0; for (let k = 0; k < line && pos !== -1; k++) { pos = text.indexOf('\n', pos); if (pos !== -1) pos++; } return pos < 0 ? text.length : pos; }
 function goToHeading(id, line) {
   const view = app.dataset.view;
-  if (view === 'visual') { visShowLine(line); if (narrowMQ.matches) closeDrawer(); return; }
+  if (view === 'visual') {
+    const k = headingsNow().findIndex(h => h.id === id), hs = vis.headings(), el = hs.length === headingsNow().length ? hs[k] : null;
+    visPart.close();
+    if (el) { visualPane.scrollTop += el.getBoundingClientRect().top - visualPane.getBoundingClientRect().top - 24; if (!narrowMQ.matches) vis.goToLine(el); }
+    else visShowLine(line);
+    if (narrowMQ.matches) closeDrawer();
+    return;
+  }
   if (view !== 'edit') {
     const el = preview.querySelector('#' + CSS.escape('h-' + id));
     if (el) {
@@ -6060,7 +6067,7 @@ function buildFindRe(q) {
 }
 // Recompute matches when the text or the query changed; keep the current match pinned to `pos`.
 function findSync(text) {
-  if (!find.open) return;
+  if (!find.open || effView() === 'visual') return;      // (there it is the page that is searched: visFind())
   const sig = find.q + '\u0001' + settings.findCase + settings.findWord + settings.findRegex;
   if (text === find.text && sig === find.sig) return;
   find.text = text;
@@ -6110,6 +6117,7 @@ function replacementFor(mt, text) {
 function revealMatch() {
   const m = find.matches[find.cur];
   if (!m) return;
+  if (effView() === 'visual') { vis.find.show(m, findEl.offsetHeight + 26); return; }
   editor.setSelectionRange(m.s, m.e);
   const y = offsetY(editor.value, m.s), lh = parseFloat(getComputedStyle(editor).lineHeight) || 25;
   const top = edScroll.scrollTop + findEl.offsetHeight + 16, bottom = edScroll.scrollTop + edScroll.clientHeight - lh - 16;
@@ -6117,18 +6125,29 @@ function revealMatch() {
 }
 function refreshFind(reveal) {
   find.text = null;                        // force a recount
-  renderEditorHL();
+  if (effView() === 'visual') visFind(true); else renderEditorHL();
   if (!find.open) renderFindCount();
   if (reveal) revealMatch();
 }
 function openFind(withReplace) {
-  if (!active || effView() === 'preview' || effView() === 'visual') return false;     // (there the browser's own find works)
+  if (!active || effView() === 'preview') return false;     // (there the browser's own find works)
+  if (effView() === 'visual') {
+    visPart.close();
+    const r = vis.selected(), t = r ? r.toString().replaceAll('\ufeff', '') : '';
+    if (t.trim() && !t.includes('\n') && t.length <= 200) findInput.value = settings.findRegex ? reEscape(t) : t;
+    find.open = true; find.q = findInput.value; find.pos = find.from = vis.caretRange(); find.sig = '';
+    return showFind(withReplace);
+  }
   unfoldAll();     // matches inside folded sections must be found and replaced too
   const v = editor.value, s = editor.selectionStart, e = editor.selectionEnd, sel = v.slice(s, e);
   if (sel && !sel.includes('\n') && sel.length <= 200) findInput.value = settings.findRegex ? reEscape(sel) : sel;
   find.open = true; find.q = findInput.value; find.pos = s; find.sig = '';
+  return showFind(withReplace);
+}
+function showFind(withReplace) {
   findEl.hidden = false;
   if (withReplace) setReplace(true);
+  findPlace();
   refreshFind(false);
   const target = withReplace && findInput.value ? replInput : findInput;
   target.focus(); target.select();
@@ -6139,8 +6158,14 @@ function closeFind(focusEditor = true) {
   const m = find.matches[find.cur];
   find.open = false; find.matches = []; find.cur = -1; find.text = null;
   findEl.hidden = true;
+  findPlace();
+  if (app.dataset.view === 'visual') {
+    visFind();
+    if (focusEditor) { if (!m) vis.focus(); else if (m.p.fixed) vis.pick(m.p.el); else vis.select(vis.find.rangeOf(m)); }
+    return;
+  }
   renderEditorHL();
-  if (focusEditor && app.dataset.view !== 'preview' && app.dataset.view !== 'visual') {
+  if (focusEditor && app.dataset.view !== 'preview') {
     editor.focus({ preventScroll: true });
     if (m) editor.setSelectionRange(m.s, m.e);
   }
@@ -6148,11 +6173,25 @@ function closeFind(focusEditor = true) {
 function setReplace(on) {
   $('#replRow').hidden = !on;
   $('#findReplToggle').setAttribute('aria-expanded', String(on));
+  if (find.open) findPlace();
 }
 function stepFind(dir) {
   const n = find.matches.length;
   if (!n) return;
   const cur = find.matches[find.cur];
+  if (effView() === 'visual') {
+    find.cur = (find.cur + dir + n) % n;
+    const r = vis.has(document.activeElement) && vis.caretRange();
+    if (r) {
+      const same = vis.selected(), k = vis.find.from(find.matches, r, dir > 0 && !!same);
+      find.cur = dir > 0 ? Math.max(0, k) : ((k < 0 ? n : vis.find.from(find.matches, r)) - 1 + n) % n;
+    }
+    const m = find.matches[find.cur];
+    find.pos = find.from = { i: m.i, s: m.s };
+    visFindShow(); revealMatch();
+    if (r && !m.p.fixed) vis.select(vis.find.rangeOf(m));
+    return;
+  }
   // From the caret when the user moved it, otherwise from the current match.
   find.cur = (find.cur + dir + n) % n;
   if (cur && editor.selectionStart !== cur.s && document.activeElement === editor) {
@@ -6166,6 +6205,7 @@ function stepFind(dir) {
 function replaceOne() {
   const m = find.matches[find.cur];
   if (!m) return;
+  if (effView() === 'visual') { visReplace(m); return; }
   const back = document.activeElement, text = editor.value, rep = replacementFor(m, text);
   find.pos = m.s + rep.length;             // continue after the replacement
   edit(m.s, m.e, rep);
@@ -6175,6 +6215,7 @@ function replaceOne() {
 function replaceAll() {
   const ms = find.matches;
   if (!ms.length) return;
+  if (effView() === 'visual') { visReplace(null); return; }
   const back = document.activeElement, text = editor.value;
   // Re-run without the result cap so "All" really means all.
   const all = [];
@@ -6190,7 +6231,7 @@ function replaceAll() {
   if (back && back !== editor && findEl.contains(back)) back.focus({ preventScroll: true });
   toast(`Replaced ${all.length.toLocaleString()} ${all.length === 1 ? 'occurrence' : 'occurrences'}`);
 }
-findInput.addEventListener('input', () => { find.q = findInput.value; find.pos = editor.selectionStart; refreshFind(true); });
+findInput.addEventListener('input', () => { find.q = findInput.value; find.pos = effView() === 'visual' ? find.from : editor.selectionStart; refreshFind(true); });
 findEl.addEventListener('keydown', e => {
   if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFind(); return; }
   if (e.key !== 'Enter' || e.isComposing) return;
@@ -6213,6 +6254,58 @@ $('#findNext').addEventListener('click', () => stepFind(1));
 $('#findClose').addEventListener('click', () => closeFind());
 $('#replOne').addEventListener('click', replaceOne);
 $('#replAll').addEventListener('click', replaceAll);
+/* In the Visual view the page is searched as it is read (vfind.js). find.matches are its matches then, and
+   find.pos is where the current one is looked for: a Range (the caret), or a place {i: piece of text, s}. */
+const visFindSee = new MutationObserver(() => { if (!visFindRaf && effView() === 'visual') visFindRaf = requestAnimationFrame(() => { visFindRaf = 0; visFind(true); }); });
+let visFindRaf = 0;
+// The bar stands over the page, which is the pane that scrolls: beside it then.
+// The page keeps room for it at its top, so its first lines can be seen too.
+function findPlace() {
+  const to = effView() === 'visual' ? panesEl : editorPane;
+  if (findEl.parentNode !== to) to.prepend(findEl);
+  const room = to === panesEl && !findEl.hidden ? findEl.offsetHeight + 12 : 0, had = parseFloat(visualPane.style.paddingTop) || 0;
+  if (room === had) return;
+  const top = visualPane.scrollTop;
+  visualPane.style.paddingTop = room ? room + 'px' : '';
+  visualPane.scrollTop = top ? top + room - had : 0;
+}
+function visFindShow() {
+  const v = vis.find, terms = effView() === 'visual' && !find.open && hlTerms.length ? v.find(new RegExp(hlTerms.map(reEscape).join('|'), 'giu'), FIND_MAX).list : [];
+  const ms = find.open && effView() === 'visual' ? find.matches : [];
+  v.paint(ms, ms[find.cur] || null, terms);
+  if (find.open) renderFindCount();
+}
+// Search again; `keep`: with the current match the one at find.pos.
+function visFind(keep) {
+  const visual = effView() === 'visual', on = visual && (find.open || hlTerms.length > 0);
+  visFindSee.disconnect();
+  if (!visual && !find.open) { vis.find.paint([], null, []); return; }
+  if (on) visFindSee.observe(visualEl, { childList: true, characterData: true, subtree: true });
+  if (visual && find.open) {
+    Object.assign(find, buildFindRe(find.q), { matches: [], capped: false });
+    if (find.re) { const f = vis.find.find(find.re, FIND_MAX); find.matches = f.list; find.capped = f.capped; }
+    const p = find.pos, ms = find.matches;
+    let i = !keep || !p ? 0 : p instanceof Range ? (vis.has(p.startContainer) ? vis.find.from(ms, p) : 0) : ms.findIndex(m => m.i > p.i || (m.i === p.i && m.s >= p.s));
+    if (i < 0) i = 0;
+    find.cur = ms.length ? i : -1;
+    if (ms.length) find.pos = { i: ms[i].i, s: ms[i].s };
+  }
+  visFindShow();
+}
+// The current match replaced, or all of them (null).
+function visReplace(m) {
+  const rep = (mt, text) => replacementFor({ m: mt }, text), re = find.re, back = document.activeElement;
+  if (m) {
+    const put = rep(m.m, m.p.t);
+    if (vis.find.replaceOne(m, find.matches, re, rep)) find.pos = { i: m.i, s: m.s + put.length };
+    else { toast(m.p.el.closest('.embed') ? 'This text is in another page. Open that page to change it.' : 'This one can’t be replaced from here. Click it to change its source.'); stepFind(1); return; }
+  } else {
+    const all = vis.find.find(re).list.length, n = vis.find.replaceAll(re, rep), left = all - n;
+    toast((n ? `Replaced ${n.toLocaleString()} ${n === 1 ? 'occurrence' : 'occurrences'}` : 'Nothing was replaced') + (left ? ` · ${left.toLocaleString()} left in diagrams, embedded pages or other parts shown from source` : ''));
+  }
+  visFind(true); revealMatch();
+  if (back && findEl.contains(back)) (back.disabled ? findInput : back).focus({ preventScroll: true });     // (a button that is off takes no keys)
+}
 
 /* =====================================================================
    Mermaid diagrams in the app: preview blocks, the floating preview in
@@ -6962,6 +7055,8 @@ function applyView() {
   app.dataset.view = v;
   if (v !== 'edit' && v !== 'visual' && previewStale) renderPreview();
   if (v === 'visual') visFollow(); else if (v !== 'preview') visToEditor();
+  vis.mark(v === 'visual' && focusOn);
+  if (was !== v) { if (find.open && v === 'preview') closeFind(false); findPlace(); find.pos = v === 'visual' ? null : editor.selectionStart; find.text = null; if (find.open && v !== 'visual') renderEditorHL(); visFind(true); }
   if (was !== v) visToolbar();
   $$('.seg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === v)));
   requestAnimationFrame(() => { computeAnchors(); queueSync('ed'); });
@@ -7101,7 +7196,21 @@ function copyCode(code, btn) {
 const vis = createVisual({
   root: visualEl, pane: visualPane, mac: isMac,
   opts: () => mdOpts(active),
+  text: () => active.content,
   change(before, r, after) {
+    // Changed elsewhere while this was typed (a word being composed, a box that waits): both are kept. Where both
+    // changed the same lines, these here win, and the others are in Version history.
+    if (active.content !== before) {
+      const lines = s => s.match(/[^\n]*\n|[^\n]+$/g) || [], parts = diff3(lines(before), lines(after), lines(active.content));
+      if (parts.some(p => p.conflict)) {
+        snapshot(active.id, active.content, 'disk');
+        toast('The same text was changed elsewhere. Yours is kept; the other is in Version history.');
+      }
+      after = parts.map(p => (p.ok || p.conflict.ours).join('')).join('');
+      visBase = null; editor.value = after;
+      onContentChanged(null);
+      return;
+    }
     if (editor.value !== before) editor.value = before;       // (sections were folded)
     visBase ??= before;
     editor.setRangeText(r.text, r.start, r.end, 'end');
@@ -7119,7 +7228,7 @@ const vis = createVisual({
     if (a.matches('a.wikilink')) followWiki(a.dataset.wl, a.dataset.wh, bg);
     else if (!followLink(a, bg)) window.open(a.href, '_blank', 'noopener,noreferrer');
   },
-  openPart: el => visPart.open(el),
+  openPart: el => { visPart.open(el); if (focusOn) vis.mark(true); },
   askLink: linkDialog,
   // (text copied from a Markdown file is pasted as what it means)
   toMd: (html, plain) => (html && pastedMd(html, plain)) || (looksMd(plain) ? plain : null),
@@ -7142,9 +7251,12 @@ visualEl.addEventListener('click', e => {
 function visFollow() {
   if (!active || effView() !== 'visual') return;
   if (visDoc !== active.id || (app.dataset.view !== 'visual' && vis.text() !== active.content)) { visPart.close(); visDoc = active.id; vis.open(active.content); visDetails.update(active.content, true); visState(); return; }
-  if (vis.text() !== active.content && visBase !== null) visBase = active.content;    // changed elsewhere: not for Undo here
-  if (vis.text() !== active.content) visPart.close();
-  vis.enter(); vis.update(active.content);
+  vis.enter();
+  if (vis.text() !== active.content) {           // changed elsewhere: not for Undo here
+    visPart.flush();
+    if (visBase !== null) visBase = active.content;
+    vis.update(active.content); visPart.again();
+  }
   visDetails.update(vis.text());
 }
 // The Markdown is shown again: put what changed into the textarea's undo.
@@ -7177,6 +7289,7 @@ function goToPlace(at, view) {
     if (view === 'visual') {
       if (at.line != null) visShowLine(at.line);
       if (at.caret || (at.line == null && !narrowMQ.matches)) { vis.focus(); vis.goTo(at.pos); vis.reveal(); }
+      if (find.open) { find.pos = find.from = vis.caretRange(); visFind(true); }
       return;
     }
     if (view === 'preview') { const b = [...preview.children].filter(x => x.dataset.line !== undefined && +x.dataset.line <= at.line).pop(); if (b) previewPane.scrollTop += b.getBoundingClientRect().top - previewPane.getBoundingClientRect().top - 16; return; }
@@ -7194,7 +7307,7 @@ function focusDoc() {
   const v = app.dataset.view;
   if (v === 'visual') vis.focus(); else if (v !== 'preview') editor.focus({ preventScroll: true });
 }
-const hasDoc = el => el === editor || vis.has(el);
+const hasDoc = el => el === editor || visualPane.contains(el);
 function visToolbar() {
   const visual = effView() === 'visual';
   for (const b of $$('#toolbar [data-cmd]')) {
@@ -7207,6 +7320,7 @@ function visToolbar() {
 function visState() {
   if (effView() !== 'visual') return;
   visDetails.update(vis.text());
+  if (focusOn) vis.mark(true);
   const s = vis.state();
   for (const k of ['bold', 'italic', 'strike', 'code', 'link']) $(`#toolbar [data-cmd="${k}"]`).setAttribute('aria-pressed', String(k === 'link' ? !!s.link : s.marks.includes(k)));
   $('#toolbar [data-cmd="heading"]').setAttribute('aria-pressed', String(/^h/.test(s.block || '')));
@@ -8007,7 +8121,7 @@ function presPick(outs, text, rel) {
 // The document line to present from: the caret's in the editor (Edit and Split views), else the
 // first preview block in view.
 function presentLine() {
-  if (effView() === 'visual') return vis.line();
+  if (effView() === 'visual') return visPart.line() ?? vis.line();
   if (effView() !== 'preview') {
     const k = lineOf(editor.value, editor.selectionStart);
     return hasFolds(editor.value) ? viewStarts().starts[k] : k;
@@ -8211,6 +8325,7 @@ window.mdBack = () => {
     if (!ev.defaultPrevented && d.open) d.close();
     return true;
   }
+  if (visPart.isOpen()) { visPart.close(true); return true; }
   if (find.open) { closeFind(); return true; }
   if (app.classList.contains('sb-open')) { closeDrawer(); return true; }
   if (focusOn) { setFocus(false); return true; }
