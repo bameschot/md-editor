@@ -978,5 +978,5 @@ export const MD = (() => {
     return { html, headings: ctx.headings, parts, blocks: at, defs: { refs: ctx.refs, notes: ctx.fn.defs, order: ctx.fn.order } };
   }
 
-  return { parse, highlight, tokens, safeUrl, isRemote, frontMatter, fences, codeLines, fenceLang, mmNext, mmTokens, wikiTarget, isImgName, cellBars, rowCells };
+  return { parse, highlight, tokens, safeUrl, isRemote, frontMatter, fences, codeLines, fenceLang, mmNext, mmTokens, wikiTarget, isImgName, cellBars, rowCells, calloutIcons: CALLOUT_ICONS };
 })();

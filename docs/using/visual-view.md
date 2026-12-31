@@ -22,6 +22,7 @@ If you know some Markdown, type it, and it becomes what it means:
 | `>` and a space | a quote |
 | `> [!TIP]` and a space, or `NOTE`, `IMPORTANT`, `WARNING`, `CAUTION` | a callout |
 | ```` ``` ```` and Enter, with a language if you like | a code block |
+| ```` ```mermaid ```` | a diagram, of the type you pick from the list |
 | `---` and Enter | a divider |
 | `**bold**`, `*italic*`, `~~struck~~`, `==marked==`, `` `code` `` | that formatting |
 
@@ -32,7 +33,7 @@ Not what you meant? **Backspace** or **Ctrl+Z** right after it gives back what y
 ## Lists, quotes and code
 
 - **Enter** starts the next item, and on an empty item leaves the list. **Tab** and **Shift+Tab** move an item in and out.
-- **Enter** on an empty line at the end of a quote or callout leaves it. Click a callout's icon to change its kind.
+- **Enter** on an empty line at the end of a quote or callout leaves it. Click a callout's icon to pick another kind, or to turn it back into plain text.
 - Code is typed straight into its block. The language is in the block's corner. **Ctrl+Enter** goes on below it.
 
 ## Tables

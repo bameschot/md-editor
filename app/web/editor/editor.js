@@ -2844,6 +2844,70 @@ function headingMenu(b) {
     action: () => { if (visual) { vis.focus(); vis.cmd(n ? 'h' + n : 'p', { exact: true }); } else setHeading(n); },
   })));
 }
+/* ---------- Notes (callouts): the toolbar's button ---------- */
+const calloutItems = (now, set) => [
+  ...MD_CALLOUTS.map(c => { const t = c.toLowerCase(); return { name: t, label: callCase(c), svg: `<span class="callout-ic callout-${t}">${MD.calloutIcons[t]}</span>`, checked: t === now, action: () => set(t) }; }),
+  ...(now ? ['-', { name: 'off', label: 'No note, only its text', action: () => set('off') }] : []),
+];
+function noteMenu(b) {
+  const visual = app.dataset.view === 'visual';
+  if (visual) visPart.close(true);
+  const at = visual ? null : calloutHere();
+  openMenu(b, calloutItems(visual ? vis.state().callout : at && at.type, t => { if (visual) { vis.focus(); vis.cmd('callout', t); } else setCalloutHere(t); }));
+}
+const QUOTED = /^([ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)((?:>[ \t]{0,4})*)/;
+const quotesOf = l => QUOTED.exec(l)[2].split('>').length - 1;
+// The callout the caret is in: {a, z: its lines, depth: how many quotes it is in, itself included, pre: what stands
+// before [! on its first line, type, title, lines: all of the text}, or null.
+function calloutHere() {
+  const v = editor.value, lines = srcLines(v), line = lineOf(v, editor.selectionStart);
+  if (MD.fences(lines).some(f => line >= f.a && line <= f.b)) return null;
+  for (let a = line, most = quotesOf(lines[line]); a >= 0 && quotesOf(lines[a]); a--) {
+    const depth = quotesOf(lines[a]), pre = QUOTED.exec(lines[a])[0], m = /^\[!(note|tip|important|warning|caution)\][-+]?[ \t]*(.*)$/i.exec(lines[a].slice(pre.length));
+    if (m && depth <= most && (!a || quotesOf(lines[a - 1]) < depth)) {
+      let z = a; while (z + 1 < lines.length && quotesOf(lines[z + 1]) >= depth) z++;
+      return { a, z, depth, pre, type: m[1].toLowerCase(), title: m[2].trim(), lines };
+    }
+    most = Math.min(most, depth);
+  }
+  return null;
+}
+// Another type for the callout at the caret, or none ('off'); without one, the blocks the selection reaches become one.
+function setCalloutHere(type) {
+  const v = editor.value, s = editor.selectionStart, e = editor.selectionEnd, c = calloutHere(), lines = srcLines(v);
+  const startOf = l => lines.slice(0, l).reduce((n, x) => n + x.length + 1, 0);
+  // Lines a … z replaced. Line a + k is out[to(k)] then, with the caret as far from its end as it was.
+  const put = (a, z, out, to) => {
+    const at = startOf(a), place = p => {
+      const l = Math.min(z, Math.max(a, lineOf(v, p))), j = Math.max(0, Math.min(out.length - 1, to(l - a))), back = Math.max(0, startOf(l) + lines[l].length - p);
+      return at + out.slice(0, j).reduce((n, x) => n + x.length + 1, 0) + Math.max(0, out[j].length - back);
+    };
+    edit(at, startOf(z) + lines[z].length, out.join('\n'), place(s), place(e));
+  };
+  if (c && type === 'off') {
+    const body = c.lines.slice(c.a + 1, c.z + 1).map(l => { let k = 0; return l.replace(/>[ \t]?/g, x => (++k === c.depth ? '' : x)); });
+    const outer = c.pre.replace(/>[ \t]*$/, ''), head = c.title ? [outer + c.title, ...(body.length ? [outer.replace(/[-*+\d.)]/g, ' ').trimEnd()] : [])] : [];
+    const out = [...head, ...body];
+    put(c.a, c.z, out.length ? out : [''], k => (k ? k - 1 + head.length : 0));
+    return;
+  }
+  if (c) {
+    const at = startOf(c.a) + c.pre.length + 2, d = type.length - c.type.length, place = p => (p > at ? Math.max(at, p + d) : p);
+    edit(at, at + c.type.length, type.toUpperCase(), place(s), place(e));
+    return;
+  }
+  if (type === 'off') return;
+  const mark = `> [!${type.toUpperCase()}]`, a0 = lineOf(v, s), z0 = lineOf(v, e > s && v[e - 1] === '\n' ? e - 1 : e);
+  if (a0 <= MD.frontMatter(lines)) { editor.focus(); return; }
+  const hit = MD.parse(v, { ...mdOpts(active), edit: true }).blocks.filter(b => b.a <= z0 && b.b > a0);
+  let a = Math.min(a0, ...hit.map(b => b.a)), z = Math.max(z0, ...hit.map(b => b.b - 1));
+  while (a < z && !lines[a].trim()) a++;
+  while (z > a && !lines[z].trim()) z--;
+  if (!lines[a].trim()) { insertBlock(mark + '\n> ', mark.length + 3); return; }
+  const old = lines.slice(a, z + 1), quoted = old.every(l => /^ {0,3}>/.test(l));       // (a quote only gets the first line)
+  const pre = [...(a && lines[a - 1].trim() ? [''] : []), mark];
+  put(a, z, [...pre, ...old.map(l => (quoted ? l : l.trim() ? '> ' + l : '>')), ...(z + 1 < lines.length && lines[z + 1].trim() ? [''] : [])], k => pre.length + k);
+}
 function runCmd(name) { if (!active || app.dataset.view === 'preview') return; if (app.dataset.view === 'visual') { visPart.close(true); vis.cmd(name); return; } const f = CMDS[name]; if (f) f(); }
 
 function handleEnter() {
@@ -4880,17 +4944,22 @@ function mdSuggest(force) {
   const fs = MD.fences(lines), inFence = fs.find(f => line >= f.a && line <= f.b);
   let le = text.indexOf('\n', pos); if (le < 0) le = text.length;
   if (fenceM && inFence && inFence.a === line && !(fenceM[2][0] === '`' && text.slice(pos, le).includes('`'))) {
-    // A fence's language. An unclosed fence gets its closing line, a diagram a first line, and the
-    // caret goes into the body (also for the language already typed in full, then listed first).
+    // A fence's language. An unclosed fence gets its closing line and the caret goes into the body (also
+    // for the language already typed in full, then listed first); for a diagram the list of its types follows.
     const q = fenceM[3].toLowerCase(), start = pos - fenceM[3].length, ind = fenceM[1];
     const fence = fenceM[2], body = lines[line + 1];
     const items = MD_LANGS.filter(([l, h]) => l.startsWith(q) || h.toLowerCase().startsWith(q)).map(([l, hint]) => {
-      const first = ind + (l === 'mermaid' ? 'flowchart TD\n' + ind + '    ' : '');
       const it = { t: l, hint, md: true, ins: l, tail: true, then: l === 'mermaid' ? 'mc' : null, m: l.startsWith(q) && q ? [0, q.length] : null };
-      if (inFence.open) { it.ins = l + '\n' + first; it.sel = [it.ins.length, it.ins.length]; it.ins += '\n' + ind + fence; it.end = le; }
-      else if (line + 1 < inFence.b && !body.trim()) { it.ins = l + '\n' + first; it.end = le + 1 + body.length; }
+      if (l === 'mermaid') { if (inFence.open) { it.ins = l + '\n' + ind + '\n' + ind + fence; it.sel = [l.length, l.length]; it.end = le; } }
+      else if (inFence.open) { it.ins = l + '\n' + ind; it.sel = [it.ins.length, it.ins.length]; it.ins += '\n' + ind + fence; it.end = le; }
+      else if (line + 1 < inFence.b && !body.trim()) { it.ins = l + '\n' + ind; it.end = le + 1 + body.length; }
       return it;
     }).filter(it => it.t !== q || it.end !== undefined).sort((a, b) => (b.t === q) - (a.t === q));
+    // A diagram without anything in it yet: its types, each with an example.
+    if (q.length > 2 && 'mermaid'.startsWith(q) && (inFence.open || !lines.slice(line + 1, inFence.b).some(l => l.trim()))) return { start, q, items: MD_MERMAID.map(([k, n]) => {
+      const src = MM.TEMPLATES[k].replace(/\n/g, '\n' + ind), body = 'mermaid\n' + ind + src, at = 8 + ind.length + src.split('\n')[0].length;
+      return { t: n, hint: 'mermaid', name: true, md: true, m: null, ins: inFence.open ? body + '\n' + ind + fence : body, sel: [at, at], end: inFence.open ? le : lines.slice(0, inFence.b).join('\n').length };
+    }) };
     // A language typed in full on a fence that needs nothing more: offer no longer ones (Enter accepts).
     if (!force && MD_LANGS.some(([l]) => l === q) && !items.some(it => it.t === q)) return { start, q, items: [] };
     return { start, q, items };
@@ -4934,7 +5003,7 @@ function mdSuggest(force) {
     } else if ('`~'.includes(q[0]) && plain && lead.length < 4 && empty) {
       if (q[0] === '`') {
         add('```', 'Code block', '```\n\n```', { sel: [3, 3], block: true, then: 'mc' });
-        add('```mermaid', 'Diagram', '```mermaid\nflowchart TD\n    \n```', { sel: [28, 28], block: true, then: 'mc' });
+        add('```mermaid', 'Diagram', '```mermaid\n\n```', { sel: [10, 10], block: true, then: 'mc' });
       } else add('~~~', 'Code block (tildes)', '~~~\n\n~~~', { sel: [3, 3], block: true, then: 'mc' });
     }
     if (items.length) return { start, q, items };
@@ -7223,8 +7292,8 @@ $('#focusExit').addEventListener('click', () => setFocus(false));
 const visualEl = $('#visual'), visualPane = $('#visualPane'), visualLink = $('#visualLink'), visualTable = $('#visualTable');
 let visBase = null;          // the text from before the changes the textarea's undo doesn't know yet
 let visReplay = false, visDoc = null;
-const VISUAL_CMDS = new Set(['heading', 'bold', 'italic', 'strike', 'quote', 'ul', 'ol', 'task', 'indent', 'outdent', 'code', 'codeblock', 'link', 'image', 'hr', 'table', 'diagram']);
-const NOT_IN_CELL = ['heading', 'ul', 'ol', 'task', 'codeblock', 'table', 'diagram'];
+const VISUAL_CMDS = new Set(['heading', 'bold', 'italic', 'strike', 'quote', 'ul', 'ol', 'task', 'indent', 'outdent', 'code', 'codeblock', 'link', 'image', 'hr', 'table', 'diagram', 'callout']);
+const NOT_IN_CELL = ['heading', 'ul', 'ol', 'task', 'codeblock', 'table', 'diagram', 'callout'];
 function copyCode(code, btn) {
   const done = () => { btn.textContent = 'Copied'; setTimeout(() => (btn.textContent = 'Copy'), 1400); };
   if (navigator.clipboard) navigator.clipboard.writeText(code).then(done, () => toast('Could not copy to the clipboard.'));
@@ -7264,6 +7333,8 @@ const vis = createVisual({
     if (a.matches('a.wikilink')) followWiki(a.dataset.wl, a.dataset.wh, bg);
     else if (!followLink(a, bg)) window.open(a.href, '_blank', 'noopener,noreferrer');
   },
+  calloutMenu: (at, type, set) => openMenu(at, calloutItems(type, set), () => vis.focus()),
+  newDiagram: () => insertDiagram('flowchart'),
   openPart: el => { visPart.open(el); if (focusOn) vis.mark(true); },
   askLink: linkDialog,
   // (text copied from a Markdown file is pasted as what it means)
@@ -7364,6 +7435,7 @@ function visState() {
   $('#toolbar [data-cmd="heading"]').setAttribute('aria-pressed', String(/^h/.test(s.block || '')));
   for (const k of ['ul', 'ol', 'task']) $(`#toolbar [data-cmd="${k}"]`).setAttribute('aria-pressed', String(s.list === k));
   $('#toolbar [data-cmd="quote"]').setAttribute('aria-pressed', String(s.quote));
+  $('#toolbar [data-cmd="callout"]').setAttribute('aria-pressed', String(!!s.callout));
   $('#toolbar [data-cmd="codeblock"]').setAttribute('aria-pressed', String(s.block === 'codeblock'));
   for (const k of NOT_IN_CELL) $(`#toolbar [data-cmd="${k}"]`).disabled = !!s.table;
   visTableFor(s.table);
@@ -7442,6 +7514,7 @@ function visRun(c) {
   return null;
 }
 function visAskItems(a) {
+  if (a.kind === 'diagram') return { html: sel => MD_MERMAID.map(([, n], i) => `<button type="button" class="wl-item mc-item" role="option" data-i="${i}" aria-selected="${i === sel}" tabindex="-1"><span>${esc(n)}</span></button>`).join(''), n: MD_MERMAID.length, take: i => { vis.answer({}); insertDiagram(MD_MERMAID[i][0]); } };
   if (a.kind === 'wiki') { const f = wlFind(a.q); return f && { html: sel => wlHtml(f.items, sel, f.hl), n: f.items.length, take: i => { const it = f.items[i], hash = it.head ? a.q.slice(0, a.q.indexOf('#') + 1) : ''; vis.answer({ md: a.embed ? `![[${hash}${it.t}]]` : wlLink(it) || `[[${hash}${it.t}]]` }); } }; }
   const more = VIS_MORE.filter(x => x[2] === 'any' || a.start).map(([t, keys]) => ({ t, ...cmdMatch(t, keys, a.q) })).filter(x => 'rank' in x);
   const items = [...mdCommands(a.start ? '' : 'x ', 1, [''], a.q), ...more].sort((x, y) => x.rank - y.rank).map(x => ({ ...x, run: visRun({ name: x.t, ins: x.ins }) })).filter(x => x.run);
@@ -7458,7 +7531,7 @@ function visAskFor(a) {
   const list = visAskItems(a);
   if (!list) { visAskClose(); return; }
   visAsking = { ...list, sel: 0, key, kind: a.kind };
-  visAsk.className = 'v-ask' + (a.kind === 'slash' ? ' v-cmds' : '');
+  visAsk.className = 'v-ask' + (a.kind === 'wiki' ? '' : ' v-cmds');
   visAskDraw();
   visAsk.hidden = false; visAsk.scrollTop = 0;
   const r = getSelection().getRangeAt(0), b = r.getClientRects()[0] || r.startContainer.parentElement.getBoundingClientRect(), p = visualPane.getBoundingClientRect(), v = window.visualViewport;
@@ -7603,7 +7676,8 @@ function closeMenu() {
   document.removeEventListener('pointerdown', onOutside, true);
 }
 function onOutside(e) { if (menuEl && !menuEl.contains(e.target) && !menuEl._anchor.contains(e.target)) closeMenu(); }
-function openMenu(anchor, items) {
+// `back`: where Escape goes, instead of to the button.
+function openMenu(anchor, items, back) {
   if (menuEl && menuEl._anchor === anchor) { closeMenu(); return; }
   closeMenu();
   const m = document.createElement('div');
@@ -7613,7 +7687,7 @@ function openMenu(anchor, items) {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'menu-item' + (it.danger ? ' danger' : ''); b.setAttribute('role', it.checked === undefined ? 'menuitem' : 'menuitemradio');
     if (it.checked !== undefined) b.setAttribute('aria-checked', String(it.checked));
-    b.innerHTML = `${icon(it.icon || (it.checked ? 'check' : 'none'))}<span>${esc(it.label)}</span>${it.hint ? `<kbd>${esc(it.hint)}</kbd>` : ''}`;
+    b.innerHTML = `${it.svg || icon(it.icon || (it.checked ? 'check' : 'none'))}<span>${esc(it.label)}</span>${it.checked && (it.svg || it.icon) ? icon('check') : ''}${it.hint ? `<kbd>${esc(it.hint)}</kbd>` : ''}`;
     if (it.name) b.dataset.name = it.name;
     b.addEventListener('click', () => { closeMenu(); it.action(); });
     m.append(b);
@@ -7621,7 +7695,7 @@ function openMenu(anchor, items) {
   (anchor.closest('dialog[open]') || document.body).append(m);    // a modal dialog is above everything else in the page
   const r = anchor.getBoundingClientRect(), mw = m.offsetWidth, mh = m.offsetHeight;
   let left = r.right - mw;
-  if (left < 8) left = Math.min(r.left, innerWidth - mw - 8);
+  if (left < 8 || anchor.closest('#toolbar,.callout')) left = Math.min(r.left, innerWidth - mw - 8);
   let top = r.bottom + 6;
   if (top + mh > innerHeight - 8) top = Math.max(8, r.top - mh - 6);
   m.style.left = left + 'px'; m.style.top = top + 'px';
@@ -7632,7 +7706,7 @@ function openMenu(anchor, items) {
     const its = $$('.menu-item', m), i = its.indexOf(document.activeElement);
     if (e.key === 'ArrowDown') { e.preventDefault(); its[(i + 1) % its.length].focus(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); its[(i - 1 + its.length) % its.length].focus(); }
-    else if (e.key === 'Escape') { e.preventDefault(); closeMenu(); anchor.focus(); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeMenu(); if (back) back(); else anchor.focus(); }
     else if (e.key === 'Tab') closeMenu();
   });
   m.querySelector('.menu-item').focus({ preventScroll: true });
@@ -7695,7 +7769,7 @@ $('#keysDialog').addEventListener('click', e => { if (e.target === e.currentTarg
 const TB_TITLES = {
   heading: 'Heading', bold: `Bold (${combo('mod', 'B')})`, italic: `Italic (${combo('mod', 'I')})`,
   strike: `Strikethrough (${combo('mod', 'shift', 'X')})`, quote: `Quote (${combo('mod', 'shift', '.')})`,
-  ul: `Bulleted list (${combo('mod', 'shift', '8')})`, ol: `Numbered list (${combo('mod', 'shift', '7')})`,
+  callout: 'Note (a tip, a warning …)', ul: `Bulleted list (${combo('mod', 'shift', '8')})`, ol: `Numbered list (${combo('mod', 'shift', '7')})`,
   task: `Task list (${combo('mod', 'shift', '9')})`, indent: `Indent (${combo('mod', ']')})`, outdent: `Outdent (${combo('mod', '[')})`, code: `Inline code (${combo('mod', 'E')})`,
   codeblock: `Code block (${combo('mod', 'alt', 'C')})`, link: `Link (${combo('mod', 'K')})`, image: 'Image (upload, paste or drop one too)', table: 'Table', diagram: 'Diagram (Mermaid flowchart, sequence, state, class, ER or pie)', hr: 'Divider',
   formatDoc: `Format document: align tables, tidy spacing and diagrams (${combo('shift', 'alt', 'F')})`,
@@ -7714,6 +7788,7 @@ $('#toolbar').addEventListener('click', e => {
   const b = e.target.closest('[data-cmd]');
   if (!b) return;
   if (b.dataset.cmd === 'heading') { if (active && app.dataset.view !== 'preview') headingMenu(b); return; }
+  if (b.dataset.cmd === 'callout') { if (active && app.dataset.view !== 'preview') noteMenu(b); return; }
   if (b.dataset.cmd === 'image' && active && app.dataset.view === 'visual') { $('#imgInput').click(); return; }
   if (b.dataset.cmd === 'image' && active && app.dataset.view !== 'preview') {
     openMenu(b, [
@@ -7724,12 +7799,7 @@ $('#toolbar').addEventListener('click', e => {
   }
   if (b.dataset.cmd === 'diagram' && active && app.dataset.view !== 'preview') {
     openMenu(b, [
-      { label: 'Flowchart', icon: 'diagram', action: () => insertDiagram('flowchart') },
-      { label: 'Sequence diagram', icon: 'diagram', action: () => insertDiagram('sequence') },
-      { label: 'State diagram', icon: 'diagram', action: () => insertDiagram('state') },
-      { label: 'Class diagram', icon: 'diagram', action: () => insertDiagram('class') },
-      { label: 'ER diagram', icon: 'diagram', action: () => insertDiagram('er') },
-      { label: 'Pie chart', icon: 'diagram', action: () => insertDiagram('pie') },
+      ...MD_MERMAID.map(([k, label]) => ({ label, icon: 'diagram', action: () => insertDiagram(k) })),
       '-',
       { label: 'Mermaid guide', icon: 'search', action: showMermaidRef },
     ]);

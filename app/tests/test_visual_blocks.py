@@ -15,7 +15,7 @@ UNDO = "ControlOrMeta+z"
 
 class Cases(VisualPage):
     def do(self, step):
-        """A step: ("caret", text, …), ("keys", key, …), ("type", text), ("tool", command), ("paste", text, html) or ("click", selector)."""
+        """A step: ("caret", text, …), ("keys", key, …), ("type", text), ("tool", command), ("menu", choice), ("note", type), ("paste", text, html) or ("click", selector)."""
         kind, *a = step
         if kind == "caret":
             self.caret(*a)
@@ -25,6 +25,11 @@ class Cases(VisualPage):
             self.type(*a)
         elif kind == "tool":
             self.page.locator(f'#toolbar [data-cmd="{a[0]}"]').click()
+        elif kind == "menu":
+            self.page.locator(f'.menu [data-name="{a[0]}"]').click()
+        elif kind == "note":
+            self.do(("tool", "callout"))
+            self.do(("menu", a[0]))
         elif kind == "paste":
             self.paste(*a)
         elif kind == "click":
@@ -110,9 +115,63 @@ class VisualBlocksTest(Cases, unittest.TestCase):
             ("no title", "> [!NOTE] T\n> a\n", [("caret", "T", 1), ("keys", "Backspace")], "> [!NOTE]\n> a\n"),
             ("Enter in the title", "> [!NOTE]\n> a\n", [("caret", "Note", 4), ("keys", "Enter"), ("type", "x")], "> [!NOTE]\n> x\n>\n> a\n"),
             ("out below", "> [!TIP]\n> a\n", [("caret", "a", 1), ("keys", "Enter", "Enter"), ("type", "x")], "> [!TIP]\n> a\n\nx\n"),
-            ("another kind", "> [!NOTE]\n> a\n", [("click", ".callout-title svg")], "> [!TIP]\n> a\n"),
+            ("another kind", "> [!NOTE] T\n> a\n", [("click", ".callout-title svg"), ("menu", "warning")], "> [!WARNING] T\n> a\n"),
+            ("… by the button", "> [!NOTE]-\n> a\n", [("caret", "a", 1), ("note", "important"), ("type", "b")], "> [!IMPORTANT]-\n> ab\n"),
+            ("a new one", "a *b*\n\nc\n", [("caret", "a ", 1), ("note", "tip"), ("type", "x")], "> [!TIP]\n> ax *b*\n\nc\n"),
+            ("… of nothing yet", "a\n", [("caret", "a", 1), ("keys", "Enter"), ("note", "caution"), ("type", "x")], "a\n\n> [!CAUTION]\n> x\n"),
+            ("none by the button", "> [!NOTE] T\n> a\n>\n> - b\n", [("caret", "a", 1), ("note", "off"), ("type", "x")], "T\n\nax\n\n- b\n"),
+            ("none by its icon", "> [!NOTE]\n> a\n", [("click", ".callout-title svg"), ("menu", "off")], "a\n"),
             ("no callout", "> [!NOTE] T\n> a\n", [("caret", "T", 0), ("keys", "Backspace")], "T\n\na\n"),
         )
+
+    def test_the_list_of_notes(self):
+        button, menu = self.page.locator('#toolbar [data-cmd="callout"]'), self.page.locator(".menu")
+        self.write("a\n\n> [!TIP]\n> b\n")
+        self.caret("a", 1)
+        button.click()
+        self.assertEqual(menu.locator(".menu-item").all_inner_texts(), ["Note", "Tip", "Important", "Warning", "Caution"])
+        expect(menu.locator('[aria-checked="true"]')).to_have_count(0)
+        self.keys("Escape")
+        self.caret("b", 1)
+        self.assertEqual(button.get_attribute("aria-pressed"), "true")
+        button.click()
+        expect(menu.locator('[aria-checked="true"]')).to_have_text("Tip")
+        expect(menu.locator(".menu-item")).to_have_count(6)
+        self.keys("Escape")
+        self.page.locator("#visual .callout-title svg").click()   # and from the icon, back into the text
+        expect(menu.locator('[aria-checked="true"]')).to_have_text("Tip")
+        self.keys("Escape")
+        expect(self.page.locator("#visual")).to_be_focused()
+        self.same("a\n\n> [!TIP]\n> b\n")
+        self.do(("note", "warning"))
+        self.keys(UNDO)
+        self.same("a\n\n> [!TIP]\n> b\n")
+
+    def test_notes_in_the_markdown_view(self):
+        """`|` in the texts: the caret, or the ends of the selection."""
+        self.write("x\n")
+        self.view("edit")
+        for name, text, kind, want in (
+            ("a paragraph", "one\nt|wo\n\nend\n", "note", "> [!NOTE]\n> one\n> t|wo\n\nend\n"),
+            ("several", "o|ne\ntwo\n\ne|nd\n", "tip", "> [!TIP]\n> o|ne\n> two\n>\n> e|nd\n"),
+            ("with room around it", "x\n```\n|a\n```\ny\n", "tip", "x\n\n> [!TIP]\n> ```\n> |a\n> ```\n\ny\n"),
+            ("a quote", "> |a\n> b\n", "caution", "> [!CAUTION]\n> |a\n> b\n"),
+            ("of nothing yet", "a\n\n|", "tip", "a\n\n> [!TIP]\n> |"),
+            ("another type", "> [!NOTE]- T\n> a|\n", "important", "> [!IMPORTANT]- T\n> a|\n"),
+            ("the one inside", "> [!NOTE]\n> a\n>\n> > [!tip]\n> > |b\n", "caution", "> [!NOTE]\n> a\n>\n> > [!CAUTION]\n> > |b\n"),
+            ("the one around", "> [!NOTE]\n> > [!TIP]\n> > b\n>\n> |c\n", "tip", "> [!TIP]\n> > [!TIP]\n> > b\n>\n> |c\n"),
+            ("in a list", "- > [!TIP] T\n  > |a\n", "note", "- > [!NOTE] T\n  > |a\n"),
+            ("none", "x\n\n> [!NOTE]\n> a|\n>\n> - b\n", "off", "x\n\na|\n\n- b\n"),
+            ("none, with a title", "> [!NOTE]- T *t*\n> |a\n", "off", "T *t*\n\n|a\n"),
+            ("none, inside", "> a\n>\n> > [!TIP] T\n> > |b\n", "off", "> a\n>\n> T\n>\n> |b\n"),
+            ("not in front matter", "---\nt|itle: x\n---\na\n", "note", "---\nt|itle: x\n---\na\n"),
+        ):
+            with self.subTest(name):
+                self.page.evaluate("""t => { const e = document.querySelector('#editor'), a = t.indexOf('|'), z = t.lastIndexOf('|'); e.focus(); e.value = t.replaceAll('|', '');
+                  e.dispatchEvent(new Event('input', { bubbles: true })); e.setSelectionRange(a, z > a ? z - 1 : a); }""", text)
+                self.do(("note", kind))
+                got = self.page.evaluate("(({ value: v, selectionStart: a, selectionEnd: z }) => v.slice(0, a) + '|' + (z > a ? v.slice(a, z) + '|' : '') + v.slice(z))(document.querySelector('#editor'))")
+                self.assertEqual(got, want)
 
     def test_code(self):
         self.cases(

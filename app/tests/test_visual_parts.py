@@ -66,6 +66,40 @@ class VisualPartsTest(Cases, unittest.TestCase):
             ("a new one", "a\n", [("caret", "a", 1), ("keys", "Enter"), ("type", "/pie"), ("keys", "Enter"), ("open", ".mmd", 'pie\n"z" : 1'), done], 'a\n\n```mermaid\npie\n"z" : 1\n```\n'),
         )
 
+    def test_the_type_of_a_typed_diagram(self):
+        new, ask = [("caret", "a", 1), ("keys", "Enter"), ("type", "```mermaid")], self.page.locator("#visualAsk")
+        for keys, first in ((["ArrowDown", "Enter"], "sequenceDiagram"), (["ArrowUp", "Tab"], "pie title Pets adopted"), (["Escape", "Enter"], "flowchart TD")):
+            self.write("a\n")
+            for step in new:
+                self.do(step)
+            self.assertEqual(ask.locator("[role=option]").all_inner_texts(), ["Flowchart", "Sequence diagram", "Class diagram", "State diagram", "ER diagram", "Pie chart"])
+            self.keys(*keys)
+            expect(self.box).to_be_visible()                      # its source, to go on with
+            self.assertTrue(self.md().startswith(f"a\n\n```mermaid\n{first}\n"), self.md())
+            self.keys("Escape")
+        self.write("x\n")                                         # the Markdown view
+        self.view("edit")
+        area, pop = self.page.locator("#editor"), self.page.locator(".mc-pop")
+        for text, keys, first in (("```mermaid", ["ArrowDown", "Enter"], "sequenceDiagram"), ("```", ["m-e-r", "Enter"], "flowchart TD"), ("- a\n\n  ```merm", ["ArrowUp", "Enter"], "pie title Pets adopted")):
+            area.fill("")
+            area.focus()
+            self.type(text)
+            expect(pop).to_be_visible()
+            for k in keys:
+                self.type(k.replace("-", "")) if "-" in k else self.keys(k)
+            ind = "  " if text[0] == "-" else ""
+            self.assertIn(f"{ind}```mermaid\n{ind}{first}\n{ind}  ", area.input_value())
+            self.assertTrue(area.input_value().endswith(f"\n{ind}```"), area.input_value())
+        area.fill("")                                             # picked among the languages: its types follow
+        self.type("```")
+        for _ in range(10):
+            self.keys("ArrowDown")
+        self.keys("Enter")
+        self.assertEqual(area.input_value(), "```mermaid\n\n```")
+        self.keys("ArrowDown", "ArrowDown", "Enter")
+        self.assertTrue(area.input_value().startswith("```mermaid\nclassDiagram\n    Animal"), area.input_value())
+        self.assertTrue(area.input_value().endswith("}\n```"), area.input_value())
+
     def test_a_mistake_in_a_diagram(self):
         self.write(D)
         self.do(("open", ".mmd", "flowchart TD\n  A --> "))

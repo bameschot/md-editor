@@ -28,7 +28,6 @@ import { startRule, lineRule, inlineRule } from './vtype.js';
 
 const MARKS = { bold: ['STRONG', 'B'], italic: ['EM', 'I'], strike: ['DEL', 'S', 'STRIKE'], highlight: ['MARK'], code: ['CODE'] };
 const FORMATS = { formatBold: 'bold', formatItalic: 'italic', formatStrikeThrough: 'strike' };
-const TYPES = ['note', 'tip', 'important', 'warning', 'caution'];
 const keyOf = html => html.replace(/ data-(?:line|ln)="\d+"/g, '');
 const TOGETHER = 1000;                          // ms between two keys that Undo takes back together
 const UNDOS = 500;
@@ -782,6 +781,8 @@ export function createVisual(h) {
       return;
     }
     const rule = line.tagName === 'P' && n === size(line) && lineRule(chars(line));
+    // (a diagram, where the list of its types was closed or never shown)
+    if (rule && rule.cmd === 'codeblock' && MD.fenceLang(rule.arg) === 'mermaid') { line.replaceChildren(D.createElement('br')); caretAt(line, 0); queueMicrotask(h.newDiagram); return; }
     if (rule && (rule.cmd !== 'callout' || line.parentNode.tagName === 'BLOCKQUOTE')) { line.replaceChildren(D.createElement('br')); caretAt(line, 0); run(rule.cmd, rule.arg); return; }
     const up = line.parentNode;
     if (up.tagName === 'LI') {
@@ -1189,6 +1190,15 @@ export function createVisual(h) {
     else { const b = blocksIn(r, lines); b[0].before(c); body.replaceChildren(...b); }
     back();
   }
+  // The callout the selection begins in is one no more; what it says stays.
+  function noCallout() {
+    const r = range(), line = r && lineOf(r.startContainer), c = line && line.closest('.callout');
+    if (c && root.contains(c)) endCallout(c);
+  }
+  function endCallout(c) {
+    const back = marker(), out = S.unwrapCallout(c);
+    if (!back()) caretAt(S.firstIn(out[0]) || out[0], 0);
+  }
   // What a line says, without its marks.
   const plainOf = n => (isText(n) ? n.data.replaceAll(HOLDER, '') : n.nodeName === 'BR' ? '\n' : isFixed(n) ? '' : [...n.childNodes].map(plainOf).join(''));
   function setCode(info = '') {
@@ -1303,7 +1313,9 @@ export function createVisual(h) {
     const r = range(), line = r && r.collapsed && !composing ? lineOf(r.startContainer) : null;
     if (!line || !/^(?:text|cell)$/.test(kind(line)) || markOf(r.startContainer, ['CODE', 'A'])) return null;
     const n0 = measure(line, r.startContainer, r.startOffset), before = chars(line).slice(0, n0);
-    let m = /(?:^|[\s(])(\/([\p{L}\p{N}]*))$/u.exec(before);
+    let m = line.tagName === 'P' && n0 === size(line) && /^(?:`{3,}|~{3,})\s*mer(?:m(?:a(?:id?)?)?)?$/.exec(before);
+    if (m) return { kind: 'diagram', q: '', size: n0 };
+    m = /(?:^|[\s(])(\/([\p{L}\p{N}]*))$/u.exec(before);
     if (m) return { kind: 'slash', q: m[2].toLowerCase(), size: m[1].length, cell: kind(line) === 'cell', start: kind(line) === 'text' && !before.slice(0, -m[1].length).trim() };
     m = /\[\[([^[\]|\n\ufffc]*)$/.exec(before);
     const whole = m && kind(line) === 'text' && line.tagName === 'P' && before === '!' + m[0] && n0 === size(line);        // (alone in its paragraph: the page itself)
@@ -1535,7 +1547,7 @@ export function createVisual(h) {
     const copy = e.target.closest('[data-copy]');
     if (copy) { h.copy(copy.closest('.codeblock').querySelector('code').textContent, copy); return; }
     const icon = e.target.closest('.callout-title > svg');
-    if (icon && !S.locked(icon.parentNode)) { const c = icon.closest('.callout'); act(() => S.setType(c, TYPES[(TYPES.indexOf(S.typeOf(c)) + 1) % TYPES.length])); return; }
+    if (icon && !S.locked(icon.parentNode)) { const c = icon.closest('.callout'); h.calloutMenu(icon, S.typeOf(c), t => { if (c.isConnected) act(() => (t === 'off' ? endCallout(c) : S.setType(c, t))); }); return; }
     const el = blockOf(e.target);
     if (el && el === tail) { const li = e.target.closest('.footnotes > ol > li'); if (li && (D.getSelection() || {}).isCollapsed !== false) h.openPart(li); return; }
     if (!el) return;
@@ -1629,7 +1641,7 @@ export function createVisual(h) {
   }
   // The commands that change blocks. What is selected says which.
   const BLOCKS = {
-    ul: () => setLists('ul'), ol: arg => setLists('ol', arg), task: arg => setLists('task', arg), quote: setQuote, callout: (t = 'note') => setCallout(t),
+    ul: () => setLists('ul'), ol: arg => setLists('ol', arg), task: arg => setLists('task', arg), quote: setQuote, callout: (t = 'note') => (t === 'off' ? noCallout() : setCallout(t)),
     codeblock: setCode, indent: () => move(false), outdent: () => move(true), hr: divider, table: newTable,
     ...Object.fromEntries(['rowAbove', 'rowBelow', 'rowUp', 'rowDown', 'rowDelete', 'colBefore', 'colAfter', 'colLeft', 'colRight', 'colDelete', 'alignLeft', 'alignCenter', 'alignRight', 'tableDelete'].map(x => [x, () => alter(x)])),
   };
