@@ -127,8 +127,8 @@ class FeatureSiteUITest(unittest.TestCase):
                 with self.subTest(name, width=width):
                     page = self.open(name, width)
                     self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
-                    page.evaluate("scrollTo({top: 600, behavior: 'instant'})")   # the editor's own page never scrolls
-                    self.assertEqual(page.evaluate("scrollY"), 600)
+                    # (the editor's own page never scrolls; read at once, as what still loads can move the page)
+                    self.assertEqual(page.evaluate("(scrollTo({top: 600, behavior: 'instant'}), scrollY)"), 600)
 
     def test_the_piece_to_try(self):
         page = self.open("index")
