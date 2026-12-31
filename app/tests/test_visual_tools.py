@@ -436,7 +436,7 @@ class VisualToolsTest(VisualPage, unittest.TestCase):
         self.context.close()
         self.start(viewport={"width": 360, "height": 740}, is_mobile=True, has_touch=True)
         self.page.set_default_timeout(10000)
-        self.page.evaluate("m => { const e = document.querySelector('#editor'); e.value = m; e.dispatchEvent(new Event('input', { bubbles: true })); }", "Some words here\n\n" + TABLE)
+        self.page.evaluate("m => { const e = document.querySelector('#editor'); e.value = m; e.dispatchEvent(new Event('input', { bubbles: true })); }", "Some words here\n\n" + TABLE + "\n## Part\n\nunder it\n")
         self.view("visual")
         self.caret("words", 0, "words")
         self.see("#visualText")
@@ -447,7 +447,10 @@ class VisualToolsTest(VisualPage, unittest.TestCase):
         self.page.locator("#visual td").nth(2).tap()
         self.page.locator(".v-add-row").tap()
         self.type("new")
-        self.assertTrue(self.md().endswith("| a | 1 |\n| new |  |\n"), self.md())
+        self.assertIn("| a | 1 |\n| new |  |\n", self.md())
+        self.page.locator("#visual h2").tap()
+        self.page.locator(".v-foldbtn").tap()
+        expect(self.page.locator("#visual > p", has_text="under it")).to_be_hidden()
         self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 360)
 
 

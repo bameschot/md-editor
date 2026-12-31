@@ -43,7 +43,7 @@ It opens a menu with what fits the spot: a link, a picture, a table, code, a hea
 
 ## Folding sections
 
-Point at a heading and click the arrow beside it to hide what is under it. Click the arrow or the **⋯** to show it again. **Ctrl+Shift+[** and **Ctrl+Shift+]** (⌘⌥[ and ⌘⌥] on a Mac) do the same for the section the caret is in, and **Fold all sections** is in the command palette. Folding only changes what you see. Searching, or typing there, shows a section again.
+Point at a heading and click the arrow beside it to hide what is under it. On a touch screen, tap the heading for the arrow. Click the arrow or the **⋯** to show it again. **Ctrl+Shift+[** and **Ctrl+Shift+]** (⌘⌥[ and ⌘⌥] on a Mac) do the same for the section the caret is in, and **Fold all sections** is in the command palette. Folding only changes what you see. Searching, or typing there, shows a section again.
 
 ## Lists, quotes and code
 

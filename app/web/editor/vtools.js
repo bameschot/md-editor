@@ -57,6 +57,10 @@ export function createTools(h) {
     clearTimeout(wait);
     if (s.text && !s.part && !s.image && h.text.hidden && !down) { h.picture.hidden = true; wait = setTimeout(bars, 180); } else bars();
     grips();
+    if (kind === 'touch') {                       // (nothing to point with: the arrow of the heading the caret is in)
+      const r = /^h/.test(s.block || '') && !s.wide ? h.vis().caretRange() : null, x = r && h.vis().blockOf(r.startContainer);
+      foldShow(x && h.vis().foldable(x) ? x : null);
+    }
   }
   const cmd = (name, arg) => { h.vis().focus(); h.vis().cmd(name, arg); };
   for (const bar of [h.text, h.picture]) {
@@ -110,7 +114,7 @@ export function createTools(h) {
     const b = over1.isConnected && over1.closest('.table-wrap').getBoundingClientRect();
     if (!b || e.clientX < b.left - NEAR || e.clientX > b.right + NEAR || e.clientY < b.top - NEAR || e.clientY > b.bottom + NEAR) { over1 = null; grips(); }
   });
-  pane.addEventListener('pointerleave', () => { if (!drag) { over1 = null; grips(); foldBtn.hidden = true; } });
+  pane.addEventListener('pointerleave', e => { if (!drag && e.pointerType !== 'touch') { over1 = null; grips(); foldBtn.hidden = true; } });
   root.addEventListener('scroll', () => grips(), { passive: true, capture: true });       // (a wide table, sideways)
   const boxOf = b => ({ r: b._r, R: b._r, c: b._c, C: b._c });
   addRow.addEventListener('click', () => { const n = h.vis().rowsOf(addRow._t).length - 1; h.vis().table('rowBelow', { t: addRow._t, b: { r: n, R: n, c: 0, C: 0 } }); });
