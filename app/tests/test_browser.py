@@ -1208,6 +1208,113 @@ class LoginToPublishUITest(TokenHostUI):
         self.assertEqual([m for m in self.problems if "status of 403" not in m and "status of 502" not in m and "status of 409" not in m], [])
 
 
+@unittest.skipUnless(sync_playwright, "playwright is not installed")
+class HostLoginUITest(TokenHostUI):
+    """Logging in at the git host: there and back in a real browser, between two sites (fakehost.py)."""
+
+    def setUp(self):
+        from app.tests.fakehost import FakeHost
+
+        self.host = FakeHost()
+        self.host.ask = True
+        super().setUp()
+        self.host.attach(self.run_.app, self.run_.port)
+
+    def tearDown(self):
+        super().tearDown()
+        self.host.close()
+
+    def make_config(self):
+        from app.tests.fakehost import secret_file
+
+        cfg = super().make_config()
+        cfg.login_methods, cfg.client_id, cfg.client_secret_file = ["oauth", "token"], "the-client", secret_file(self.tmp.name)
+        return cfg
+
+    def running_args(self):
+        from app.tests.test_server import fake_github
+
+        return (fake_github(self.host.people), "github.test")
+
+    def test_there_and_back(self):
+        p = self.page
+        p.goto(self.base + "/")
+        button = p.get_by_role("button", name="Log in with GitHub")
+        expect(p.get_by_role("button", name="Use a token instead")).to_be_visible()
+        button.click()
+        p.get_by_role("link", name="Cancel").click()
+        expect(p.locator(".error")).to_have_text("The login at GitHub was cancelled. ")
+        self.assertEqual(p.url, self.base + "/", "nothing of it stays in the address")
+        # A token is still possible here, and back.
+        p.get_by_role("button", name="Use a token instead").click()
+        expect(p.locator("input[name=token]")).to_be_visible()
+        p.get_by_role("button", name="Log in with GitHub instead").click()
+        button.click()
+        p.get_by_role("link", name="Authorize").click()
+        expect(p.get_by_role("heading", name="Register")).to_be_visible()
+        p.get_by_label("Email").fill("ann@example.com")
+        p.get_by_role("button", name="Register").click()
+        expect(p.locator(".site-home")).to_be_visible()
+        # Logged out, and in again: without registering.
+        p.get_by_role("button", name="Ann Log out").click()
+        expect(p.locator("#tokenNote")).to_contain_text("still signed in to GitHub")
+        button.click()
+        p.get_by_role("link", name="Authorize").click()
+        expect(p.locator(".site-home")).to_be_visible()
+        # Somebody the host shows no repository.
+        p.get_by_role("button", name="Ann Log out").click()
+        expect(button).to_be_visible()
+        self.host.user = (3, "out")
+        ad = self.run_.app.auth.adapter
+        ad.no_access = lambda: ("sign in there first", "https://github.com/orgs/acme/sso")
+        button.click()
+        p.get_by_role("link", name="Authorize").click()
+        expect(p.locator(".error")).to_contain_text("Sign in there first. ")
+        expect(p.get_by_role("link", name="Sign in to your organisation")).to_have_attribute("href", "https://github.com/orgs/acme/sso")
+        self.assertEqual(self.problems, [])
+
+    def test_again_before_publishing(self):
+        from app.tests.test_token_care import LoginBeforePublishingTest
+
+        p = self.page
+        self.host.ask = False
+        p.goto(self.base + "/")
+        p.get_by_role("button", name="Log in with GitHub").click()
+        p.get_by_role("button", name="Register").click()
+        expect(p.locator(".site-home")).to_be_visible()
+        self.app = self.run_.app
+        c = self.run_.client()
+        cookie = lambda: next(k["value"] for k in p.context.cookies() if k["name"] == "de")
+        c.cookie = "de=" + cookie()
+        p.goto(self.base + "/docs/ops/deploy")
+        self.open_editor("docs")
+        type_page(p, "# Deploying\n\nTyped before the login.\n")
+        expect(p.locator("#saveState")).to_have_text("Saved")
+        LoginBeforePublishingTest.aged(self, c, 100)
+        p.evaluate("window.__same = true")
+        p.locator("#gitBtn").click()
+        p.get_by_role("button", name="Commit now").click()
+        p.get_by_role("button", name="Publish…").click()
+        dlg = p.locator("#reloginDlg")
+        self.host.ask, self.host.user = True, (1, "ann")
+        for link, said in (("Cancel", "was cancelled"), ("Authorize", "")):
+            with p.expect_popup() as win:
+                dlg.get_by_role("button", name="Log in with GitHub").click()
+            win.value.get_by_role("link", name=link).click()
+            if said:
+                expect(dlg.get_by_role("alert")).to_contain_text(said)
+        expect(dlg).to_have_count(0)
+        expect(p.locator("#pubHead")).to_have_text("Publish to main")
+        for _ in range(50):
+            if win.value.is_closed():
+                break
+            p.wait_for_timeout(100)
+        self.assertTrue(win.value.is_closed())
+        self.assertTrue(p.evaluate("window.__same"), "the page was not loaded again")
+        self.assertIn("Typed before the login.", p.locator("#editor").input_value())
+        self.assertEqual([m for m in self.problems if "status of 403" not in m], [])
+
+
 EXPORT_SITE = {
     **SITE,
     "guide/setup.md": b"# Setting up\n\n![The installer](assets/shot.png)\n\n## Install\n\nRun the installer. #onboarding\n\n### On macOS\n\n"

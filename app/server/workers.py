@@ -50,7 +50,7 @@ from urllib.parse import parse_qs
 from . import util
 from .config import Config
 from .events import LAST, QUEUE, Subscription, encode
-from .httpserver import HTTPError, Request, Response
+from .httpserver import LOGIN_PATHS, HTTPError, Request, Response
 from .locks import FileLock
 
 log = logging.getLogger("docs-editor")
@@ -58,7 +58,6 @@ audit = logging.getLogger("docs-editor.audit")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LOGIN_WORKER = 0
-LOGIN_PATHS = ("/api/login/", "/api/register")  # as in App.handle: these need no session
 ANSWER_WAIT = 900  # seconds for an answer: publishing to a slow git host takes a while
 TELL_WAIT = 5  # seconds for another worker to say it heard
 ASK_WAIT = 30  # seconds for a request to arrive whole at its owner (a worker sends it in one go)

@@ -9,6 +9,8 @@ import tomllib
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
+from . import util
+
 # Upstream kinds. Token hosts identify users through their API; "hosted" is a bare repo the
 # server keeps itself, where there are no tokens and everyone is an editor.
 TOKEN_KINDS = ("github", "gitlab", "gitea", "azure")
@@ -44,6 +46,12 @@ class Config:
     token_max_days: int = 0  # the longest a host token may have left to live at login; 0: any, also one without an end
     classic_tokens: bool = True  # GitHub's classic tokens, which reach every repository of their owner
     max_body: int = 1 << 20
+    login_methods: list = field(default_factory=lambda: ["token"])  # on a git host: "oauth" (logging in there), "token" (pasting one)
+    client_id: str = ""  # this server's registration at the host, for "oauth"
+    client_secret_file: str | None = None
+    client_secret_expires: str = ""  # a day, 2027-12-31: warned about before it comes
+    tenant: str = ""  # azure: the company's Microsoft Entra ID
+    login_scope: str = ""  # what the host is asked for, if not oauth.py's
     max_connections: int = 2000
     workers: int = 1  # processes that share the work (see workers.py)
     login_limit: int = 10  # logins and registrations a minute from one address, right ones included (app.WRONG_LOGINS: wrong ones)
@@ -147,6 +155,14 @@ SCHEMA = {
         "token_max_days": (int, _range(0, 3650)),
         "classic_tokens": (bool, None),
     },
+    "login": {
+        "methods": (list, None),
+        "client_id": (str, None),
+        "client_secret_file": (str, None),
+        "client_secret_expires": (str, None),
+        "tenant": (str, None),
+        "scope": (str, None),
+    },
     "site": {
         "templates": (str, None),
     },
@@ -206,6 +222,7 @@ def load(path: str) -> Config:
     base = os.path.dirname(os.path.abspath(path))
     srv = raw.get("server", {})
     up = raw.get("upstream", {})
+    login = raw.get("login", {})
 
     def rel(p):
         return p if p is None or os.path.isabs(p) else os.path.normpath(os.path.join(base, p))
@@ -229,6 +246,12 @@ def load(path: str) -> Config:
         publish_login_hours=srv.get("publish_login_hours", 72),
         token_max_days=up.get("token_max_days", 0),
         classic_tokens=up.get("classic_tokens", True),
+        login_methods=login.get("methods", ["oauth", "token"] if login else ["token"]),
+        client_id=login.get("client_id", ""),
+        client_secret_file=rel(login.get("client_secret_file")),
+        client_secret_expires=login.get("client_secret_expires", ""),
+        tenant=login.get("tenant", ""),
+        login_scope=login.get("scope", ""),
         max_body=srv.get("max_body", 1 << 20),
         max_connections=srv.get("max_connections", 2000),
         workers=srv.get("workers", 1),
@@ -243,11 +266,43 @@ def load(path: str) -> Config:
         log_level=raw.get("log", {}).get("level", "info"),
         log_format=raw.get("log", {}).get("format", "text"),
     )
-    validate(cfg)
+    validate(cfg, login_set=bool(login))
     return cfg
 
 
-def validate(cfg: Config) -> None:
+def _check_login(cfg: Config, login_set: bool) -> None:
+    """[login]: how people log in on a git host."""
+    if not cfg.token_host:
+        if login_set:
+            raise ConfigError("[login] is for a repository on a git host; with kind = \"hosted\" people log in with access keys and secrets")
+        return
+    methods = cfg.login_methods
+    if not methods or len(set(methods)) != len(methods) or not set(methods) <= {"oauth", "token"}:
+        raise ConfigError('login.methods must be ["oauth", "token"], or one of them')
+    if "oauth" not in methods:
+        if cfg.client_id or cfg.client_secret_file or cfg.tenant:
+            raise ConfigError('login.client_id and the like are for logging in at the host: put "oauth" into login.methods')
+        return
+    if not re.fullmatch(r"[!-~]{1,200}", cfg.client_id):
+        raise ConfigError(f"set login.client_id: the client id of this server's registration on {cfg.kind}")
+    if not cfg.client_secret_file:
+        raise ConfigError("set login.client_secret_file: a file with the client secret of that registration")
+    if cfg.client_secret_expires:
+        try:
+            util.day(cfg.client_secret_expires)
+        except ValueError:
+            raise ConfigError(f'login.client_secret_expires must be a day like "2027-12-31", not {cfg.client_secret_expires!r}') from None
+    if cfg.kind == "azure":
+        host = urlsplit(cfg.upstream_url).hostname or ""
+        if host != "dev.azure.com" and not host.endswith(".visualstudio.com"):
+            raise ConfigError("login.methods: Microsoft Entra ID works with Azure DevOps Services (dev.azure.com) only. On Azure DevOps Server people log in with tokens: methods = [\"token\"]")
+        if cfg.tenant.lower() in ("", "common", "organizations", "consumers") or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", cfg.tenant):
+            raise ConfigError("set login.tenant: your own tenant's id in Microsoft Entra ID (Overview, Tenant ID), or its domain")
+    elif cfg.tenant:
+        raise ConfigError("login.tenant is for azure only")
+
+
+def validate(cfg: Config, login_set: bool = False) -> None:
     if cfg.mode == "local":
         cfg.kind = "local"
     elif cfg.kind not in KINDS:
@@ -303,6 +358,7 @@ def validate(cfg: Config) -> None:
             _check_https(cfg.api_url, "upstream.api")
         elif cfg.upstream_url or cfg.api_url:
             raise ConfigError("upstream.url and upstream.api are not used with kind = \"hosted\" (the repository is data/repos/docs.git): remove them, or set kind")
+        _check_login(cfg, login_set)
         if cfg.token_max_days and cfg.kind not in ("github", "gitlab"):
             raise ConfigError("upstream.token_max_days works with github and gitlab only: " + (f"{cfg.kind} doesn't say when a token expires" if cfg.token_host else "there are no host tokens here"))
         if not cfg.classic_tokens and cfg.kind != "github":

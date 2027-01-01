@@ -74,7 +74,8 @@ export const config = await (await fetch('/api/config', { headers: BASE_HEADERS,
 export async function logoutNow(everywhere = false) {
   try {
     const r = await callJSON('POST', '/api/logout', { json: { everywhere } });
-    if (r.token_deleted) sessionStorage.setItem('docs-editor:token-deleted', '1');
+    if (r.at_host) sessionStorage.setItem('docs-editor:token-deleted', 'host');
+    else if (r.token_deleted) sessionStorage.setItem('docs-editor:token-deleted', '1');
   } catch { /* gone already */ }
   location.replace('/');
 }

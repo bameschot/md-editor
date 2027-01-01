@@ -295,11 +295,15 @@ function connect() {
     es.close(); streamDown();
     let why = '';
     try { why = JSON.parse(ev.data || '{}').reason || ''; } catch { /* none */ }
-    // No reason: this stream's session is over. Logged in again in this browser as the same person
-    // (which ends the session from before): go on with the new one.
-    if (!why && await sameAgain().catch(() => false)) { connect(); return; }
-    // Why, for the login page to say (a token the host no longer accepts, access taken away).
+    // Why, for the login page to say (a login the host no longer accepts, access taken away).
     try { if (why) sessionStorage.setItem('docs-editor:logout-reason', String(why)); } catch { /* no storage */ }
+    // Still logged in, as the same person? This was about another of their sessions, or they logged
+    // in again in this browser, which ends the session from before: go on.
+    if (await sameAgain().catch(() => false)) {
+      try { sessionStorage.removeItem('docs-editor:logout-reason'); } catch { /* no storage */ }
+      connect();
+      return;
+    }
     location.replace('/');
   });
   // Another page of this user took this page's place (at most four per user): connect again

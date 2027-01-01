@@ -1,6 +1,7 @@
 """Small shared helpers: files written atomically with private permissions, base64url, time."""
 
 import base64
+import datetime
 import json
 import os
 import re
@@ -16,6 +17,11 @@ _ACCOUNT_RE = re.compile(r"^[a-z]+-[A-Za-z0-9_-]{1,64}$")
 
 def now() -> int:
     return int(time.time())
+
+
+def day(text: str) -> int:
+    """The start (UTC) of a day written as 2027-12-31. ValueError when it is none."""
+    return int(datetime.datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=datetime.timezone.utc).timestamp())
 
 
 def b64e(data: bytes) -> str:
@@ -81,6 +87,10 @@ def account_key(host: str, ident: str) -> str:
     if not _ACCOUNT_RE.fullmatch(key):
         raise ValueError("unsafe account key")
     return key
+
+
+def valid_session_id(name) -> bool:
+    return isinstance(name, str) and re.fullmatch(r"[0-9a-f]{64}", name) is not None
 
 
 def valid_account_key(key) -> bool:

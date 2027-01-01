@@ -160,12 +160,17 @@ class Record:
 
 
 class TokenStore:
+    """One pasted token per account."""
+
+    FOLDER = "tokens"
+    valid_name = staticmethod(util.valid_account_key)
+
     def __init__(self, secrets_dir: str, key: bytes):
-        self.dir = util.ensure_dir(os.path.join(secrets_dir, "tokens"))
+        self.dir = util.ensure_dir(os.path.join(secrets_dir, self.FOLDER))
         self.key = key
 
     def _path(self, account: str) -> str:
-        if not util.valid_account_key(account):
+        if not self.valid_name(account):
             raise TokenError("bad account")
         return os.path.join(self.dir, account + ".json")
 
@@ -286,4 +291,20 @@ class TokenStore:
         util.remove(self._path(account))
 
     def accounts(self) -> list[str]:
-        return sorted(n[:-5] for n in os.listdir(self.dir) if n.endswith(".json") and util.valid_account_key(n[:-5]))
+        return sorted(n[:-5] for n in os.listdir(self.dir) if n.endswith(".json") and self.valid_name(n[:-5]))
+
+
+class GrantStore(TokenStore):
+    """What a login at the host gave (oauth.Grant, as text), one per session and named after it. The
+    record is as a token's. It is written again under the same UK when the host gives new tokens: with a
+    new salt, so the masks are others."""
+
+    FOLDER = "grants"
+    valid_name = staticmethod(util.valid_session_id)
+
+    def write(self, session: str, uk: bytes, text: str) -> None:
+        self._write(session, uk, text)
+
+    def read(self, session: str, uk: bytes) -> str | None:
+        zero = bytes(PAD)
+        return self.token(session, uk, zero)

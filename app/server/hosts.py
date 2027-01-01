@@ -18,7 +18,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 TIMEOUT = 15
 MAX_RESPONSE = 1 << 20
@@ -79,12 +79,20 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(_NoRedirect)
 
 
-def http_send(method: str, url: str, headers: dict, data=None) -> tuple[int, dict, bytes]:
-    """A request without redirects, `data` sent as JSON. Returns (status, headers, body) and never
-    raises for HTTP statuses; an error answer's body is kept (hosts explain refusals there)."""
+class Bearer(str):
+    """A token from a login at the host (oauth.py) rather than a pasted one. Some hosts want it in
+    another header, and the advice about pasted tokens isn't for it. Only in this process's memory."""
+
+
+def http_send(method: str, url: str, headers: dict, data=None, form=None) -> tuple[int, dict, bytes]:
+    """A request without redirects, `data` sent as JSON, or `form` as a form. Returns (status, headers,
+    body) and never raises for HTTP statuses; an error answer's body is kept (hosts explain refusals there)."""
     body = None if data is None else json.dumps(data).encode()
     h = {"User-Agent": "docs-editor", **headers}
-    if body is not None:
+    if form is not None:
+        body = urlencode(form).encode()
+        h["Content-Type"] = "application/x-www-form-urlencoded"
+    elif body is not None:
         h["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=body, headers=h, method=method)
     try:
@@ -102,6 +110,10 @@ def http_send(method: str, url: str, headers: dict, data=None) -> tuple[int, dic
     if len(body) > MAX_RESPONSE:
         raise HostError("host answer too large")
     return status, hdrs, body
+
+
+def http_form(url: str, headers: dict, fields: dict) -> tuple[int, dict, bytes]:
+    return http_send("POST", url, headers, form=fields)
 
 
 def http_get(url: str, headers: dict) -> tuple[int, dict, bytes]:
@@ -223,6 +235,10 @@ class Adapter:
     def check(self, token: str) -> Check:
         raise NotImplementedError
 
+    def no_access(self) -> tuple[str, str]:
+        """Somebody logged in at the host, which shows them no repository: (what may be the matter, a page for it)."""
+        return "the host shows your account no access to the repository", ""
+
     # Pull requests: `branch` into `base`, both plain branch names.
     def find_pr(self, token: str, branch: str, base: str) -> PullRequest | None:
         raise NotImplementedError
@@ -264,7 +280,9 @@ class GitHub(Adapter):
         ends = hdrs.get("github-authentication-token-expiration")  # left out when the token never expires
         expires = _time(ends) if ends else None
         about = {"expires": expires, "expiry_told": expires is not None or not ends, "classic": scopes is not None}
-        if not ends:
+        if isinstance(token, Bearer):  # not one that somebody made and has to look after
+            scopes, about = None, {}
+        elif not ends:
             warnings.append(NO_EXPIRY)
         if scopes is not None:
             got = {s.strip() for s in scopes.split(",") if s.strip()}
@@ -281,6 +299,13 @@ class GitHub(Adapter):
         # write rights is caught when a push is refused.
         role = "editor" if perms.get("push") or perms.get("admin") or perms.get("maintain") else "viewer" if perms.get("pull") else None
         return Check(ident, role, warnings, **about)
+
+    def no_access(self):
+        owner = _path_parts(self.upstream, 2)[0]
+        msg = ("GitHub shows your account no access to the repository. Does your organisation use single sign-on? "
+               "Then sign in there first, and log in here again. Otherwise ask the administrator for access, and whether the app is installed on the repository")
+        cloud = self.netloc == "github.com" or self.netloc.endswith(".ghe.com")  # a server of your own has one sign-on for all of it
+        return msg, f"https://{self.netloc}/orgs/{quote(owner)}/sso" if cloud else ""
 
     def _repo(self):
         owner, repo = _path_parts(self.upstream, 2)[:2]
@@ -340,8 +365,10 @@ class GitLab(Adapter):
         email = _text(u.get("commit_email")) or f"{uid}-{login}@users.noreply.{self.netloc}"
         ident = Identity("gitlab", uid, login, _text(u.get("name"), login) or login, email)
         warnings = []
-        status, _, body = self._call(f"{self.api}/personal_access_tokens/self", token)
         about = {}
+        status = 0
+        if not isinstance(token, Bearer):
+            status, _, body = self._call(f"{self.api}/personal_access_tokens/self", token)
         if status == 200:
             d = _json(body)
             scopes = set(d.get("scopes") or [])
@@ -418,7 +445,7 @@ class Gitea(Adapter):
     kind = "gitea"
 
     def auth(self, token):
-        return {"Authorization": f"token {token}"}
+        return {"Authorization": f"{'Bearer' if isinstance(token, Bearer) else 'token'} {token}"}
 
     def git_username(self, identity):
         return identity.login
@@ -489,7 +516,8 @@ class Gitea(Adapter):
 
 
 class Azure(Adapter):
-    """Azure DevOps: https://dev.azure.com/{org}/{project}/_git/{repo}, personal access tokens."""
+    """Azure DevOps: https://dev.azure.com/{org}/{project}/_git/{repo}. Personal access tokens, and
+    tokens of Microsoft Entra ID (which git sends as a password too, as Git Credential Manager does)."""
 
     kind = "azure"
     PROFILE = "https://app.vssps.visualstudio.com/_apis/profile/profiles/me?api-version=7.1"
@@ -497,6 +525,8 @@ class Azure(Adapter):
     CONTRIBUTE = 4  # GenericContribute: push
 
     def auth(self, token):
+        if isinstance(token, Bearer):
+            return {"Authorization": f"Bearer {token}"}
         return {"Authorization": "Basic " + base64.b64encode(b":" + token.encode()).decode()}
 
     def git_username(self, identity):
@@ -529,11 +559,21 @@ class Azure(Adapter):
         if not repo_id or not project_id:
             raise HostError("Azure DevOps returned no repository id")
         tok = quote(f"repoV2/{project_id}/{repo_id}", safe="")
-        status, _, body = self._call(f"{self.api}/{quote(org)}/_apis/permissions/{self.GIT_NAMESPACE}/{self.CONTRIBUTE}?tokens={tok}&alwaysAllowAdministrators=true&api-version=7.1", token)
+        try:
+            status, _, body = self._call(f"{self.api}/{quote(org)}/_apis/permissions/{self.GIT_NAMESPACE}/{self.CONTRIBUTE}?tokens={tok}&alwaysAllowAdministrators=true&api-version=7.1", token)
+        except BadToken:
+            if not isinstance(token, Bearer):
+                raise
+            # It was good for the two questions before, so it isn't the login that is refused.
+            raise HostError("Azure DevOps doesn't let this app ask whether you may push: does it have the permission Code (read and write)?") from None
         if status not in (200, 203, 403, 404):  # an outage is no answer, and not the answer "may not push"
             raise HostError(f"Azure DevOps permission check answered {status}")
         can_push = status == 200 and (_json(body).get("value") or [False])[0] is True
         return Check(ident, "editor" if can_push else "viewer", [])
+
+    def no_access(self):
+        return ("Azure DevOps shows your account no access to the repository. Did you sign in with the account you use there? "
+                "Otherwise ask the administrator for access"), ""
 
     def _parts(self):
         parts = _path_parts(self.upstream, 4)

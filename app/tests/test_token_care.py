@@ -66,11 +66,11 @@ class TokenCareTest(unittest.TestCase):
 class EndOfTokensTest(TokenCareTest):
     def test_the_last_logout_deletes_the_stored_token(self):
         a, b = self.login(), self.login()
-        self.assertEqual(a.post("/api/logout", {})[2], {"ok": True, "token_deleted": False})
+        self.assertEqual(a.post("/api/logout", {})[2], {"ok": True, "token_deleted": False, "at_host": False})
         self.assertTrue(self.app.tokens.has(ANN), "the other session still needs it")
         self.assertEqual(b.get("/api/session")[0], 200)
         self.assertEqual(self.app.auth.live_token(ANN)[0], "tok-ann-1")
-        self.assertEqual(b.post("/api/logout", {})[2], {"ok": True, "token_deleted": True})
+        self.assertEqual(b.post("/api/logout", {})[2], {"ok": True, "token_deleted": True, "at_host": False})
         self.assertFalse(self.app.tokens.stored(ANN))
         self.assertIsNone(self.app.auth.live_token(ANN))
         self.assertEqual(os.listdir(os.path.join(self.cfg.secrets_dir, "sessions")), [])

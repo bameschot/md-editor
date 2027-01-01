@@ -34,6 +34,7 @@ class Session:
     seen: int
     s: bytes | None  # S share, None for accounts without a host token
     p: bytes | None  # P share from the cookie
+    grant: bool = False  # logged in at the host: its tokens are the session's own (tokenstore.GrantStore)
 
 
 class SessionStore:
@@ -46,9 +47,9 @@ class SessionStore:
         self._ids: dict[str, set[str]] | None = None  # account -> its sessions, read from the folder once
 
     def _mac(self, sid_hash, rec) -> str:
-        return mac(self.key, "session", VERSION, sid_hash, rec["account"], rec["role"], rec["created"], rec.get("S") or "", rec["csrf"])
+        return mac(self.key, "session", VERSION, sid_hash, rec["account"], rec["role"], rec["created"], rec.get("S") or "", rec["csrf"], *(["grant"] if rec.get("grant") else []))
 
-    def create(self, account: str, role: str, info: dict, share=None) -> tuple[str, Session]:
+    def create(self, account: str, role: str, info: dict, share=None, grant: bool = False) -> tuple[str, Session]:
         """Returns (cookie value, session). `share` is the token store's (P, S) or None."""
         if role not in ("editor", "viewer") or not util.valid_account_key(account):
             raise ValueError("bad session")
@@ -66,6 +67,8 @@ class SessionStore:
             "seen": t,
             "S": util.b64e(s) if s else None,
         }
+        if grant:
+            rec["grant"] = True
         rec["mac"] = self._mac(sid_hash, rec)
         util.write_json(os.path.join(self.dir, sid_hash + ".json"), rec)
         # A cap per account (quota): logging in again and again can't fill the disk; the sessions
@@ -119,7 +122,16 @@ class SessionStore:
             seen=rec["seen"],
             s=util.b64d(rec["S"]) if rec.get("S") else None,
             p=p,
+            grant=rec.get("grant") is True,
         )
+
+    def get(self, sid_hash: str) -> Session | None:
+        """A session by its id, without its cookie (so without P)."""
+        return self._load(sid_hash) if util.valid_session_id(sid_hash) else None
+
+    def ids(self) -> set[str]:
+        """Every session there is a record of, without reading any."""
+        return {n[:-5] for n in os.listdir(self.dir) if n.endswith(".json")}
 
     def lookup(self, cookie: str | None) -> Session | None:
         if not cookie or len(cookie) > 600:
@@ -158,18 +170,19 @@ class SessionStore:
         return self._session(sid_hash, rec, p or None)
 
     def delete(self, sid_hash: str) -> None:
-        if len(sid_hash) == 64 and all(c in "0123456789abcdef" for c in sid_hash):
+        if util.valid_session_id(sid_hash):
             util.remove(os.path.join(self.dir, sid_hash + ".json"))
 
     def all(self) -> list[Session]:
         found = (self._load(name[:-5]) for name in sorted(os.listdir(self.dir)) if name.endswith(".json"))
         return [s for s in found if s]
 
-    def delete_account(self, account: str, keep: str | None = None) -> int:
-        """End every session of an account, except `keep` (a session id). Returns how many."""
+    def delete_account(self, account: str, keep: str | None = None, pasted: bool = False) -> int:
+        """End every session of an account, except `keep` (a session id). `pasted`: only those that
+        use the account's pasted token, not the logins at the host. Returns how many."""
         n = 0
         for s in self.all():
-            if s.account == account and s.id != keep:
+            if s.account == account and s.id != keep and not (pasted and s.grant):
                 self.delete(s.id)
                 n += 1
         return n
