@@ -88,15 +88,44 @@ class Auth:
             raise AuthError(f"could not check the token with the host: {e}", 502) from None
         if check.role is None:
             raise AuthError("this account has no access to the repository", 403)
+        self._rules(check)
         return token, check
+
+    def _rules(self, check) -> None:
+        """What the administrator asks of tokens (upstream.token_max_days, upstream.classic_tokens)."""
+        if check.classic and not self.cfg.classic_tokens:
+            raise AuthError("this server takes no classic tokens: make a fine-grained one, for this repository only", 403)
+        days = self.cfg.token_max_days
+        if not days:
+            return
+        if not check.expiry_told:
+            raise AuthError(f"this server only takes tokens that expire within {days} days, and the host doesn't say when this one does", 403)
+        if check.expires is None or check.expires > util.now() + (days + 1) * 86400:  # a day more: hosts round up to a whole one
+            has = "has no expiry date" if check.expires is None else "expires later"
+            raise AuthError(f"this server only takes tokens that expire within {days} days, and this one {has}: make a new one", 403)
+
+    @staticmethod
+    def _same(account: str | None, expected: str | None) -> None:
+        """Logging in again in an open page is for the person whose page it is."""
+        if expected is not None and account is not None and account != expected:
+            raise AuthError("that is someone else's login; to change accounts, log out first", 403)
+
+    def login_is_old(self, session) -> bool:
+        """Whether publishing needs a new login first (server.publish_login_hours)."""
+        hours = self.cfg.publish_login_hours
+        return self.cfg.mode == "server" and hours > 0 and util.now() - session.created > hours * 3600
+
+    def login_kind(self, session) -> str:
+        return "token" if self.cfg.token_host else self.accounts.login_kind(session.account)
 
     def _git_user(self, check) -> str:
         return self.adapter.git_username(check.identity)
 
-    def login_token(self, token: str) -> Started | dict:
+    def login_token(self, token: str, expected: str | None = None) -> Started | dict:
         token, check = self._check(token)
         ident = check.identity
         account = util.account_key(ident.host, ident.id)
+        self._same(account, expected)
         if check.role == "editor":
             self._refresh(token, self._git_user(check))
             user = self._find(ident.host, ident.id)
@@ -307,12 +336,13 @@ class Auth:
         cookie, session = self.sessions.create(account, "editor", {"host": "server", "login": login, "name": name, "email": email})
         return Started(cookie, session, [], key)
 
-    def login_key(self, key: str) -> Started:
+    def login_key(self, key: str, expected: str | None = None) -> Started:
         self._need_hosted()
         account = self.accounts.login_key(key)
+        self._same(account, expected)
         return self._start_local(account)
 
-    def login_secret(self, login: str, secret: str) -> Started:
+    def login_secret(self, login: str, secret: str, expected: str | None = None) -> Started:
         self._need_hosted()
         self._refresh(None, "")
         user = self._find_login(login) if isinstance(login, str) else None
@@ -320,6 +350,8 @@ class Auth:
             ok = self.accounts.login_secret(user.account if user else None, secret)
         except AccountError as e:
             raise AuthError(str(e), 503) from None
+        if ok and user:
+            self._same(user.account, expected)
         return self._start_local(user.account if ok and user else None)
 
     def _start_local(self, account) -> Started:

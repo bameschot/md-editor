@@ -14,10 +14,22 @@ tags: [security]
 
 ### On a token host
 
-1. You paste a token. The server asks the host who owns it (a stable account id, never the login name, which can be renamed and claimed by someone else) and what it may do on this repository.
+1. You paste a token. An administrator can ask for [tokens that expire soon enough, and refuse classic ones](#which-tokens-are-taken). The server asks the host who owns it (a stable account id, never the login name, which can be renamed and claimed by someone else) and what it may do on this repository.
 2. Write access makes you an editor, read access a viewer. No access: no login.
 3. **The first time**, an editor is asked for a display name and the email their commits will carry (the host's no-reply address is suggested where it has one). The server then adds a record to `.docs-editor/users.json` on `main`, committed with your own token. When `main` is protected, it goes through a pull request your token opens and merges; if that needs a review, you can log in once it is merged.
 4. Viewers get no record: they are known only for the length of their session.
+
+### Which tokens are taken
+
+A token is worth stealing for as long as it works, and for everything it reaches. Where the host says so, the login page warns about a token without an expiry date (GitHub, GitLab), one of GitHub's classic tokens, and rights the editor never needs. An administrator can refuse them instead:
+
+```toml
+[upstream]
+token_max_days = 90       # GitHub and GitLab: only tokens that expire within 90 days
+classic_tokens = false    # GitHub: fine-grained tokens only
+```
+
+Gitea, Forgejo and Azure DevOps don't tell the server when a token expires. There, set the longest lifetime on the host where it offers that.
 
 ### On a server-hosted repository
 
@@ -60,7 +72,8 @@ On a token host, the host is asked again: for editors at every background fetch 
 
 - A login starts a session with a 256-bit random id, in a cookie that page scripts can't read (`HttpOnly`), that other sites can't send (`SameSite=Strict`) and, over HTTPS, that only this exact host gets (`Secure`, `__Host-` prefix).
 - The disk holds only the SHA-256 of a session id, so a copy of the sessions folder can't be used to log in.
-- A session ends after 72 hours unused or 30 days in total (`session_idle_hours`, `session_max_days`), at logout, when you log in again in the same browser, when the account gets a new token, when the host no longer accepts the token or the access, and when the person is removed.
+- A session ends after 24 hours unused or 7 days in total (`session_idle_hours`, `session_max_days`), at logout, when you log in again in the same browser, when the account gets a new token, when the host no longer accepts the token or the access, and when the person is removed.
+- **Publishing needs a recent login.** When the last one is more than 72 hours ago (`publish_login_hours`), the editor asks for your token, key or secret first, in the page; nothing you typed is lost. So someone who gets hold of a cookie can't change what everyone reads for long. Editing, and the backup of your draft, go on without it.
 - **Log out on all devices** ends every session of yours at once: in the editor's menu at the top left, and below your name on the site for people who only read. Use it when a laptop is lost.
 - When an account's last session ends, its stored token is deleted as well. See [How tokens are kept](token-store.md#lifecycle).
 - Each account can have 20 sessions; a new one ends the one used longest ago.

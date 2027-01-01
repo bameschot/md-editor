@@ -22,7 +22,16 @@ def fake(routes):
 
 class GitHubTest(unittest.TestCase):
     UP = "https://github.com/acme/docs.git"
-    USER = (200, {}, {"id": 42, "login": "ann", "name": "Ann"})
+    USER = (200, {"GitHub-Authentication-Token-Expiration": "2099-01-01 13:55:13 UTC"}, {"id": 42, "login": "ann", "name": "Ann"})
+
+    def test_when_a_token_ends(self):
+        for header, expires, told in ((None, None, True), ("2099-01-01 13:55:13 UTC", 4070958913, True), ("2099-01-01 15:55:13 +0200", 4070958913, True),
+                                      ("2099-01-01T13:55:13Z", 4070958913, True), ("soon", None, False), ("2099-13-45 00:00:00 UTC", None, False)):
+            user = (200, {"GitHub-Authentication-Token-Expiration": header} if header else {}, {"id": 42, "login": "ann"})
+            for repo in ({"/repos/acme/docs": (200, {}, {"permissions": {"push": True}})}, {}):
+                c = GitHub("https://api.github.com", self.UP, fake({"/user": user, **repo})).check("tok")
+                self.assertEqual((c.expires, c.expiry_told, c.classic), (expires, told, False), header)
+                self.assertEqual(any("no expiry date" in w for w in c.warnings), header is None)
 
     def test_editor(self):
         g = fake({"/user": self.USER, "/repos/acme/docs": (200, {}, {"permissions": {"push": True, "pull": True}})})
@@ -48,8 +57,10 @@ class GitHubTest(unittest.TestCase):
         g = fake({"/user": (200, {"X-OAuth-Scopes": "repo, delete_repo"}, {"id": 42, "login": "ann"}),
                   "/repos/acme/docs": (200, {}, {"permissions": {"push": True}})})
         c = GitHub("https://api.github.com", self.UP, g).check("tok")
-        self.assertEqual(len(c.warnings), 2)
-        self.assertIn("delete_repo", c.warnings[1])
+        self.assertTrue(c.classic)
+        self.assertEqual(len(c.warnings), 3)
+        self.assertIn("no expiry date", c.warnings[0])
+        self.assertIn("delete_repo", c.warnings[2])
 
     def test_identity_must_be_numeric(self):
         g = fake({"/user": (200, {}, {"id": "../x", "login": "ann"})})
@@ -67,11 +78,17 @@ class GitHubTest(unittest.TestCase):
 class GitLabTest(unittest.TestCase):
     UP = "https://gitlab.example.com/group/sub/docs.git"
 
-    def run_check(self, project):
+    def run_check(self, project, token={"scopes": ["api"], "expires_at": "2099-01-01"}):
         g = fake({"/user": (200, {}, {"id": 7, "username": "bo", "name": "Bo"}),
-                  "/personal_access_tokens/self": (200, {}, {"scopes": ["api"]}),
+                  "/personal_access_tokens/self": (200 if token else 404, {}, token),
                   "/projects/group%2Fsub%2Fdocs": (200, {}, project)})
         return GitLab("https://gitlab.example.com/api/v4", self.UP, g).check("tok")
+
+    def test_when_a_token_ends(self):
+        for token, expires, told in (({"expires_at": "2099-01-01"}, 4070908800, True), ({"expires_at": None}, None, True), ({}, None, False), ({"scopes": []}, None, False)):
+            c = self.run_check({"permissions": {}, "visibility": "public"}, token)
+            self.assertEqual((c.expires, c.expiry_told), (expires, told), token)
+            self.assertEqual(len(c.warnings), 1 if told and expires is None else 0)
 
     def test_levels(self):
         self.assertEqual(self.run_check({"permissions": {"project_access": {"access_level": 30}}}).role, "editor")

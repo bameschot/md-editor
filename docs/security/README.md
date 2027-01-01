@@ -33,6 +33,7 @@ flowchart TB
 | A malicious page in the repository | raw HTML shown as text, a strict content security policy, no SVG or HTML uploads, files served as downloads under a sandbox. [In the browser](in-the-browser.md) |
 | Another website acts in your name | SameSite=Strict cookie, Origin check, a request header forms can't send, a CSRF token. [In the browser](in-the-browser.md) |
 | DNS rebinding | every request's `Host` must be one of the configured names |
+| A session cookie is stolen | sessions end after 24 hours unused or 7 days, publishing asks for a login of the last 72 hours, and you can log out on all devices. [Accounts and login](accounts-and-login.md#sessions) |
 | Someone loses access on the host, or their token is revoked | checked again at every background fetch for editors and at most once per fetch interval for viewers; their sessions end and the stored token is deleted |
 | A person is removed | deleting their record from the users file removes their sessions, token, logins and working copy. [Accounts and login](accounts-and-login.md) |
 | Guessing logins | 10 wrong attempts a minute per address (IPv6: per /64 network), also when more logins are allowed; secrets stored with scrypt; access keys of 256 bits |

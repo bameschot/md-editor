@@ -11,6 +11,7 @@ token is never sent to another address, and responses are capped in size.
 """
 
 import base64
+import datetime
 import json
 import re
 import time
@@ -65,6 +66,9 @@ class Check:
     identity: Identity
     role: str | None  # "editor", "viewer" or None (no access)
     warnings: list
+    expires: int | None = None  # when the token ends by itself. None: never, or the host doesn't say:
+    expiry_told: bool = False  # whether the host says so
+    classic: bool = False  # GitHub's older kind, which reaches every repository
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -142,6 +146,21 @@ def _message(body: bytes) -> str:
             if isinstance(v, str) and v:
                 return _text(v)
     return ""
+
+
+def _time(text) -> int | None:
+    """A point in time as hosts write them: a date (its start, in UTC), or date, time and zone."""
+    m = re.fullmatch(r"(\d{4}-\d\d-\d\d)(?:[ T](\d\d:\d\d:\d\d)(?:\.\d+)?)?\s*(?:UTC|Z|([+-]\d\d):?(\d\d))?", str(text).strip())
+    if not m:
+        return None
+    zone = f"{m[3]}:{m[4]}" if m[3] else "+00:00"
+    try:
+        return int(datetime.datetime.fromisoformat(f"{m[1]}T{m[2] or '00:00:00'}{zone}").timestamp())
+    except (ValueError, OverflowError):
+        return None
+
+
+NO_EXPIRY = "The token has no expiry date: if it ever leaks, it works until somebody notices. One that expires is safer."
 
 
 def _wait_asked(status: int, headers: dict, body: bytes) -> bool:
@@ -242,6 +261,11 @@ class GitHub(Adapter):
         ident = Identity("github", uid, login, _text(u.get("name"), login) or login, f"{uid}+{login}@{domain}")
         warnings = []
         scopes = hdrs.get("x-oauth-scopes")
+        ends = hdrs.get("github-authentication-token-expiration")  # left out when the token never expires
+        expires = _time(ends) if ends else None
+        about = {"expires": expires, "expiry_told": expires is not None or not ends, "classic": scopes is not None}
+        if not ends:
+            warnings.append(NO_EXPIRY)
         if scopes is not None:
             got = {s.strip() for s in scopes.split(",") if s.strip()}
             warnings.append("This is a classic token: it reaches every repository you can access. A fine-grained token limited to this repository is safer.")
@@ -249,14 +273,14 @@ class GitHub(Adapter):
                 warnings.append("The token has broad scopes (" + ", ".join(sorted(got & self.BROAD)) + ") that this app never needs.")
         status, _, body = self._call(f"{self.api}/repos/{quote(owner)}/{quote(repo)}", token)
         if status in (403, 404):
-            return Check(ident, None, warnings)
+            return Check(ident, None, warnings, **about)
         if status != 200:
             raise HostError(f"GitHub repository check answered {status}")
         perms = _json(body).get("permissions") or {}
         # Note: for fine-grained tokens GitHub reports the user's permissions; a token that lacks
         # write rights is caught when a push is refused.
         role = "editor" if perms.get("push") or perms.get("admin") or perms.get("maintain") else "viewer" if perms.get("pull") else None
-        return Check(ident, role, warnings)
+        return Check(ident, role, warnings, **about)
 
     def _repo(self):
         owner, repo = _path_parts(self.upstream, 2)[:2]
@@ -317,20 +341,26 @@ class GitLab(Adapter):
         ident = Identity("gitlab", uid, login, _text(u.get("name"), login) or login, email)
         warnings = []
         status, _, body = self._call(f"{self.api}/personal_access_tokens/self", token)
+        about = {}
         if status == 200:
-            scopes = set(_json(body).get("scopes") or [])
+            d = _json(body)
+            scopes = set(d.get("scopes") or [])
             if scopes & {"sudo", "admin_mode"}:
                 warnings.append("The token has admin scopes (sudo / admin_mode) that this app never needs.")
+            ends = d.get("expires_at")
+            about = {"expires": _time(ends) if ends else None, "expiry_told": "expires_at" in d and (not ends or _time(ends) is not None)}
+            if about["expiry_told"] and not ends:
+                warnings.append(NO_EXPIRY)
         status, _, body = self._call(f"{self.api}/projects/{quote(path, safe='')}", token)
         if status in (403, 404):
-            return Check(ident, None, warnings)
+            return Check(ident, None, warnings, **about)
         if status != 200:
             raise HostError(f"GitLab project check answered {status}")
         p = _json(body)
         perms = p.get("permissions") or {}
         level = max((perms.get(k) or {}).get("access_level", 0) or 0 for k in ("project_access", "group_access"))
         role = "editor" if level >= 30 else "viewer" if level >= 20 or p.get("visibility") in ("public", "internal") else None
-        return Check(ident, role, warnings)
+        return Check(ident, role, warnings, **about)
 
     BUSY = {"checking", "unchecked", "preparing", "approvals_syncing", "cannot_be_merged_recheck"}
 

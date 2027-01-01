@@ -193,6 +193,111 @@ class ReplacedSessionTest(TokenCareTest):
         self.assertEqual(c.get("/api/session")[0], 200)
 
 
+class TokenRulesTest(TokenCareTest):
+    """upstream.token_max_days and upstream.classic_tokens."""
+
+    def settings(self):
+        return {"login_limit": 1000, "token_max_days": 90, "classic_tokens": False}
+
+    def test_what_is_taken(self):
+        plain = self.app.adapter.get
+        day = 86400
+
+        def ends(seconds):
+            return {"GitHub-Authentication-Token-Expiration": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(time.time() + seconds))}
+
+        for headers, want in ((ends(30 * day), ""), (ends(90 * day + 3600), ""), (ends(92 * day), "this one expires later"), ({}, "has no expiry date"),
+                              ({"GitHub-Authentication-Token-Expiration": "?"}, "the host doesn't say when"),
+                              ({**ends(30 * day), "X-OAuth-Scopes": "repo"}, "no classic tokens"), ({**ends(30 * day), "X-OAuth-Scopes": ""}, "no classic tokens")):
+            self.app.adapter.get = lambda url, h: (lambda st, _, body: (st, headers, body))(*plain(url, h))
+            st, _, body = self.run_.client().post("/api/login/token", {"token": "tok-vic-1"})
+            self.assertEqual(st, 403 if want else 200, (headers, body))
+            self.assertIn(want, body.get("error", ""))
+        body = self.run_.client().get("/api/config")[2]
+        self.assertEqual((body["token_max_days"], body["classic_tokens"]), (90, False))
+
+    def test_only_where_the_host_can_tell(self):
+        from app.server.config import ConfigError, load
+
+        base = '[server]\npublic_hosts = ["docs.test"]\nproxy = true\ntrusted_proxies = ["127.0.0.1"]\n[upstream]\nkind = "{}"\n{}\n{}'
+        path = os.path.join(self.tmp.name, "rules.toml")
+        url = 'url = "https://git.test/a/b.git"'
+        for kind, rule, said in (("github", "token_max_days = 90", ""), ("gitlab", "token_max_days = 90", ""), ("gitea", "token_max_days = 90", "gitea doesn't say"),
+                                 ("hosted", "token_max_days = 90", "no host tokens"), ("github", "classic_tokens = false", ""), ("gitlab", "classic_tokens = false", "github only"),
+                                 ("gitea", "token_max_days = 0\nclassic_tokens = true", "")):
+            with open(path, "w") as f:
+                f.write(base.format(kind, rule, "" if kind == "hosted" else url))
+            if said:
+                with self.assertRaisesRegex(ConfigError, said):
+                    load(path)
+            else:
+                load(path)
+
+
+class LoginBeforePublishingTest(TokenCareTest):
+    HOURS = 72
+
+    def aged(self, c, hours):
+        """`c`'s session, as if it had begun `hours` ago."""
+        store, sid = self.app.sessions, self.app.sessions.lookup(c.cookie.split("=", 1)[1]).id
+        path = os.path.join(store.dir, sid + ".json")
+        rec = util.read_json(path)
+        rec["created"] -= hours * 3600
+        rec["mac"] = store._mac(sid, rec)
+        util.write_json(path, rec)
+
+    def test_an_old_login_does_everything_but_publish(self):
+        from app.tests.test_gitcore import put
+
+        c = self.login()
+        put(c, "a.md", b"# A\n")
+        self.aged(c, self.HOURS - 1)
+        self.assertEqual(c.post("/api/git/publish/preview", {})[0], 200)
+        self.aged(c, 2)
+        for path in ("/api/git/publish/preview", "/api/git/publish"):
+            st, _, body = c.post(path, {"title": "A"})
+            self.assertEqual((st, body["login"]), (403, "token"), body)
+        put(c, "a.md", b"# A\n\nMore.\n")
+        self.assertEqual(c.post("/api/git/commit", {})[0], 200)
+        # Somebody else's token doesn't do, and changes nothing here.
+        st, _, body = c.post("/api/login/token", {"token": "tok-vic-1", "account": ANN})
+        self.assertEqual(st, 403, body)
+        self.assertEqual(c.refresh_csrf()[1]["user"]["account"], ANN)
+        self.assertEqual(c.post("/api/login/token", {"token": "tok-ann-1", "account": ANN})[0], 200)
+        c.refresh_csrf()
+        self.assertEqual(c.post("/api/git/publish/preview", {})[0], 200)
+        self.assertEqual(c.get("/api/git/status")[2]["pending"], 0, "the draft is as it was")
+
+    def test_it_can_be_turned_off(self):
+        self.cfg.publish_login_hours = 0
+        c = self.login()
+        self.aged(c, 150)
+        self.assertEqual(c.post("/api/git/publish/preview", {})[0], 409, "nothing to publish yet")
+
+    def test_server_hosted(self):
+        with tempdir() as tmp:
+            with Running(make_config(tmp)) as run:
+                self.app, app = run.app, self.app
+                try:
+                    for method, kind in (("key", "key"), ("secret", "secret")):
+                        c = run.client()
+                        secret = "correct horse battery" if method == "secret" else None
+                        st, _, body = c.post("/api/register", {"invite": run.app.accounts.create_invite(), "login": kind, "name": "", "email": "x@example.com", "method": method, "secret": secret})
+                        self.assertEqual(st, 200, body)
+                        me, key = body["user"]["account"], body.get("access_key")
+                        c.refresh_csrf()
+                        self.aged(c, self.HOURS + 1)
+                        self.assertEqual(c.post("/api/git/publish", {})[2].get("login"), kind)
+                        login = {"key": key} if key else {"login": kind, "secret": secret}
+                        self.assertEqual(c.post(f"/api/login/{kind}", {**login, "account": "server-00"})[0], 403)
+                        self.assertEqual(c.post(f"/api/login/{kind}", {**login, "account": me})[0], 200)
+                        c.refresh_csrf()
+                        self.assertEqual(c.post("/api/git/publish/preview", {})[0], 409, "nothing to publish yet")
+                finally:
+                    run.app.gitsvc.stop()
+                    self.app = app
+
+
 class KeyFileTest(unittest.TestCase):
     """server.key_file, as an administrator moves the key there (docs/security/operating-safely.md)."""
 

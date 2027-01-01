@@ -95,7 +95,7 @@ So a memory dump of the server reveals the tokens of users active in the last 15
 
 ## Known limits
 
-- The scheme is only as safe as cookie and TLS handling. Someone holding a live cookie can act as the user until the session expires or is ended, as with any session cookie. It is HttpOnly (out of reach of page scripts), SameSite=Strict and, on HTTPS, `__Host-`/Secure. Sessions expire after `session_idle_hours` (72 by default) idle or `session_max_days` (30) in total.
+- The scheme is only as safe as cookie and TLS handling. Someone holding a live cookie can act as the user until the session expires or is ended, as with any session cookie. It is HttpOnly (out of reach of page scripts), SameSite=Strict and, on HTTPS, `__Host-`/Secure. Sessions expire after `session_idle_hours` (24 by default) idle or `session_max_days` (7) in total, and publishing asks for a login of the last `publish_login_hours` (72).
 - The token sits in server memory while in use. Python can't reliably wipe strings, so a memory dump of the server process during that time reveals it.
 - Background work keeps the rebuilt token in memory while the user is active (N3, see below).
 

@@ -325,6 +325,9 @@ def describe(cfg) -> list[str]:
         repo = f"server-hosted, in {cfg.hosted_repo}; {'open registration (anyone who reaches the server)' if cfg.open_registration else 'registration with invite codes'}"
     else:
         repo = f"{cfg.kind} {cfg.upstream_url}; logins with tokens checked at {cfg.api_url}"
+        rules = ([f"that expire within {cfg.token_max_days} days"] if cfg.token_max_days else []) + ([] if cfg.classic_tokens else ["that are fine-grained"])
+        if rules:
+            repo += f", only tokens {' and '.join(rules)}"
     if cfg.proxy:
         served = [f"serves {'https' if cfg.tls else 'plain http'} on {cfg.bind}:{cfg.port}, only to its proxies "
                   f"({', '.join(cfg.trusted_proxies)}), which serve https for {', '.join(cfg.public_hosts)}"]
@@ -336,6 +339,7 @@ def describe(cfg) -> list[str]:
         f"repository: {repo}; published branch {cfg.branch}",
         f"data in {cfg.data_dir}; " + (f"the server key in {cfg.key_file}" if cfg.key_file else "the server key too (server.key_file keeps it apart)"),
         f"sessions end after {cfg.session_idle_hours} h unused or {cfg.session_max_days} days; "
+        + (f"publishing asks for a login of the last {cfg.publish_login_hours} h; " if cfg.publish_login_hours else "") +
         f"{cfg.max_connections} connections at once; {cfg.quota_mb or 'no'} MB per editor",
         f"{cfg.login_limit} logins a minute from one address, at most {min(cfg.login_limit, WRONG_LOGINS)} of them wrong",
         f"{cfg.workers} worker processes" if cfg.workers > 1 else "one process (server.workers)",

@@ -149,7 +149,8 @@ It says what the file means (where the server listens, which repository, where a
 | `server.data_dir` | `data` | everything the server keeps (see [Backups](#backups)) |
 | `server.key_file` | in `data_dir` | the server key in a file of its own, apart from the data: see [token-store.md](security/token-store.md) |
 | `server.quota_mb` | `500` | disk room per editor: their working copy, its own git objects, their trash; `0` turns it off (see [Limits](#limits)) |
-| `server.session_idle_hours`, `server.session_max_days` | `72`, `30` | a session ends after this long unused, or this long after login |
+| `server.session_idle_hours`, `server.session_max_days` | `24`, `7` | a session ends after this long unused, or this long after login |
+| `server.publish_login_hours` | `72` | publishing asks for a new login when the last one is longer ago; `0`: never |
 | `server.max_connections` | `2000` | requests in progress at once; more are dropped. Event streams of open pages have as many slots apart from these, and idle kept-alive connections close after 5 s |
 | `server.workers` | `1` | processes that share the work, for more people typing at once than one can handle (1 to 32); `max_connections` is divided between them: see [Several workers](#several-workers) |
 | `server.max_body` | 1 MiB | request size for everything but saving pages (5 MiB) and pictures (20 MiB) |
@@ -161,6 +162,7 @@ It says what the file means (where the server listens, which repository, where a
 | `upstream.api` | from `url` | the host's API, where logins' tokens are sent; by default on the repository's own host (`/api/v3` for GitHub Enterprise Server) |
 | `upstream.branch` | `main` | the published branch |
 | `upstream.fetch_interval` | `300` | seconds between fetches while someone has the editor open (30 at least) |
+| `upstream.token_max_days`, `upstream.classic_tokens` | `0`, `true` | which tokens are taken at login: only ones that expire within this many days (GitHub, GitLab; `0`: any), and whether GitHub's classic ones are |
 | `site.templates` | `templates` | the repo folder holding page templates |
 | `log.level`, `log.format` | `info`, `text` | `debug`, `info`, `warning` or `error`; `text`, or `json` (one object per line, for log collectors) |
 

@@ -114,7 +114,9 @@ function login(cfg) {
   } catch { /* no storage */ }
   const card = form('Log in', `Log in with your ${name} token for ${cfg.upstream}. Your access on ${name} decides what you can do here.`,
     [...field(`${name} token`, { name: 'token', type: 'password', autocomplete: 'off', required: true, spellcheck: 'false' }),
-      h('p', { class: 'muted small', text: TOKEN_HELP[cfg.kind] || '' })],
+      h('p', { class: 'muted small', text: TOKEN_HELP[cfg.kind] || '' }),
+      cfg.token_max_days || !cfg.classic_tokens ? h('p', { class: 'muted small', id: 'tokenRules', text: 'This server only takes '
+        + (cfg.classic_tokens ? 'tokens' : 'fine-grained tokens') + (cfg.token_max_days ? ` that expire within ${cfg.token_max_days} days.` : ', no classic ones.') }) : null],
     'Log in', async (v) => {
       const r = await api('POST', '/api/login/token', { token: v.token });
       if (r.register) register(cfg, r);

@@ -48,7 +48,7 @@ Use a token for just this repository where the host allows it, with an expiry.
 | Gitea, Forgejo | `write:repository` and `read:user` | `read:repository` and `read:user` |
 | Azure DevOps | *Code (read and write)* | *Code (read)* |
 
-Where the host reports a token's scopes, the docs editor warns about tokens with more rights than it needs.
+Where the host reports it, the docs editor warns about tokens with more rights than it needs and about tokens that never expire. An administrator can [refuse those](../security/accounts-and-login.md#which-tokens-are-taken).
 
 ## A new token for the same account
 

@@ -38,8 +38,11 @@ class Config:
     api_url: str = ""
     branch: str = "main"
     open_registration: bool = False
-    session_idle_hours: int = 72
-    session_max_days: int = 30
+    session_idle_hours: int = 24
+    session_max_days: int = 7
+    publish_login_hours: int = 72  # publishing asks for a new login when the last one is longer ago; 0: never
+    token_max_days: int = 0  # the longest a host token may have left to live at login; 0: any, also one without an end
+    classic_tokens: bool = True  # GitHub's classic tokens, which reach every repository of their owner
     max_body: int = 1 << 20
     max_connections: int = 2000
     workers: int = 1  # processes that share the work (see workers.py)
@@ -124,6 +127,7 @@ SCHEMA = {
         "open_registration": (bool, None),
         "session_idle_hours": (int, _range(1, 24 * 365)),
         "session_max_days": (int, _range(1, 3650)),
+        "publish_login_hours": (int, _range(0, 24 * 365)),
         "max_body": (int, _range(64 * 1024, 64 << 20)),
         "max_connections": (int, _range(16, 10000)),
         "workers": (int, _range(1, 32)),
@@ -140,6 +144,8 @@ SCHEMA = {
         "api": (str, None),
         "branch": (str, None),
         "fetch_interval": (int, _range(30, 86400)),
+        "token_max_days": (int, _range(0, 3650)),
+        "classic_tokens": (bool, None),
     },
     "site": {
         "templates": (str, None),
@@ -218,8 +224,11 @@ def load(path: str) -> Config:
         api_url=up.get("api", ""),
         branch=up.get("branch", "main"),
         open_registration=srv.get("open_registration", False),
-        session_idle_hours=srv.get("session_idle_hours", 72),
-        session_max_days=srv.get("session_max_days", 30),
+        session_idle_hours=srv.get("session_idle_hours", 24),
+        session_max_days=srv.get("session_max_days", 7),
+        publish_login_hours=srv.get("publish_login_hours", 72),
+        token_max_days=up.get("token_max_days", 0),
+        classic_tokens=up.get("classic_tokens", True),
         max_body=srv.get("max_body", 1 << 20),
         max_connections=srv.get("max_connections", 2000),
         workers=srv.get("workers", 1),
@@ -294,6 +303,10 @@ def validate(cfg: Config) -> None:
             _check_https(cfg.api_url, "upstream.api")
         elif cfg.upstream_url or cfg.api_url:
             raise ConfigError("upstream.url and upstream.api are not used with kind = \"hosted\" (the repository is data/repos/docs.git): remove them, or set kind")
+        if cfg.token_max_days and cfg.kind not in ("github", "gitlab"):
+            raise ConfigError("upstream.token_max_days works with github and gitlab only: " + (f"{cfg.kind} doesn't say when a token expires" if cfg.token_host else "there are no host tokens here"))
+        if not cfg.classic_tokens and cfg.kind != "github":
+            raise ConfigError("upstream.classic_tokens = false is for github only, which has two kinds of tokens")
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_. -]{0,99}", cfg.templates):
         raise ConfigError("site.templates must be a plain folder name")
     if cfg.quota_mb < 0:
@@ -330,6 +343,8 @@ def local(checkout: str, data_dir: str, port: int) -> Config:
         kind="local",
         local_checkout=os.path.abspath(checkout),
         quota_mb=0,  # your own disk
+        session_idle_hours=72,  # only you get here, and a new login means starting it again
+        session_max_days=30,
     )
     validate(cfg)
     return cfg

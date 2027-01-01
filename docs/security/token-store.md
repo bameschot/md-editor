@@ -103,7 +103,7 @@ Fetches and backup pushes run on a timer, outside any request, so they can't reb
 ## Known limits
 
 - The masking is a one-time pad and HMAC-SHA256, not a standard cipher such as AES-GCM, which Python's standard library doesn't have. Reviews against OWASP ASVS (11.3.2) or FIPS will note that.
-- It is only as safe as cookie and TLS handling. Someone holding a live cookie can act as you until the session ends. The cookie is HttpOnly, SameSite=Strict and, over HTTPS, `Secure` with the `__Host-` prefix.
+- It is only as safe as cookie and TLS handling. Someone holding a live cookie can act as you until the session ends (after 7 days at most), but can't publish once your last login is more than 72 hours ago. The cookie is HttpOnly, SameSite=Strict and, over HTTPS, `Secure` with the `__Host-` prefix.
 - The token sits in the server's memory while in use, and Python can't reliably wipe strings.
 - **Upgrade path:** if a cryptography package is allowed later, the token can be encrypted with AES-GCM under a key derived from `UK` and the server key, keeping the same shares and lifecycle. Records carry a version, so old ones can be read once and rewritten.
 

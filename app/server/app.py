@@ -512,6 +512,8 @@ class App:
             "kind": self.cfg.kind,
             "open_registration": self.cfg.open_registration,
             "templates": self.cfg.templates,
+            "token_max_days": self.cfg.token_max_days,
+            "classic_tokens": self.cfg.classic_tokens,
             "upstream": up.split("://", 1)[-1].removesuffix(".git") if up else "",
             # The site's name in local mode, where there is no upstream to name it after: the checkout's folder.
             "name": os.path.basename(self.cfg.local_checkout.rstrip("/")) if self.cfg.mode == "local" and self.cfg.local_checkout else "",
@@ -525,7 +527,8 @@ class App:
 
     def api_login_token(self, req):
         self._limit(req)
-        res = self._login(req, "login with a host token", self.auth.login_token, req.json().get("token"))
+        d = req.json()
+        res = self._login(req, "login with a host token", self.auth.login_token, d.get("token"), d.get("account"))
         return Response.json(res) if isinstance(res, dict) else self._started(req, res)
 
     def api_register_token(self, req):
@@ -535,12 +538,13 @@ class App:
 
     def api_login_key(self, req):
         self._limit(req)
-        return self._started(req, self._login(req, "login with an access key", self.auth.login_key, req.json().get("key")))
+        d = req.json()
+        return self._started(req, self._login(req, "login with an access key", self.auth.login_key, d.get("key"), d.get("account")))
 
     def api_login_secret(self, req):
         self._limit(req)
         d = req.json()
-        return self._started(req, self._login(req, "login with a secret", self.auth.login_secret, d.get("login"), d.get("secret")))
+        return self._started(req, self._login(req, "login with a secret", self.auth.login_secret, d.get("login"), d.get("secret"), d.get("account")))
 
     def api_register(self, req):
         self._limit(req)
@@ -605,12 +609,25 @@ class App:
         d = req.json()
         return self._git(lambda: Response.json({**r.resolve(d.get("ours"), d.get("theirs"), d.get("choices")), "status": r.status()}))
 
+    def _login_first(self, req):
+        """Publishing changes what everyone reads, so a login of long ago doesn't do (server.
+        publish_login_hours): the answer that has the page ask for a new one, else None."""
+        s = req.session
+        if not s or not self.auth.login_is_old(s):
+            return None
+        return Response.json({"error": "log in again to publish: your last login is a while ago", "login": self.auth.login_kind(s)}, 403)
+
     def api_git_publish_preview(self, req):
         r = self._repo(req)
+        if first := self._login_first(req):
+            return first
         return self._git(lambda: Response.json({**r.publish_preview(), "status": r.status()}))
 
     def api_git_publish(self, req):
         r = self._repo(req)
+        if first := self._login_first(req):
+            audit.info("publish by %s: a new login is asked for first", r.account)
+            return first
         d = req.json()
         resp = self._git(lambda: Response.json({**r.publish(d.get("title"), d.get("description"), d.get("review")), "status": r.status()}))
         audit.info("publish by %s: %s", r.account, "done" if resp.status == 200 else resp.status)

@@ -264,7 +264,7 @@ def fake_github(people):
             return 401, {}, b""
         uid, login, role = people[token]
         if url.endswith("/user"):
-            return 200, {}, json.dumps({"id": uid, "login": login, "name": login.title()}).encode()
+            return 200, {"GitHub-Authentication-Token-Expiration": "2099-01-01 00:00:00 UTC"}, json.dumps({"id": uid, "login": login, "name": login.title()}).encode()
         if "/repos/" in url:
             if role is None:
                 return 404, {}, b""

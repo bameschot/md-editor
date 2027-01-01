@@ -27,8 +27,11 @@ data_dir = "data"
 # Server-hosted repos only: allow registration without an invite code. Anyone who can reach
 # the server becomes an editor, so use this on trusted networks only.
 open_registration = false
-session_idle_hours = 72
-session_max_days = 30
+# A session ends after this long unused, and at the latest this many days after login.
+session_idle_hours = 24
+session_max_days = 7
+# Publishing asks for a new login when the last one is longer ago than this. 0: never.
+publish_login_hours = 72
 # Disk room per editor, in MB: their working copy, its own git objects and their trash. Saving
 # something larger is refused once it is used up; deleting always works. 0: no limit.
 quota_mb = 500
@@ -61,6 +64,11 @@ branch = "main"
 # While an editor has the app open, upstream is fetched this often (seconds, at least 30), and
 # their host access is checked again each time.
 fetch_interval = 300
+# Which tokens people may log in with (GitHub and GitLab say when one expires): only ones that
+# expire within this many days; 0 takes any. And GitHub's classic ones, which reach every
+# repository of their owner: false refuses them.
+token_max_days = 0
+classic_tokens = true
 
 [site]
 # The repo folder holding templates for new documents. It is left out of the site's navigation.

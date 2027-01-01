@@ -272,4 +272,4 @@ python3.14 -m unittest discover -s app/tests -t .
 - [ ] [A backup is made every night](backups-and-alerts.md), a copy goes to another machine, and you have tried one with `restore --test`.
 - [ ] You get a message when [something is wrong](backups-and-alerts.md#6-a-message-when-something-is-wrong): you have seen a test message arrive.
 - [ ] People on shared computers know to log out: changes made offline wait in the browser, unencrypted, until they are sent.
-- [ ] People use tokens limited to this repository, with an expiry.
+- [ ] People use tokens limited to this repository, with an expiry: `token_max_days`, and on GitHub `classic_tokens = false`, [make sure of it](accounts-and-login.md#which-tokens-are-taken).

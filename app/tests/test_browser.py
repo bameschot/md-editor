@@ -1038,9 +1038,8 @@ class QuotaUITest(BrowserTest):
         self.assertEqual([m for m in self.problems if "status of 507" not in m and "Could not save" not in m], [])
 
 
-@unittest.skipUnless(sync_playwright, "playwright is not installed")
-class ViewerUITest(BrowserTest):
-    """Viewers (read access on a token host) get the site alone, from main."""
+class TokenHostUI(BrowserTest):
+    """A server for a git host, where people log in with tokens; no tests of its own."""
 
     def make_config(self):
         from app.tests.support import bare_repo_with_users
@@ -1052,6 +1051,20 @@ class ViewerUITest(BrowserTest):
         from app.tests.test_server import TokenServerTest, fake_github
 
         return (fake_github(TokenServerTest.PEOPLE), "github.test")
+
+    def log_in(self, token, page):
+        page.goto(self.base + "/")
+        page.fill("input[name=token]", token)
+        page.click("button[type=submit]")
+        expect(page.locator(".site-home, input[name=email]")).to_be_visible()
+        if page.locator("input[name=email]").is_visible():  # an editor's first time
+            page.click("button[type=submit]")
+            expect(page.locator(".site-home")).to_be_visible()
+
+
+@unittest.skipUnless(sync_playwright, "playwright is not installed")
+class ViewerUITest(TokenHostUI):
+    """Viewers (read access on a token host) get the site alone, from main."""
 
     def test_viewer_reads_the_site(self):
         c = self.run_.client()
@@ -1088,15 +1101,6 @@ class ViewerUITest(BrowserTest):
         expect(p.locator(".site-doc h1")).to_be_visible()
         expect(p.locator("#app")).to_have_count(0)
         self.assertEqual(self.problems, [])
-
-    def log_in(self, token, page):
-        page.goto(self.base + "/")
-        page.fill("input[name=token]", token)
-        page.click("button[type=submit]")
-        expect(page.locator(".site-home, input[name=email]")).to_be_visible()
-        if page.locator("input[name=email]").is_visible():  # an editor's first time
-            page.click("button[type=submit]")
-            expect(page.locator(".site-home")).to_be_visible()
 
     def test_logging_out_says_what_becomes_of_the_token(self):
         p = self.page
@@ -1150,6 +1154,58 @@ class ViewerUITest(BrowserTest):
                 break
             p.wait_for_timeout(100)
         self.assertTrue(self.run_.app.events.listening("github-1"))
+
+
+@unittest.skipUnless(sync_playwright, "playwright is not installed")
+class LoginToPublishUITest(TokenHostUI):
+    """An old login publishes only after a new one, asked for in the page (server.publish_login_hours)."""
+
+    def test_the_dialog(self):
+        from app.tests.test_token_care import LoginBeforePublishingTest
+
+        p = self.page
+        self.log_in("tok-ann-1", p)
+        self.app = self.run_.app
+        c = self.run_.client()
+        c.cookie = "de=" + p.context.cookies()[0]["value"]
+        p.goto(self.base + "/docs/ops/deploy")
+        self.open_editor("docs")
+        type_page(p, "# Deploying\n\nTyped before the login.\n")
+        LoginBeforePublishingTest.aged(self, c, 100)
+        p.evaluate("window.__same = true")
+        expect(p.locator("#saveState")).to_have_text("Saved")
+        p.locator("#gitBtn").click()
+        p.get_by_role("button", name="Commit now").click()
+        p.get_by_role("button", name="Publish…").click()
+        dlg = p.locator("#reloginDlg")
+        expect(dlg).to_contain_text("Nothing you typed is lost")
+        # Cancelled: nothing happens but a word about why.
+        dlg.get_by_role("button", name="Cancel").click()
+        expect(p.locator(".toast")).to_contain_text("log in again to publish")
+        if not p.get_by_role("button", name="Publish…").is_visible():
+            p.locator("#gitBtn").click()
+        p.get_by_role("button", name="Publish…").click()
+        for token, said in (("tok-nobody", "rejected this token"), ("tok-vic-1", "someone else's login")):
+            dlg.get_by_label("GitHub token").fill(token)
+            dlg.get_by_role("button", name="Log in").click()
+            expect(dlg.locator("[role=alert]")).to_contain_text(said)
+        dlg.get_by_label("GitHub token").fill("tok-ann-1")
+        p.keyboard.press("Enter")
+        # And on it goes, to what was asked for.
+        expect(dlg).to_have_count(0)
+        expect(p.locator("#pubHead")).to_have_text("Publish to main")
+        expect(p.locator(".pub-files li")).to_have_count(1)
+        # The login ran out of time again while the dialog was open: asked for once more, on top of it.
+        c.cookie = "de=" + p.context.cookies()[0]["value"]
+        LoginBeforePublishingTest.aged(self, c, 100)
+        p.locator("#pubTitle").fill("Say more")
+        p.locator("#pubGo").click()
+        dlg.get_by_label("GitHub token").fill("tok-ann-1")
+        dlg.get_by_role("button", name="Log in").click()
+        expect(dlg).to_have_count(0)
+        self.assertTrue(p.evaluate("window.__same"), "the page was not loaded again")
+        self.assertIn("Typed before the login.", p.locator("#editor").input_value())
+        self.assertEqual([m for m in self.problems if "status of 403" not in m and "status of 502" not in m and "status of 409" not in m], [])
 
 
 EXPORT_SITE = {

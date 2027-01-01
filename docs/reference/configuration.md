@@ -48,8 +48,8 @@ tls_cert = "certs/fullchain.pem"
 tls_key = "certs/privkey.pem"
 data_dir = "data"
 open_registration = false
-session_idle_hours = 72
-session_max_days = 30
+session_idle_hours = 24
+session_max_days = 7
 login_limit = 10
 quota_mb = 500
 max_connections = 2000
@@ -85,8 +85,9 @@ format = "text"
 | `data_dir` | `data` | everything the server keeps: secrets, sessions, the mirror, working copies. See [Backups](../security/operating-safely.md#backups). |
 | `key_file` | `secrets/server.key` in `data_dir` | the server key in a file of its own, so that a copy of the data folder is worth nothing: 32 random bytes or 64 hexadecimal digits. The server doesn't make this file; see [The server key](../security/token-store.md#the-server-key). |
 | `quota_mb` | `500` | disk room per editor: their working copy, its own git objects, their trash. `0` turns it off. |
-| `session_idle_hours` | `72` | a session ends after this long unused (1 to 8760) |
-| `session_max_days` | `30` | and at the latest this long after login (1 to 3650) |
+| `session_idle_hours` | `24` | a session ends after this long unused (1 to 8760) |
+| `session_max_days` | `7` | and at the latest this long after login (1 to 3650) |
+| `publish_login_hours` | `72` | publishing asks for a new login, in the page, when the last one is longer ago than this (0 to 8760). `0` turns it off. |
 | `login_limit` | `10` | logins and registrations a minute from one network address, right ones included (1 to 1000). Raise it when many people share one address, such as an office. However high it is, no more than 10 of them may be wrong. |
 | `max_connections` | `2000` | requests in progress at once (16 to 10000); more connections are dropped. Open pages' event streams have as many slots again, apart from these, and a connection left idle between requests is closed after 5 seconds. It is far above what one server handles on standard Python: see [How many people it handles](../security/operating-safely.md#how-many-people-it-handles). |
 | `workers` | `1` | processes that share the work (1 to 32), for more people typing at once than one can handle. `max_connections` is divided between them. See [Several workers](../security/operating-safely.md#several-workers). |
@@ -104,6 +105,8 @@ format = "text"
 | `api` | from `url` | the host's API address, where every login's token is sent. Left out, it is on the repository's own host: `api.github.com` for github.com, `https://<host>/api/v3` for GitHub Enterprise Server, `/api/v4` for GitLab, `/api/v1` for Gitea, `dev.azure.com` for Azure DevOps. Set it when your host's API lives elsewhere. It comes from this file only, never from a request. |
 | `branch` | `main` | the published branch |
 | `fetch_interval` | `300` | seconds between fetches while someone has the editor open (30 to 86400). Host access is checked again at each; a viewer's at most once per interval, when they read. |
+| `token_max_days` | `0` | take only tokens that expire within this many days (GitHub and GitLab, which say so; 0 to 3650). `0`: any, also one without an expiry date, with a warning. It counts at login: to apply it to everybody now, end the sessions there are (`admin end-sessions`). |
+| `classic_tokens` | `true` | `false`: refuse GitHub's classic tokens, which reach every repository of their owner; fine-grained ones only |
 
 ### `[site]`
 

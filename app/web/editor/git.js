@@ -6,6 +6,7 @@
 import { api, forgetListing, logout, ownChange, sameAgain, streamDown, streamHeard } from './backend.js';
 import { openMerge } from './merge.js';
 import { openPublish, prLink } from './publish.js';
+import { withLogin } from './relogin.js';
 
 const $ = s => document.querySelector(s);
 let deps = null, status = null, upstream = null, busy = '';
@@ -189,7 +190,7 @@ function update() {
 function publish() {
   return run('Preparing…', async () => {
     await deps.flush();
-    const p = await api('POST', '/api/git/publish/preview', { json: {} });
+    const p = await withLogin(() => api('POST', '/api/git/publish/preview', { json: {} }));
     status = p.status;
     closePop();
     openPublish(p, { send: sendPublish });
@@ -199,7 +200,7 @@ async function sendPublish(form) {
   await deps.flush();
   let r;
   try {
-    r = await api('POST', '/api/git/publish', { json: form });
+    r = await withLogin(() => api('POST', '/api/git/publish', { json: form }));
   } catch (e) {
     if (e.status === 409 && e.data && e.data.conflicts && e.data.conflicts.length) {
       conflicts = e.data;
