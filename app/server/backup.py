@@ -13,7 +13,9 @@ What makes it right although people go on working:
 - An editor's folder is read under the lock of their working copy (locks.py), one after the other:
   a save of theirs waits for as long as reading their folder takes, everyone else's doesn't.
 - In a repository, refs are read before objects. git writes the objects first and then the refs that
-  name them, so whatever a ref in the backup names is in it too.
+  name them, so whatever a ref in the backup names is in it too. A branch that is deleted in between
+  (a draft that was published) is left out: git may have cleared its objects away by then. Its
+  editor's working copy, which was read before, has that work.
 - The working copies borrow the mirror's objects, and the mirror has what the published repository
   had: they are read in that order, so the later ones have all the earlier ones need.
 """
@@ -77,6 +79,7 @@ def check_owner(cfg) -> None:
 class _Writer:
     def __init__(self, tar, base: str):
         self.tar, self.base = tar, base
+        self.held = None  # a list: files go there, to be written later
 
     def add(self, path: str) -> bool:
         """One file or folder (not what is in it). False: it is gone. Links and the like have no
@@ -95,15 +98,25 @@ class _Writer:
             info.mode, info.mtime = stat.S_IMODE(st.st_mode) & 0o700, int(st.st_mtime)
             if stat.S_ISDIR(st.st_mode):
                 info.type = tarfile.DIRTYPE
-                self.tar.addfile(info)
+                self._put(info, b"")
             elif stat.S_ISREG(st.st_mode):
                 with open(fd, "rb", closefd=False) as f:
-                    data = f.read() if st.st_size <= SMALL else None
-                    info.size = st.st_size if data is None else len(data)
-                    self.tar.addfile(info, f if data is None else io.BytesIO(data))
+                    data = f.read() if st.st_size <= SMALL or self.held is not None else None
+                    if data is None:
+                        info.size = st.st_size
+                        self.tar.addfile(info, f)
+                    else:
+                        self._put(info, data)
         finally:
             os.close(fd)
         return True
+
+    def _put(self, info, data: bytes) -> None:
+        if self.held is not None:
+            self.held.append((info, data))
+            return
+        info.size = len(data)
+        self.tar.addfile(info, io.BytesIO(data))
 
     def tree(self, path: str, skip=(), pages: bool = False) -> None:
         """A folder with everything in it. `pages`: an editor's own files, whatever they are called
@@ -129,10 +142,12 @@ class _Writer:
             return
         # Single refs before the file that has them packed: a ref only moves from here to there.
         first = ("logs", "refs", "HEAD", "packed-refs")
+        self.held = refs = []
         for name in [*first, *sorted(set(os.listdir(path)) - {*first, "objects"})]:
             p = os.path.join(path, name)
             if not _passing(name):
                 self.tree(p) if os.path.isdir(p) and not os.path.islink(p) else self.add(p)
+        self.held = None
         objects = os.path.join(path, "objects")
         self.tree(objects, skip={"pack"})
         # git's housekeeping replaces packs by a new one, which is there before the old ones go: look
@@ -140,9 +155,41 @@ class _Writer:
         pack, seen = os.path.join(objects, "pack"), set()
         self.add(pack)
         while os.path.isdir(pack) and (new := sorted(n for n in os.listdir(pack) if n not in seen and not _passing(n))):
-            seen.update(new)
             for name in new:
-                self.add(os.path.join(pack, name))
+                if self.add(os.path.join(pack, name)):  # one that is gone may come back under its name
+                    seen.add(name)
+        for info, data in _still_there(path, os.path.relpath(path, self.base), refs):
+            self._put(info, data)
+
+
+def _ref(line: bytes) -> str:
+    """The ref a line of packed-refs is about."""
+    return os.fsdecode(line.split(b" ", 1)[-1].strip())
+
+
+def _still_there(path: str, name: str, held: list):
+    """What was read of a repository before its objects, without the refs that were deleted since."""
+    refs = [os.path.relpath(info.name, name) for info, _ in held] + [
+        _ref(line) for info, data in held if os.path.relpath(info.name, name) == "packed-refs" for line in data.splitlines()]
+    there = {ref for ref in refs if ref.startswith("refs" + os.sep) and os.path.isfile(os.path.join(path, ref))}
+    try:  # after the single ones, as above
+        with open(os.path.join(path, "packed-refs"), "rb") as f:
+            there |= {_ref(line) for line in f}
+    except FileNotFoundError:
+        pass
+    for info, data in held:
+        rel = os.path.relpath(info.name, name)
+        if rel.startswith("refs" + os.sep) and info.isfile() and rel not in there:
+            continue
+        if rel == "packed-refs":
+            lines, keep = [], True
+            for line in data.splitlines(keepends=True):
+                if line[:1] not in b"#^":  # "^…" belongs to the ref above it
+                    keep = _ref(line) in there
+                if keep or line[:1] == b"#":
+                    lines.append(line)
+            data = b"".join(lines)
+        yield info, data
 
 
 def backup(cfg, folder: str, keep: int | None = None) -> str:

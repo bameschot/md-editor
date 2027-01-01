@@ -178,6 +178,39 @@ class BackupTest(Base):
                 self.assertGreater(len(steps), 20)
                 self.assertIn("is whole", backup.try_restore(path))
 
+    def test_a_draft_that_is_published_and_cleared_away_meanwhile(self):
+        """Its branch was read, then it was deleted and git cleared away what only it had."""
+        a = self.register("ann")
+        put(a, "a.md", b"# A\n")
+        r = self.app.gitsvc.repo(a.account)
+        r.commit()
+        repo, branch, add = os.path.realpath(self.cfg.hosted_repo), r.current_branch(), backup._Writer.add
+        self.git("branch", "docs/other", "main", cwd=repo)
+        for packed in (False, True):
+            self.git("push", "-q", repo, f"HEAD:refs/heads/{branch}", cwd=r.work)
+            if packed:
+                self.git("pack-refs", "--all", cwd=repo)
+            done = []
+
+            def adding(writer, path):
+                if path == os.path.join(repo, "objects") and not done:
+                    done.append(path)
+                    self.git("branch", "-D", branch, cwd=repo)
+                    self.git("gc", "-q", "--prune=now", cwd=repo)
+                return add(writer, path)
+
+            with self.subTest(packed=packed):
+                with mock.patch.object(backup._Writer, "add", adding):
+                    path = backup.backup(self.cfg, self.out, keep=1)
+                self.assertTrue(done)
+                self.assertIn("is whole", backup.try_restore(path))
+                with tarfile.open(path) as tar:
+                    names = tar.getnames()
+                    refs = tar.extractfile("repos/docs.git/packed-refs").read().decode() if "repos/docs.git/packed-refs" in names else ""
+                self.assertNotIn(branch, refs + "\n".join(n for n in names if n.startswith("repos/")))
+                self.assertIn("refs/heads/main", refs + "\n".join(names), "the others are in it")
+                self.assertIn("refs/heads/docs/other", refs + "\n".join(names))
+
     def test_a_copy_is_read_while_nobody_changes_it(self):
         a = self.register("ann")
         put(a, "a.md", b"# A\n")

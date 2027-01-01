@@ -21,7 +21,9 @@ export const MD = (() => {
   /* ---------- Syntax highlighting ---------- */
   const STR = String.raw`"(?:\\[\s\S]|[^\\"\n])*"|'(?:\\[\s\S]|[^\\'\n])*'`;
   const NUM = String.raw`\b(?:0[xX][\da-fA-F]+|0[bB][01]+|\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?)\b`;
-  const FN = String.raw`\b[A-Za-z_$][\w$]*(?=\s*\()`;
+  // A name has a largest length where one could begin at many places inside another (a$a$a$…): each
+  // of them would be looked at to its end.
+  const FN = String.raw`\b[A-Za-z_$][\w$]{0,200}(?=\s*\()`;
   const kw = words => String.raw`\b(?:${words.trim().split(/\s+/).join('|')})\b`;
   const lang = (rules, flags = 'g') => ({
     re: new RegExp(rules.map(r => `(${r[1]})`).join('|'), flags),
@@ -67,13 +69,13 @@ export const MD = (() => {
       ['kw', String.raw`@[\w-]+|!important`],
       ['attr', String.raw`(?<![\w-])--?[a-zA-Z][\w-]*(?=\s*:(?!:)[^{};]*[;}])`],
       ['num', String.raw`#[\da-fA-F]{3,8}\b|-?(?:\b\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|%|vh|vw|vmin|vmax|dvh|ch|ex|s|ms|deg|rad|turn|fr|pt|cm|mm|in)?\b`],
-      ['fn', String.raw`\b[a-zA-Z-]+(?=\()`],
+      ['fn', String.raw`\b[a-zA-Z-]{1,200}(?=\()`],
       ['tag', String.raw`[.#][a-zA-Z_][\w-]*|::?[a-zA-Z-]+`],
     ]),
     html: lang([
       ['com', String.raw`<!--[\s\S]*?-->`],
       ['tag', String.raw`<\/?[A-Za-z][\w:.-]*|\/?>|<!doctype[^>]*>`],
-      ['attr', String.raw`\b[\w:@.-]+(?==)`],
+      ['attr', String.raw`\b[\w:@.-]{1,200}(?==)`],
       ['str', String.raw`"[^"]*"|'[^']*'`],
     ], 'gi'),
     sql: lang([
@@ -98,7 +100,7 @@ export const MD = (() => {
     ], 'gm'),
     yaml: lang([
       ['com', '#.*'],
-      ['attr', String.raw`[\w.-]+(?=[ \t]*:(?:[ \t]|$))`],
+      ['attr', String.raw`(?<![\w.-])[\w.-]+(?=[ \t]*:(?:[ \t]|$))`],   // from a word's start: not anew from each letter
       ['str', STR],
       ['lit', kw('true false null yes no on off')],
       ['num', String.raw`-?\b\d+(?:\.\d+)?\b`],

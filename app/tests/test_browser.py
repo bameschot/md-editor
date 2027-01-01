@@ -231,7 +231,8 @@ class HostileMarkdownTest(BrowserTest):
             const pages = {
                 headings: r('## Same\n'), stars: r('*a '), three: r('***a** '), pictures: '[a](b) ' + r('![', 49000),
                 table: '|' + r('a|', 8000) + '\n|' + r('-|', 8000) + '\n' + r('|a|\n', 16000),
-                quotes: '```js\n' + r('"\\') + '\n```', words: '```yaml\n' + r('a') + '\n```', contents: r('[toc]\n\n# a\n\n'),
+                quotes: '```js\n' + r('"\\') + '\n```', words: '```yaml\n' + r('a') + '\n```',
+                attributes: '```html\n' + r('a-') + '\n```', styles: '```css\n' + r('a-') + '\n```', names: '```python\n' + r('a$') + '\n```', contents: r('[toc]\n\n# a\n\n'),
                 again: '[a]: data:image/png;base64,' + 'A'.repeat(100000) + '\n\n' + r('![a] ', 49000),
             };
             const drawings = {
