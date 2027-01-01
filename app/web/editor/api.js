@@ -53,13 +53,14 @@ export async function saveAll() {
     sessions.tell('leaving');
   });
 }
-// Whether somebody is at this page: they typed, clicked or scrolled a short while ago. What a page does by
+// Whether somebody is at this page: they opened it, typed, clicked or scrolled a short while ago. What a page does by
 // itself (presence, looking at changes) isn't use of the session, and is marked for the server.
 const THERE = 600000;
-let touched = Date.now();
+const opened = Date.now();
+let touched = 0;
 for (const kind of ['pointerdown', 'keydown', 'input', 'wheel', 'touchmove']) addEventListener(kind, ev => { if (ev.isTrusted) touched = Date.now(); }, { capture: true, passive: true });
 export const lastTouched = () => touched;
-const attended = () => Date.now() - touched < THERE;
+const attended = () => Date.now() - Math.max(touched, opened) < THERE;
 const baseHeaders = () => (attended() ? BASE_HEADERS : { ...BASE_HEADERS, 'X-Background': '1' });
 let told = 0;
 function used() {
