@@ -6,6 +6,11 @@ from unittest import mock
 from app.server import config, util
 from app.tests.support import Running, tempdir
 
+try:
+    from playwright.sync_api import expect, sync_playwright
+except ImportError:
+    sync_playwright = None
+
 
 class LocalModeTest(unittest.TestCase):
     def setUp(self):
@@ -34,6 +39,21 @@ class LocalModeTest(unittest.TestCase):
         self.assertNotIn("Secure", h["set-cookie"], "plain-HTTP loopback cookies must not be Secure (E8)")
         self.assertEqual(c.get("/api/session")[0], 200)
         self.assertEqual(self.launch(t)[1], 403)
+
+    def test_called_by_the_name_in_their_commits(self):
+        for name in ("Zoë Local", ""):
+            subprocess.run(["git", "config", "user.name", name], cwd=self.cfg.local_checkout, check=True)
+            c, _, _ = self.launch(self.run_.app.auth.new_launch_token())
+            self.assertEqual(c.get("/api/session")[2]["user"]["name"], name)
+
+    @unittest.skipIf(sync_playwright is None, "Playwright is not installed")
+    def test_the_editor_shows_which_documents_and_whose(self):
+        subprocess.run(["git", "config", "user.name", "Alex Local"], cwd=self.cfg.local_checkout, check=True)
+        with sync_playwright() as pw:
+            page = pw.chromium.launch(executable_path=os.environ.get("DE_CHROMIUM") or None).new_page()
+            page.goto(f"http://127.0.0.1:{self.run_.port}/launch?t={self.run_.app.auth.new_launch_token()}")
+            page.goto(f"http://127.0.0.1:{self.run_.port}/?edit")
+            expect(page.locator("#wsName, .acc-a").filter(visible=True)).to_have_text(["docs", "AL"])
 
     def test_wrong_or_late_launch_token(self):
         t = self.run_.app.auth.new_launch_token()

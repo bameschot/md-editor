@@ -567,7 +567,9 @@ class App:
     def launch(self, req):
         if self.cfg.mode != "local":
             raise HTTPError(404, "not found")
-        st = self._auth(req, "launch", self.auth.claim_launch, req.arg("t"))
+        # Called by the name their commits have.
+        name = lambda: self.local_git.run(["config", "user.name"], cwd=self.cfg.local_checkout, check=False).stdout.decode("utf-8", "replace").strip()[:80]
+        st = self._auth(req, "launch", self.auth.claim_launch, req.arg("t"), name)
         self._replace(req, st.session)
         return Response.redirect("/", headers=[self.cookie(st.cookie)])
 

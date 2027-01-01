@@ -617,7 +617,7 @@ class Auth:
         self._launch = (t, util.now() + LAUNCH_TTL)
         return t
 
-    def claim_launch(self, t: str) -> Started:
+    def claim_launch(self, t: str, name=lambda: "") -> Started:
         """The launch link works once and only for a minute. A wrong one doesn't use it up: any program
         or page on this machine can try one, and 256 random bits aren't guessed."""
         with self._lock:
@@ -627,7 +627,7 @@ class Auth:
                 self._launch = None
         if not good:
             raise AuthError("this launch link is used or expired; restart the app for a new one", 403)
-        cookie, session = self.sessions.create("local-user", "editor", {"host": "local", "login": os.environ.get("USER", "me"), "name": "", "email": ""})
+        cookie, session = self.sessions.create("local-user", "editor", {"host": "local", "login": os.environ.get("USER", "me"), "name": name(), "email": ""})
         return Started(cookie, session, [])
 
     # ---- shared ----------------------------------------------------------------------------
