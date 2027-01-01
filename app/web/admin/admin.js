@@ -56,6 +56,7 @@ function attention() {
   if (tokens) out.push(`The git host refused the token of ${some(tokens, 'editor')}: they have to log in again.`);
   if (s.disk_total && s.disk_free / s.disk_total < 0.1) out.push(`Only ${bytes(s.disk_free)} of disk room is left.`);
   if (s.certificate_ends && s.certificate_ends - data.now < 14 * 86400) out.push(s.certificate_ends > data.now ? `The certificate expires in ${span(s.certificate_ends - data.now)}.` : 'The certificate has expired.');
+  if (s.client_secret_ends && s.client_secret_ends - data.now < 30 * 86400) out.push(`The client secret for logins at the git host ${s.client_secret_ends > data.now ? `ends in ${span(s.client_secret_ends - data.now)}` : 'has ended'}: make a new one there.`);
   $('attention').replaceChildren(...out.map(t => el('li', t)));
   $('attention').hidden = !out.length;
 }
@@ -69,6 +70,7 @@ function server() {
     ['Disk free', s.disk_total ? `${bytes(s.disk_free)} of ${bytes(s.disk_total)}` : '–'],
     ['Machine', s.load === null ? some(s.cores, 'core') : `load ${s.load} on ${some(s.cores, 'core')}`],
     ['Certificate', s.certificate_ends ? `until ${new Date(s.certificate_ends * 1000).toLocaleDateString()}` : 'at the proxy'],
+    ...(s.client_secret_ends ? [['Client secret', `until ${new Date(s.client_secret_ends * 1000).toLocaleDateString()}`]] : []),
     ['Python', s.python + (s.gil ? '' : ', without the GIL')],
     ['Repository', s.kind],
     ['Commits every', span(s.commit_interval)],

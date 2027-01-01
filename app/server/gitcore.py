@@ -994,7 +994,7 @@ class UserRepo:
                     raise GitCoreError("your login was just renewed: try again", 503)
             except HostError as e:
                 raise GitCoreError(f"the host: {e}", 502) from None
-            self.svc.login_over(self.account, live[0])
+            self.svc.token_over(self.account, live[0])
             raise GitCoreError(f"the host no longer accepts your {'login' if isinstance(live[0], Bearer) else 'token'}: log in again", 401) from None
         except HostError as e:
             raise GitCoreError(f"the host: {e}", 502) from None
@@ -1286,7 +1286,7 @@ class GitService:
         try:
             check, token = self.auth.ask_host(account, token)
         except BadToken:  # revoked or expired: a 401 from the host, not a guess from git's output
-            self.login_over(account, token)
+            self.token_over(account, token)
             return None
         except HostError as e:
             r = self.repos.get(account)
@@ -1299,13 +1299,18 @@ class GitService:
             return None
         return token
 
-    def login_over(self, account: str, token: str) -> None:
-        """The host no longer knows a token, and Auth ended the sessions with it. The account's pages
-        look whether theirs is one of them."""
+    def token_over(self, account: str, token: str) -> None:
+        """The host no longer knows `token`, and Auth ended the sessions with it. (For a login at the
+        host it has told them: on_over.)"""
+        if not isinstance(token, Bearer):
+            self.login_over(account, "the host no longer accepts your token: log in again with a new one")
+
+    def login_over(self, account: str, reason: str = "the host no longer accepts your login") -> None:
+        """Some of an account's sessions have ended. Its pages look whether theirs is one of them."""
         r = self.repos.get(account)
-        if r:
+        if r and not any(s.account == account for s in self.auth.sessions.all()):
             r.token_state = "rejected"
-        self.events.publish(account, "logout", {"reason": "the host no longer accepts your " + ("login" if isinstance(token, Bearer) else "token: log in again with a new one")})
+        self.events.publish(account, "logout", {"reason": reason})
 
     def end_sessions(self, account: str, why: str, reason: str) -> None:
         self.auth.revoke(account, why)

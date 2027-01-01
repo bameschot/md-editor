@@ -31,6 +31,7 @@ from .tokenstore import MAX_TOKEN, mac
 log = logging.getLogger("docs-editor")
 
 FLOW_TTL = 600  # seconds to sign in at the host
+SETUP_TOLD = 300  # seconds between complaints in the log about the same wrong registration
 SECRET_SOON = 30 * 86400  # how long before its end the client secret is warned about
 AZURE_DEVOPS = "499b84ac-1321-427f-aa17-267ca6975798"  # Azure DevOps in every Entra tenant
 # What a token endpoint answers when the login itself is over (RFC 6749, 5.2; GitHub's and Microsoft's own).
@@ -49,6 +50,10 @@ class Grant:
     refresh: str = ""  # "": there is none, and the login ends with the access token
     expires: int | None = None  # None: the host set no end
     redirect: str = ""  # the address it was made for (GitLab wants it again)
+
+    def lasts(self, seconds: int) -> bool:
+        """Whether the access token works for more than this many seconds from now, as far as is known."""
+        return self.expires is None or self.expires - util.now() > seconds
 
     def to_text(self) -> str:
         return json.dumps({"a": self.access, "r": self.refresh, "e": self.expires, "u": self.redirect}, separators=(",", ":"))
@@ -93,6 +98,7 @@ class Provider:
         self.cfg, self.form, self.send = cfg, form, send
         self.web = f"https://{urlsplit(cfg.upstream_url).netloc}"
         self.scope = cfg.login_scope or self.SCOPE
+        self._told = 0  # when the log last had that the registration is wrong
 
     def authorize_url(self, redirect: str, state: str, verifier: str, fresh: bool) -> str:
         """Where the browser goes. `fresh`: have the host ask for the login even from somebody signed in."""
@@ -131,7 +137,9 @@ class Provider:
             if error in OVER:
                 raise Refused(said)
             if error in SETUP:
-                log.error("%s refuses this server's own registration (%s): %s. See login.client_id and login.client_secret_file", self.label, error, said)
+                if util.now() - self._told >= SETUP_TOLD:  # not for every login that wants to be renewed
+                    self._told = util.now()
+                    log.error("%s refuses this server's own registration (%s): %s. See login.client_id and login.client_secret_file", self.label, error, said)
                 raise HostError(f"{self.label} doesn't accept this server's registration ({error}): tell the administrator")
             log.warning("%s's login answered %d: %s", self.label, status, f"{error} {said}".strip() or "no reason given")
             raise HostError(f"{self.label} answered {status}: {said or 'no reason given'}")
@@ -150,6 +158,11 @@ class Provider:
         """Logged out: the host may forget the token. `everywhere`: all of this person's for this server.
         Hosts without a way to do that do nothing; the tokens are deleted here in any case."""
 
+    @staticmethod
+    def _told_of_logout(status: int) -> None:
+        if status >= 400 and status != 404:  # 404: it knows that token no longer
+            raise HostError(f"it answered {status}")
+
 
 class GitHubLogin(Provider):
     """A GitHub App: what its tokens reach is set at GitHub, not with a scope."""
@@ -159,8 +172,9 @@ class GitHubLogin(Provider):
 
     def revoke(self, g, everywhere):
         basic = base64.b64encode(f"{self.cfg.client_id}:{read_secret(self.cfg.client_secret_file)}".encode()).decode()
-        self.send("DELETE", f"{self.cfg.api_url.rstrip('/')}/applications/{quote(self.cfg.client_id, safe='')}/{'grant' if everywhere else 'token'}",
+        status, _, _ = self.send("DELETE", f"{self.cfg.api_url.rstrip('/')}/applications/{quote(self.cfg.client_id, safe='')}/{'grant' if everywhere else 'token'}",
                   {"Authorization": f"Basic {basic}", "Accept": "application/vnd.github+json"}, {"access_token": g.access})
+        self._told_of_logout(status)
 
 
 class EntraLogin(Provider):
@@ -188,8 +202,9 @@ class GitLabLogin(Provider):
     AUTHORIZE, TOKEN = "/oauth/authorize", "/oauth/token"
 
     def revoke(self, g, everywhere):
-        self.form(self.web + "/oauth/revoke", {"Accept": "application/json"},
-                  {"client_id": self.cfg.client_id, "client_secret": read_secret(self.cfg.client_secret_file), "token": g.access})
+        status, _, _ = self.form(self.web + "/oauth/revoke", {"Accept": "application/json"},
+                                 {"client_id": self.cfg.client_id, "client_secret": read_secret(self.cfg.client_secret_file), "token": g.access})
+        self._told_of_logout(status)
 
 
 class GiteaLogin(Provider):
@@ -210,13 +225,16 @@ def provider_for(cfg) -> Provider | None:
 # ---- the flow cookie ----------------------------------------------------------------------------
 
 
-def new_flow(**more) -> dict:
-    return {"state": secrets.token_urlsafe(32), "verifier": secrets.token_urlsafe(48), **more}
+AGAIN = "again."  # how the state begins when a page waits for the outcome: known also once the cookie is gone
+
+
+def new_flow(again: bool, **more) -> dict:
+    return {"state": (AGAIN if again else "") + secrets.token_urlsafe(32), "again": again, "verifier": secrets.token_urlsafe(48), **more}
 
 
 def seal(key: bytes, what: str, data: dict) -> str:
     """`data` as a cookie's value, for FLOW_TTL seconds. Signed, not hidden: it goes back to the browser it is about."""
-    text = util.b64e(json.dumps({**data, "until": util.now() + FLOW_TTL}).encode())
+    text = util.b64e(json.dumps({**data, "until": util.now() + FLOW_TTL}, ensure_ascii=False).encode())
     return f"{text}.{mac(key, 'login flow', what, text)}"
 
 

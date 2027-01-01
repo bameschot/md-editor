@@ -16,7 +16,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
-from app.server import backup, cli, oauth, util
+from app.server import backup, check, cli, oauth, util
+from app.server.auth import AuthError
 from app.server.config import ConfigError, load
 from app.server.gitrun import Git
 from app.server.hosts import Bearer, HostError
@@ -247,6 +248,22 @@ class LoginTest(OAuthTest):
         self.assertEqual(back("error=server_error")["error"], "GitHub did not log you in: no reason given")
         self.assertIn("did not log you in", back("")["error"])
 
+    def test_a_long_reason_arrives(self):
+        """The cookie that carries it holds 4 KB."""
+        b = Browser(self.run_.port)
+        with mock.patch.object(self.auth, "login_oauth", side_effect=AuthError("could not read the repository: " + "\u6587" * 9000, 502)):
+            self.assertIn("could not read the repository", b.back(b.to_host())["error"])
+        self.assertLess(len(self.app.flow_cookie("done", {"register": {"ticket": "t" * 32, "login": "\u6587" * 200, "name": "\u6587" * 200, "email": "e" * 200, "warnings": []}})[1]), 4000)
+        self.assertEqual(b.post("/api/login/oauth", {"account": "x" * 5000})[0], 400)
+
+    def test_a_window_for_publishing_says_so_without_its_cookie(self):
+        b = self.browser()
+        url = b.to_host(account=ANN, again=True)
+        del b.jar["de-login"]
+        out = b.back(url)
+        self.assertTrue(out["again"] and "try again" in out["error"])
+        self.assertFalse(b.back(b.to_host().replace("state=", "state=x"))["again"])
+
     def test_no_access_and_single_sign_on(self):
         self.host.user = (3, "out")
         self.cfg.upstream_url = self.auth.adapter.upstream = "https://github.com/acme/docs.git"
@@ -349,7 +366,7 @@ class RenewalTest(OAuthTest):
         put(a, "a.md", b"# A\n")
         self.host.refreshes.pop(oauth.Grant.from_text(self.app.grants.read(self.session(a).id, oauth_key(self.session(a)))).refresh)
         with self.later(self.host.LASTS + 60):
-            self.assertEqual(a.get("/api/session")[0], 401)
+            self.until(lambda: a.get("/api/session")[0] == 401)
             for other in (b, c):
                 self.assertEqual(other.get("/api/session")[0], 200)
         self.assertEqual(self.grants(), {self.session(b).id})
@@ -396,11 +413,71 @@ class RenewalTest(OAuthTest):
             self.assertEqual(b.get("/api/git/status")[0], 200)
             self.assertIn(self.auth.live_token(ANN)[0], self.people)
 
+    def test_nobody_waits_for_a_host_that_hangs(self):
+        """Not even once the token has ended: what somebody types is saved here."""
+        b = self.browser()
+        put(b, "a.md", b"# A\n")
+        go = threading.Event()
+        self.addCleanup(go.set)
+        self.host.during = lambda: go.wait(20)
+        self.host.forms.clear()
+        with self.later(self.host.LASTS + 60):
+            began = time.monotonic()
+            for n in range(5):
+                self.assertEqual(put(b, "a.md", b"# A %d\n" % n)[0], 200)
+            self.assertLess(time.monotonic() - began, 3)
+            go.set()
+            self.until(lambda: self.auth.live_token(ANN)[0] in self.people)
+            self.assertEqual(len(self.host.forms), 1)
+
+    def test_the_end_of_one_login_is_not_the_account_s(self):
+        """The pages hear of it, with a reason; the other browser's work with the host goes on."""
+        a, b = self.browser(), self.browser()
+        put(b, "b.md", b"# B\n")
+        a.get("/api/git/status")  # its token is the one in memory
+        sub = self.app.events.subscribe(ANN)
+        self.people.pop(self.auth.live_token(ANN)[0])
+        self.host.refreshes.pop(oauth.Grant.from_text(self.app.grants.read(self.session(a).id, oauth_key(self.session(a)))).refresh)
+        self.assertIsNone(self.app.gitsvc.recheck(ANN, self.auth.live_token(ANN)[0]))
+        self.assertEqual(a.get("/api/session")[0], 401)
+        told = []
+        self.until(lambda: told.append(sub.get(1)) or b"no longer accepts your login" in str(told).encode())
+        self.assertEqual(b.get("/api/git/status")[2]["token"], "ok")
+        self.app.events.unsubscribe(sub)
+
+    def test_a_token_pasted_while_the_old_one_is_refused(self):
+        self.browser()  # registered
+        c = Browser(self.run_.port)
+        c.post("/api/login/token", {"token": "tok-ann-2"})
+        c.refresh_csrf()
+        c.get("/api/git/status")
+        self.assertEqual(self.app.gitsvc.recheck(ANN, "tok-ann-0"), "tok-ann-2")
+        self.assertEqual(c.get("/api/session")[0], 200)
+
+    def test_each_viewer_s_login_is_looked_at(self):
+        self.host.user = (2, "vic")
+        a, b = self.browser(), self.browser()
+        self.people.pop(self.auth.token_for(self.session(b)))
+        self.host.refuse = "invalid_grant"
+        with self.later(self.cfg.fetch_interval + 1):
+            self.assertEqual(a.get("/api/session")[0], 200)
+            self.assertEqual(b.get("/api/session")[0], 401)
+            self.assertEqual(a.get("/api/session")[0], 200)
+
+    def test_a_wrong_secret_does_not_fill_the_log(self):
+        sessions = [self.session(self.browser()) for _ in range(3)]
+        with open(self.cfg.client_secret_file, "w") as f:
+            f.write("an-old-one")
+        with self.assertLogs("docs-editor", "ERROR") as logs, self.later(self.host.LASTS - 60):
+            for s in sessions:
+                self.auth.token_for(s)
+        self.assertEqual(len(logs.output), 1)
+
     def test_logged_out_while_it_is_renewed(self):
         b = self.browser()
         s = self.session(b)
         self.host.during = lambda: self.auth._end(s.id)
-        self.auth._access(ANN, s.id, oauth_key(s), bad=self.auth.token_for(s))
+        self.assertIsNone(self.auth._access(ANN, s.id, oauth_key(s), bad=self.auth.token_for(s)))
         self.assertEqual(self.grants(), set(), "nothing comes back")
 
     def test_without_an_end_or_a_refresh_token(self):
@@ -443,6 +520,15 @@ class LogoutTest(OAuthTest):
         self.assertEqual(self.host.revoked[1][1], "/applications/the-client/grant", "all of this person's")
         self.assertEqual((self.grants(), b.get("/api/session")[0]), (set(), 401))
 
+    def test_after_the_token_has_ended(self):
+        """Then the host needs a new one, to know which login to forget."""
+        b = self.browser()
+        with self.later(self.host.LASTS + 60):
+            # Not what a request does beside it: only the logout.
+            self.auth._tell_host(self.session(b), False)
+            self.until(lambda: self.host.revoked)
+        self.assertEqual(self.host.forms[-1]["grant_type"], "refresh_token")
+
     def test_a_host_that_does_not_answer_keeps_nobody(self):
         b = self.browser()
 
@@ -458,6 +544,9 @@ class LogoutTest(OAuthTest):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             cli.admin(self.cfg, mock.Mock(cmd="end-session", id=self.session(a).id[:12]))
         self.assertEqual(out.getvalue(), "session ended\n")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.admin(self.cfg, mock.Mock(cmd="sessions"))
+        self.assertTrue(out.getvalue().rstrip().endswith("\tvia host"), out.getvalue())
         self.assertEqual(self.grants(), {self.session(b).id})
         self.browser()
         with contextlib.redirect_stdout(io.StringIO()):
@@ -477,6 +566,17 @@ class LogoutTest(OAuthTest):
         b.log_in()
         self.assertNotEqual(self.session(b).id, first)
         self.assertEqual(self.grants(), {self.session(b).id}, "the session from before is over, though its cookie wasn't sent along")
+
+    def test_from_a_token_to_a_login_at_the_host(self):
+        """In the same browser: then nobody uses the pasted token any more, and it goes."""
+        self.browser()
+        b = Browser(self.run_.port)
+        b.post("/api/login/token", {"token": "tok-ann-1"})
+        b.refresh_csrf()
+        self.assertTrue(self.app.tokens.stored(ANN))
+        b.log_in()
+        self.assertFalse(self.app.tokens.stored(ANN))
+        self.assertEqual(b.get("/api/session")[0], 200)
 
     def test_records_are_a_session_s_own(self):
         a, b = self.browser(), self.browser()
@@ -680,7 +780,7 @@ class SettingsTest(unittest.TestCase):
     def test_mistakes(self):
         tenant = 'tenant = "contoso.example"\n'
         for kind, login, said in (("github", 'methods = ["oauth"]', "set login.client_id"), ("github", 'client_id = "abc"', "set login.client_secret_file"),
-                                  ("github", 'methods = ["sso"]', 'must be \\["oauth", "token"\\]'), ("github", "methods = []", "must be"), ("github", self.APP + tenant, "for azure only"),
+                                  ("github", 'methods = ["sso"]', 'must be \\["oauth", "token"\\]'), ("github", "methods = []", "must be"), ("github", 'methods = [["oauth"]]', "must be"), ("github", 'methods = ["token", "token"]', "must be"), ("github", self.APP + tenant, "for azure only"),
                                   ("github", 'methods = ["token"]\n' + self.APP, 'put "oauth" into'), ("github", self.APP + 'client_secret_expires = "soon"', "must be a day"),
                                   ("azure", self.APP, "set login.tenant"), ("azure", self.APP + 'tenant = "common"', "your own tenant"), ("azure", self.APP + 'tenant = "a/b"', "your own tenant"),
                                   ("hosted", 'methods = ["token"]', "for a repository on a git host"), ("github", self.APP + 'client = "x"', "unknown setting login.client")):
@@ -700,6 +800,10 @@ class SettingsTest(unittest.TestCase):
             p = oauth.provider_for(cfg)
             self.assertTrue(p.authorize_url("https://docs.test/login/callback", "s", "v", False).startswith(where))
             self.assertIn(f"people log in with {p.label} or a token; the registration there needs the redirect address https://docs.test/login/callback", "\n".join(cli.describe(cfg)))
+        # A port of the server's own, which a container or a firewall may pass 443 on to.
+        cfg.proxy, cfg.tls_cert, cfg.tls_key, cfg.port = False, "c", "k", 8443
+        said = "\n".join(cli.describe(cfg))
+        self.assertIn("https://docs.test:8443/login/callback (without :8443 if", said)
         cfg = load(self.conf("gitlab", self.APP + 'scope = "read_api"\nmethods = ["oauth"]'))
         self.assertIn("scope=read_api", oauth.provider_for(cfg).authorize_url("r", "s", "v", False))
 
@@ -710,6 +814,9 @@ class SettingsTest(unittest.TestCase):
             with mock.patch("app.server.util.now", return_value=at):
                 self.assertIn(said, oauth.secret_ends(cfg))
                 self.assertEqual(bool(said), bool(oauth.secret_ends(cfg)))
+                self.assertEqual(said in "\n".join(check.problems(cfg)), True)
+        os.unlink(self.tmp.name + "/client-secret")
+        self.assertIn("login.client_secret_file", "\n".join(check.problems(cfg)))
 
     def test_check_config_reads_the_secret(self):
         self.conf("github", self.APP)

@@ -155,7 +155,7 @@ class EventStream:
         if not live or live.account != self.account:
             return sse.encode("logout", {}), False
         if not self.app.auth.keep(live):
-            return sse.encode("logout", {"reason": "the host ended your login"}), False
+            return sse.encode("logout", {"reason": "your login at the host has ended"}), False
         self.app.gitsvc.seen(live.account)
         return sse.encode("ping", {}), True  # an event, not a comment: the page counts on hearing it
 
@@ -185,6 +185,7 @@ class App:
         self.quota = Quota((cfg.quota_mb << 20) if cfg.mode == "server" else 0, self.spaces.user_dir)
         self.events = EventBus()
         self.gitsvc = GitService(cfg, self.git, self.local_git, self.mirror, self.auth, self.events, self.spaces)
+        self.auth.on_over = self.gitsvc.login_over
         self.spaces.on_change = self.gitsvc.note_change
         self.site = SiteService(cfg, self.git, self.local_git, self.mirror, self.spaces, cfg.templates)
         self.upkeep = Upkeep(self.site)
@@ -564,7 +565,9 @@ class App:
         provider = self._provider()
         self._limit(req)
         d = req.json()
-        account = d.get("account") if isinstance(d.get("account"), str) else None
+        account = d.get("account")
+        if account is not None and not util.valid_account_key(account):
+            raise HTTPError(400, "bad account")
         flow = oauth.new_flow(account=account, again=d.get("again") is True, old=req.session.id if req.session else "")
         url = provider.authorize_url(self._callback(req), flow["state"], flow["verifier"], flow["again"])
         return Response.json({"url": url}, headers=[self.flow_cookie("start", flow)])
@@ -585,7 +588,7 @@ class App:
             try:
                 res = self._login(req, what, self.auth.login_oauth, req.arg("code"), flow["verifier"], self._callback(req), flow["account"])
             except HTTPError as e:
-                out = {"error": e.message, "link": getattr(e, "link", "")}
+                out = {"error": e.message[:600], "link": getattr(e, "link", "")}  # a browser keeps 4 KB
             else:
                 if isinstance(res, Started):
                     out = {"ok": True}
@@ -595,7 +598,7 @@ class App:
                         self.auth.replaced(old, res.session)
                 else:
                     out = {"register": res}
-        out["again"] = bool(flow and flow["again"])
+        out["again"] = (req.arg("state") or "").startswith(oauth.AGAIN)  # from the address: it only says which page to show
         return Response.redirect("/login/done", [*headers, self.flow_cookie("done", out)])
 
     def api_login_result(self, req):
@@ -634,7 +637,7 @@ class App:
     def _tree(self, req):
         s = self._editor(req)
         try:
-            tree = self.spaces.tree(s.account, self.auth.token_for(s), self.auth.git_user(s))
+            tree = self.spaces.tree(s.account, lambda: self.auth.token_for(s), self.auth.git_user(s))
         except WorkspaceError as e:
             raise HTTPError(e.status, str(e)) from None
         self.gitsvc.identify(s.account, s.info.get("login", ""), s.info.get("name", ""), s.info.get("email", ""))
@@ -716,7 +719,7 @@ class App:
             # Viewers read main from the mirror; their own token refreshes it now and then (S3).
             try:
                 before = self.mirror.last_fetch
-                self.mirror.refresh(self.auth.token_for(s), self.auth.git_user(s), wait=False)
+                self.mirror.refresh(self.auth.token_now(s), self.auth.git_user(s), wait=False)
                 if self.mirror.last_fetch != before:
                     self.auth.reconcile()  # people taken out of the users file lose access now
             except Exception as e:  # unreachable upstream: show what was fetched last

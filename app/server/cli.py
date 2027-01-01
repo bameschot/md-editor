@@ -285,7 +285,8 @@ def admin(cfg, args) -> int:
                 print(f"{account}\t{folder_size(os.path.join(users, account)) / (1 << 20):.1f} MB\t(of {limit})")
     elif args.cmd == "sessions":
         for s in app.sessions.all():
-            print(f"{s.id[:16]}\t{s.account}\t{s.role}\t{s.info.get('login', '')}\tcreated {s.created}\tseen {s.seen}")
+            via = "\tvia host" if s.grant else "\tvia token" if cfg.token_host else ""
+            print(f"{s.id[:16]}\t{s.account}\t{s.role}\t{s.info.get('login', '')}\tcreated {s.created}\tseen {s.seen}{via}")
     elif args.cmd == "end-session":
         matches = [s for s in app.sessions.all() if s.id.startswith(args.id)] if len(args.id) >= 8 else []
         if len(matches) != 1:
@@ -334,7 +335,7 @@ def describe(cfg) -> list[str]:
     if cfg.kind == "hosted":
         repo = f"server-hosted, in {cfg.hosted_repo}; {'open registration (anyone who reaches the server)' if cfg.open_registration else 'registration with invite codes'}"
     else:
-        repo = f"{cfg.kind} {cfg.upstream_url}; logins with tokens checked at {cfg.api_url}"
+        repo = f"{cfg.kind} {cfg.upstream_url}; logins are checked at {cfg.api_url}"
         rules = ([f"that expire within {cfg.token_max_days} days"] if cfg.token_max_days else []) + ([] if cfg.classic_tokens else ["that are fine-grained"])
         if rules and "token" in cfg.login_methods:
             repo += f", only tokens {' and '.join(rules)}"
@@ -350,6 +351,8 @@ def describe(cfg) -> list[str]:
         provider = provider_for(cfg)
         logins = [f"people log in with {provider.label}" + (" or a token" if "token" in cfg.login_methods else ", not with tokens") +
                   f"; the registration there needs the redirect address {', '.join(u + 'login/callback' for u in public_urls(cfg, cfg.port))}"]
+        if public_urls(cfg, cfg.port) != public_urls(cfg, 443):
+            logins[0] += f" (without :{cfg.port} if people open the server without it, as when port 443 is passed on to it)"
         if w := secret_ends(cfg):
             logins.append(w)
     return served + [

@@ -57,6 +57,12 @@ Run them in `/srv/docs-editor/app-src`. With Docker: `docker compose run --rm do
 | `too many attempts; wait a minute` | wait. If many people share one address, such as an office, raise [`login_limit`](../reference/configuration.md#server). If it happens to everyone at once behind a proxy, the server sees all people as one address: check `X-Forwarded-For` in the proxy |
 | the login page again and again | cookies are blocked, or two editors share one host name on different ports: give each [its own name](setting-up.md#several-repositories) |
 
+## Everybody who logged in at the host is thrown out, or can't publish
+
+When it happens to many people within a few hours, look into the log for `refuses this server's own registration`. The client secret has ended, was deleted at the host, or `client_id` was changed: [put it right](login-at-the-host.md#before-the-client-secret-ends), and people go on, or log in once more. Nothing they typed is lost.
+
+When it is one person, the host no longer renews their login: they were disabled, changed their password where the company ends logins then, or revoked the app. They log in again.
+
 ## Saving or publishing doesn't work
 
 | What happens | Do |
@@ -67,6 +73,8 @@ Run them in `/srv/docs-editor/app-src`. With Docker: `docker compose run --rm do
 | The person's disk room is full | [quota](day-to-day.md#someones-disk-room-is-full) |
 | `many people are publishing right now` | try again in a moment |
 | `the host could not merge the pull request` | the message has the host's reason. Often squash merging isn't allowed, or a review or check is missing |
+| `your login was just renewed: try again` | press **Publish** once more |
+| `a permission is missing` | [the app's permissions](login-at-the-host.md) at the host, or the token's: reading and writing code, and pull requests |
 | `log in again to publish` | the token has expired: they log in with a new one, and the draft is still there |
 
 ## The git host can't be reached
@@ -89,6 +97,7 @@ While the host is away, people go on writing. Drafts are pushed and publishing w
 | the server doesn't answer | `systemctl status docs-editor` (or `docker compose ps`), then its log |
 | the disk is nearly full | look for old backups, a `before-restore-…` folder in the data folder, and logs. **Never delete anything else in the data folder by hand**, above all not in `mirror.git`: everyone's working copy depends on it |
 | the certificate expires | the renewal failed: run it by hand and read what it says. With certbot: `sudo certbot renew` |
+| the client secret for logins ends, or its file can't be read | [put a new one there](login-at-the-host.md#before-the-client-secret-ends) before it does: after that, nobody can log in |
 | the last backup is too old, or there is none | run the backup command from cron by hand, without `--quiet` |
 
 ## Asking for help

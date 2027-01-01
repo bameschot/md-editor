@@ -90,8 +90,9 @@ class Auth:
         self._marked = object()  # another one after every registration
         self._reconciled = None  # (_marked, the marks folder's time, main's commit) as reconcile() last found everyone in order
         self._live: dict[str, Live] = {}  # account -> its token: memory only (N3)
-        self._checked = {}  # account -> when a viewer's token was last checked with the host
+        self._checked = {}  # viewer's account, or session for a login at the host -> when its token was last checked there
         self.on_purge = lambda account: None  # set by the app: forget the account's git state
+        self.on_over = lambda account: None  # set by the app: tell the account's pages that the host ended a login
         self.on_drop = lambda account: None  # set by the crew: the worker that has the account's token drops it
         self.copy_lock = None  # set by the app: account -> the lock of its working copy
         mirror.has_editors = lambda: bool(self.registered_accounts())
@@ -232,15 +233,17 @@ class Auth:
         return self._start(account, "editor", {"host": ident.host, "login": ident.login, "name": name, "email": email}, login, check.warnings)
 
     def _start(self, account, role, info, login, warnings) -> Started:
-        with self._lock:
-            self._checked[account] = util.now()  # the host was just asked
         if isinstance(login, Grant):  # its own record, and nobody else's business: the other sessions go on
             uk = secrets.token_bytes(PAD)
             with self._records:
                 cookie, session = self.sessions.create(account, role, info, self.grants.share(uk), grant=True)
                 self.grants.write(session.id, uk, login.to_text())
+            with self._lock:
+                self._checked[session.id] = util.now()  # the host was just asked
             return Started(cookie, session, warnings)
         token = login
+        with self._lock:
+            self._checked[account] = util.now()
         with self._records:
             uk, changed = self.tokens.put(account, token)
             if changed:
@@ -268,15 +271,28 @@ class Auth:
     def keep(self, session) -> bool:
         """Called on every request of an editor session, and by its open event stream: keeps the
         rebuilt token in memory for LIVE_FOR seconds, so background fetches and backup pushes can
-        use it. It is never written anywhere. False: the host ended the login, and the session with it."""
+        use it. It is never written anywhere. Nobody waits for the host here: a login's tokens are
+        renewed beside the request. False: the login is over, and the session with it."""
         if not self.cfg.token_host or session.role != "editor":
             return True
-        token = self.token_for(session)
+        token = self.token_now(session)
         if token:
-            live = Live(token, self.git_user(session), util.now() + LIVE_FOR, *((session.id, xor(session.s, session.p)) if session.grant else ()))
+            sid, uk = (session.id, xor(session.s, session.p)) if session.grant else ("", b"")
             with self._lock:
-                self._live[session.account] = live
+                self._live[session.account] = Live(token, self.git_user(session), util.now() + LIVE_FOR, sid, uk)
         return token is not None or not session.grant
+
+    def token_now(self, session) -> str | None:
+        """token_for, without ever waiting for the host: the token may have ended, and is being renewed."""
+        if not session.grant or not session.s or not session.p:
+            return self.token_for(session)
+        sid, uk = session.id, xor(session.s, session.p)
+        g = self._grant(sid, uk)
+        if not g or not g.lasts(0) and not self._renewable(g):
+            return self._access(session.account, sid, uk)  # which ends it, without the host
+        if not g.lasts(RENEW_BEFORE) and self._renewable(g) and not self._failed_just_now(sid) and not self._lock_of(sid).lock.locked():
+            threading.Thread(target=self._access, args=(session.account, sid, uk), name="renew", daemon=True).start()
+        return g.access
 
     def live_token(self, account: str) -> tuple[str, str] | None:
         """(token, git user name) while the account is active, else None (and the copy is wiped)."""
@@ -306,8 +322,9 @@ class Auth:
             if t - self._swept < SWEEP_EVERY:
                 return
             self._swept, lives = t, dict(self._live)
-            for sid in [sid for sid, at in self._failed.items() if t - at > RENEW_AGAIN]:
-                del self._failed[sid]
+            for times, over in ((self._failed, RENEW_AGAIN), (self._checked, self.cfg.fetch_interval)):
+                for k in [k for k, at in times.items() if t - at > over]:
+                    del times[k]
         for a, live in lives.items():
             if not (self.grants.stored(live.session) if live.session else self.tokens.stored(a)):
                 self.drop_token(a, live.session)
@@ -336,30 +353,28 @@ class Auth:
         """The access token of a login at the host, renewed when its end is near, or because the host
         refused it (`bad`). None: the login is over, and its session was ended. Raises HostError only
         with `bad`: then there is no token that works."""
-        def read() -> Grant | None:
-            text = self.grants.read(sid, uk)
-            return Grant.from_text(text) if text else None
-
         def good(g: Grant, room: int) -> bool:
-            return g.access != bad and (g.expires is None or g.expires - util.now() > room)
+            return g.access != bad and g.lasts(room)
 
-        g = read()
+        g = self._grant(sid, uk)
         if g and good(g, RENEW_BEFORE):
             return g.access
-        with self._lock:
-            one = self._renewing.setdefault(sid, Lock())
-        # While one request renews, the others go on with the token there is, as long as it works.
+        one = self._lock_of(sid)
+        # While one renews, the others go on with the token there is, as long as it works.
         if not one.lock.acquire(blocking=not g or not good(g, 30)):
             return g.access
         try:
-            g = read()
+            g = self._grant(sid, uk)
             if not g:
-                return self._over(account, sid, "its tokens are gone")
+                if self.sessions.get(sid):
+                    return self._over(account, sid, "its tokens can't be read")
+                self.drop_token(account, sid)  # ended meanwhile, by a logout or an administrator
+                return None
             if good(g, RENEW_BEFORE):  # another request did it
                 return g.access
-            if not g.refresh or not self.provider:  # it can't be renewed: good until its end
+            if not self._renewable(g):  # good until its end
                 return g.access if good(g, 0) else self._over(account, sid, "it can't be renewed")
-            if util.now() - self._failed.get(sid, 0) < RENEW_AGAIN:
+            if self._failed_just_now(sid):
                 if bad:
                     raise HostError(f"{self.provider.label} could not be reached to renew the login")
                 return g.access
@@ -374,16 +389,32 @@ class Auth:
                     raise
                 return g.access
             with self._records:
-                if self.sessions.get(sid):  # else ended meanwhile: nothing may be left of it
-                    self.grants.write(sid, uk, new.to_text())
+                if not self.sessions.get(sid):  # ended meanwhile: nothing may be left of it
+                    return None
+                self.grants.write(sid, uk, new.to_text())
             return new.access
         finally:
             one.lock.release()
+
+    def _grant(self, sid: str, uk: bytes) -> Grant | None:
+        text = self.grants.read(sid, uk)
+        return Grant.from_text(text) if text else None
+
+    def _lock_of(self, sid: str) -> Lock:
+        with self._lock:
+            return self._renewing.setdefault(sid, Lock())
+
+    def _renewable(self, g: Grant) -> bool:
+        return bool(g.refresh and self.provider)
+
+    def _failed_just_now(self, sid: str) -> bool:
+        return util.now() - self._failed.get(sid, 0) < RENEW_AGAIN
 
     def _over(self, account: str, sid: str, why: str) -> None:
         audit.warning("a login at the host is over, %s: %s logged out", why, account)
         self._end(sid)
         self.drop_token(account, sid)
+        self.on_over(account)
 
     def _end(self, sid: str) -> None:
         """End one session, with the tokens it has to itself."""
@@ -396,6 +427,10 @@ class Auth:
         is none, and the sessions that used it were ended. Raises HostError when the host can't be asked.
         `session`: whose token it is, if not the one in memory."""
         if not isinstance(token, Bearer):
+            with self._lock:
+                live = self._live.get(account)
+            if live and not live.session and live.token != token:  # a new one was pasted meanwhile
+                return live.token
             self.revoke(account, "the host no longer accepts the token", pasted=True)
             return None
         if session:
@@ -430,16 +465,16 @@ class Auth:
 
     def viewer_allowed(self, session) -> bool:
         """Viewers have no background fetch to check their access, so a request asks the host
-        again, at most once per fetch interval per account. False: the host refused the token,
+        again, at most once per fetch interval for each token. False: the host refused the token,
         or the account no longer has access, and its sessions have ended. A host that can't be
         reached changes nothing (that is not a refusal)."""
         if not self.adapter or session.role != "viewer":
             return True
         with self._lock:
-            t = util.now()
-            if t - self._checked.get(session.account, 0) < self.cfg.fetch_interval:
+            t, whose = util.now(), session.id if session.grant else session.account
+            if t - self._checked.get(whose, 0) < self.cfg.fetch_interval:
                 return True
-            self._checked[session.account] = t
+            self._checked[whose] = t
         token = self.token_for(session)
         if not token:  # the stored token is gone or newer than this session
             self._end(session.id)
@@ -619,13 +654,16 @@ class Auth:
 
     def _tell_host(self, session, everywhere: bool) -> None:
         """Have the host forget the login, without waiting for it: what is stored here is deleted anyway."""
-        text = self.grants.read(session.id, xor(session.s, session.p))
-        if not text:
+        grant = self._grant(session.id, xor(session.s, session.p))
+        if not grant:
             return
 
-        def tell(grant=Grant.from_text(text)):
+        def tell():
             try:
-                self.provider.revoke(grant, everywhere)
+                g = grant if grant.lasts(0) or not grant.refresh else self.provider.renew(grant)  # it takes a token that works
+                self.provider.revoke(g, everywhere)
+            except Refused:
+                pass  # forgotten already
             except HostError as e:
                 log.warning("the host was not told of a logout: %s", e)
 
@@ -635,6 +673,7 @@ class Auth:
         """Somebody logged in (`new`) in a browser that still had a session (`old`): that one is over."""
         if old.account == new.account:
             self._end(old.id)
+            self.forget_unused(old.account)  # a pasted token it was the last one to use
         else:
             self.logout(old)
 

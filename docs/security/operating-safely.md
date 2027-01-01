@@ -264,6 +264,7 @@ python3.14 -m unittest discover -s app/tests -t .
 
 - [ ] It runs as its own user, not root; `data_dir` and the TLS key are readable by that user only.
 - [ ] On a git host: [the server key](token-store.md#the-server-key) is outside the data folder (`key_file`).
+- [ ] If people [log in at the host](../operations/login-at-the-host.md): the client secret is readable by the server's user only, `client_secret_expires` is set, and the app at the host reaches the one repository and nothing more.
 - [ ] `public_hosts` lists exactly the names people use.
 - [ ] `open_registration` is off, unless everyone who can reach the server may edit.
 - [ ] Only the HTTPS port is reachable from outside (behind a proxy: only the proxy reaches the server).

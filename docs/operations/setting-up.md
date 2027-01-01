@@ -454,6 +454,7 @@ spec:
 - **The ingress** needs what [any proxy](https-and-networks.md#any-other-proxy) needs. With ingress-nginx, these annotations: `nginx.ingress.kubernetes.io/proxy-body-size: 25m`, `proxy-read-timeout: "3600"` and `proxy-buffering: "off"` (with the same beginning).
 - **A network policy** that lets only the ingress reach the pod is a good second lock.
 - **Admin commands:** `kubectl exec deploy/docs-editor -- python -m app admin -c /config/docs-editor.toml invite`
+- **Logging in at the git host:** [its secret's file](login-at-the-host.md#the-secrets-file) comes from a Kubernetes Secret.
 - **A changed configuration** needs a new start: `kubectl rollout restart deploy/docs-editor`.
 - **Backups:** mount a second volume at `/backups`, writable for group 10001, and run `admin backup /backups --keep 14 --quiet` every night with `kubectl exec` from a scheduler you have. A snapshot of the data volume works too, because it holds everything as it was at one moment, but keep it as private as the server.
 

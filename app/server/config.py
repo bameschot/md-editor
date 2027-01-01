@@ -277,7 +277,7 @@ def _check_login(cfg: Config, login_set: bool) -> None:
             raise ConfigError("[login] is for a repository on a git host; with kind = \"hosted\" people log in with access keys and secrets")
         return
     methods = cfg.login_methods
-    if not methods or len(set(methods)) != len(methods) or not set(methods) <= {"oauth", "token"}:
+    if sorted(map(str, methods)) not in (["oauth"], ["token"], ["oauth", "token"]):
         raise ConfigError('login.methods must be ["oauth", "token"], or one of them')
     if "oauth" not in methods:
         if cfg.client_id or cfg.client_secret_file or cfg.tenant:

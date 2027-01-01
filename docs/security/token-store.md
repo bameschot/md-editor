@@ -70,7 +70,7 @@ flowchart LR
 
 Somebody who [logs in at the host](accounts-and-login.md#logging-in-at-the-host) brings no token that outlives the session, so each of these sessions has a record to itself, `data/secrets/grants/<sha256(session id)>.json`. It is made exactly as above, with the session's id in the place of the account's, and holds two tokens: the access token, and the refresh token that gets the next pair.
 
-- **Renewal** writes the record again under the same `UK` with a new salt, so a new mask. It happens when the access token has less than five minutes left, or when the host refuses it. One request does it; the others go on with the old token meanwhile. So the background work of an open editor goes on for as long as the session does, and no longer.
+- **Renewal** writes the record again under the same `UK` with a new salt, so a new mask. It happens beside your requests, when the access token has less than five minutes left or the host refuses it, and once for all of a session's pages. Saving never waits for it. The background work of an open editor goes on for as long as the session does, and no longer.
 - **The record goes with its session**, however that ends, and no other session can open it.
 - **The client secret** is in a file you name, and is never copied, logged or sent anywhere but to the host.
 - A copy of the data folder gives what it gives with pasted tokens: nothing, without a cookie. And what an old copy and an old cookie could give has usually ended: refresh tokens work once (GitHub, GitLab), and the editor has used them since.

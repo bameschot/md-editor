@@ -128,6 +128,7 @@ SystemMaxUse=1G
 - the server doesn't answer, or says that it isn't well;
 - less than 10% of the disk is left, for the data or for the backups;
 - the certificate expires within 14 days;
+- the client secret for [logins at the git host](../operations/login-at-the-host.md#before-the-client-secret-ends) ends within 30 days, or can't be read;
 - the last backup is more than 26 hours old, or there is none (with `--backups`).
 
 It ends with exit code 1 if there is anything. Try it by hand first; it should say `all is well`. Then let it run every hour, with one more line in `/etc/cron.d/docs-editor`:

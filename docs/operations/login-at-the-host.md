@@ -6,7 +6,7 @@ tags: [operations, security]
 
 Instead of making and pasting a token, people can press **Log in with GitHub** (or Microsoft, GitLab, Gitea / Forgejo). They sign in at the host itself, with whatever it asks for: a password, a second factor, or the company's single sign-on. The docs editor never sees any of that. It gets a token for that one login, and renews it by itself.
 
-You set this up once: register the docs editor at the host, which gives you a client id and a client secret, and put both into the configuration.
+You set this up once: register the docs editor at the host, which gives you a client id and a client secret, and put both into the configuration. How to keep it running is [further down](#managing-it).
 
 | Host | What you register | Who can |
 |---|---|---|
@@ -17,35 +17,68 @@ You set this up once: register the docs editor at the host, which gives you a cl
 
 Azure DevOps **Server** (on your own machines) has no Entra ID. People log in with [tokens](../git/hosts.md#tokens-each-host-needs) there.
 
-## The configuration
+## The steps
+
+1. Run `check-config`, or look below, for the **redirect address** to register.
+2. **Register** the docs editor at your host: [GitHub](#github), [Azure DevOps](#azure-devops-with-single-sign-on), [GitLab](#gitlab), or [Gitea and Forgejo](#gitea-and-forgejo). You get a client id and a client secret.
+3. Put [the secret into a file](#the-secrets-file), and add [the settings](#the-settings).
+4. `check-config` again, then restart the server.
+5. Press the button yourself, and [try what matters](#try-it-before-you-announce-it). Tokens go on working meanwhile.
+6. Tell people. When everybody uses the button, [turn tokens off](#take-no-tokens-any-more), if you like.
+
+### The redirect address
+
+It is where the host sends people back to: the address they open, followed by `/login/callback`, for example `https://docs.example.com/login/callback`. It has to match letter for letter.
+
+- With several names in `public_hosts`, register each one.
+- Use the port people see in their address bar, if any. When port 443 is passed on to the server's own 8443 (Docker, a firewall, a proxy), the address has no port.
+- Register each docs editor server by itself, with a secret of its own. Then "Log out on all devices" in one doesn't reach the others, and one leaked secret is one server's.
+
+### The secret's file
+
+On Linux, in a folder of its own beside the server key, readable by the server's user only:
+
+```sh
+sudo install -d -m 755 /etc/docs-editor
+sudo install -m 400 -o docs-editor /dev/stdin /etc/docs-editor/client-secret   # paste it, Enter, Ctrl-D
+```
+
+The secret is never in the configuration itself, in the log, in the data folder or in a backup of it.
+
+**Docker:** put it into `client-secret` beside `compose.yaml` (`sudo chown 10001 client-secret && sudo chmod 400 client-secret`), take the `#` off its line under `volumes:`, and set `client_secret_file = "/config/client-secret"`.
+
+**Kubernetes:** keep it in a Secret, mounted next to the configuration:
+
+```yaml
+# kubectl create secret generic docs-editor-login --from-file=client-secret
+          volumeMounts:
+            - {name: login, mountPath: /login, readOnly: true}
+      volumes:
+        - name: login
+          secret: {secretName: docs-editor-login, defaultMode: 0440}   # with client_secret_file = "/login/client-secret"
+```
+
+The server then says at each start that others can read the file: that is group 10001, the pod's own.
+
+### The settings
 
 ```toml
 [login]
 client_id = "Iv23liExample"
 client_secret_file = "/etc/docs-editor/client-secret"
-# client_secret_expires = "2028-12-31"   # the server warns you from 30 days before
+client_secret_expires = "2028-12-31"     # if the host gives it an end
 # tenant = "contoso.onmicrosoft.com"     # Azure DevOps only: your tenant's id or domain
 # methods = ["oauth"]                    # no tokens any more: the button only
 ```
 
-- **The secret** goes into a file of its own, readable by the server's user only. The server reads it each time it is needed, so a new secret counts at once:
+[Configuration](../reference/configuration.md#login) has each of them. Check them as the server's user, who has to be able to read the secret, and restart:
 
-  ```sh
-  sudo install -d -m 755 /etc/docs-editor
-  sudo install -m 400 -o docs-editor /dev/stdin /etc/docs-editor/client-secret   # paste it, Enter, Ctrl-D
-  ```
+```sh
+sudo -u docs-editor python3.14 -m app check-config -c /srv/docs-editor/docs-editor.toml
+sudo systemctl restart docs-editor
+```
 
-- **The redirect address** is where the host sends people back to: `https://docs.example.com/login/callback`, with the name from `public_hosts`. With several names, register each one. `check-config` prints them:
-
-  ```sh
-  sudo -u docs-editor python3.14 -m app check-config -c /srv/docs-editor/docs-editor.toml
-  ```
-
-- **Tokens go on working** beside the button unless you set `methods = ["oauth"]`. Try the button first, then decide. Somebody logged in with a token stays logged in until that session ends, after `session_max_days` at most, or at once with `admin end-sessions`.
-
-Somebody who used a token before finds all their work again: the account is the one the host knows, however they log in.
-
-In a container, mount the file as `/config/client-secret`, readable by user 10001, as `compose.yaml` shows.
+`check-config` can't tell whether the host knows this id and secret: only logging in does. Nobody is logged out by the restart. Somebody who used a token before finds all their work again with the button: the account is the one the host knows, however they log in.
 
 ## GitHub
 
@@ -94,24 +127,9 @@ client_secret_file = "/etc/docs-editor/client-secret"
 client_secret_expires = "2028-12-31"
 ```
 
-Set `client_secret_expires`: when the secret ends, nobody can log in, and logins can't be renewed. The server warns in its log from 30 days before, at the start and once a day.
+Do set `client_secret_expires`: [this is why](#before-the-client-secret-ends).
 
 The server must be able to reach `login.microsoftonline.com`, besides `dev.azure.com` and `app.vssps.visualstudio.com`.
-
-### Try it before you announce it
-
-The docs editor's tests run against a simulated Microsoft. These are the things only your own tenant can show, in this order:
-
-1. **Log in** as somebody who may push. The page names them, and they are an editor.
-2. **The same person with a token** of theirs, if you allow both: they find the same account and the same drafts.
-3. **Somebody who may only read** becomes a viewer, and somebody without access is turned away.
-4. **Save a page and wait two minutes.** Their `docs/…` branch appears in Azure DevOps: `git push` works with the login.
-5. **Publish.** A pull request is opened and completed in their name, or your branch policy's reason is shown.
-6. **Leave the editor open for two hours,** then save and publish once more. The first token has ended by then, so the login was renewed.
-7. **Publish after `publish_login_hours`** (set it to `1` for the trial): a Microsoft window asks for the password or second factor again, and the page underneath keeps what you typed.
-8. **Disable a test account** in Entra ID. Its session ends at the next renewal or fetch.
-
-If step 1 says that the repository's host doesn't accept the login, or that Azure DevOps doesn't let the app ask whether you may push, the permissions are missing something: try `user_impersonation` in step 3 above.
 
 ## GitLab
 
@@ -119,12 +137,97 @@ In the group's **Settings → Applications** (or your own, under **Preferences �
 
 ## Gitea and Forgejo
 
-In the organisation's **Settings → Applications** (or your own), create an **OAuth2 application** with the redirect address and **Confidential client** on. Forgejo, and older versions of Gitea, give such a login all of the person's rights, whatever is asked for. If that is too much, have people use [tokens with the two rights](../git/hosts.md#tokens-each-host-needs) instead: `methods = ["token"]`.
+In the organisation's **Settings → Applications** (or your own), create an **OAuth2 application** with the redirect address and **Confidential client** on. Forgejo, and older versions of Gitea, give such a login all of the person's rights, whatever is asked for. If that is too much, have people use [tokens with the two rights](../git/hosts.md#tokens-each-host-needs) instead, and leave `[login]` out.
 
-## Someone leaves, or a secret leaks
+## Try it before you announce it
 
-- **Access taken away at the host** ends their sessions at the next check, as with a token.
-- **The client secret leaked:** make a new one at the host, put it into the file, and delete the old one at the host. Nobody is logged out. The secret alone opens no account: it also takes a person's login.
-- **All logins at once:** `admin end-sessions` for each account here; at the host, revoke the app's user tokens (GitHub) or the person's sessions (Entra ID).
+These are the things only your own host can show. With Microsoft Entra ID, go through all of them: the docs editor's tests run against a simulated one.
+
+1. **Log in** as somebody who may push. They are an editor, under their own name.
+2. **The same person with a token** of theirs, if you allow both: they find the same account and the same drafts.
+3. **Somebody who may only read** becomes a viewer, and somebody without access is turned away.
+4. **Save a page, commit, and wait two minutes.** Their `docs/…` branch appears on the host: `git push` works with the login.
+5. **Publish.** A pull request is opened and merged in their name, or the reason of your branch's rules is shown.
+6. **Leave the editor open until the first token has ended** (an hour and a half with Microsoft, an hour with Gitea, two hours with GitLab, eight hours with GitHub), then save and publish once more. The login was renewed by then.
+7. **Publish with an old login:** set `publish_login_hours = 1` for the trial, and wait an hour. A window opens for the login, and the page underneath keeps what you typed. Microsoft asks for the password or second factor again.
+8. **Disable a test account** at the host. Its session ends when its token is next renewed, or at the next fetch.
+
+If Azure DevOps lets somebody in and then says that it doesn't accept the login, or doesn't let the app ask whether they may push, a permission is missing: add `user_impersonation` in step 3 of its setup.
+
+## Managing it
+
+In this part, `admin` stands for the command [on your kind of server](day-to-day.md).
+
+### Before the client secret ends
+
+Microsoft's secrets always have an end, two years at most; the others' may have none. When it comes, nobody can log in with the button, and nobody's login can be renewed: within hours, everybody is cut off from the host. (What they type is still saved.) So set `client_secret_expires`. From 30 days before, these tell you:
+
+- `admin check`, and with it [the message you get](../security/backups-and-alerts.md#6-a-message-when-something-is-wrong);
+- [the dashboard](../reference/dashboard.md);
+- the log, at each start and once a day, and `check-config`.
+
+To replace it, without anybody noticing:
+
+1. Make a second secret at the host. The old one still works.
+2. Write it into the file, as [above](#the-secrets-file). It counts at once, without a restart. In Docker, write into the same file rather than replace it (`sudo tee client-secret`), or restart the container.
+3. Log in once, to see that it works.
+4. Delete the old one at the host.
+5. Put the new end into `client_secret_expires`, and restart at a quiet moment.
+
+Do the same at once when the secret may have leaked. By itself it opens no account: it takes a person's login as well.
+
+### Who is logged in, and how
+
+`admin sessions` lists every login; the last column says `via host` or `via token`. `admin end-session <id>` ends one, `admin end-sessions <account>` all of one person's. The tokens the server had for them are deleted with them.
+
+| You want | Do |
+|---|---|
+| One person out, now | take their access away at the host, then `admin end-sessions <account>` |
+| One lost laptop out | the person uses **Log out on all devices**; or `admin end-sessions <account>` |
+| Everybody out | replace [the server key](../security/token-store.md#the-server-key) |
+| The host to forget the logins too | GitHub: in the app's settings, revoke all user tokens; one person: their **Settings → Applications → Authorized GitHub Apps**. Entra ID: the user's **Revoke sessions**. GitLab, Gitea: the person's **Applications** page |
+
+Ended by an administrator, a login's tokens are deleted here, but the host isn't told, because only the person's own browser can open them. They are of no use to anybody then. Logging out in the editor does tell GitHub and GitLab.
+
+### Take no tokens any more
+
+Set `methods = ["oauth"]` and restart. Sessions that began with a token go on until they end by themselves, after `session_max_days` at most. To end them now:
+
+```sh
+cd /srv/docs-editor/app-src
+admin() { sudo -u docs-editor python3.14 -m app admin -c /srv/docs-editor/docs-editor.toml "$@"; }
+admin sessions | grep "via token$" | cut -f1 | while read -r id; do admin end-session "$id" </dev/null; done
+```
+
+`admin remove-user` and `admin users` still take a token in `DE_ADMIN_TOKEN`: that is for you, not for a login.
+
+### Going back to tokens
+
+Take `[login]` out and restart. Logins at the host go on until their token ends, some hours at most; then people log in with a token. Nothing of their work is touched.
+
+### Another registration, another host
+
+With a new `client_id`, logins from before can't be renewed: everybody logs in once more within hours. For another repository or host, follow [Changing where the repository lives](day-to-day.md#changing-where-the-repository-lives), and register there anew.
+
+### What the log says
+
+All of it is in the security part of the log (`docs-editor.audit`), except the two marked. None of it holds a token, a code or a secret.
+
+| Line | Means |
+|---|---|
+| `login at GitHub: github-1234567 (editor) from 203.0.113.9` | somebody logged in |
+| `login at GitHub refused (403) from …` | the host knows them, but they have no access |
+| `login at GitHub refused by the host (access_denied) from …` | they pressed Cancel, or the host has a rule against it |
+| `a login at the host is over, GitHub doesn't renew it …` | disabled, revoked, or unused for months: that session ended |
+| `… could not be renewed: could not reach the host` (`docs-editor`) | tried again after half a minute; work goes on |
+| `… refuses this server's own registration` (`docs-editor`, error) | client id, secret or redirect address are wrong: **nobody can log in until you mend it.** Said every five minutes at most |
+
+A reverse proxy's log does show the address `/login/callback?code=…`. The code in it has been used by then, and is worth nothing without the secret and the browser that began.
+
+### Backups, moving, shutting down
+
+- [Backups](../security/backups-and-alerts.md) hold no logins, no tokens and no client secret. After putting one back, people log in once more. Keep the secret where you keep the server key, or make a new one at the host.
+- On another machine, copy the secret's file too. With another address, register the new redirect address first, and remove the old one afterwards.
+- When you shut the server down, delete its registration at the host. That ends everything it was ever given.
 
 [When something is wrong](troubleshooting.md#they-cant-log-in) lists what the login page may say. How the logins are kept is in [How tokens are kept](../security/token-store.md#logins-at-the-host).

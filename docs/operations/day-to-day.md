@@ -20,6 +20,7 @@ In this page, `admin` stands for:
 |---|---|
 | Every night, by itself | a backup |
 | Every hour, by itself | `admin check`, which sends a message if something needs attention |
+| Before [the client secret](login-at-the-host.md#before-the-client-secret-ends) ends, if people log in at the host | make a new one: you are told 30 days ahead |
 | When a message comes | [When something is wrong](troubleshooting.md) |
 | Every month | [update](#updating) the editor, Python, git and the system; look at [the dashboard](../reference/dashboard.md) and `admin usage` |
 | Every month, the writers | go through [Documentation health](../using/reading-the-site.md#documentation-health) for pages due for a review and broken links |
@@ -60,9 +61,9 @@ Check a changed configuration before the restart: `python3.14 -m app check-confi
 
 ### Someone can't log in any more
 
-- **Git host:** they make a new token and log in with it. Their work is still there.
+- **Git host:** they log in there again, or make a new token and log in with it. Their work is still there. If nobody can, see [When something is wrong](troubleshooting.md#they-cant-log-in).
 - **Kept by the server:** a lost access key or secret can't be shown again, and there is no reset. Let them publish or copy their work out if they are still logged in on another device. Then `admin remove-user`, and `admin invite` for a new start: what they hadn't published is deleted.
-- **A lost laptop:** `admin sessions` and `admin end-sessions <account>`, and on a git host they revoke the token there.
+- **A lost laptop:** `admin sessions` and `admin end-sessions <account>`, and on a git host they revoke a token they pasted there. [A login at the host](login-at-the-host.md#who-is-logged-in-and-how) is over with its session.
 
 ### Someone's disk room is full
 
@@ -114,6 +115,8 @@ Stop the server, `git checkout <the version you noted>` in `app-src` (with Docke
 
 To return to the newest version later: `git checkout main && git pull`.
 
+A version that doesn't know a setting refuses to start with it. Before you go back to one from before [logging in at the host](login-at-the-host.md), take `[login]` out of the configuration; whoever logged in that way logs in with a token.
+
 ## Growing
 
 Signs that the server is getting too small: saving takes more than a second, the dashboard shows a core that is always busy, or memory near its limit.
@@ -129,14 +132,14 @@ A bigger machine is the way to grow. A second server on the same data isn't poss
 1. Set up the new machine up to and including the configuration and the certificate, but don't start it.
 2. In the DNS, lower the lifetime of the name's record to 5 minutes, a day ahead.
 3. Stop the old server, and make a backup with `admin backup`. With Docker: `docker compose down`, then `docker compose run --rm docs-editor admin -c /config/docs-editor.toml backup /backups`.
-4. Copy the backup over, and put it back with `admin restore <file>`: see [Put a backup back](../security/backups-and-alerts.md#put-a-backup-back). The paths may be different on the new machine.
+4. Copy the backup over, and put it back with `admin restore <file>`: see [Put a backup back](../security/backups-and-alerts.md#put-a-backup-back). The paths may be different on the new machine. Files outside the data folder aren't in it: bring [the client secret](login-at-the-host.md#the-secrets-file) yourself, if you have one.
 5. Start the new server, and point the name to it.
 6. Everyone logs in again. What they typed during the move is still in their browser and is sent then.
 7. Set up the nightly backup and the check on the new machine. Keep the old one switched off for some weeks, then erase its disk: it holds sessions and stored tokens.
 
 The same steps take you from Linux to Docker or back: a backup fits both.
 
-**A new host name:** put both names in `public_hosts` for a while, with a certificate for both. People log in again under the new name. Changes that a browser kept under the old name don't move, so let everyone finish and publish first.
+**A new host name:** put both names in `public_hosts` for a while, with a certificate for both. If people log in at the git host, register [the new redirect address](login-at-the-host.md#the-redirect-address) there first. People log in again under the new name. Changes that a browser kept under the old name don't move, so let everyone finish and publish first.
 
 ## Changing where the repository lives
 
@@ -179,7 +182,7 @@ Follow [Moving to another machine](#moving-to-another-machine) from step 1, with
 ### Someone may have broken in
 
 1. **Disconnect** the machine from the network, but keep its disk: it shows what happened.
-2. **On a git host, everybody revokes their token there.** That is the step that matters most, because someone who controlled the running server could read the tokens of people who were working.
+2. **On a git host, everybody revokes their token there.** If people log in at the host: revoke [all logins of the app](login-at-the-host.md#who-is-logged-in-and-how), and its client secret. That is the step that matters most, because someone who controlled the running server could read the tokens of people who were working.
 3. **Set up a new machine** with a backup from before the break-in. Don't repair the old one.
 4. Get a **new certificate and key**, and have the old one revoked.
 5. On a server-hosted repository, **remove everyone who seems wrong** in `admin users`. Access keys are stored only as hashes, but let people with a secret they use elsewhere change it there.
@@ -196,5 +199,5 @@ Nothing is lost: every version is in git. Open the page's [history](../git/histo
 1. Everyone publishes, or exports what they want to keep.
 2. Server-hosted: take the repository with you with `git clone --mirror data/repos/docs.git`, run as the server's user. It is ordinary git, and any host accepts it.
 3. Stop the server and switch off its cron lines, monitoring and DNS name.
-4. On a git host, people revoke the tokens they made for it.
+4. On a git host, people revoke the tokens they made for it, and you delete [the server's registration](login-at-the-host.md) there.
 5. Erase the data folder **and the backups**: they hold names, email addresses and unpublished pages.
