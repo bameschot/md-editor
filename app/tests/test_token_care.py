@@ -1,16 +1,20 @@
 """What becomes of host tokens: none is kept longer than somebody has a session for it, on disk or in
 memory, and a session ends when it is replaced (docs/security/token-store.md)."""
 
+import base64
 import contextlib
 import io
 import os
+import subprocess
+import threading
 import time
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
 
 from app.server import cli, util
 from app.server.auth import LIVE_FOR, PENDING_TTL
-from app.server.tokenstore import TokenError
+from app.server.tokenstore import MAX_TOKEN, TokenError
 from app.tests.support import Running, bare_repo_with_users, make_config, tempdir
 from app.tests.test_server import fake_github
 
@@ -296,6 +300,71 @@ class LoginBeforePublishingTest(TokenCareTest):
                 finally:
                     run.app.gitsvc.stop()
                     self.app = app
+
+
+class LongTokenTest(TokenCareTest):
+    """Tokens as long as OAuth access tokens get (JWTs of some thousand characters)."""
+
+    LONG = "eyJ0eXAiOiJKV1Qi." + "Zm9vYmFyYmF6cXV4" * 180 + ".c2ln"
+    LONGEST = LONG + "x" * (MAX_TOKEN - len(LONG))
+    PEOPLE = {**TokenCareTest.PEOPLE, LONG: (1, "ann", "editor"), LONGEST: (1, "ann", "editor")}
+
+    def test_login_restart_and_publish(self):
+        from app.tests.test_gitcore import put
+
+        self.assertGreater(len(self.LONG), 2800)
+        for token in (self.LONG, self.LONGEST):
+            c, other = self.login(token), self.login(token)
+            self.assertLess(len(c.cookie), 600, "the cookie doesn't grow with the token")
+            self.app.auth.drop_token(ANN)  # as after a restart: only the cookie brings it back
+            put(c, "a.md", token[-9:].encode())
+            self.assertEqual(self.app.auth.live_token(ANN)[0], token)
+            self.assertEqual(other.get("/api/session")[0], 200, "the same token again ends nobody's session")
+            self.assertEqual(self.app.tokens.accounts(), [ANN])
+            where = subprocess.run(["grep", "-rlaF", token[-40:], self.tmp.name], capture_output=True, text=True)
+            self.assertEqual(where.stdout, "", "nowhere on the disk")
+        self.assertEqual(c.post("/api/git/commit", {})[0], 200)
+        self.assertEqual(c.post("/api/git/publish/preview", {})[0], 200)
+
+    def test_what_is_no_token(self):
+        for token, said in ((self.LONGEST + "x", f"{MAX_TOKEN + 1} characters, and the server keeps {MAX_TOKEN} at most"), ("x" * 20000, "too long"),
+                            ("tok-ann\n-1xx", "one line"), ("tok-ann -1", "one line"), ("tok-änn-1", "one line"), ("tok-ann\x00-1", "one line"),
+                            ("short", "paste a token"), (["tok-ann-1"], "paste a token")):  # fewer than the wrong logins a minute allows
+            st, _, body = self.run_.client().post("/api/login/token", {"token": token})
+            self.assertEqual(st, 400, (token, body))
+            self.assertIn(said, body["error"])
+        self.assertEqual(self.run_.client().post("/api/login/token", {"token": "  tok-ann-1\n"})[0], 200, "blanks around it are fine")
+
+    def test_git_sends_it_whole(self):
+        """git itself, with a server that asks for a login: GIT_ASKPASS gives it every character."""
+        seen = []
+
+        class Host(BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append(self.headers.get("Authorization"))
+                self.send_response(200 if seen[-1] else 401)
+                refs = b"001e# service=git-upload-pack\n0000" + b"003d" + b"a" * 40 + b" refs/heads/main\n" + b"0000"
+                self.send_header("WWW-Authenticate", 'Basic realm="x"')
+                self.send_header("Content-Type", "application/x-git-upload-pack-advertisement")
+                self.send_header("Content-Length", str(len(refs) if seen[-1] else 0))
+                self.end_headers()
+                if seen[-1]:
+                    self.wfile.write(refs)
+
+            def log_message(self, *a):
+                pass
+
+        srv = HTTPServer(("127.0.0.1", 0), Host)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            host = f"127.0.0.1:{srv.server_address[1]}"
+            p = self.app.git.run(["-c", "protocol.http.allow=always", "ls-remote", f"http://{host}/a/b.git"], token=self.LONGEST, username="ann", host=host,
+                                        env={"GIT_ALLOW_PROTOCOL": "http"})
+            self.assertIn(b"refs/heads/main", p.stdout)
+            self.assertEqual(base64.b64decode(seen[-1].removeprefix("Basic ")).decode(), "ann:" + self.LONGEST)
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 class KeyFileTest(unittest.TestCase):

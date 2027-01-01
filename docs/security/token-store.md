@@ -8,7 +8,7 @@ On a token host, the server needs your token again after you log in: for backgro
 
 ## The idea
 
-The token is masked with a random key, and that key is split in two shares. The server keeps one share, your browser's cookie keeps the other. The token can be rebuilt only when both meet, which is during one of your own requests. On top of that lies a second mask, made from the server key, which can be kept [apart from the data](#the-server-key).
+The token is masked with bytes made from a random key, and that key is split in two shares. The server keeps one share, your browser's cookie keeps the other. The token can be rebuilt only when both meet, which is during one of your own requests. Making the mask also takes the server key, which can be kept [apart from the data](#the-server-key).
 
 ```mermaid
 flowchart LR
@@ -17,16 +17,16 @@ flowchart LR
     end
     subgraph disk [Server disk]
         S["S = UK xor P<br>per session"]
-        C["C = token xor UK xor K<br>per account"]
+        C["C = token xor M<br>per account"]
     end
     subgraph keyfile [Server key file]
         SK["server key"]
     end
     P --> UK["UK = S xor P<br>in memory only"]
     S --> UK
-    SK --> K["K, from the server key and the record's salt<br>in memory only"]
-    UK --> T["token = C xor UK xor K<br>in memory only"]
-    K --> T
+    UK --> M["the mask M, from UK, the server key<br>and the record's salt; in memory only"]
+    SK --> M
+    M --> T["token = C xor M<br>in memory only"]
     C --> T
 ```
 
@@ -35,39 +35,43 @@ flowchart LR
 | Item | Size | Where | Lifetime |
 |---|---|---|---|
 | `UK`, the user key | 256 random bytes | **nowhere**; rebuilt in memory | until the token changes |
-| `K = HKDF-Expand(server key, account, salt)` | 256 bytes | **nowhere**; made again each time | as `C` |
-| `C = encode(token) XOR UK XOR K`, and the salt | 256 + 16 bytes | server: `data/secrets/tokens/<account>.json` | one per account, until its last session ends |
+| `M = HKDF(UK, server key, account, salt)`, the mask | 8160 bytes | **nowhere**; made again each time | as `C` |
+| `C = encode(token) XOR M`, and the salt | 8160 + 16 bytes | server: `data/secrets/tokens/<account>.json` | one per account, until its last session ends |
+| `W = UK XOR HKDF(token, server key, account, salt)` | 256 bytes | next to `C` | as `C` |
 | `tag = HMAC(server key, "uk", v, account, UK)` | 32 bytes | next to `C` | as `C` |
 | `P`, the session share | 256 random bytes | browser only, inside the HttpOnly cookie | one per session |
 | `S = UK XOR P` | 256 bytes | server: `data/secrets/sessions/<sha256(session id)>.json` | one per session |
 | the server key | 32 random bytes | server: `server.key_file`, or else `data/secrets/server.key` (0600) | until rotated |
 
-`encode(token)` is a 2-byte length, the token, then zero fill up to 256 bytes. The fill is masked like the rest, so the record doesn't even show the token's length.
+`encode(token)` is a 2-byte length, the token, then zero fill up to 8160 bytes. The fill is masked like the rest, so the record doesn't even show the token's length. A token can have up to **8158 characters**: room for personal access tokens (under 100) and for OAuth access tokens, which run to some thousand on some hosts. The cookie stays the same size, about 400 characters, however long the token is.
+
+`W` is for logging in with the token that is already stored: with the token in hand it gives `UK`, so your other sessions go on. Without the whole token it gives nothing.
 
 ## How a request gets the token
 
 1. Read the cookie, split it into the session id and `P`, load the session record named after `SHA-256(session id)`, and check its HMAC and timeouts.
 2. `UK = S XOR P`.
 3. Load `C` and `tag` for the account, check the record's HMAC, then check that `tag` matches `UK`. If it doesn't, the session belongs to an older token: no token.
-4. Make `K` from the server key and the record's salt; `token = decode(C XOR UK XOR K)`. It is held only in memory and never logged.
+4. Make `M` from `UK`, the server key and the record's salt; `token = decode(C XOR M)`. It is held only in memory and never logged.
 
 ## What an attacker learns
 
 | Attacker gets | Learns the token? | Why |
 |---|---|---|
-| The server's disk: every `C`, `S`, tag and the server key | **No** | Each `S` is `UK` masked by a share only a browser has; `C` is the token masked by `UK`. Two records XORed cancel nothing useful: `S1 XOR S2 = P1 XOR P2`. |
+| The server's disk: every `C`, `W`, `S`, tag and the server key | **No** | Each `S` is `UK` masked by a share only a browser has; making `M` takes `UK`, and opening `W` takes the token itself. Two records XORed cancel nothing useful: `S1 XOR S2 = P1 XOR P2`. |
 | One cookie | **No** | Without `S` and `C` it is random bytes. (With a live session they can act as you until it ends, as with any session cookie.) |
-| The data folder **and** a cookie | **No**, when the server key is [kept apart](#the-server-key); yes, when it is in the data folder | Without the server key, `K` is missing. |
+| The data folder **and** a cookie | **No**, when the server key is [kept apart](#the-server-key); yes, when it is in the data folder | Without the server key, `M` can't be made. |
 | The data folder, the server key **and** a cookie | Yes | Nothing is missing then. |
 | The repository | **No** | Nothing derived from a token is ever in the repository. |
 | A memory dump of the running server | Yes, for people active in the last 15 minutes | The token is in memory while it is used (see below). |
-| The disk, and a good guess of the token | Only if the token is guessable | The tag lets someone with the server key test a guess. Host tokens are random strings of 128 bits or more, so guessing is not feasible. |
+| The disk, and a good guess of the token | Only if all of it is guessable | The tag lets someone with the server key test a guess of the whole token. Host tokens hold 128 random bits or more, so guessing is not feasible. Knowing a part, such as the beginning of a JWT, gives nothing of the rest. |
 
-## Why XOR shares and a one-time pad
+## Why it is made this way
 
 - **Shares, not key halves.** Cutting a key into halves gives whoever holds one half a head start on the other. With XOR shares, either share alone is uniformly random and tells nothing about the key.
-- **A one-time pad, not a homemade cipher.** Python's standard library has no AES. XOR with a fresh random pad as long as the message is a one-time pad, which is secure as long as pads are never reused.
-- **The rules that keep it safe:** every session gets a fresh `P`; every token change gets a fresh `UK`; a pad or key is never reused or derived from anything else; every record is exactly 256 bytes.
+- **A mask from HKDF, not a homemade cipher.** Python's standard library has no AES. It does have HMAC-SHA256, and HKDF (RFC 5869) is the standard way to make as many bytes from a key as are needed. The cookie then only has to hold a key's share, not one as long as the token: browsers take no cookie over 4 KB.
+- **One mask for the whole token.** OAuth tokens are often JWTs, and the first hundreds of bytes of those can be guessed (who issued it, for which application). Whoever guesses a part learns that part of the mask, and HKDF makes sure that this says nothing about the key or the rest of the mask.
+- **The rules that keep it safe:** every session gets a fresh `P`; every token change gets a fresh `UK`; every record gets a fresh salt, so no mask is ever used twice; `UK` itself never masks any part of the token; every record has the same length.
 
 ## The server key
 
@@ -98,11 +102,12 @@ Fetches and backup pushes run on a timer, outside any request, so they can't reb
 - **A token the host refuses** (revoked or expired), or access taken away on the host, deletes `C` and every `S` at the next check. The working copy, draft and settings are kept for a login with a new token.
 - **Removing a user** deletes `C` and every `S`, along with logins, working copy and settings.
 - **A server restart** changes nothing: the cookie's `P` and the stored `S` and `C` rebuild the token.
+- **Records of older versions**, for tokens up to 254 characters, go on working: nobody is logged out by the update, and the next login with the token writes a new one. An older version of the editor can't read the new ones: after going back to it, everyone logs in again.
 - **Rotating the server key** (deleting `data/secrets/server.key`, or putting a new one in `key_file`) makes every stored token and session invalid, so everyone logs in again. It protects nothing that was copied **together with the old key**: after a suspected compromise, people have to revoke their tokens on the host as well.
 
 ## Known limits
 
-- The masking is a one-time pad and HMAC-SHA256, not a standard cipher such as AES-GCM, which Python's standard library doesn't have. Reviews against OWASP ASVS (11.3.2) or FIPS will note that.
+- The masking is made from HKDF and HMAC-SHA256, which are standards, but together they are not a standard cipher such as AES-GCM, which Python's standard library doesn't have. Reviews against OWASP ASVS (11.3.2) or FIPS will note that.
 - It is only as safe as cookie and TLS handling. Someone holding a live cookie can act as you until the session ends (after 7 days at most), but can't publish once your last login is more than 72 hours ago. The cookie is HttpOnly, SameSite=Strict and, over HTTPS, `Secure` with the `__Host-` prefix.
 - The token sits in the server's memory while in use, and Python can't reliably wipe strings.
 - **Upgrade path:** if a cryptography package is allowed later, the token can be encrypted with AES-GCM under a key derived from `UK` and the server key, keeping the same shares and lifecycle. Records carry a version, so old ones can be read once and rewritten.

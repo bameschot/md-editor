@@ -22,6 +22,7 @@ from .accounts import AccountError
 from .gitrun import GitError
 from .hosts import BadToken, HostError, Identity
 from .locks import lock_at
+from .tokenstore import MAX_TOKEN
 from .users import LOGIN, USERS_PATH, ProtectedBranch, ReviewPending, User, UsersError, UsersUnreadable, add_user, clean_text, remove_user, valid_email
 
 log = logging.getLogger("docs-editor")
@@ -77,9 +78,13 @@ class Auth:
     def _check(self, token: str):
         if not self.adapter:
             raise AuthError("this server does not use host tokens")
-        if not isinstance(token, str) or not 8 <= len(token.strip()) or len(token.strip().encode("utf-8")) > 254:  # what the token store holds
+        token = token.strip() if isinstance(token, str) else ""
+        if len(token) < 8:
             raise AuthError("paste a token")
-        token = token.strip()
+        if not all("!" <= c <= "~" for c in token):  # it goes into a request header
+            raise AuthError("a token is one line of letters, digits and signs, without spaces: copy it again")
+        if len(token) > MAX_TOKEN:
+            raise AuthError(f"this token is too long: {len(token)} characters, and the server keeps {MAX_TOKEN} at most")
         try:
             check = self.adapter.check(token)
         except BadToken:

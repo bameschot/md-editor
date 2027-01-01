@@ -4,9 +4,12 @@ import tempfile
 import unittest
 
 from app.server import tokenstore, util
-from app.server.tokenstore import PAD, TokenError, TokenStore, decode, encode, load_server_key, xor
+from app.server.tokenstore import MAX_TOKEN, PAD, SIZE, TokenError, TokenStore, decode, encode, load_server_key, xor
 
 TOKEN = "github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ab"
+
+# Shaped like an OAuth access token: a JWT, which begins with what everybody knows.
+JWT = "eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9." + "eyJpc3MiOiJodHRwczovL2xvZ2luLmV4YW1wbGUuY29tIn0" * 60 + "." + "Zm9vYmFy" * 43
 
 
 class TokenStoreTest(unittest.TestCase):
@@ -25,8 +28,9 @@ class TokenStoreTest(unittest.TestCase):
 
     def test_encode_decode(self):
         self.assertEqual(decode(encode(TOKEN)), TOKEN)
-        self.assertEqual(len(encode("x")), PAD)
-        for bad in ("", "a b", "x" * 255, None):
+        self.assertEqual(decode(encode("x" * MAX_TOKEN)), "x" * MAX_TOKEN)
+        self.assertEqual({len(encode(t)) for t in ("x", TOKEN, JWT)}, {SIZE})
+        for bad in ("", "a b", "x" * (MAX_TOKEN + 1), None):
             with self.assertRaises(TokenError):
                 encode(bad)
 
@@ -35,6 +39,35 @@ class TokenStoreTest(unittest.TestCase):
         self.assertTrue(changed)
         p, s = self.store.share(uk)
         self.assertEqual(self.store.token("github-1", s, p), TOKEN)
+
+    def test_any_length(self):
+        sizes = set()
+        for n in (1, 29, 30, 31, 62, 253, 254, 255, 256, 2500, MAX_TOKEN - 1, MAX_TOKEN):
+            token = (JWT * 3)[-n:]
+            uk, changed = self.store.put("github-1", token)
+            self.assertTrue(changed)
+            p, s = self.store.share(uk)
+            self.assertEqual(self.store.token("github-1", s, p), token)
+            self.assertEqual(self.store.put("github-1", token), (uk, False))
+            sizes.add(os.path.getsize(os.path.join(self.tmp.name, "tokens", "github-1.json")))
+        self.assertEqual(len(sizes), 1, "the record doesn't show the token's length")
+        with self.assertRaises(TokenError):
+            self.store.put("github-1", "x" * (MAX_TOKEN + 1))
+        self.assertEqual(self.store.token("github-1", s, p), token, "what was there stays")
+
+    def test_knowing_a_part_of_the_token_gives_nothing_more(self):
+        """A JWT's beginning can be guessed. With that, the disk and the server key, neither UK nor the
+        rest of the token may follow: only the whole token gives UK."""
+        uk, _ = self.store.put("github-1", JWT)
+        rec = self.store._load("github-1")
+        self.assertIsNone(self.store._user_key("github-1", rec, JWT[:-1]))
+        mask = xor(rec.c, encode(JWT))
+        known = len(JWT) // 2
+        for other in (rec.w, rec.c[:PAD], uk, self.store._old_mask("github-1", rec.salt)):
+            self.assertNotEqual(mask[2 : 2 + PAD], other)
+            self.assertNotEqual(xor(mask[2 : 2 + PAD], other), uk)
+        self.assertEqual(len({mask[i : i + 32] for i in range(0, SIZE, 32)}), SIZE // 32, "no stretch of the mask comes back")
+        self.assertNotIn(JWT[known:known + 16].encode(), rec.c)
 
     def test_no_raw_token_on_disk(self):
         uk, _ = self.store.put("github-1", TOKEN)
@@ -47,11 +80,11 @@ class TokenStoreTest(unittest.TestCase):
                 self.assertNotIn(TOKEN[:20].encode(), data)
         # The disk record and a session share together without P reveal nothing either.
         rec = util.read_json(os.path.join(self.tmp.name, "tokens", "github-1.json"))
-        self.assertNotIn(TOKEN.encode(), bytes(xor(util.b64d(rec["C"]), s)))
+        c, salt = util.b64d(rec["C"]), util.b64d(rec["salt"])
+        self.assertNotIn(TOKEN.encode(), xor(c, self.store._hkdf("token", s, "github-1", salt, SIZE)))
         # And with P, but without the server key (server.key_file), still nothing; with it, the token.
-        masked = xor(xor(util.b64d(rec["C"]), s), p)
-        self.assertNotIn(TOKEN.encode(), bytes(masked))
-        self.assertEqual(decode(xor(masked, self.store._mask("github-1", util.b64d(rec["salt"])))), TOKEN)
+        self.assertNotIn(TOKEN.encode(), xor(c, TokenStore(self.tmp.name, bytes(32))._hkdf("token", xor(s, p), "github-1", salt, SIZE)))
+        self.assertEqual(decode(xor(c, self.store._hkdf("token", xor(s, p), "github-1", salt, SIZE))), TOKEN)
 
     def test_another_server_key_opens_nothing(self):
         uk, _ = self.store.put("github-1", TOKEN)
@@ -61,7 +94,7 @@ class TokenStoreTest(unittest.TestCase):
         path = os.path.join(self.tmp.name, "tokens", "github-1.json")
         rec = util.read_json(path)
         # Not only because the HMAC is checked: one who leaves that out gets nothing readable.
-        opened = bytes(xor(xor(util.b64d(rec["C"]), other._mask("github-1", util.b64d(rec["salt"]))), uk))
+        opened = xor(util.b64d(rec["C"]), other._hkdf("token", uk, "github-1", util.b64d(rec["salt"]), SIZE))
         self.assertNotIn(TOKEN[:8].encode(), opened)
 
     def test_every_record_has_a_salt_of_its_own(self):
@@ -80,11 +113,15 @@ class TokenStoreTest(unittest.TestCase):
         okm = ("b11e398dc80327a1c8e7f78c596a49344f012eda2d4efad8a050cc4c19afa97c59045a99cac7827271cb41c65e590e09da3275600c2f09b8367793a9aca3db71"
                "cc30c58179ec3e87c14c01d5c1f3434f1d87")
         self.assertEqual(tokenstore.expand(prk, bytes(range(0xb0, 0x100)), 82).hex(), okm)
+        ikm, salt = bytes([0x0b]) * 22, bytes(range(13))  # case 1, from its beginning
+        okm = "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
+        for n in (2, 33, 42):
+            self.assertEqual(tokenstore.hkdf(ikm, salt, bytes(range(0xf0, 0xfa)), n).hex(), okm[:2 * n])
 
     def test_records_of_version_1_go_on(self):
         """As an older server wrote them: the sessions from then still open the token after upgrade()."""
         uk = os.urandom(PAD)
-        c, tag = bytes(xor(encode(TOKEN), uk)), tokenstore.mac(self.key, "uk", 1, "github-1", uk)
+        c, tag = xor(encode(TOKEN, PAD), uk), tokenstore.mac(self.key, "uk", 1, "github-1", uk)
         path = os.path.join(self.tmp.name, "tokens", "github-1.json")
         old = {"v": 1, "C": util.b64e(c), "tag": tag, "mac": tokenstore.mac(self.key, "C", 1, "github-1", c, tag)}
         util.write_json(path, old)
@@ -94,8 +131,19 @@ class TokenStoreTest(unittest.TestCase):
         self.assertEqual(self.store.upgrade(), 1)
         self.assertEqual(self.store.token("github-1", s, p), TOKEN)
         self.assertFalse(self.store.has("github-2"))
-        self.assertEqual(self.store.put("github-1", TOKEN)[1], False, "logging in with the same token keeps the sessions")
+        self.assertEqual(util.read_json(path)["v"], 2)
+        self.assertNotIn(TOKEN[:8].encode(), xor(util.b64d(util.read_json(path)["C"]), uk), "not without the server key")
+        # The next login with the same token writes a record of today, and keeps the sessions.
+        self.assertEqual(self.store.put("github-1", TOKEN), (uk, False))
+        self.assertEqual(util.read_json(path)["v"], tokenstore.VERSION)
+        self.assertEqual(self.store.token("github-1", s, p), TOKEN)
         self.assertEqual(self.store.upgrade(), 0)
+        # With another one, a long one too, they end.
+        for token in (TOKEN + "x", JWT):
+            util.write_json(path, old)
+            self.store.upgrade()
+            self.assertTrue(self.store.put("github-1", token)[1])
+            self.assertIsNone(self.store.token("github-1", s, p))
 
     def test_a_key_file_of_its_own(self):
         path = os.path.join(self.tmp.name, "elsewhere.key")
@@ -132,12 +180,17 @@ class TokenStoreTest(unittest.TestCase):
         uk, _ = self.store.put("github-1", TOKEN)
         p, s = self.store.share(uk)
         path = os.path.join(self.tmp.name, "tokens", "github-1.json")
-        rec = util.read_json(path)
-        c = bytearray(util.b64d(rec["C"]))
-        c[5] ^= 1
-        rec["C"] = util.b64e(bytes(c))
-        util.write_json(path, rec)
-        self.assertIsNone(self.store.token("github-1", s, p))
+        good = util.read_json(path)
+        for part, at in (("C", 5), ("C", SIZE - 1), ("W", 0), ("salt", 3)):
+            b = bytearray(util.b64d(good[part]))
+            b[at] ^= 1
+            util.write_json(path, {**good, part: util.b64e(bytes(b))})
+            self.assertIsNone(self.store.token("github-1", s, p), part)
+        for bad in ({"v": 2}, {"v": 4}, {"W": ""}, {"C": good["C"][:64]}):
+            util.write_json(path, {**good, **bad})
+            self.assertIsNone(self.store.token("github-1", s, p), bad)
+        util.write_json(path, good)
+        self.assertEqual(self.store.token("github-1", s, p), TOKEN)
 
     def test_record_bound_to_account(self):
         uk, _ = self.store.put("github-1", TOKEN)
@@ -163,12 +216,15 @@ class TokenStoreTest(unittest.TestCase):
     def test_vector(self):
         """The worked example in app/docs/security/token-store.md."""
         uk = bytes(range(256))
-        c = xor(encode("tok"), uk)  # K goes on top of this
-        self.assertEqual(bytes(c[:8]).hex(), "0002766c6f050607")
+        store = TokenStore(self.tmp.name, bytes(range(32)))
+        c, w = store._seal("github-1", uk, "tok", bytes(range(16)))
+        # As `openssl kdf … HKDF` has it.
+        self.assertEqual((c[:8].hex(), c[-4:].hex()), ("ec4d6389762fc6a3", "1b5f15c7"))
+        self.assertEqual((w[:8].hex(), w[-4:].hex()), ("c992ee8a8681a0a1", "6414c898"))
         p = bytes(255 - i for i in range(256))
         s = xor(uk, p)
-        self.assertEqual(bytes(s), b"\xff" * 256)
-        self.assertEqual(decode(xor(c, xor(s, p))), "tok")
+        self.assertEqual(s, b"\xff" * 256)
+        self.assertEqual(decode(xor(c, store._hkdf("token", xor(s, p), "github-1", bytes(range(16)), SIZE))), "tok")
 
     def test_bad_account_names(self):
         with self.assertRaises(TokenError):
