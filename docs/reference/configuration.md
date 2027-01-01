@@ -83,6 +83,7 @@ format = "text"
 | `proxy` | `false` | behind a reverse proxy that serves HTTPS. The server then speaks plain HTTP (unless `tls_cert` is set), accepts connections only from `trusted_proxies`, refuses requests the proxy didn't receive over HTTPS (`X-Forwarded-Proto`), and takes the client address from `X-Forwarded-For`. |
 | `trusted_proxies` | | with `proxy`: the proxy's addresses or networks, like `["127.0.0.1", "10.0.0.0/8"]` |
 | `data_dir` | `data` | everything the server keeps: secrets, sessions, the mirror, working copies. See [Backups](../security/operating-safely.md#backups). |
+| `key_file` | `secrets/server.key` in `data_dir` | the server key in a file of its own, so that a copy of the data folder is worth nothing: 32 random bytes or 64 hexadecimal digits. The server doesn't make this file; see [The server key](../security/token-store.md#the-server-key). |
 | `quota_mb` | `500` | disk room per editor: their working copy, its own git objects, their trash. `0` turns it off. |
 | `session_idle_hours` | `72` | a session ends after this long unused (1 to 8760) |
 | `session_max_days` | `30` | and at the latest this long after login (1 to 3650) |

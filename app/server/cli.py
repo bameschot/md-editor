@@ -3,6 +3,7 @@
 import argparse
 import datetime
 import hashlib
+import ipaddress
 import json
 import logging
 import os
@@ -18,6 +19,7 @@ from . import config as config_mod
 from .app import WRONG_LOGINS, App
 from .gitrun import GitError, keep_files_private
 from .httpserver import CertReloader, Server, ssl_context
+from .tokenstore import KEY_FILE, TokenError, read_server_key
 from .users import UsersError
 
 log = logging.getLogger("docs-editor")
@@ -71,8 +73,8 @@ def preflight(cfg) -> list[str]:
         return warnings
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         raise SystemExit("don't run the server as root: give it its own user account (see app/docs/running.md)")
-    for what, path in (("the TLS key", cfg.tls_key), ("the data folder", cfg.data_dir)):
-        if not path:  # behind a proxy, without TLS of its own
+    for what, path in (("the TLS key", cfg.tls_key), ("the server key", cfg.key_file), ("the data folder", cfg.data_dir)):
+        if not path:  # behind a proxy, without TLS of its own; or the server key is in the data folder
             continue
         try:
             mode = os.stat(path).st_mode
@@ -84,6 +86,14 @@ def preflight(cfg) -> list[str]:
                 warnings.append(f"{path} was open to other users; it is now private to this one")
             else:
                 warnings.append(f"{what} {path} can be read by other users of this machine: chmod 600 it")
+    unused = os.path.join(cfg.secrets_dir, KEY_FILE)
+    if cfg.key_file and os.path.exists(unused) and os.path.realpath(unused) != os.path.realpath(cfg.key_file):
+        warnings.append(f"{unused} is no longer used (server.key_file is): delete it")
+    if cfg.proxy and not cfg.tls:
+        apart = [p for p in cfg.trusted_proxies if not ipaddress.ip_network(p, strict=False).is_loopback]
+        if apart:
+            warnings.append(f"what the proxy sends here ({', '.join(apart)}) isn't encrypted, logins and host tokens included: unless the proxy runs "
+                            "on this machine, set server.tls_cert and server.tls_key too, and let it connect over HTTPS")
     return warnings
 
 
@@ -118,6 +128,7 @@ def serve(cfg, open_browser=False) -> None:
         serve_with_workers(cfg, claim)
         return
     app = App(cfg)
+    app.tokens.upgrade()
     ctx = ssl_context(cfg.tls_cert, cfg.tls_key) if cfg.tls else None
     srv = Server((cfg.bind, cfg.port), app, ctx, cfg.max_connections)
     app.port = srv.server_address[1]
@@ -323,7 +334,7 @@ def describe(cfg) -> list[str]:
         served.append(f"certificate {cfg.tls_cert}, key {cfg.tls_key} (picked up again when they change, or on SIGHUP)")
     return served + [
         f"repository: {repo}; published branch {cfg.branch}",
-        f"data in {cfg.data_dir}",
+        f"data in {cfg.data_dir}; " + (f"the server key in {cfg.key_file}" if cfg.key_file else "the server key too (server.key_file keeps it apart)"),
         f"sessions end after {cfg.session_idle_hours} h unused or {cfg.session_max_days} days; "
         f"{cfg.max_connections} connections at once; {cfg.quota_mb or 'no'} MB per editor",
         f"{cfg.login_limit} logins a minute from one address, at most {min(cfg.login_limit, WRONG_LOGINS)} of them wrong",
@@ -399,6 +410,8 @@ def main(argv=None) -> int:
             serve(cfg)
         elif args.command == "check-config":
             cfg = config_mod.load(args.config)
+            if cfg.key_file:
+                read_server_key(cfg.key_file)
             print(f"{args.config}: no mistakes found")
             for line in describe(cfg):
                 print("  " + line)
@@ -415,7 +428,7 @@ def main(argv=None) -> int:
             except (UsersError, GitError, backup.BackupError) as e:
                 print(f"{args.cmd}: {e}", file=sys.stderr)
                 return 1
-    except config_mod.ConfigError as e:
+    except (config_mod.ConfigError, TokenError) as e:
         print(f"config: {e}", file=sys.stderr)
         return 2
     return 0

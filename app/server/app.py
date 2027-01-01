@@ -167,7 +167,7 @@ class App:
         self.cfg = cfg
         util.ensure_dir(cfg.data_dir)
         util.ensure_dir(os.path.join(cfg.data_dir, "locks"))
-        key = load_server_key(cfg.secrets_dir)
+        key = load_server_key(cfg.secrets_dir, cfg.key_file)
         self.tokens = TokenStore(cfg.secrets_dir, key)
         self.sessions = SessionStore(cfg.secrets_dir, key, cfg.session_idle_hours * 3600, cfg.session_max_days * 86400)
         self.accounts = Accounts(cfg.secrets_dir)

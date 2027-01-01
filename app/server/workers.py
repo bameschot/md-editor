@@ -625,7 +625,7 @@ class Supervisor:
     def start(self) -> None:
         from .app import App
 
-        App(self.cfg)  # makes what is missing in the data folder, once, before there are several to do it
+        App(self.cfg).tokens.upgrade()  # makes what is missing in the data folder, once, before there are several to do it
         for i in range(self.cfg.workers):
             self._spawn(i)
 

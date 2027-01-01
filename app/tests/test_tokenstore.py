@@ -48,6 +48,69 @@ class TokenStoreTest(unittest.TestCase):
         # The disk record and a session share together without P reveal nothing either.
         rec = util.read_json(os.path.join(self.tmp.name, "tokens", "github-1.json"))
         self.assertNotIn(TOKEN.encode(), bytes(xor(util.b64d(rec["C"]), s)))
+        # And with P, but without the server key (server.key_file), still nothing; with it, the token.
+        masked = xor(xor(util.b64d(rec["C"]), s), p)
+        self.assertNotIn(TOKEN.encode(), bytes(masked))
+        self.assertEqual(decode(xor(masked, self.store._mask("github-1", util.b64d(rec["salt"])))), TOKEN)
+
+    def test_another_server_key_opens_nothing(self):
+        uk, _ = self.store.put("github-1", TOKEN)
+        p, s = self.store.share(uk)
+        other = TokenStore(self.tmp.name, os.urandom(32))
+        self.assertIsNone(other.token("github-1", s, p))
+        path = os.path.join(self.tmp.name, "tokens", "github-1.json")
+        rec = util.read_json(path)
+        # Not only because the HMAC is checked: one who leaves that out gets nothing readable.
+        opened = bytes(xor(xor(util.b64d(rec["C"]), other._mask("github-1", util.b64d(rec["salt"]))), uk))
+        self.assertNotIn(TOKEN[:8].encode(), opened)
+
+    def test_every_record_has_a_salt_of_its_own(self):
+        salts = set()
+        for i in range(20):
+            self.store.put("github-1", TOKEN + str(i))
+            salts.add(util.read_json(os.path.join(self.tmp.name, "tokens", "github-1.json"))["salt"])
+        self.assertEqual(len(salts), 20)
+
+    def test_hkdf_expand(self):
+        """RFC 5869, test cases 1 and 2."""
+        prk = bytes.fromhex("077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5")
+        okm = "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
+        self.assertEqual(tokenstore.expand(prk, bytes(range(0xf0, 0xfa)), 42).hex(), okm)
+        prk = bytes.fromhex("06a6b88c5853361a06104c9ceb35b45cef760014904671014a193f40c15fc244")
+        okm = ("b11e398dc80327a1c8e7f78c596a49344f012eda2d4efad8a050cc4c19afa97c59045a99cac7827271cb41c65e590e09da3275600c2f09b8367793a9aca3db71"
+               "cc30c58179ec3e87c14c01d5c1f3434f1d87")
+        self.assertEqual(tokenstore.expand(prk, bytes(range(0xb0, 0x100)), 82).hex(), okm)
+
+    def test_records_of_version_1_go_on(self):
+        """As an older server wrote them: the sessions from then still open the token after upgrade()."""
+        uk = os.urandom(PAD)
+        c, tag = bytes(xor(encode(TOKEN), uk)), tokenstore.mac(self.key, "uk", 1, "github-1", uk)
+        path = os.path.join(self.tmp.name, "tokens", "github-1.json")
+        old = {"v": 1, "C": util.b64e(c), "tag": tag, "mac": tokenstore.mac(self.key, "C", 1, "github-1", c, tag)}
+        util.write_json(path, old)
+        util.write_json(path.replace("github-1", "github-2"), old)  # copied there by someone: not upgraded
+        p, s = self.store.share(uk)
+        self.assertIsNone(self.store.token("github-1", s, p))
+        self.assertEqual(self.store.upgrade(), 1)
+        self.assertEqual(self.store.token("github-1", s, p), TOKEN)
+        self.assertFalse(self.store.has("github-2"))
+        self.assertEqual(self.store.put("github-1", TOKEN)[1], False, "logging in with the same token keeps the sessions")
+        self.assertEqual(self.store.upgrade(), 0)
+
+    def test_a_key_file_of_its_own(self):
+        path = os.path.join(self.tmp.name, "elsewhere.key")
+        for data in (self.key, self.key.hex().encode(), self.key.hex().encode() + b"\n"):
+            with open(path, "wb") as f:
+                f.write(data)
+            self.assertEqual(load_server_key(self.tmp.name, path), self.key)
+        for data in (b"", b"short", self.key + b"\n", b"z" * 64, b"\xff" * 64):
+            with open(path, "wb") as f:
+                f.write(data)
+            with self.assertRaisesRegex(TokenError, "32 random bytes"):
+                load_server_key(self.tmp.name, path)
+        for bad, said in ((os.path.join(self.tmp.name, "none"), "no file at"), (self.tmp.name, "cannot read")):
+            with self.assertRaisesRegex(TokenError, said):
+                load_server_key(self.tmp.name, bad)
 
     def test_same_token_keeps_sessions_new_token_ends_them(self):
         uk1, _ = self.store.put("github-1", TOKEN)
@@ -100,7 +163,7 @@ class TokenStoreTest(unittest.TestCase):
     def test_vector(self):
         """The worked example in app/docs/security/token-store.md."""
         uk = bytes(range(256))
-        c = xor(encode("tok"), uk)
+        c = xor(encode("tok"), uk)  # K goes on top of this
         self.assertEqual(bytes(c[:8]).hex(), "0002766c6f050607")
         p = bytes(255 - i for i in range(256))
         s = xor(uk, p)

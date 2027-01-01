@@ -20,6 +20,10 @@ tls_key = "certs/privkey.pem"
 # trusted_proxies = ["127.0.0.1"]
 # Everything the server keeps: secrets, sessions, the mirror, working copies.
 data_dir = "data"
+# The server key, which everyone's stored token and session need, kept apart from the data, so that
+# a copy of the data folder is worth nothing. Move data/secrets/server.key there, or make one with
+# "openssl rand -hex 32"; left out, it stays in the data folder.
+# key_file = "/etc/docs-editor/server.key"
 # Server-hosted repos only: allow registration without an invite code. Anyone who can reach
 # the server becomes an editor, so use this on trusted networks only.
 open_registration = false

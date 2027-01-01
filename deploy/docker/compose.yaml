@@ -12,6 +12,7 @@ services:
       - "443:8443"
     volumes:
       - ./docs-editor.toml:/config/docs-editor.toml:ro
+      #- ./server.key:/config/server.key:ro   # see key_file in docs-editor.toml
       - ./certs:/certs:ro
       - data:/data   # everything the server keeps: back it up
       - ./backups:/backups   # for `admin backup`; has to belong to user 10001

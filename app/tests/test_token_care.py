@@ -10,6 +10,7 @@ from unittest import mock
 
 from app.server import cli, util
 from app.server.auth import LIVE_FOR, PENDING_TTL
+from app.server.tokenstore import TokenError
 from app.tests.support import Running, bare_repo_with_users, make_config, tempdir
 from app.tests.test_server import fake_github
 
@@ -190,6 +191,60 @@ class ReplacedSessionTest(TokenCareTest):
         c = self.login()
         self.assertEqual(c.post("/api/login/token", {"token": "tok-wrong-1"})[0], 401)
         self.assertEqual(c.get("/api/session")[0], 200)
+
+
+class KeyFileTest(unittest.TestCase):
+    """server.key_file, as an administrator moves the key there (docs/security/operating-safely.md)."""
+
+    def test_moving_the_key_logs_nobody_out_and_a_new_one_everyone(self):
+        people = {"tok-vic-1": (2, "vic", "viewer")}
+        with tempdir() as tmp:
+            cfg = make_config(tmp, kind="github", upstream_url=bare_repo_with_users(tmp), api_url="https://api.github.test")
+
+            def ask(cookie=None):
+                with Running(cfg, fake_github(people), mirror_host="github.test") as run:
+                    c = run.client()
+                    c.cookie = cookie
+                    if not cookie:
+                        self.assertEqual(c.post("/api/login/token", {"token": "tok-vic-1"})[0], 200)
+                    s = run.app.sessions.lookup(c.cookie.split("=", 1)[1])
+                    out = c.cookie, s and run.app.auth.token_for(s)
+                    run.app.auth.tidy()
+                    left = run.app.tokens.accounts()
+                    run.app.gitsvc.stop()
+                    return (*out, left)
+
+            cookie, token, _ = ask()
+            self.assertEqual(token, "tok-vic-1")
+            cfg.key_file = os.path.join(tmp, "apart.key")
+            with self.assertRaisesRegex(TokenError, "no file at"):
+                ask(cookie)
+            os.rename(os.path.join(cfg.secrets_dir, "server.key"), cfg.key_file)
+            self.assertEqual(ask(cookie)[1:], ("tok-vic-1", [VIC]))
+            self.assertFalse(os.path.exists(os.path.join(cfg.secrets_dir, "server.key")))
+            with open(cfg.key_file, "w") as f:
+                f.write(os.urandom(32).hex() + "\n")
+            self.assertEqual(ask(cookie)[1:], (None, []), "and what the old key kept is cleared away")
+
+    @mock.patch("app.server.cli.setup_logging")
+    def test_a_wrong_path_is_a_mistake_in_the_configuration(self, _):
+        with tempdir() as tmp:
+            toml, cert = os.path.join(tmp, "c.toml"), os.path.join(tmp, "x.pem")
+            for path, text in ((cert, "x"), (toml, '[server]\npublic_hosts = ["docs.test"]\ntls_cert = "x.pem"\ntls_key = "x.pem"\nkey_file = "keys/server.key"\n')):
+                with open(path, "w") as f:
+                    f.write(text)
+            for args in (["check-config"], ["serve"], ["admin", "sessions"]):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()), mock.patch("os.geteuid", return_value=1000):
+                    self.assertEqual(cli.main([args[0], "-c", toml, *args[1:]]), 2)
+                self.assertIn(f"no file at {tmp}/keys/server.key", err.getvalue())
+            os.mkdir(os.path.join(tmp, "keys"))
+            with open(os.path.join(tmp, "keys", "server.key"), "wb") as f:
+                f.write(os.urandom(32))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(cli.main(["check-config", "-c", toml]), 0)
+            self.assertIn(f"the server key in {tmp}/keys/server.key", out.getvalue())
 
 
 if __name__ == "__main__":

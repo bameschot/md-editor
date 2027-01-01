@@ -144,6 +144,10 @@ A cloud load balancer, an ingress, or a tunnel such as Cloudflare's or Tailscale
 
 Make sure that nobody can go around it: only the proxy may reach the server's port.
 
+### When the proxy is on another machine
+
+Then logins, cookies and people's tokens go over your network between the two, in plain HTTP. Encrypt that part too: give the server a certificate of its own (`tls_cert` and `tls_key` next to `proxy = true`; one from your own authority will do) and let the proxy connect to `https://`, checking that certificate. An encrypted network between the two, such as WireGuard, does the same. The server warns at start-up when a trusted proxy may be elsewhere and it has no certificate.
+
 ## Only on a private network
 
 An office, a home network or a VPN is a good place for the editor, because fewer people can try things. It still needs HTTPS. From easy to laborious:

@@ -16,7 +16,7 @@ What an administrator does to keep a server safe: how to run it, what it limits,
 
 The server speaks HTTPS itself, TLS 1.2 or newer. It listens on 8443 by default so it never needs root; for the plain address, forward 443 to it, or set `port = 443` and give the service that one right ([the unit](#a-systemd-service) has the lines). A renewed certificate is picked up within a minute, or at once on `systemctl reload` (SIGHUP), without a restart; a pair that doesn't load is logged and the old one stays.
 
-Or put it behind a reverse proxy that serves HTTPS (`proxy = true`). Then only the `trusted_proxies` may connect, only requests the proxy received over HTTPS pass, and the client address comes from `X-Forwarded-For`, counted from the proxy's end so a client can't choose it. Set the proxy to replace that header rather than add to it. The browser still sees HTTPS, so the cookie keeps `__Host-` and `Secure`. [HTTPS, proxies and networks](../operations/https-and-networks.md#behind-a-reverse-proxy) has examples for nginx, Caddy, Apache and others.
+Or put it behind a reverse proxy that serves HTTPS (`proxy = true`). Then only the `trusted_proxies` may connect, only requests the proxy received over HTTPS pass, and the client address comes from `X-Forwarded-For`, counted from the proxy's end so a client can't choose it. Set the proxy to replace that header rather than add to it. **When the proxy is another machine**, what it passes on crosses your network unencrypted, people's tokens and cookies included, unless you set `tls_cert` and `tls_key` here as well and let the proxy connect over HTTPS. The server warns about that when it starts. The browser still sees HTTPS, so the cookie keeps `__Host-` and `Secure`. [HTTPS, proxies and networks](../operations/https-and-networks.md#behind-a-reverse-proxy) has examples for nginx, Caddy, Apache and others.
 
 ### Reachable from the whole internet
 
@@ -250,7 +250,7 @@ What the data folder holds, and what losing it means:
 | `secrets/` | sessions, the server key, access-key and secret hashes, the token store's server shares | every session ends; on a server-hosted repository everyone needs new invites; on token hosts people log in again |
 | `mirror.git` | the shared copy of the host | nothing: it is fetched again |
 
-With a tool of your own, copy `data_dir` while the service is stopped, or from a filesystem snapshot: files copied one by one from a running server may not fit together. Such a copy holds the whole `secrets/` folder, sessions included, so keep it as private as the server.
+With a tool of your own, copy `data_dir` while the service is stopped, or from a filesystem snapshot: files copied one by one from a running server may not fit together. Such a copy holds the whole `secrets/` folder, sessions included, so keep it as private as the server; with [the server key elsewhere](token-store.md#the-server-key), nobody can get a token out of it.
 
 ## Upgrading
 
@@ -263,6 +263,7 @@ python3.14 -m unittest discover -s app/tests -t .
 ## Before going live
 
 - [ ] It runs as its own user, not root; `data_dir` and the TLS key are readable by that user only.
+- [ ] On a git host: [the server key](token-store.md#the-server-key) is outside the data folder (`key_file`).
 - [ ] `public_hosts` lists exactly the names people use.
 - [ ] `open_registration` is off, unless everyone who can reach the server may edit.
 - [ ] Only the HTTPS port is reachable from outside (behind a proxy: only the proxy reaches the server).

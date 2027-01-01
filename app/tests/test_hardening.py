@@ -256,6 +256,28 @@ class PreflightTest(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(os.stat(data).st_mode), 0o700)
             os.chmod(key, 0o600)
             self.assertEqual(preflight(cfg), [])
+            # The server key somewhere else: private too, and the one in the data folder no longer needed.
+            cfg.key_file = os.path.join(tmp, "server.key")
+            for path, mode in ((cfg.key_file, 0o644), (os.path.join(cfg.secrets_dir, "server.key"), 0o600)):
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "wb") as f:
+                    f.write(b"k" * 32)
+                os.chmod(path, mode)
+            warnings = preflight(cfg)
+            self.assertEqual(len(warnings), 2, warnings)
+            self.assertIn("the server key", warnings[0])
+            self.assertIn("no longer used", warnings[1])
+            cfg.key_file = None
+            # Without TLS between a proxy and the server, only on this machine.
+            cfg.tls_cert = cfg.tls_key = None
+            cfg.proxy = True
+            for nets, n in ((["127.0.0.1"], 0), (["127.0.0.0/8", "::1"], 0), (["127.0.0.1", "10.0.0.0/8"], 1)):
+                cfg.trusted_proxies = nets
+                self.assertEqual(len(preflight(cfg)), n, nets)
+            self.assertIn("(10.0.0.0/8) isn't encrypted", preflight(cfg)[0])
+            cfg.tls_cert = cfg.tls_key = key
+            self.assertEqual(preflight(cfg), [])
+            cfg.proxy = False
             with mock.patch("hashlib.scrypt", None, create=True), mock.patch("app.server.cli.hasattr", side_effect=lambda o, n: n != "scrypt", create=True):
                 with self.assertRaises(SystemExit):
                     preflight(cfg)

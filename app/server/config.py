@@ -32,6 +32,7 @@ class Config:
     public_hosts: list  # Host header values accepted (DNS rebinding guard)
     tls_cert: str | None = None
     tls_key: str | None = None
+    key_file: str | None = None  # the server key, kept apart from the data; None: in the data folder
     kind: str = "hosted"
     upstream_url: str = ""
     api_url: str = ""
@@ -119,6 +120,7 @@ SCHEMA = {
         "public_hosts": (list, None),
         "tls_cert": (str, None),
         "tls_key": (str, None),
+        "key_file": (str, None),
         "open_registration": (bool, None),
         "session_idle_hours": (int, _range(1, 24 * 365)),
         "session_max_days": (int, _range(1, 3650)),
@@ -210,6 +212,7 @@ def load(path: str) -> Config:
         public_hosts=[h.lower() for h in srv.get("public_hosts", [])],
         tls_cert=rel(srv.get("tls_cert")),
         tls_key=rel(srv.get("tls_key")),
+        key_file=rel(srv.get("key_file")),
         kind=up.get("kind", "hosted"),
         upstream_url=up.get("url", ""),
         api_url=up.get("api", ""),

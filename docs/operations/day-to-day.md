@@ -185,7 +185,7 @@ Follow [Moving to another machine](#moving-to-another-machine) from step 1, with
 5. On a server-hosted repository, **remove everyone who seems wrong** in `admin users`. Access keys are stored only as hashes, but let people with a secret they use elsewhere change it there.
 6. **Look at what was published** since then: `git log main`.
 
-If only a copy of the disk may have leaked, stop the server, delete `data/secrets/server.key`, and start it again: every session and stored token is worthless then, and everyone logs in anew. [How tokens are kept](../security/token-store.md) says what someone can and can't do with such a copy.
+If only a copy of the data folder may have leaked, stop the server, replace the server key (delete `data/secrets/server.key`, or put a new one in your `key_file`), and start it again: everyone logs in anew. If the copy held the old server key too, which it did unless you [keep it apart](../security/token-store.md#the-server-key), everybody also revokes their token on the host: together with a cookie, such a copy still opens the tokens that were in it. [How tokens are kept](../security/token-store.md) says what someone can and can't do with such a copy.
 
 ### Something wrong was published
 

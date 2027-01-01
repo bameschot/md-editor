@@ -147,6 +147,7 @@ It says what the file means (where the server listens, which repository, where a
 | `server.bind`, `server.port` | `0.0.0.0`, `8443` | where to listen: an IPv4 or IPv6 address (`::` is IPv6 and, where the system allows, IPv4 too) |
 | `server.proxy`, `server.trusted_proxies` | `false`, `[]` | behind a reverse proxy that serves HTTPS: see [Or behind a reverse proxy](#or-behind-a-reverse-proxy) |
 | `server.data_dir` | `data` | everything the server keeps (see [Backups](#backups)) |
+| `server.key_file` | in `data_dir` | the server key in a file of its own, apart from the data: see [token-store.md](security/token-store.md) |
 | `server.quota_mb` | `500` | disk room per editor: their working copy, its own git objects, their trash; `0` turns it off (see [Limits](#limits)) |
 | `server.session_idle_hours`, `server.session_max_days` | `72`, `30` | a session ends after this long unused, or this long after login |
 | `server.max_connections` | `2000` | requests in progress at once; more are dropped. Event streams of open pages have as many slots apart from these, and idle kept-alive connections close after 5 s |

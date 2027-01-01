@@ -8,6 +8,10 @@ port = 8443
 tls_cert = "/certs/fullchain.pem"
 tls_key = "/certs/privkey.pem"
 data_dir = "/data"
+# With a git host, keep the server key apart from the data: make one with
+#   openssl rand -hex 32 > server.key && sudo chown 10001 server.key && sudo chmod 400 server.key
+# and take the # off here and in compose.yaml. Left out, it is in /data.
+#key_file = "/config/server.key"
 # Processes that share the work: about one less than the machine has cores. 1 is enough for up to
 # about 400 people typing at the same time.
 workers = 1

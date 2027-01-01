@@ -29,7 +29,7 @@ flowchart TB
 | Threat | What stands in the way |
 |---|---|
 | Someone reads another editor's drafts or changes them | per-person working copies chosen by the session; path checks; commit ids checked against your own branches; per-person event streams. [Keeping editors apart](isolation.md) |
-| The server's disk is stolen | tokens are masked with a key half that only browsers hold. [How tokens are kept](token-store.md) |
+| The server's disk is stolen | tokens are masked with a key half that only browsers hold, and with the server key, which can be kept elsewhere. [How tokens are kept](token-store.md) |
 | A malicious page in the repository | raw HTML shown as text, a strict content security policy, no SVG or HTML uploads, files served as downloads under a sandbox. [In the browser](in-the-browser.md) |
 | Another website acts in your name | SameSite=Strict cookie, Origin check, a request header forms can't send, a CSRF token. [In the browser](in-the-browser.md) |
 | DNS rebinding | every request's `Host` must be one of the configured names |
