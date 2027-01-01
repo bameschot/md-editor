@@ -1,0 +1,200 @@
+"""The Visual view and what is around it: what is pasted where, what is copied from the preview, and keys,
+folds and Undo that go with the person from one view to another.
+
+In the real app with real keys. DE_BROWSER runs it in firefox or webkit.
+
+    .venv-test/bin/python -m unittest app.tests.test_visual_together
+"""
+
+import unittest
+
+from app.tests.test_visual_tools import PNG, UNDO
+from app.tests.test_visual_view import BROWSER, VisualPage, expect, sync_playwright
+
+BOLD = ("G b", "<b>G</b> b")
+PICTURE = ("", "<img src='http://q.r/a.png' alt='al'>")
+CELLS = "| x {} y | b |\n|---|---|\n| c | d |\n"
+SELECT = """([a, n, b, m]) => {
+  const p = document.querySelector('#preview'), at = (s, k) => {
+    const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+    while (w.nextNode()) { const i = w.currentNode.data.indexOf(s); if (i >= 0) return [w.currentNode, i + k]; }
+  };
+  if (a === null) getSelection().selectAllChildren(p); else getSelection().setBaseAndExtent(...at(a, n), ...at(b, m));
+}"""
+
+
+@unittest.skipUnless(sync_playwright, "playwright is not installed")
+class VisualTogetherTest(VisualPage, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.page.set_default_timeout(10000)
+
+    def said(self, text):
+        expect(self.page.locator("#toast, .toast").filter(has_text=text).first).to_be_visible()
+
+    def pasted(self, md, at, n, board):
+        """What is there after pasting `board` (text, HTML) at place n of the text `at`. Undo takes it back."""
+        self.write(md)
+        self.caret(at, n)
+        self.paste(*board)
+        self.page.wait_for_timeout(40)
+        got = self.md()
+        self.type("K")
+        typed = self.md()
+        self.keys(UNDO, UNDO)
+        self.assertEqual(md, self.md())
+        return got, typed
+
+    # ---------- what is pasted where ----------
+    def test_pasted_into_a_link_and_into_code(self):
+        for md, at, n, board, want, typed in (
+            ("x [aabb](u) y\n", "aabb", 2, BOLD, "x [aa**G** bbb](u) y\n", "x [aa**G** bKbb](u) y\n"),
+            ("x [aabb](u) y\n", "aabb", 4, BOLD, "x [aabb](u)**G** b y\n", "x [aabb](u)**G** bK y\n"),
+            ("x [aabb](u) y\n", "aabb", 2, ("li", "<a href='http://l.m'>li</a>"), "x [aalibb](u) y\n", "x [aaliKbb](u) y\n"),
+            ("x [aabb](u) y\n", "aabb", 2, PICTURE, "x [aa![al](http://q.r/a.png)bb](u) y\n", "x [aa![al](http://q.r/a.png)Kbb](u) y\n"),
+            ("x [[aabb]] y\n", "aabb", 2, BOLD, "x [[aabb|aaG bbb]] y\n", "x [[aabb|aaG bKbb]] y\n"),
+            ("x `aabb` y\n", "aabb", 2, BOLD, "x `aaG bbb` y\n", "x `aaG bKbb` y\n"),
+            ("x `aabb` y\n", "aabb", 2, PICTURE, "x `aabb`![al](http://q.r/a.png) y\n", "x `aabb`![al](http://q.r/a.png)K y\n"),
+            (CELLS.format("[aabb](u)"), "aabb", 2, BOLD, CELLS.format("[aa**G** bbb](u)"), CELLS.format("[aa**G** bKbb](u)")),
+            (CELLS.format("`aabb`"), "aabb", 2, PICTURE, CELLS.format("`aabb`![al](http://q.r/a.png)"), CELLS.format("`aabb`![al](http://q.r/a.png)K")),
+        ):
+            with self.subTest(md=md, at=n, board=board[1]):
+                self.assertEqual((want, typed), self.pasted(md, at, n, board))
+
+    def test_pasted_into_the_title_of_a_callout(self):
+        md = "> [!TIP] aabb\n> y\n"
+        for board, want in (
+            (BOLD, "> [!TIP] aa**G** bbb\n> y\n"),
+            (("P\nx", "<p>P</p><ul><li><i>x</i></li></ul>"), "> [!TIP] aaP *x*bb\n> y\n"),
+            (PICTURE, "> [!TIP] aabb\n> ![al](http://q.r/a.png)\n>\n> y\n"),
+        ):
+            with self.subTest(board=board[1]):
+                self.assertEqual(want, self.pasted(md, "aabb", 2, board)[0])
+        self.assertEqual(md, self.pasted(md, "aabb", 2, ("", "<hr>"))[0])
+        self.said("The title of a callout can only hold text and links.")
+
+    def test_a_picture_pasted_into_code_goes_below_it(self):
+        self.assertEqual("```\naabb\n```\n\n![al](http://q.r/a.png)\n", self.pasted("```\naabb\n```\n", "aabb", 2, PICTURE)[0])
+        self.assertEqual("```\naaG bbb\n```\n", self.pasted("```\naabb\n```\n", "aabb", 2, BOLD)[0])
+
+    def test_a_picture_from_a_file(self):
+        for md, want in (
+            ("x [aabb](u) y\n", r"^x \[aa!\[s\]\(assets/s\S*\.png\)bb\]\(u\) y\n$"),
+            ("x `aabb` y\n", r"^x `aabb`!\[s\]\(assets/s\S*\.png\) y\n$"),
+            ("> [!TIP] aabb\n> y\n", r"^> \[!TIP\] aabb\n> !\[s\]\(assets/s\S*\.png\)\n>\n> y\n$"),
+        ):
+            with self.subTest(md=md):
+                self.write(md)
+                self.caret("aabb", 2)
+                self.page.locator("#imgInput").set_input_files({"name": "s.png", "mimeType": "image/png", "buffer": PNG})
+                self.page.wait_for_function("() => document.querySelector('#editor').value.includes('assets/')")
+                self.assertRegex(self.md(), want)
+
+    # ---------- links and code ----------
+    def test_a_link_to_a_page_gets_another_address(self):
+        self.write("a [[Foo]] d\n")
+        self.caret("Foo", 1)
+        self.keys("ControlOrMeta+k")
+        self.page.locator("#linkHref").fill("http://x.y")
+        self.page.keyboard.press("Enter")
+        self.page.wait_for_timeout(80)
+        self.assertEqual("a [Foo](http://x.y) d\n", self.md())
+
+    def test_code_in_a_link_keeps_its_address(self):
+        for md, a, b, want in (
+            ("x [aa](http://q.r) y\n", "aa", None, "x [`aa`](http://q.r) y\n"),
+            ("x [aa](http://q.r) y\n", "x", "y", "`x `[`aa`](http://q.r)` y`\n"),
+            ("x [[aa]] y\n", "x", "y", "`x `[[aa]]` y`\n"),
+        ):
+            with self.subTest(md=md, a=a):
+                self.write(md)
+                self.caret(a, 0, b or a)
+                self.keys("ControlOrMeta+e")
+                self.assertEqual(want, self.md())
+                self.keys("ControlOrMeta+e")
+                self.assertEqual(md, self.md())
+        self.write("x [[aa]] y\n")
+        self.caret("aa", 0, "aa")
+        self.keys("ControlOrMeta+e")
+        self.assertEqual("x [[aa]] y\n", self.md())
+        self.said("The text of a link to a page can’t be code.")
+
+    def test_deleting_leaves_no_empty_quote_or_item(self):
+        table = "| f | b |\n|---|---|\n| c | d |\n\n"
+        for md, want in (
+            ("```\nf\n```\n\n> g\n\nz\n", "```\nK\n```\n\nz\n"),
+            ("```\nf\n```\n\n- g\n- h\n", "```\nK\n```\n\n- h\n"),
+            ("```\nf\n```\n\n> gk\n", "```\nK\n```\n\n> k\n"),
+            (table + "> [!TIP]\n> g\n\nz\n", "K\n\nz\n"),
+            (table + "- g\n- h\n", "K\n\n- h\n"),
+        ):
+            with self.subTest(md=md):
+                self.write(md)
+                self.page.evaluate("""() => {
+                  const at = s => { const w = document.createTreeWalker(document.querySelector('#visual'), NodeFilter.SHOW_TEXT); while (w.nextNode()) { const i = w.currentNode.data.indexOf(s); if (i >= 0 && !w.currentNode.parentNode.closest('.cb-bar,.callout-title')) return [w.currentNode, i]; } };
+                  const a = at('f'), b = at('g');
+                  document.querySelector('#visual').focus();
+                  getSelection().setBaseAndExtent(a[0], a[1], b[0], b[1] + 1);
+                }""")
+                self.page.wait_for_timeout(40)
+                self.keys("Delete")
+                self.type("K")
+                self.assertEqual(want, self.md())
+
+    # ---------- copied from the preview ----------
+    def preview_to(self, view, md, what):
+        """`what` ([text, place, text, place] or None for all) of md copied in the preview, pasted in an empty page."""
+        self.write(md)
+        self.view("preview")
+        self.page.wait_for_timeout(80)
+        self.page.evaluate(SELECT, what or [None, 0, None, 0])
+        self.keys("ControlOrMeta+c")
+        self.view("edit")
+        self.page.locator("#editor").fill("z")
+        self.view(view)
+        if view == "visual":
+            self.caret("z", 0, "z")
+        else:
+            self.page.evaluate("() => { const e = document.querySelector('#editor'); e.focus(); e.select(); }")
+        self.keys("ControlOrMeta+v")
+        self.page.wait_for_timeout(100)
+        got = self.md().rstrip("\n")
+        self.view("visual")
+        return got
+
+    def test_copied_from_the_preview(self):
+        for md, what, want in (
+            ("a [[Foo]] b [x](other.md) ![p](a.png) [[#h|t]]\n\n# h\n\n> [!TIP] Hm\n> t", None, None),
+            ("```mermaid\nflowchart LR\nA-->B\n```\n\nT\n: d", None, None),
+            ("# one **two** three\n", ["two", 1, "three", 2], "**wo** th"),
+            ("- aa\n- bb\n- cc\n", ["aa", 1, "bb", 2], "- a\n- bb"),
+            ("| a | b |\n|---|---|\n| cc | d |\n| e | ff |\n", ["cc", 0, "ff", 1], "| cc | d |\n| --- | --- |\n| e | ff |"),
+            ("> [!TIP] Hm\n> tt\n>\n> uu\n", ["tt", 0, "uu", 1], "> [!TIP]\n> tt\n>\n> u"),
+            ("a[^1]\n\n[^1]: nn **oo** p\n", ["nn", 0, " p", 1], "nn **oo**"),
+            ("a[^1] b\n\n[^1]: nn", None, None),
+        ):
+            for view in ("visual", "edit"):
+                with self.subTest(md=md, what=what, view=view):
+                    self.assertEqual(want or md, self.preview_to(view, md, what))
+
+    def test_footnotes_come_with_their_text(self):
+        for md, want in (
+            ("z q\n", "z a[^1]q\n\n[^1]: nn\n"),
+            ("z q[^1]\n\n[^1]: nn\n", "z a[^1]q[^1]\n\n[^1]: nn\n"),
+            ("z q[^1]\n\n[^1]: old\n", "z a[^2]q[^1]\n\n[^1]: old\n[^2]: nn\n"),
+        ):
+            with self.subTest(md=md):
+                self.write(md)
+                self.caret("z q", 2)
+                self.page.evaluate("""() => {
+                  const d = new DataTransfer(); d.setData('text/plain', 'a1'); d.setData('text/markdown', 'a[^1]\\n\\n[^1]: nn');
+                  clip('paste', d);
+                }""")
+                self.page.wait_for_timeout(40)
+                self.assertEqual(want, self.md())
+                self.keys(UNDO)
+                self.assertEqual(md, self.md())
+
+
+if __name__ == "__main__":
+    unittest.main()

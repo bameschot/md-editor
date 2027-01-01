@@ -32,6 +32,7 @@ ES modules that the server serves as they are, with no build step:
 | `vpanels.js` | new: the Visual view's boxes: the source of a diagram, embedded page, definition list or footnote under it, and the page's details above the page |
 | `frontmatter.js` | new: the fields of a page's front matter, read and changed one at a time |
 | `vfind.js` | new: find and replace in the Visual view: the text as it is read, not its Markdown |
+| `vcopy.js` | new: what is copied from the Visual view or the preview, as the Markdown it stands for, so that pasting it here keeps links to pages, callouts, diagrams and footnotes |
 | `vtype.js` | new: which Markdown typed in the Visual view becomes a heading, a list, bold … |
 
 `app/tools/port_editor.py` made the first version and lists every change made to md-editor's code.

@@ -48,7 +48,7 @@ Point at a heading and click the arrow beside it to hide what is under it. On a 
 ## Lists, quotes and code
 
 - **Enter** starts the next item, and on an empty item leaves the list. **Tab** and **Shift+Tab** move an item in and out.
-- **Enter** on an empty line at the end of a quote or callout leaves it. Click a callout's icon to pick another kind, or to turn it back into plain text.
+- **Enter** on an empty line at the end of a quote or callout leaves it. A callout's title holds text and links; a picture you paste or drop there goes below it. Click a callout's icon to pick another kind, or to turn it back into plain text.
 - Code is typed straight into its block. The language is in the block's corner. **Ctrl+Enter** goes on below it.
 
 ## Tables

@@ -14,6 +14,7 @@ import { makeZip } from './zip.js';
 import { createVisual } from './visual.js';
 import { createPart, createDetails } from './vpanels.js';
 import { createTools } from './vtools.js';
+import { markdownOf, putBoard, boardMd } from './vcopy.js';
 import { altGr } from './vstruct.js';
 // Used by those above only: named here so the browser fetches them along with those, not after reading them.
 import './mdwrite.js';
@@ -1205,6 +1206,16 @@ function renderPreview() {
 // blocks it touched, and their diagrams, images and zoom stay as they are. Blocks after an inserted
 // or deleted line keep their element and only get their line numbers updated (pvRenumber()).
 let pvBlocks = null, pvDoc = null;
+// Copied from the preview: with the Markdown it was made from.
+preview.addEventListener('copy', e => {
+  const sel = getSelection(), r = sel.rangeCount && !sel.isCollapsed ? sel.getRangeAt(0) : null;
+  if (!r || !e.clipboardData || !active || !pvBlocks || pvDoc !== active.id || !preview.contains(r.commonAncestorContainer) || e.target.closest('input,textarea')) return;
+  let got = null;
+  try { got = markdownOf(r, pvBlocks.map(x => x.el), active.content, mdOpts(active)); } catch {}
+  if (!got) return;
+  e.preventDefault();
+  putBoard(e.clipboardData, String(sel), got.md, got.inline, mdOpts(active));
+});
 const pvKey = h => h.replace(/ data-(?:line|ln)="\d+"/g, '');
 function pvPatch(all) {
   const old = pvBlocks, kids = preview.children;
@@ -3648,7 +3659,7 @@ editor.addEventListener('paste', e => {
   }
   const html = e.clipboardData && e.clipboardData.getData('text/html');
   if (!html || plainPaste || plainSpot(s)) return;
-  const md = pastedMd(html, e.clipboardData.getData('text/plain') || '');
+  const all = e.clipboardData.getData('text/plain') || '', md = (boardMd(all, e.clipboardData.getData('text/markdown')) || pastedMd(html, all) || '').replace(/\n+$/, '');
   if (!md) return;
   e.preventDefault();
   // Blocks go on lines of their own; one short paragraph pastes inline.

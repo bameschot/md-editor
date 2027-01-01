@@ -34,7 +34,7 @@ Brackets and quotes close themselves (turn this off in the ⋯ menu), and typing
 
 ## Pasting
 
-Text copied from a web page, Google Docs or Word comes in as Markdown: headings, paragraphs, emphasis, links, pictures, lists, quotes, code and tables. Markdown and code paste as they are. **Ctrl+Shift+V** (⌥⇧⌘V on a Mac) always pastes plain text.
+Text copied from a web page, Google Docs or Word comes in as Markdown: headings, paragraphs, emphasis, links, pictures, lists, quotes, code and tables. Markdown and code paste as they are. What you copy from the Preview or the Visual view comes back as the Markdown it was, with its links to pages, callouts, diagrams and footnotes. **Ctrl+Shift+V** (⌥⇧⌘V on a Mac) always pastes plain text.
 
 Pasted or dropped pictures are saved into an `assets/` folder beside the page, and linked from it. See [Links, pictures and tags](links-pictures-and-tags.md#pictures).
 
