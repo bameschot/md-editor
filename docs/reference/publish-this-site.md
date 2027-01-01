@@ -30,7 +30,7 @@ The build script:
 3. presses **Download as HTML** in a headless Chromium and unpacks the zip into `_site/`;
 4. fails when a page links to something that isn't part of the site, or shows a picture that can't be found;
 5. builds the standalone editor into `_site/app/` with `app/tools/build_standalone.py`: the editor's modules with the ones that talk to the server swapped for browser-only ones, plus a manifest, icons and a service worker. That step needs nothing but Python;
-6. builds the feature site into `_site/features/` with `app/tools/build_features.py`: takes pictures of the app, in light and dark, on a made-up handbook, puts them in the pages, and fails when one of their links leads nowhere.
+6. builds the feature site into `_site/features/` with `app/tools/build_features.py`: takes pictures of the app, in light and dark, on a made-up handbook, puts them in the pages, and fails when one of their links leads nowhere. Every page of the documentation gets a link to it, at the bottom of the navigation.
 
 Playwright is needed only to build the site, as for the browser tests. The docs editor itself still needs nothing but Python and git.
 
@@ -50,7 +50,7 @@ With another `--src` the feature site is left out too: it is about the docs edit
 
 ## Edit the feature site
 
-It is in `app/features/`: a page of HTML each in `pages/`, one `template.html` around them, and `features.css` for what the editor's own stylesheet doesn't have. Write `{{icon:name}}` for one of the editor's icons and `{{shot:name|what it shows}}` for a picture. The pictures are listed in `app/tools/feature_shots.py`, and the handbook on them is in `demo/`. The login page is that of a server set up for a git host; the host itself isn't asked anything.
+It is in `app/features/`: a page of HTML each in `pages/`, one `template.html` around them, and `features.css` for what the editor's own stylesheet doesn't have. Write `{{icon:name}}` for one of the editor's icons and `{{shot:name|what it shows}}` for a picture. The pictures are listed in `app/tools/feature_shots.py`, and the handbook on them is in `demo/`. The login page is that of a server set up for a git host; the host itself isn't asked anything. `share.jpg` is the picture that chats and other sites show for a shared link; they need its whole address, so change `ADDRESS` in `build_features.py` when you publish somewhere else.
 
 The pictures take most of the time. To see a change in the text at once, keep the ones that are there:
 
@@ -60,6 +60,6 @@ python3 app/tools/build_features.py --keep-shots
 
 ## Publish it
 
-`.github/workflows/pages.yml` builds the site, the standalone editor and the feature site and deploys them to GitHub Pages on every push to `main` that changes `docs/`, the editor's code or the build itself. It can also be run by hand from the repository's **Actions** tab.
+`.github/workflows/pages.yml` builds the site, the standalone editor and the feature site and deploys them to GitHub Pages on every push to `main` that changes `docs/`, the editor's code or the build itself. It can also be run by hand from the repository's **Actions** tab. The tests build the site too, without deploying it, so a pull request shows whether it can be built.
 
 To turn it on once: in the repository's **Settings → Pages**, set **Source** to **GitHub Actions**.

@@ -176,6 +176,10 @@ def take(url: str, demo: Demo, browser, out: Path) -> dict:
     }""", "if it goes wrong")
     p.locator("#visualText").wait_for()
     cam.shoot("select")
+    # The same for a shared link: in the shape and the format that other sites and chats take.
+    p.set_viewport_size({"width": 1200, "height": 630})
+    p.screenshot(path=out / "share.jpg", type="jpeg", quality=86, scale="css", animations="disabled", caret="hide")
+    p.set_viewport_size(SIZE)
     p.keyboard.press("ArrowRight")
     p.locator("#visual td", has_text="on call").click()
     p.locator("#visualTable").wait_for()

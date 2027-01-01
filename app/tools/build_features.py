@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FEATURES = ROOT / "app" / "features"
 PAGES = ("index", "writing", "reading", "teamwork", "running")
 SIZES = "shots.json"
+ADDRESS = "https://bameschot.github.io/md-editor/features/"  # where it is published: a shared link's picture needs the whole address
 
 
 def icons() -> dict[str, str]:
@@ -75,7 +76,8 @@ def render(name: str, metas: dict, body: str, sizes: dict) -> str:
 
     nav = "".join(f'<a href="{p}.html"{" aria-current=page" if p == name else ""}>{html.escape(metas[p]["nav"])}</a>' for p in PAGES)
     out = (FEATURES / "template.html").read_text(encoding="utf-8")
-    for k, v in {"title": html.escape(metas[name]["title"]), "description": html.escape(metas[name]["description"], quote=True), "nav": nav, "body": body}.items():
+    for k, v in {"title": html.escape(metas[name]["title"]), "description": html.escape(metas[name]["description"], quote=True), "nav": nav, "body": body,
+                 "address": ADDRESS + ("" if name == "index" else f"{name}.html"), "site": ADDRESS}.items():
         out = out.replace("{{" + k + "}}", v)
     out = re.sub(r"\{\{(icon|shot):([^{}]+)\}\}", fill, out)
     if "{{" in out:
@@ -120,6 +122,18 @@ def check_links(out: Path) -> list[str]:
     return bad
 
 
+def link_back(site: Path) -> None:
+    """The documentation's pages get a link to this site, above the line that says when they were made."""
+    for page in site.rglob("*.html"):
+        if page.relative_to(site).parts[0] in ("app", "features"):
+            continue
+        text = page.read_text(encoding="utf-8")
+        up = "../" * (len(page.relative_to(site).parts) - 1)
+        mark = '<div class="site-side-foot">'
+        if mark in text and "site-tour" not in text:
+            page.write_text(text.replace(mark, f'{mark}<p class="site-synced site-tour"><a href="{up}features/index.html">What it does, with pictures</a></p>', 1), encoding="utf-8")
+
+
 def renderer(site: Path) -> str:
     """render.js, which the standalone app doesn't need, using the parser that app has."""
     text = (ROOT / "app" / "web" / "editor" / "render.js").read_text(encoding="utf-8")
@@ -148,6 +162,7 @@ def build(site: Path, start_server, keep_shots: bool = False) -> list[str]:
     for f in ("features.css", "demo.js"):
         shutil.copyfile(FEATURES / f, out / f)
     (out / "render.js").write_text(renderer(site), encoding="utf-8")
+    link_back(site)
     bad = check_links(out)
     if bad:
         raise SystemExit("\n".join(bad) + f"\n{len(bad)} broken links on the feature site")

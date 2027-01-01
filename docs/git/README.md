@@ -10,7 +10,7 @@ The docs editor uses git as its storage and its version control, and keeps git o
 
 ```mermaid
 flowchart LR
-    edit["You edit a page"] --> commit["Autocommit<br>after a pause"]
+    edit["You edit a page"] --> commit["Autocommit<br>within ten minutes"]
     commit --> draft["Your draft branch<br>docs/ann-…/2026-12-23"]
     draft -- "backup push,<br>once a minute" --> host[("Git host")]
     main[("main")] -- "Update now" --> draft
