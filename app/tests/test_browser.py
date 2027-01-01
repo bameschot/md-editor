@@ -1653,6 +1653,23 @@ class SessionOverUITest(TokenHostUI):
         dlg.get_by_role("button", name="Log in as someone else").click()
         expect(p.locator("input[name=token]")).to_be_visible()
 
+    def test_edit_pressed_before_the_page_is_there(self):
+        p = self.page
+        self.log_in("tok-ann-1", p)
+        held = []
+        p.route("**/api/site/page?*", held.append)
+        p.goto(self.base + "/docs/ops/deploy")
+        edit = p.locator(".site-edit")
+        edit.click()
+        expect(edit).to_be_disabled()
+        for r in held:
+            r.continue_()
+        expect(p.locator("#editor")).to_have_value(re.compile("^# Deploying"))
+        self.assertTrue(p.url.endswith("/docs/ops/deploy?edit"), p.url)
+        # Back is the page as it reads.
+        p.go_back()
+        expect(p.locator(".site-doc h1")).to_have_text("Deploying")
+
 
 @unittest.skipUnless(sync_playwright, "playwright is not installed")
 class LoginToPublishUITest(TokenHostUI):
@@ -1858,8 +1875,13 @@ class HostLoginUITest(TokenHostUI):
         self.open_editor("docs")
         p.evaluate("window.__same = true")
         expect(p.locator(".site-welcome")).to_have_count(1)  # until it is closed
-        for s in self.run_.app.sessions.all():
-            self.run_.app.auth._end(s.id)
+        # The session ends while what was typed is on its way: typed later, the login could be there first.
+        def ended(route):
+            for s in self.run_.app.sessions.all():
+                self.run_.app.auth._end(s.id)
+            route.continue_()
+
+        p.route("**/api/fs/file*", ended, times=1)
         type_page(p, "# Typed when it was over\n")
         dlg = p.locator("#reloginDlg")
         with p.expect_popup():

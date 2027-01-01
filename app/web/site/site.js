@@ -492,7 +492,10 @@ async function showListing(title, fillIn) {
 }
 
 /* ---------- routing ---------- */
-async function route(scroll = true) {
+// `routing`: ends when the page of the address is on the screen.
+let routing = null;
+const route = scroll => (routing = showAddress(scroll));
+async function showAddress(scroll = true) {
   const u = new URL(location.href);
   if (u.searchParams.has('edit') && isEditor) {
     setMode('edit');   // at once, not the site first
@@ -643,12 +646,17 @@ let editor = null;
 const loadEditor = () => (editor ||= import('../editor/editor.js'));
 const wantsEdit = () => new URL(location.href).searchParams.has('edit');
 let opening = false;
-async function edit(path = current && current.path, push = true) {
+async function edit(path, push = true) {
   if (!isEditor || opening) return;
   opening = true;
-  if (push) history.pushState(null, '', (path ? urlOf(path) : location.pathname) + '?edit');
+  let pushed = false;
   editBtn.disabled = true; editBtn.setAttribute('aria-busy', 'true');
   try {
+    if (path === undefined) {   // the page on the screen: pressed before it was there, the one that is coming
+      await routing;
+      path = current && current.path;
+    }
+    if (push) { history.pushState(null, '', (path ? urlOf(path) : location.pathname) + '?edit'); pushed = true; }
     await loadEditor();
     if (push) await bridge.ready;   // the page stays readable until then
     if (!wantsEdit()) return;       // gone back meanwhile
@@ -660,7 +668,7 @@ async function edit(path = current && current.path, push = true) {
     // browser: only loading the page again helps.
     console.warn('The editor could not be loaded:', e.message || e);
     setMode('site');
-    if (push) history.back();
+    if (pushed) history.back();
     metaEl.hidden = false;
     fill(metaEl, el('span', { role: 'alert', text: 'The editor could not be loaded. Check your connection, then ' }), el('button', { type: 'button', class: 'btn', text: 'reload this page', onclick: () => location.reload() }));
   } finally {
