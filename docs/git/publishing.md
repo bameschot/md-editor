@@ -40,12 +40,12 @@ When your last login is more than three days ago, the editor asks you to log in 
 
 You can see what you changed at any time, without publishing:
 
-- **In the page you're writing**: press **Changes** at the top right, next to **Preview**. What changed since the published version stands beside the text, in the Visual and the Markdown view, and follows what you type. The arrows go from change to change; click a line to go to it in the text. In a small window **Changes in this page** is in the ⋯ menu, and takes the place of the text until you click a line or close it.
+- **In the page you're writing**: press **Changes** at the top right, next to **Preview**. What changed since the published version stands beside the text, in the Visual and the Markdown view, and follows what you type. The arrows go from change to change; click a line to go to it in the text. The editor remembers that you had it open. In a small window **Changes in this page** is in the ⋯ menu, and takes the place of the text until you click a line or close it.
 - **In all pages**: press **All pages** there, **All changed pages** in the ⋯ menu, or **Open in a large view** in the publish window. The changed pages are on the left and the changes on the right, nearly as large as the window. **N** and **P** go to the next and the previous change, also from one page to the next. **Edit this page** opens the page in the editor with its changes beside it, and **Discard** takes them back.
 
 Up to 2,000 changed pages are listed. Of a very long page you see the first 1,500 lines of the comparison, with a button for the rest.
 
-The published version is the one your draft began with. When others published since, it becomes theirs as soon as you [update](updates-and-conflicts.md).
+The published version is the one your draft began with. When others published since, the large view says so, and what they wrote is part of the comparison as soon as you [update](updates-and-conflicts.md).
 
 ## What happens
 

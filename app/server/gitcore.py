@@ -782,7 +782,7 @@ class UserRepo:
     def _changes_since(self, base: str | None, head: str) -> list[tuple[str, list[str]]]:
         if not base:
             base = self.out(["hash-object", "-t", "tree", "--stdin"], stdin=b"")  # the empty tree
-        return self._name_status(["diff", "--name-status", "-z", "-M", base, head])
+        return self._name_status(["diff", "--name-status", "-z", "-M", "--no-rename-empty", base, head])
 
     def _title_of(self, ref: str, path: str) -> str:
         return self._titles([(ref, path)])[0]

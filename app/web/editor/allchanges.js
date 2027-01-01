@@ -7,7 +7,7 @@
      publish()         the publish window; null when that is what this opened from
      changed(p)        something was discarded, and this is the preview since */
 
-import { comparison, el, icon, plural } from './compare.js';
+import { comparison, el, icon, plural, unseen } from './compare.js';
 import { versionText, versionUrl } from './merge.js';
 
 export const isPage = p => /\.md$/i.test(p);
@@ -28,7 +28,9 @@ export async function changesIn(f, p) {
   }
   if (!isText(f.path)) return only('Changes in this kind of file are not shown.');
   const [was, now] = await Promise.all([before ? versionText(p.since, before) : '', after ? versionText(p.head, after) : '']);
+  if (!was && !now) return only(!before ? 'A new page, still empty.' : !after ? 'The page was empty.' : 'The page is empty.');
   if (was === now) return only(f.from ? 'Only its place changed.' : 'The text is the same.');
+  if (unseen(was, now)) return only(unseen(was, now));
   const cmp = comparison(was, now);
   return { box: cmp.box, cmp };
 }
@@ -39,14 +41,17 @@ export function discarded(f, name, base) {
 }
 export const discardTitle = (f, base) => (f.status === 'added' ? 'Remove this new page' : f.status === 'deleted' ? 'Bring this page back' : `Make this page as it is on ${base} again`);
 
-let dlg = null;
+let dlg = null, win = null;
+/* The draft is at another commit now, `head`: published, or changed from another window. True when this view is open. */
+export function allStale(head) { if (dlg) win.stale(head); return !!dlg; }
 export function openAll(p, h, path) {
   dlg?.close();
   const base = () => (h.status() || {}).base || 'main';
   let sel = null, cmp = null, at = -1, busy = false, seq = 0;
+  let ready = true, todo = 0;   // N and P pressed while a page is still being compared: done after it
   const btn = (text, onclick, attrs = {}) => el('button', { type: 'button', class: 'btn' + (attrs.primary ? ' primary' : ''), text, onclick, ...(attrs.id ? { id: attrs.id } : {}), ...(attrs.title ? { title: attrs.title } : {}) });
   const head = el('h2', { id: 'allHead' }), sub = el('p', { class: 'mg-sub' });
-  const find = el('input', { type: 'search', class: 'all-find', placeholder: 'Find a page', 'aria-label': 'Find a page', autocomplete: 'off', oninput: () => list() });
+  const find = el('input', { type: 'search', class: 'all-find', placeholder: 'Find a page', 'aria-label': 'Find a page', autocomplete: 'off', oninput: () => { list(); heads(); (find.hidden ? pane : find).focus(); } });
   const files = el('ul', { class: 'mg-files', 'aria-label': 'Changed pages' });
   const pane = el('section', { class: 'mg-pane', tabindex: 0, 'aria-label': 'What changed' });
   const where = el('span', { class: 'all-at', role: 'status' });
@@ -56,16 +61,18 @@ export function openAll(p, h, path) {
 
   function list() {
     const some = shown();
-    files.replaceChildren(...some.map(f => el('li', {}, el('button', { type: 'button', class: 'mg-file' + (f === sel ? ' is-sel' : ''), 'data-path': f.path, 'aria-current': f === sel ? 'true' : null, onclick: () => { show(f); body.classList.add('is-page'); pane.focus({ preventScroll: true }); } },
+    files.replaceChildren(...some.map(f => el('li', {}, el('button', { type: 'button', class: 'mg-file' + (f === sel ? ' is-sel' : ''), 'data-path': f.path, 'aria-current': f === sel ? 'true' : null, onclick: () => { todo = 0; show(f); body.classList.add('is-page'); pane.focus({ preventScroll: true }); } },
       el('span', { class: 'mg-file-name', text: f.title || f.path }), el('span', { class: 'mg-file-dir', text: whereOf(f) }), el('span', { class: `mg-file-state pub-st is-${f.status}`, text: STATUS[f.status] || 'Edited' })))),
       some.length ? '' : el('li', { class: 'pub-none', text: 'No changed page has that in its name.' }),
       p.more_files && !find.value.trim() ? el('li', { class: 'pub-none', text: `and ${p.more_files.toLocaleString('en')} more, too many to list` }) : '');
   }
   function heads() {
     const n = p.files.length + (p.more_files || 0);
-    head.textContent = n ? `${countOf(n, p.files.map(f => f.path))} changed` : 'Everything is published';
-    sub.textContent = n ? `Compared with ${base()}, which is what everyone sees.` : `Nothing you wrote differs from ${base()}, which is what everyone sees.`;
-    find.hidden = n < 10;
+    head.textContent = n ? `${countOf(n, p.files.map(f => f.path))} changed` : p.pr ? 'Nothing is left to review' : 'Everything is published';
+    sub.textContent = !n ? (p.pr ? `What is in pull request #${p.pr.number} no longer differs from ${base()}.` : `Nothing you wrote differs from ${base()}.`)
+      : p.behind ? `Compared with ${base()} as your draft knows it. Others published ${plural(p.behind, 'change')} since, which you don’t see here.`
+        : `Compared with ${base()}, which is what everyone sees.`;
+    find.hidden = n < 10 && !find.value;
     body.classList.toggle('is-none', !n);
     for (const b of [prev, next]) b.disabled = !n;
     if (go) go.hidden = !n;
@@ -74,7 +81,7 @@ export function openAll(p, h, path) {
   /* ---- one page ---- */
   async function show(f, from = 1) {
     const mine = ++seq;
-    sel = f; cmp = null; at = -1; where.textContent = '';
+    sel = f; cmp = null; at = -1; ready = false; where.textContent = '';
     for (const b of files.querySelectorAll('.mg-file')) {
       const on = b.dataset.path === f.path;
       b.classList.toggle('is-sel', on);
@@ -103,6 +110,9 @@ export function openAll(p, h, path) {
         mark(from < 0);
       }
     } catch (x) { if (mine === seq) out.replaceChildren(el('p', { class: 'pub-none', text: x.message || String(x) })); }
+    if (mine !== seq) return;
+    ready = true;
+    while (todo && ready) { const by = Math.sign(todo); todo -= by; walk(by); }
   }
   function mark(scroll) {
     for (const x of pane.querySelectorAll('.is-at')) x.classList.remove('is-at');
@@ -114,9 +124,10 @@ export function openAll(p, h, path) {
   // The next change in this page, or the first one of the next page.
   function walk(by) {
     if (!p.files.length || busy) return;
+    if (!ready) { todo += by; return; }
     if (cmp && at + by >= 0 && at + by < cmp.changes) { at += by; mark(true); return; }
     const some = shown().length ? shown() : p.files, i = some.indexOf(sel);
-    show(some[(i + by + some.length) % some.length], by);
+    show(some[i < 0 ? (by > 0 ? 0 : some.length - 1) : (i + by + some.length) % some.length], by);
     body.classList.add('is-page');
   }
 
@@ -135,9 +146,10 @@ export function openAll(p, h, path) {
     said.hidden = true;
     heads();
     const f = p.files.find(x => x.path === want) || p.files[Math.min(i, p.files.length - 1)];
-    sel = f || null;
+    if (find.value && !shown().includes(f)) { find.value = ''; heads(); }   // the search has nothing left, or not this one
+    sel = f || null; todo = 0;
     list();
-    if (f) await show(f); else pane.replaceChildren();
+    if (f) await show(f); else { seq++; pane.replaceChildren(); }
   }
   function say(text, undo) {
     said.replaceChildren(el('span', { text }), el('button', { type: 'button', class: 'pub-undo', text: 'Undo', onclick: e => undo(e.currentTarget) }));
@@ -160,6 +172,7 @@ export function openAll(p, h, path) {
   });
   mine.addEventListener('close', () => { seq++; mine.remove(); if (dlg === mine) dlg = null; });
   document.body.append(mine);
+  win = { stale: head => { if (!busy && p.head !== head) work(() => again(sel && sel.path)); } };
   heads(); list();
   mine.showModal();
   const first = p.files.find(f => f.path === path);

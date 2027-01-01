@@ -424,13 +424,13 @@ SITE = {
 }
 
 
-def publish(run, tmp, files, who="Bo"):
+def publish(run, tmp, files, who="Bo", repo=None):
     import subprocess
 
     env = {**os.environ, "GIT_AUTHOR_NAME": who, "GIT_AUTHOR_EMAIL": "b@x", "GIT_COMMITTER_NAME": who, "GIT_COMMITTER_EMAIL": "b@x"}
     w = os.path.join(tmp, "other")
     if not os.path.isdir(w):
-        subprocess.run(["git", "clone", "-q", run.app.cfg.hosted_repo, w], check=True, env=env, capture_output=True)
+        subprocess.run(["git", "clone", "-q", repo or run.app.cfg.hosted_repo, w], check=True, env=env, capture_output=True)
     elif subprocess.run(["git", "ls-remote", "--heads", "origin", "main"], cwd=w, capture_output=True, env=env).stdout:
         subprocess.run(["git", "pull", "-q", "--rebase", "origin", "main"], cwd=w, check=True, env=env)
     for p, data in files.items():
@@ -2015,6 +2015,175 @@ class PublishFlowUITest(TokenHostUI):
         expect(p.locator(".pub-dlg .pub-h")).to_have_text("61 pages changed")
         p.locator(".pub-dlg").get_by_role("button", name="Show 53 more").click()
         expect(p.locator(".pub-dlg [data-path='many/p59.md']")).to_have_count(1)
+        self.assertEqual(self.problems, [])
+
+    def work(self):
+        return next(iter(self.run_.app.gitsvc.repos.values())).work
+
+    def others(self, **pages):
+        """Somebody publishes these, and this server hears of it."""
+        publish(self.run_, self.tmp.name, {name + ".md": data for name, data in pages.items()}, repo=self.bare)
+        if self.run_.app.gitsvc.repos:
+            self.page.evaluate("async () => { const m = await import('/static/editor/api.js'); await m.api('POST', '/api/git/fetch', { json: {} }); }")
+
+    def written(self, **pages):
+        for name, text in pages.items():
+            with open(os.path.join(self.work(), name + ".md"), "w", encoding="utf-8", newline="") as f:
+                f.write(text)
+
+    def test_the_changes_stay_where_they_were_put(self):
+        p, _ = self.begin()
+        pane, shown = p.locator("#changesPane"), lambda *ids: [expect(p.locator(i)).to_be_visible() for i in ids]
+        # From Preview they come with the text, and Preview comes back after them.
+        p.locator(".topbar [data-view=edit]").click()
+        p.locator(".topbar [data-view=preview]").click()
+        p.locator("#changesBtn").click()
+        shown("#changesPane", "#editor")
+        pane.locator(".add").last.click()
+        expect(p.locator("#editor")).to_be_focused()
+        p.locator("#changesBtn").click()
+        shown("#previewPane")
+        expect(pane).to_be_hidden()
+        # After focus mode, the preview's shortcut and a reload they are there again.
+        p.locator(".topbar [data-view=edit]").click()
+        p.locator("#changesBtn").click()
+        p.locator("#focusBtn").click()
+        expect(pane).to_be_hidden()
+        p.keyboard.press("Escape")
+        shown("#changesPane", "#editor")
+        p.keyboard.press("Control+Alt+p")
+        expect(pane).to_be_hidden()
+        p.keyboard.press("Control+Alt+p")
+        shown("#changesPane", "#editor")
+        p.reload()
+        expect(pane.locator(".add").last).to_have_text("A word from Ann.")
+        p.locator(".topbar [data-view=split]").click()
+        p.reload()
+        expect(p.locator("#changesBtn")).to_be_visible()
+        expect(pane).to_be_hidden()
+        self.assertEqual(self.problems, [])
+
+    def test_the_changes_over_a_slow_line(self):
+        many = [f"Line {i}.\n\n" for i in range(90)]
+        self.others(many=("# Many\n\n" + "".join(many)).encode())
+        p, _ = self.begin()
+        self.written(many="# Many\n\n" + "".join(t.replace("Line", "The line") if i % 6 == 0 and i < 66 or i == 85 else t for i, t in enumerate(many)))
+        p.reload()
+        expect(p.locator("#changesBtn")).to_be_visible()
+        pane = p.locator("#changesPane")
+        slow = """ms => { window.asked = 0; const f = window.realFetch ||= window.fetch;
+            window.fetch = async (u, ...a) => { if (String(u.url || u).includes('/api/git/published')) { asked++; await new Promise(r => setTimeout(r, Math.abs(ms))); if (ms < 0) throw new TypeError('no answer'); } return f(u, ...a); }; }"""
+        p.evaluate(slow, 700)
+        p.locator("#changesBtn").click()
+        for i in range(10):  # typing doesn't ask again for every letter, nor put the answer off
+            p.locator("#editor").press("x")
+            p.wait_for_timeout(120)
+        self.assertEqual(p.evaluate("asked"), 1)
+        expect(pane.locator(".diff")).to_be_visible(timeout=300)
+        p.evaluate(slow, -10)
+        p.locator("#docList .doc", has_text="Setting up").click()
+        expect(pane.locator(".ch-none")).to_be_visible()
+        p.locator("#editor").press("y")
+        p.locator("#editor").press("z")
+        p.wait_for_timeout(300)
+        self.assertLessEqual(p.evaluate("asked"), 3, "the lookup itself tries again, typing does not")
+        p.evaluate(slow, 0)
+        expect(pane.locator(".add").first).to_be_visible(timeout=8000)  # by itself
+        # Something typed and taken back where nothing else changed: the pane stays where it is.
+        p.set_viewport_size({"width": 1280, "height": 420})
+        p.locator("#docList .doc", has_text="Many").click()
+        expect(pane.locator(".ch-n")).to_have_text("12 changes")
+        p.evaluate("(() => { const k = editor.value.indexOf('Line 75.'); editor.focus(); editor.setSelectionRange(k, k); })()")
+        p.keyboard.type("x")
+        expect(pane.locator(".ch-n")).to_have_text("13 changes")
+        self.assertGreater(p.evaluate("document.querySelector('.ch-body').scrollTop"), 100, "what is typed is in view")
+        p.evaluate("document.querySelector('.ch-body').scrollTop = 0")
+        p.keyboard.press("Backspace")
+        expect(pane.locator(".ch-n")).to_have_text("12 changes")
+        self.assertEqual(p.evaluate("document.querySelector('.ch-body').scrollTop"), 0)
+        self.assertEqual(self.problems, [])
+
+    def test_changes_that_are_hard_to_see(self):
+        self.others(win=b"# Win\r\n\r\nOne.\r\n\r\nTwo.\r\n", eol=b"# Eol\n\nText.", gone=b"", list=b"# List\n\n- Ask for an account\n- Install the client today\n- Say hello\n")
+        p, _ = self.begin()
+        self.written(eol="# Eol\n\nText.\n", empty="", list="# List\n\n- Ask for an account\n- Read the house rules\n- Install the new client today\n- Say hello\n")
+        os.remove(os.path.join(self.work(), "gone.md"))
+        pane = p.locator("#changesPane")
+        # A page that Windows wrote stays one, and only what was typed is a change.
+        p.goto(self.base + "/docs/win?edit")
+        expect(p.locator("#docName")).to_have_text("Win")
+        p.locator("#editor").press("Control+End")
+        p.keyboard.type("Three.")
+        expect(p.locator("#saveState")).to_have_text("Saved")
+        with open(os.path.join(self.work(), "win.md"), "rb") as f:
+            self.assertEqual(f.read(), b"# Win\r\n\r\nOne.\r\n\r\nTwo.\r\nThree.")
+        p.locator("#changesBtn").click()
+        expect(pane.locator(".add")).to_have_text("Three.")
+        expect(pane.locator(".del")).to_have_count(0)
+        p.locator("#docList .doc", has_text="Eol").click()
+        expect(pane).to_contain_text("Only the line end at the very bottom is different.")
+        p.locator("#docList .doc", has_text="Empty").click()
+        expect(pane).to_contain_text("A new page, still empty: nobody else sees it until you publish.")
+        # The words of a line that changed next to a new one.
+        p.locator("#docList .doc", has_text="List").click()
+        expect(pane.locator("mark")).to_have_text("new ")
+        # The same in the large view, where N and P go past them.
+        p.locator("#moreBtn").click()
+        p.get_by_role("menuitem", name="All changed pages").click()
+        dlg = p.locator(".all-dlg")
+        for path, text in (("eol.md", "Only the line end at the very bottom is different."), ("empty.md", "A new page, still empty."), ("gone.md", "The page was empty.")):
+            dlg.locator(f"[data-path='{path}']").click()
+            expect(dlg.locator(".all-diff")).to_have_text(text)
+        dlg.locator("[data-path='win.md']").click()
+        expect(dlg.locator(".add")).to_have_text("Three.")
+        expect(dlg.locator(".del")).to_have_count(0)
+        dlg.locator("[data-path='gone.md']").click()
+        p.keyboard.press("p")
+        expect(dlg.locator(".all-name h3")).to_have_text("Eol")
+        expect(dlg.locator(".all-diff")).to_have_text("Only the line end at the very bottom is different.")
+        self.assertEqual(self.problems, [])
+
+    def test_the_large_view_keeps_up(self):
+        self.others(a="".join(f"Line {i}.\n" for i in range(60)).encode())
+        p, _ = self.begin()
+        lines = [f"Line {i}.\n" for i in range(60)]
+        lines[5], lines[30], lines[50] = "Line five.\n", "Line thirty.\n", "Line fifty.\n"
+        self.written(a="".join(lines), **{f"b{i}": f"# B{i}\n" for i in range(8)})
+        p.locator("#moreBtn").click()
+        p.get_by_role("menuitem", name="All changed pages").click()
+        dlg = p.locator(".all-dlg")
+        at, name = dlg.locator(".all-at"), dlg.locator(".all-name h3")
+        # N pressed faster than the pages come.
+        expect(at).to_have_text("1 change")
+        p.evaluate("(() => { const f = window.fetch; window.fetch = async (u, ...a) => { if (String(u.url || u).includes('/api/site/version')) await new Promise(r => setTimeout(r, 200)); return f(u, ...a); }; })()")
+        for _ in range(4):  # past Deploying, the last page, to the first and its three changes, and on
+            p.keyboard.press("n")
+        expect(name).to_have_text("B0")
+        p.keyboard.press("p")
+        expect(at).to_have_text("Change 3 of 3")
+        # Fewer pages than the search is for: it stays while there is something in it.
+        dlg.locator(".all-find").fill("b3")
+        expect(dlg.locator(".mg-file")).to_have_count(1)
+        dlg.locator(".mg-file").click()
+        dlg.get_by_role("button", name="Discard the changes in B3").click()
+        expect(dlg.locator("h2")).to_have_text("9 pages changed")
+        expect(dlg.locator(".mg-file")).to_have_count(9)
+        # Others publish; then a page the editor has not seen; then everything is published from another window.
+        self.others(theirs=b"# Theirs\n")
+        dlg.locator("#allClose").click()
+        self.written(unseen="# Unseen\n")
+        p.locator("#moreBtn").click()
+        p.get_by_role("menuitem", name="All changed pages").click()
+        expect(dlg.locator(".mg-sub")).to_contain_text("Others published 1 change since")
+        dlg.locator("[data-path='unseen.md']").click()
+        dlg.get_by_role("button", name="Edit this page").click()
+        expect(p.locator("#docName")).to_have_text("Unseen")
+        expect(p.locator("#changesPane .add")).to_have_text("# Unseen")
+        p.locator("#moreBtn").click()
+        p.get_by_role("menuitem", name="All changed pages").click()
+        expect(dlg.locator(".mg-file")).to_have_count(10)
+        next(iter(self.run_.app.gitsvc.repos.values())).publish("All of it", "", False)
+        expect(dlg.locator("h2")).to_have_text("Everything is published")
         self.assertEqual(self.problems, [])
 
     def test_changes_on_a_phone(self):

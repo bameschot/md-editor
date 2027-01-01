@@ -7251,10 +7251,15 @@ function toggleTask(line, checked) {
 /* =====================================================================
    View mode, theme, sidebar
    ===================================================================== */
+let focusChanges = false, backToChanges = false;   // open before focus mode, and before Ctrl+Alt+P
 let changesOn = false, hasGit = false, ownBranch = false;   // the Changes pane (changes.js), and whether there is something to compare with
 let focusOn = false, focusFrom = 'edit', focusView = 'edit';     // focus mode shows the editor, or the preview when started from Preview
 const narrowView = () => (settings.mobileView === 'split' ? 'edit' : settings.mobileView) || (settings.view === 'visual' ? 'visual' : 'edit');
-const effView = () => (focusOn ? focusView : narrowMQ.matches ? narrowView() : settings.view || 'split');
+// Changes stands beside the text: from Preview that is the view written in last, and Preview comes back after it.
+let textView = null;
+const besideView = () => (/^(?:visual|edit|split)$/.test(textView || settings.lastView) ? textView || settings.lastView : 'split');
+const wideView = () => (changesOn && settings.view === 'preview' ? besideView() : settings.view || 'split');
+const effView = () => (focusOn ? focusView : narrowMQ.matches ? narrowView() : wideView());
 // A window made narrow or wide (a phone that is turned) stays in the Visual view, or out of it.
 function keepVisual() {
   const was = app.dataset.view, key = narrowMQ.matches ? 'mobileView' : 'view', to = narrowMQ.matches ? narrowView() : settings.view;
@@ -7266,6 +7271,7 @@ function applyView() {
   const v = effView(), was = app.dataset.view;
   if (was === 'visual' && v !== 'visual') { visPart.close(); vis.leave(); edOwn = vis.text(); if (active && visDoc === active.id) foldsDue = { id: active.id, text: active.content, lines: visFoldLines() }; visualEl.blur(); $('#visualLink').hidden = $('#visualTable').hidden = true; visTools.hide(); }
   app.dataset.view = v;
+  if (v !== 'preview' && !focusOn && !narrowMQ.matches) textView = v;
   app.classList.toggle('changes', changesOn);
   if (v !== 'edit' && v !== 'visual' && previewStale && !changesOn) renderPreview();
   if (v === 'visual') { if (!visFollow() && was !== v) visFolds(); } else if (v !== 'preview') { visToEditor(); edFolds(); }
@@ -7273,8 +7279,8 @@ function applyView() {
   if (find.open) findPlace();
   if (was !== v) { if (find.open && v === 'preview') closeFind(false); findPlace(); find.pos = v === 'visual' ? null : editor.selectionStart; find.text = null; if (find.open && v !== 'visual') renderEditorHL(); visFind(true); }
   if (was !== v) visToolbar();
-  // With the changes beside it, Split is the Markdown text, and Preview (or a narrow window) the changes alone.
-  const pressed = !changesOn ? v : narrowMQ.matches || v === 'preview' ? '' : v === 'split' ? 'edit' : v;
+  // With the changes beside it, Split is the Markdown text; in a narrow window the changes are alone.
+  const pressed = !changesOn ? v : narrowMQ.matches ? '' : v === 'split' ? 'edit' : v;
   $$('.seg [data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === pressed)));
   $('#changesBtn').setAttribute('aria-pressed', String(changesOn));
   changes.set(changesOn, ownBranch);
@@ -7282,7 +7288,7 @@ function applyView() {
 }
 function setView(v) {
   const from = effView(), at = active && from !== v ? viewPlace(from) : null;
-  if (narrowMQ.matches || v === 'split' || v === 'preview') changesOn = false;   // the preview has their place
+  if (narrowMQ.matches || v === 'split' || v === 'preview') { changesOn = false; if (!narrowMQ.matches) settings.changes = false; }   // the preview has their place
   rememberView();
   if (narrowMQ.matches) settings.mobileView = v; else settings.view = v;
   saveSettings();
@@ -7298,7 +7304,6 @@ const changes = createChanges($('#changesPane'), {
   caret: () => (effView() === 'visual' ? vis.has(document.activeElement) : document.activeElement === editor) && !narrowMQ.matches ? presentLine() : null,
   go: (line, caret) => {
     if (narrowMQ.matches) { if (!caret) return; setChanges(false); }
-    if (effView() === 'preview') return;
     const pos = lineStart(active.content, line);
     if (effView() === 'visual') { visPart.close(); if (caret) { vis.focus(); vis.goTo(pos); vis.reveal(); } else visShowLine(line); return; }
     toView(line, true);   // opens a fold that hides it
@@ -7314,8 +7319,11 @@ function setChanges(on) {
   if (on && (!hasGit || !active)) return;
   if (on && focusOn) setFocus(false);
   rememberView();
+  const from = effView(), at = active ? viewPlace(from) : null;
   changesOn = on;
+  if (!narrowMQ.matches) { settings.changes = on; saveSettings(); }   // a narrow window always begins with the text
   applyView();
+  if (at && effView() !== from) goToPlace(at, effView());
   mfUpdate();
 }
 $('#changesBtn').addEventListener('click', () => setChanges(!changesOn));
@@ -7354,9 +7362,9 @@ function toggleSidebar() {
 function setFocus(on) {
   if (on === focusOn || (on && !active)) return;
   rememberView();
-  changesOn = false;
-  if (on) focusView = /^(?:preview|visual)$/.test(effView()) ? effView() : 'edit';
+  if (on) { focusChanges = changesOn; focusView = /^(?:preview|visual)$/.test(effView()) ? effView() : 'edit'; }
   focusOn = on;
+  changesOn = !on && focusChanges && !narrowMQ.matches;   // (there is only the text there; they come back after it)
   closeMenu(); closeDrawer();
   app.classList.toggle('focus', on);
   applyView();
@@ -8763,8 +8771,15 @@ document.addEventListener('keydown', e => {
     e.preventDefault();
     if (!active) return;
     if (focusOn) { focusToggleView(); return; }
-    if (effView() === 'preview') setView(narrowMQ.matches ? settings.lastMobileView || 'edit' : (settings.lastView || 'split'));
-    else { if (narrowMQ.matches) settings.lastMobileView = effView(); else settings.lastView = settings.view; setView('preview'); }
+    if (effView() === 'preview') {
+      setView(narrowMQ.matches ? settings.lastMobileView || 'edit' : (settings.lastView || 'split'));
+      if (backToChanges && !narrowMQ.matches) setChanges(true);
+      backToChanges = false;
+    } else {
+      backToChanges = changesOn;
+      if (narrowMQ.matches) settings.lastMobileView = effView(); else settings.lastView = effView();
+      setView('preview');
+    }
     return;
   }
   if (e.key === '/' && !mod && !e.altKey && !isTyping(e.target) && !document.querySelector('dialog[open]')) {
@@ -9008,7 +9023,7 @@ async function fsSync() {
       if (d._path) await fsMove(d._path, to, false);
       d._path = to; d.file = pBase(to);
     }
-    if (d.content !== d._disk) { const text = d.content; d._mtime = await fsWrite(d._path, text); d._disk = text; }
+    if (d.content !== d._disk) { const text = d.content; d._mtime = await fsWrite(d._path, d._crlf ? text.replace(/\n/g, '\r\n') : text); d._disk = text; }
   }
   // Items deleted for good: remove what they left on disk (unless something else lives there now).
   const live = new Map([...folders, ...docs].filter(x => x._path).map(x => [x.id, x._path]));
@@ -9070,7 +9085,9 @@ async function fsWalk(root) {
   await fsLimit(files, FS_PAR, async ([c, p]) => { const file = await c.getFile(); out.set(p, { dir: false, file, mtime: file.lastModified }); });
   return out;
 }
-const fsText = async file => (await file.text()).replace(/\r\n?/g, '\n');
+// A page's text as the editor has it, with \n only; `crlf`: every line of the file ends as Windows
+// does, and it is written that way again, so that a small edit stays a small change.
+const fsText = async file => { const t = await file.text(); return { text: t.replace(/\r\n?/g, '\n'), crlf: t.includes('\r\n') && !/(?:^|[^\r])\n|\r(?!\n)/.test(t) }; };
 async function fsScan(initial) {
   const ws = FS;
   if (!ws || !ws.ready) return;
@@ -9109,7 +9126,7 @@ async function fsScan(initial) {
   const claimed = new Set(docs.filter(d => d._path).map(d => d._path));
   for (const [k, p] of freshFiles.entries()) {
     if (claimed.has(p)) continue;
-    const e = disk.get(p), text = texts[k];
+    const e = disk.get(p), { text, crlf } = texts[k];
     const m = meta[p] || {}, inTrash = p.startsWith(FS_TRASH + '/'), top = trashTop(p);
     let d = goneDocs.find(g => g._disk === text);
     if (d) goneDocs.splice(goneDocs.indexOf(d), 1);
@@ -9123,7 +9140,7 @@ async function fsScan(initial) {
     }
     d.deleted = inTrash; d.deletedAt = inTrash ? m.deletedAt || now : 0; d.trashedWith = top ? top.id : null;
     d.folder = inTrash && !top ? (typeof m.folder === 'string' ? m.folder : null) : (byPath.get(pDir(p)) || {}).id || null;
-    d.file = pBase(p); d._path = p; d._disk = text; d._mtime = e.mtime;
+    d.file = pBase(p); d._path = p; d._disk = text; d._crlf = crlf; d._mtime = e.mtime;
     byPath.set(p, d); ws.onDisk.set(d.id, p); changed = true;
   }
   for (const f of folders) if (f._path) ws.onDisk.set(f.id, f._path);
@@ -9150,8 +9167,8 @@ async function fsTakeChanges(ws, list) {
   if (ws !== FS) return false;
   let changed = false;
   for (const [k, { x, mtime }] of list.entries()) {
-    const text = texts[k];
-    x._mtime = mtime;
+    const { text, crlf } = texts[k];
+    x._mtime = mtime; x._crlf = crlf;
     if (text === x._disk || !docs.includes(x)) continue;
     if (x.content === x._disk) {
       x._disk = x.content = text; x.updated = mtime; changed = true;
@@ -9658,8 +9675,9 @@ startGit({
   flush: saveAll,
   activePath: bridge.activePath,
   rescan: () => { forgetListing(); if (FS && FS.ready && !fsScanning) fsRun(() => fsScanTimed(false)); },
+  look: () => { forgetListing(); return fsRun(() => fsScanTimed(false)); },
   toast,
   marks: () => { renderList(); changes.update(); },   // other pages are changed now, or have another name
-  based: own => { ownBranch = own; if (!hasGit) { hasGit = true; $('#changesBtn').hidden = false; } changes.set(changesOn, own); changes.again(); },   // compared with another version now
-  changes: () => setChanges(true),
+  based: own => { ownBranch = own; if (!hasGit) { hasGit = true; $('#changesBtn').hidden = false; if (settings.changes && !narrowMQ.matches && !focusOn) { changesOn = true; applyView(); } } changes.set(changesOn, own); changes.again(); },   // compared with another version now
+  changes: () => { if (!changesOn) setChanges(true); },
 });
