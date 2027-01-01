@@ -291,6 +291,12 @@ export function createVisual(h) {
     if (p && isFixed(p.u)) { const q = spotOf(r.startContainer, r.startOffset, true); p = q && !isFixed(q.u) ? q : null; }
     if (p) select(locate(p.u, p.n));
   }
+  // Firefox goes into a callout's icon, and doesn't come out of it: then into the title, where it begins.
+  function outOfIcon() {
+    const s = D.getSelection(), icon = n => { const e = isEl(n) ? n : n && n.parentNode, t = e && root.contains(e) && e.closest('.callout-title > svg'); return t ? locate(t.parentNode.querySelector(':scope > span'), 0) : null; };
+    const a = s && icon(s.anchorNode), z = s && icon(s.focusNode);
+    if (a || z) select(a || [s.anchorNode, s.anchorOffset], z || [s.focusNode, s.focusOffset]);
+  }
   function reveal() {
     uncover();
     const r = range();
@@ -1611,8 +1617,13 @@ export function createVisual(h) {
     if (elsewhere(e)) return;
     const t = e.inputType;
     const mine = fn => { e.preventDefault(); act(fn); };
-    if (t === 'historyUndo') { e.preventDefault(); undo(); return; }
-    if (t === 'historyRedo') { e.preventDefault(); redo(); return; }
+    if (/^history/.test(t)) {
+      e.preventDefault();
+      const f = D.activeElement;                // (a field beside the page with nothing of its own left to undo says it here)
+      if (f && f !== root && f.matches('input,textarea,select')) return;
+      if (t === 'historyUndo') undo(); else redo();
+      return;
+    }
     if (FORMATS[t]) { e.preventDefault(); toggle(FORMATS[t]); return; }
     if (t === 'insertParagraph') { e.preventDefault(); ended(); act(split); return; }
     if (t === 'insertLineBreak') { e.preventDefault(); ended(); act(lineBreak); return; }
@@ -1761,8 +1772,20 @@ export function createVisual(h) {
     }
     let to = beside(u0, dir);
     while (to && hidden(to)) to = beside(to, dir);
-    if (!el && !(to && isFixed(to))) return false;
+    if (!el && !(to && (isFixed(to) || !up))) return false;       // (sideways, browsers stop beside a task's box and a callout's icon)
     if (to) { caretAt(to, dir > 0 ? 0 : Infinity); reveal(); }
+    return true;
+  }
+  // Shift+← and → from a line's edge: what is selected goes on to the next line.
+  function pastTo(key) {
+    const s = D.getSelection(), line = lineNow() && range() && lineOf(s.focusNode);
+    if (!line) return false;
+    const dir = (key === 'ArrowRight' ? 1 : -1) * (getComputedStyle(line).direction === 'rtl' ? -1 : 1);
+    if (measure(line, s.focusNode, s.focusOffset) !== (dir > 0 ? size(line) : 0)) return false;
+    let to = beside(line, dir);
+    while (to && hidden(to)) to = beside(to, dir);
+    if (!to || isFixed(to) || tableOf(to) || tableOf(line)) return false;
+    select([s.anchorNode, s.anchorOffset], locate(to, dir > 0 ? 0 : Infinity)); reveal();
     return true;
   }
   root.addEventListener('keydown', e => {
@@ -1806,6 +1829,7 @@ export function createVisual(h) {
       if (b && !b.previousElementSibling && b.parentNode === root && !isPara(b) && (el || (r.collapsed && (unitsIn(b)[0] === line ? !measure(line, r.startContainer, r.startOffset) : e.key === 'ArrowUp' && b === tableOf(line) && !T.spotIn(line).r)))) { run(() => act(() => addAfter(b, true))); return; }
     }
     if (/^Arrow/.test(e.key) && !e.shiftKey && !e.altKey && !e.ctrlKey && past(e.key, el, line)) { e.preventDefault(); return; }
+    if (/^Arrow[LR]/.test(e.key) && e.shiftKey && !e.altKey && !e.ctrlKey && !el && pastTo(e.key)) { e.preventDefault(); return; }
     // Safari says nothing of a Backspace where the page or a cell begins, so it is taken here.
     if (e.key === 'Backspace' && !el && !e.altKey && line && !auto && !held) {
       const r = range(), b = blockOf(line);
@@ -1901,7 +1925,7 @@ export function createVisual(h) {
   });
   D.addEventListener('selectionchange', () => {
     if (!on) return;
-    again();
+    again(); outOfIcon();
     if (open1) finish();
     const el = picked();
     for (const x of root.querySelectorAll('.v-picked')) if (x !== el) x.classList.remove('v-picked');

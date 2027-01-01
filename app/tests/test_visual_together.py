@@ -195,6 +195,68 @@ class VisualTogetherTest(VisualPage, unittest.TestCase):
                 self.keys(UNDO)
                 self.assertEqual(md, self.md())
 
+    # ---------- keys ----------
+    def test_sideways_into_the_next_line(self):
+        tasks, tip = "x\n\n- [ ] ab\n- [ ] cd\n", "x\n\n> [!TIP] My own\n> gg\n"
+        for md, at, n, key, want in (
+            (tasks, "x", 1, "ArrowRight", "- [ ] Kab\n"), (tasks, "ab", 2, "ArrowRight", "- [ ] Kcd\n"),
+            (tasks, "cd", 0, "ArrowLeft", "- [ ] abK\n"), (tasks, "ab", 0, "ArrowLeft", "xK\n"),
+            (tip, "x", 1, "ArrowRight", "[!TIP] KMy own\n"), (tip, "gg", 0, "ArrowLeft", "[!TIP] My ownK\n"),
+        ):
+            with self.subTest(md=md, at=at, key=key):
+                self.write(md)
+                self.caret(at, n)
+                self.keys(key)
+                self.type("K")
+                self.assertIn(want, self.md())
+        self.write(tasks)
+        self.caret("ab", 1)
+        self.keys(*["Shift+ArrowRight"] * 3)
+        self.type("K")
+        self.assertEqual("x\n\n- [ ] aKd\n", self.md())
+
+    def test_up_and_down_through_a_callout(self):
+        md = "x\n\n> [!TIP] My own\n> gg\n"
+        for at, n, keys, want in (
+            ("x", 1, ["ArrowDown", "ArrowRight"], "x\n\n> [!TIP] MKy own\n> gg\n"),
+            ("x", 1, ["ArrowDown", "ArrowDown"], "x\n\n> [!TIP] My own\n> Kgg\n"),
+            ("x", 1, ["ArrowDown", "ControlOrMeta+b"], "x\n\n> [!TIP] **K**My own\n> gg\n"),
+            ("gg", 1, ["ArrowUp", "End"], "x\n\n> [!TIP] My ownK\n> gg\n"),
+        ):
+            with self.subTest(keys=keys):
+                self.write(md)
+                self.caret(at, n)
+                for k in keys:
+                    self.keys(k)
+                    self.page.wait_for_timeout(30)
+                self.type("K")
+                self.assertEqual(want, self.md())
+        self.write(md[3:])
+        self.caret("gg", 1)
+        for k in ("ArrowUp", "Home", "ArrowUp"):
+            self.keys(k)
+            self.page.wait_for_timeout(30)
+        self.type("K")
+        self.assertEqual("K\n\n" + md[3:], self.md())
+
+    def test_undo_in_a_box_stays_in_the_box(self):
+        md = "x\n\n```mermaid\nflowchart LR\nA-->B\n```\n"
+        self.write(md)
+        self.caret("x", 1)
+        self.type("q")
+        self.page.locator("#visual .mmd").click()
+        area = self.page.locator(".v-part textarea")
+        expect(area).to_be_focused()
+        for _ in range(4):
+            self.page.keyboard.press(UNDO)
+        expect(area).to_be_focused()
+        self.page.keyboard.type("W")
+        self.page.wait_for_timeout(300)
+        self.assertEqual(md.replace("x\n", "xq\n").replace("flow", "Wflow"), self.md())
+        self.page.keyboard.press("Escape")
+        self.keys(UNDO, UNDO, UNDO)
+        self.assertEqual(md, self.md())
+
 
 if __name__ == "__main__":
     unittest.main()
