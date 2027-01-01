@@ -2270,7 +2270,7 @@ function openDoc(id, { focus = false, tab = 'open' } = {}) {
     }
     tabFile(id, tab === 'bg' ? 'open' : tab);
   }
-  apStack = [];
+  mainField.pairs = [];
   rememberView();
   flushSave();
   histFlush();
@@ -2564,7 +2564,7 @@ function onContentChanged(e) {
   scheduleSave();
   scheduleRender();
   scheduleListRender();
-  if (e && effView() !== 'visual') { wlUpdate(); mcOnInput(e); }
+  if (e && effView() !== 'visual') { wlUpdate(); mcUse(mainField); mcOnInput(e); }
   clearTimeout(titleTimer); titleTimer = setTimeout(checkRename, 1200);
 }
 let listTimer = 0;
@@ -2701,20 +2701,23 @@ const EDIT_BUDGET = 300000;
 function edit(start, end, text, selStart, selEnd) {
   const nl = text.length > 200 ? (text.match(/\n/g) || []).length : 0;
   if (nl && nl * srcLines(editor.value).length > EDIT_BUDGET) { bigEdit(start, end, text, selStart, selEnd); return; }
-  editor.focus({ preventScroll: true });
-  editor.setSelectionRange(start, end);
+  editIn(editor, start, end, text, selStart, selEnd);
+}
+function editIn(el, start, end, text, selStart, selEnd) {
+  el.focus({ preventScroll: true });
+  el.setSelectionRange(start, end);
   let ok = false;
-  // execCommand acts on whatever has focus; only use it when that is really the editor
-  // (it cannot take focus while hidden in Preview mode).
-  if (document.activeElement === editor) {
+  // execCommand acts on whatever has focus; only use it when that is really the field
+  // (the editor cannot take focus while hidden in Preview mode).
+  if (document.activeElement === el) {
     try { ok = text ? document.execCommand('insertText', false, text) : (start === end || document.execCommand('delete')); } catch { ok = false; }
   }
   if (!ok) {
-    editor.setRangeText(text, start, end, 'end');
-    editor.dispatchEvent(new Event('input', { bubbles: true }));
+    el.setRangeText(text, start, end, 'end');
+    el.dispatchEvent(new Event('input', { bubbles: true }));
   }
   const a = selStart ?? start + text.length;
-  editor.setSelectionRange(a, selEnd ?? a);
+  el.setSelectionRange(a, selEnd ?? a);
 }
 function bigEdit(start, end, text, selStart, selEnd) {
   const before = editor.value, top = edScroll.scrollTop;
@@ -3394,54 +3397,64 @@ function handleBackspace() {
 }
 // Typing a pair character over a selection wraps it instead of replacing it.
 const WRAP_PAIRS = { '*': '*', '_': '_', '`': '`', '~': '~', '=': '=', '"': '"', '[': ']', '(': ')', '{': '}' };
-function handleWrapKey(key) {
-  const s = editor.selectionStart, e = editor.selectionEnd;
-  if (s === e || !(key in WRAP_PAIRS)) return autoPairKey(key);
-  const sel = editor.value.slice(s, e);
-  edit(s, e, key + sel + WRAP_PAIRS[key], s + 1, e + 1);
+function handleWrapKey(key, f = mainField) {
+  const s = f.el.selectionStart, e = f.el.selectionEnd;
+  if (s === e || !(key in WRAP_PAIRS)) return autoPairKey(key, f);
+  const sel = f.el.value.slice(s, e);
+  f.edit(s, e, key + sel + WRAP_PAIRS[key], s + 1, e + 1);
   return true;
 }
 /* Auto-closing pairs (settings.autoPair, on unless false): ( [ { ` " type their closing half too, when
    what follows is a space, the line's end or closing punctuation (and, for ` and ", not right after a
    letter or digit, so "it"s" and fences (```) type as before). Each closer added is remembered in
-   apStack by its distance from the end of the text, which typing in front of it does not change:
+   the field's `pairs` by its distance from the end of the text, which typing in front of it does not change:
    typing that closer right before it steps over it, and Backspace between it and its opener removes
-   both. The stack is cleared when the caret is moved by mouse or by keys that leave the line. */
+   both. They are forgotten when the caret is moved by mouse or by keys that leave the line. */
+/* A text field that closes pairs and gets suggestions: el; edit(start, end, text, selStart, selEnd); pairs; host: what the
+   list of suggestions stands in; on(): in use; place(start): the list, near that character; enter(): the new line of Enter,
+   false: as the browser makes it; diagram: all its text is one diagram. This is the Markdown editor. */
+const mainField = { el: editor, edit, pairs: [], host: editorPane, on: () => !!active && effView() !== 'preview', enter: handleEnter,
+  place(start) {
+    const { x, y } = caretXY(start), lh = parseFloat(getComputedStyle(editor).lineHeight) || 25;
+    const top = y - edScroll.scrollTop + lh + 4, h = mcPop.offsetHeight, w = mcPop.offsetWidth;
+    mcPop.style.left = Math.max(8, Math.min(x, editorPane.clientWidth - w - 8)) + 'px';
+    mcPop.style.top = (top + h > editorPane.clientHeight - 8 ? Math.max(8, top - h - lh - 8) : top) + 'px';
+  } };
 const AP_OPEN = { '(': ')', '[': ']', '{': '}', '`': '`', '"': '"' };
-let apStack = [];
 const apOn = () => settings.autoPair !== false;
-const apTop = v => { const t = apStack[apStack.length - 1]; return t && v.length - t.fromEnd; };
-function autoPairKey(key) {
+const apTop = (f, v) => { const t = f.pairs[f.pairs.length - 1]; return t && v.length - t.fromEnd; };
+function autoPairKey(key, f) {
   if (!apOn()) return false;
-  const v = editor.value, s = editor.selectionStart;
-  if (s !== editor.selectionEnd) return false;
+  const v = f.el.value, s = f.el.selectionStart;
+  if (s !== f.el.selectionEnd) return false;
   // Step over a closer this added.
-  const at = apTop(v);
-  if (at === s && apStack[apStack.length - 1].ch === key && v[s] === key) { apStack.pop(); editor.setSelectionRange(s + 1, s + 1); return true; }
+  const at = apTop(f, v);
+  if (at === s && f.pairs[f.pairs.length - 1].ch === key && v[s] === key) { f.pairs.pop(); f.el.setSelectionRange(s + 1, s + 1); return true; }
   if (!(key in AP_OPEN)) return false;
   const next = v[s] || '\n', prev = s ? v[s - 1] : '\n';
   if (!/[\s)\]}.,;:!?'"]/.test(next) || (next === key && key !== '(' && key !== '[' && key !== '{')) return false;
   if ((key === '`' || key === '"') && (/[\p{L}\p{N}`"\\]/u.test(prev))) return false;
   if (prev === '\\') return false;                              // an escaped bracket
   mcBusy = true;                                 // suggestions follow once the caret is between the pair
-  try { edit(s, s, key + AP_OPEN[key], s + 1, s + 1); } finally { mcBusy = false; }
-  apStack.push({ fromEnd: editor.value.length - (s + 1), ch: AP_OPEN[key] });
+  try { f.edit(s, s, key + AP_OPEN[key], s + 1, s + 1); } finally { mcBusy = false; }
+  f.pairs.push({ fromEnd: f.el.value.length - (s + 1), ch: AP_OPEN[key] });
+  mcUse(f);
   mcUpdate(false);
   return true;
 }
-function autoPairBackspace() {
-  if (!apOn() || !apStack.length) return false;
-  const v = editor.value, s = editor.selectionStart;
-  if (s !== editor.selectionEnd || apTop(v) !== s) return false;
-  const t = apStack[apStack.length - 1];
+function autoPairBackspace(f = mainField) {
+  if (!apOn() || !f.pairs.length) return false;
+  const v = f.el.value, s = f.el.selectionStart;
+  if (s !== f.el.selectionEnd || apTop(f, v) !== s) return false;
+  const t = f.pairs[f.pairs.length - 1];
   if (v[s] !== t.ch || AP_OPEN[v[s - 1]] !== t.ch) return false;
-  apStack.pop();
-  edit(s - 1, s + 1, '');
+  f.pairs.pop();
+  f.edit(s - 1, s + 1, '');
   return true;
 }
-editor.addEventListener('mousedown', () => { apStack = []; });
+editor.addEventListener('mousedown', () => { mainField.pairs = []; });
 function toggleAutoPair() {
-  settings.autoPair = !apOn(); saveSettings(); apStack = [];
+  settings.autoPair = !apOn(); saveSettings(); mainField.pairs = [];
   toast(apOn() ? 'Brackets and quotes now close themselves.' : 'Brackets and quotes no longer close themselves.');
 }
 
@@ -3461,6 +3474,7 @@ function handleTab(shift) {
 editor.addEventListener('input', onContentChanged);
 editor.addEventListener('keydown', e => {
   if (e.isComposing || e.keyCode === 229) return;
+  mcUse(mainField);
   if (mcKey(e)) { e.preventDefault(); return; }       // Mermaid and Markdown suggestions (and Ctrl+Space)
   if (foldKey(e)) { e.preventDefault(); return; }
   if (!e.metaKey && !e.ctrlKey && !e.altKey && wlKey(e)) { e.preventDefault(); return; }
@@ -3471,7 +3485,7 @@ editor.addEventListener('keydown', e => {
     e.preventDefault(); handleTab(e.shiftKey); return;
   }
   tabEscape = false;
-  if (/^(Enter|ArrowUp|ArrowDown|Home|End|PageUp|PageDown)$/.test(e.key)) apStack = [];
+  if (/^(Enter|ArrowUp|ArrowDown|Home|End|PageUp|PageDown)$/.test(e.key)) mainField.pairs = [];
   if (e.key === 'Enter' && !mod && !e.shiftKey && !e.altKey) { if (handleEnter()) e.preventDefault(); return; }
   if (e.key === 'Backspace' && !mod && !e.altKey && !e.shiftKey) { if (autoPairBackspace() || handleBackspace()) e.preventDefault(); return; }
   if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.altKey && !mod) {
@@ -4349,6 +4363,13 @@ const mcPop = document.createElement('div');
 mcPop.className = 'wl-pop mc-pop'; mcPop.setAttribute('role', 'listbox'); mcPop.hidden = true;
 editorPane.append(mcPop);
 let mc = null, mcBusy = false;      // {start, caret, items, sel, nav}; mcBusy while inserting a choice
+let mcF = mainField;                // the field they are for
+function mcUse(f) {
+  if (f === mcF) return;
+  mcClose(); mcF = f;
+  mcPop.style.maxHeight = '';
+  f.host.append(mcPop);
+}
 const MCS = MM.SYNTAX;
 const MC_TYPES = ['flowchart', 'graph', 'sequenceDiagram', 'stateDiagram-v2', 'stateDiagram', 'classDiagram', 'erDiagram', 'pie'];
 const MC_TYPE_HINT = { graph: 'diagram (= flowchart)', stateDiagram: 'diagram (older name)' };
@@ -4453,10 +4474,10 @@ const MC_ER_CARDS = ['zero or one', 'zero or more', 'one or more', 'only one'];
 const MC_ER_CARD = String.raw`(?:one or zero|zero or one|one or more|one or many|many\(1\)|1\+|zero or more|zero or many|many\(0\)|0\+|only one|1)`;   // = MM's ER_WORD
 // The caret's diagram: block, the line's context, the text before the word being typed, that word.
 function mcContext() {
-  const text = editor.value, pos = editor.selectionStart;
-  if (editor.selectionEnd !== pos) return null;
+  const el = mcF.el, text = el.value, pos = el.selectionStart;
+  if (el.selectionEnd !== pos) return null;
   const line = lineOf(text, pos);
-  const f = mfScan(text).find(x => line > x.a && (x.open ? line <= x.b : line < x.b));
+  const f = mcF.diagram ? { a: -1, b: srcLines(text).length - 1, open: true } : mfScan(text).find(x => line > x.a && (x.open ? line <= x.b : line < x.b));
   if (!f) return null;
   const lines = srcLines(text);
   let ctx = 'pre';
@@ -4473,7 +4494,7 @@ function mcNames(c) {
   const names = new Set(), classes = new Set();
   let ctx = 'pre';
   for (let i = c.f.a + 1; i <= (c.f.open ? c.f.b : c.f.b - 1); i++) {
-    const l = i === c.line ? c.lines[i].slice(0, c.start - (editor.value.lastIndexOf('\n', c.start - 1) + 1)) : c.lines[i];
+    const l = i === c.line ? c.lines[i].slice(0, c.start - (mcF.el.value.lastIndexOf('\n', c.start - 1) + 1)) : c.lines[i];
     for (const [cls, t] of MD.mmTokens(l, ctx)) if (cls === 'fn') names.add(t.trim());
     const d = /^\s*(?:classDef|cssClass\s+"[^"]*")\s+([\w,-]+)/.exec(l);
     if (d) d[1].split(',').forEach(x => x && classes.add(x));
@@ -4873,8 +4894,9 @@ const mcDoes = x => (x.sp ?? (x.ins == null && MC_ARGS.has(x.t))) || x.chain || 
 // mdSuggest()'s. False where there is nothing to suggest (code), so Ctrl+Space keeps its default.
 // next: right after a line type was accepted, so what follows it (not that line type again).
 function mcUpdate(force, next) {
-  if (!active || document.activeElement !== editor || effView() === 'preview') { mcClose(); return false; }
+  if (document.activeElement !== mcF.el || !mcF.on()) { mcClose(); return false; }
   const c = mcContext();
+  if (!c && mcF.diagram) { mcClose(); return false; }
   if (!c) {                                          // plain Markdown
     const r = mdSuggest(force);
     if (!r || !r.items.length) { mcClose(); return !!r; }
@@ -4907,7 +4929,7 @@ function mcUpdate(force, next) {
 }
 function mcShow(start, q, items) {
   const keep = mc && mc.start === start && mc.items.length === items.length && mc.items.every((x, i) => x.t === items[i].t);
-  mc = { start, caret: editor.selectionStart, items, sel: keep ? mc.sel : 0, nav: keep && mc.nav };
+  mc = { start, caret: mcF.el.selectionStart, items, sel: keep ? mc.sel : 0, nav: keep && mc.nav };
   mcPop.innerHTML = items.map((x, i) => {
     const n = (x.back || '').length + q.length;
     return `<button type="button" class="wl-item mc-item" role="option" data-i="${i}" aria-selected="${i === mc.sel}" tabindex="-1">` +
@@ -4915,10 +4937,7 @@ function mcShow(start, q, items) {
       `<span class="mc-t${x.name ? ' mc-name' : ''}">${mcMark(x.t, x.m !== undefined ? x.m : n ? [0, n] : null)}</span><small>${esc(x.hint)}</small></button>`;
   }).join('');
   mcPop.hidden = false;
-  const { x, y } = caretXY(start), lh = parseFloat(getComputedStyle(editor).lineHeight) || 25;
-  const top = y - edScroll.scrollTop + lh + 4, h = mcPop.offsetHeight, w = mcPop.offsetWidth;
-  mcPop.style.left = Math.max(8, Math.min(x, editorPane.clientWidth - w - 8)) + 'px';
-  mcPop.style.top = (top + h > editorPane.clientHeight - 8 ? Math.max(8, top - h - lh - 8) : top) + 'px';
+  mcF.place(start);
   mcPop.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
   return true;
 }
@@ -4930,7 +4949,7 @@ function mcAccept(i) {
   if (!it) return;
   if (it.md) return mdAccept(it);
   const c = it.blk && !it.free ? mcContext() : null;
-  const v = editor.value, s = editor.selectionStart;
+  const v = mcF.el.value, s = mcF.el.selectionStart;
   const tail = it.arrow ? '' : /^[\p{L}\p{N}_-]*/u.exec(v.slice(s))[0];   // the rest of a word the caret is inside
   let end = s + tail.length;
   const eat = mcPairs(it.back);                    // A[ typed as A[] by auto-pairing: replace the ] too
@@ -4954,9 +4973,9 @@ function mcAccept(i) {
     text = text.replace(/\n/g, '\n' + ind);
   }
   mcClose();
-  apStack = [];
+  mcF.pairs = [];
   mcBusy = true;
-  try { sel ? edit(start, end, text + sp, start + sel[0], start + sel[1]) : edit(start, end, text + sp); } finally { mcBusy = false; }
+  try { mcF.edit(start, end, text + sp, sel ? start + sel[0] : undefined, sel ? start + sel[1] : undefined); } finally { mcBusy = false; }
   if (sel && sel[0] !== sel[1]) return;            // a placeholder is selected, to type over
   if (sp || it.chain) mcUpdate(true, it.arrow);    // the next part (e.g. Note → left of → a participant)
   if (mc && !mc.items.length) mcClose();
@@ -4976,7 +4995,7 @@ function mcKey(e) {
   }
   if ((e.key === 'Tab' || e.key === 'Enter') && !e.shiftKey) { mcAccept(mc.sel); return true; }
   if (e.key === 'Escape') { mcClose(); return true; }
-  if (e.key === 'Enter') { mcClose(); return handleEnter(); }   // Shift+Enter: the new line Enter makes without the list
+  if (e.key === 'Enter') { mcClose(); return mcF.enter(); }   // Shift+Enter: the new line Enter makes without the list
   return false;
 }
 // While typing: open on a word character or a symbol that starts something, follow Backspace while
@@ -4985,16 +5004,16 @@ function mcOnInput(e) {
   if (mcBusy) return;
   const typed = e && e.inputType === 'insertText' && e.data && e.data.length <= 2 && /[\p{L}\p{N}_\-=.<>~|*}{()+\/#`\[\]@"%:,]$/u.test(e.data);
   // A space after `rect` or `box` opens their colours (mcItems() offers them only in a sequence diagram).
-  const rectSp = e && e.inputType === 'insertText' && e.data === ' ' && /^[ \t]*(?:rect|box) $/.test(editor.value.slice(editor.value.lastIndexOf('\n', editor.selectionStart - 1) + 1, editor.selectionStart));
+  const rectSp = e && e.inputType === 'insertText' && e.data === ' ' && /^[ \t]*(?:rect|box) $/.test(mcF.el.value.slice(mcF.el.value.lastIndexOf('\n', mcF.el.selectionStart - 1) + 1, mcF.el.selectionStart));
   if (typed || rectSp || (mc && e && e.inputType === 'deleteContentBackward')) mcUpdate(false);
   else mcClose();
 }
 mcPop.addEventListener('mousedown', e => e.preventDefault());
 mcPop.addEventListener('click', e => { const b = e.target.closest('.mc-item'); if (b) mcAccept(+b.dataset.i); });
-editor.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== editor) mcClose(); }, 0));
+editor.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== mcF.el) mcClose(); }, 0));
 editor.addEventListener('pointerdown', mcClose);
 edScroll.addEventListener('scroll', () => { if (mc) mcClose(); }, { passive: true });
-document.addEventListener('selectionchange', () => { if (mc && document.activeElement === editor && (editor.selectionStart !== mc.caret || editor.selectionEnd !== mc.caret)) mcClose(); });
+document.addEventListener('selectionchange', () => { const el = mcF.el; if (mc && document.activeElement === el && (el.selectionStart !== mc.caret || el.selectionEnd !== mc.caret)) mcClose(); });
 
 /* ---------- Suggestions in Markdown (outside diagrams) ----------
    The same popup and keys as the Mermaid list: mcUpdate() asks mdSuggest() when the caret is not in a
