@@ -2149,9 +2149,11 @@ class HostLoginUITest(TokenHostUI):
         return cfg
 
     def running_args(self):
+        from app.tests.test_publish import FakeGitHub
         from app.tests.test_server import fake_github
 
-        return (fake_github(self.host.people), "github.test")
+        people, pulls = fake_github(self.host.people), FakeGitHub(self.host.people, self.bare)
+        return (lambda url, headers: (pulls.get if "/pulls" in url else people)(url, headers), "github.test", pulls.send)
 
     def test_there_and_back(self):
         p = self.page
@@ -2255,7 +2257,7 @@ class HostLoginUITest(TokenHostUI):
             if said:
                 expect(dlg.get_by_role("alert")).to_contain_text(said)
         expect(dlg).to_have_count(0)
-        expect(p.locator("#pubHead")).to_have_text("Publish your changes")
+        expect(p.locator(".pub-dlg")).to_contain_text("Everyone can see it now")  # publishing went on by itself
         for _ in range(50):
             if win.value.is_closed():
                 break
