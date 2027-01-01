@@ -22,6 +22,8 @@ flowchart LR
 
 Flowcharts, sequence diagrams, state diagrams, class diagrams, entity-relationship diagrams and pie charts. The editor's **Mermaid guide** (⋯ menu, or the toolbar's diagram button) shows how to write each of them: every option with an example you can insert, and the few things that aren't supported.
 
+A diagram can have up to 1,500 boxes, 1,500 lines between them and 100 KB of text. Past that, and when its lines would take too many turns, you see its text with a note to split it: nobody could read it, and drawing it would stop your browser for a while.
+
 ```mermaid
 sequenceDiagram
     participant You

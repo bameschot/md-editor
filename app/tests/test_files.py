@@ -11,12 +11,13 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
 
 class PathTest(unittest.TestCase):
     def test_good_paths(self):
-        for p in ("a.md", "Guide/Setup notes.md", "assets/x.png", ".trash/a.md", "ünïcode/文档.md"):
+        for p in ("a.md", "Guide/Setup notes.md", "assets/x.png", ".trash/a.md", "ünïcode/文档.md", "Note: git.md", "a:b/c.md", "a\u200db.md"):
             self.assertTrue(check_path(p))
 
     def test_refused_paths(self):
         bad = ["", "/etc/passwd", "../x.md", "a/../../x.md", "a//b.md", "./a.md", "a\\b.md", "a\0.md", "-rf.md", "a/-x/b.md",
                ".git/config", "x/.git/config", ".GIT/config", ".git./config", ".git /config", "GIT~1/config",
+               ".g\u200cit/x.md", "\ufeff.git", "a/.GIT\u206a /x.md", ".git::$INDEX_ALLOCATION/x.md", ".git:x.md", ".docs-editor:x/a.md",
                ".docs-editor/users.json", ".Docs-Editor/users.json", "a\nb.md", "x" * 1100]
         for p in bad:
             with self.assertRaises(FileError, msg=repr(p)):

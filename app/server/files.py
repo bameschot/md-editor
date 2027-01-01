@@ -49,9 +49,14 @@ class FileError(Exception):
         self.status = status
 
 
+# What macOS leaves out when it compares names. git refuses a ".git" with any of them in it.
+_UNSEEN = dict.fromkeys([*range(0x200C, 0x2010), *range(0x202A, 0x202F), *range(0x206A, 0x2070), 0xFEFF])
+
+
 def _norm(seg: str) -> str:
-    """How Windows/macOS file systems may see a name: case-folded, trailing dots and spaces dropped."""
-    return seg.rstrip(". ").casefold()
+    """How Windows/macOS file systems may see a name: case-folded, without the characters macOS skips,
+    what follows a colon (another stream of the same file) and trailing dots and spaces."""
+    return seg.translate(_UNSEEN).split(":", 1)[0].rstrip(". ").casefold()
 
 
 def check_path(p) -> list[str]:

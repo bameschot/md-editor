@@ -24,6 +24,7 @@ import unittest
 from unittest import mock
 
 from app.server import config, util
+from app.server.app import WRONG_LOGINS
 from app.server.cli import main, public_urls
 from app.server.gitrun import GitError
 from app.tests.support import Running, make_config, tempdir
@@ -285,6 +286,14 @@ class RunningTest(unittest.TestCase):
         run.app.gitsvc.stop()
         self.assertEqual(run.client().get("/healthz")[0], 503)
 
+    def test_odd_requests_get_a_plain_refusal(self):
+        run = self.start()
+        host = f"Host: 127.0.0.1:{run.port}\r\nConnection: close\r\n\r\n".encode()
+        with self.assertNoLogs("docs-editor", "ERROR"):
+            for line in (b"GET /?" + b"&".join(b"a%d=1" % i for i in range(60)) + b" HTTP/1.1\r\n", b"GET http://[x HTTP/1.1\r\n"):
+                self.assertIn(b" 400 ", self.raw(run.port, line + host).split(b"\r\n", 1)[0])
+            self.raw(run.port, b"GET /\r\n\r\n")  # HTTP/0.9: no headers, either way
+
     def test_an_idle_kept_alive_connection_is_closed_soon(self):
         run = self.start()
         with mock.patch("app.server.httpserver.KEEP_ALIVE_IDLE", 0.5):
@@ -471,6 +480,14 @@ class ProxyTest(unittest.TestCase):
         self.assertIn("Strict-Transport-Security", {k.title() for k in h})
         st, _, body = self.via("/api/session", c=c)
         self.assertEqual((st, body["user"]["login"]), (200, "ann"))
+
+    def test_ipv4_clients_written_as_ipv6_are_told_apart(self):
+        self.start()
+        login = lambda client: self.via("/api/login/key", client, method="POST", body={"key": "x" * 43})[0]
+        said = [login("::ffff:198.51.100.7") for _ in range(WRONG_LOGINS + 1)]
+        self.assertEqual((said[0], said[-1]), (401, 429))
+        self.assertEqual(login("198.51.100.7"), 429, "the same one, written the other way")
+        self.assertEqual(login("::ffff:203.0.113.9"), 401, "someone else")
 
     def test_nobody_else_may_connect(self):
         self.start(trusted=("10.0.0.0/8",))  # the test client connects from 127.0.0.1

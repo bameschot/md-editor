@@ -127,9 +127,11 @@ export const MD = (() => {
     go: 'clike', golang: 'clike', rust: 'clike', rs: 'clike', swift: 'clike', kotlin: 'clike', kt: 'clike', php: 'clike', dart: 'clike', scala: 'clike',
     yml: 'yaml', patch: 'diff',
   };
+  const LONG_CODE = 20000, MAX_COLOURED = 300000;   // (the second: for one page, all its code together)
   // [[tokenClass | null, text], …] covering all of `code`.
   function tokens(code, name) {
     if (name === 'mermaid') {        // line by line, in each line's context
+      if (code.length > MAX_COLOURED) return [[null, code]];
       const out = [];
       let ctx = 'pre';
       code.split('\n').forEach((l, i) => { if (i) out.push([null, '\n']); out.push(...mmTokens(l, ctx)); ctx = mmNext(ctx, l); });
@@ -137,6 +139,21 @@ export const MD = (() => {
     }
     const L = LANGS[ALIAS[name] || name];
     if (!L) return [[null, code]];
+    // An opening quote without its partner is looked for to the end, for each of them anew: long code
+    // goes in pieces, cut where there is an empty line (or a line end), so that the time grows with its length.
+    if (code.length > LONG_CODE) {
+      const out = [];
+      for (let a = 0; a < code.length;) {
+        let b = Math.min(a + LONG_CODE / 2, code.length);
+        if (b < code.length) {
+          const half = a + LONG_CODE / 4, blank = code.lastIndexOf('\n\n', b - 2), end = code.lastIndexOf('\n', b - 1);
+          b = blank > half ? blank + 2 : end > half ? end + 1 : b;
+        }
+        out.push(...tokens(code.slice(a, b), name));
+        a = b;
+      }
+      return out;
+    }
     const out = [];
     let last = 0, m;
     L.re.lastIndex = 0;
@@ -429,14 +446,17 @@ export const MD = (() => {
     // A picture on another site is not loaded until the document allows it (resolveImages()).
     return `<img ${isRemote(u) ? 'data-remote' : 'src'}="${esc(u)}"${dropped(src, u)} ${rest}`;
   };
-  // Would loading this address reach another site? Resolved the way the browser will (so `/\host`,
+  // Would loading this address reach another site (or something here that is no picture)? Resolved the way the browser will (so `/\host`,
   // tabs and other tricks count), anything but this page's own site, data: and blob: is remote.
   function isRemote(u) {
     if (!u || u === '#') return false;
     let url;
     try { url = new URL(u, location.href); } catch { return true; }
     if (url.protocol === 'data:' || url.protocol === 'blob:') return false;
-    return url.protocol !== location.protocol || url.host !== location.host;
+    if (url.protocol !== location.protocol || url.host !== location.host) return true;
+    // This site's own addresses that are no pictures aren't asked for either: a page could have everyone
+    // who reads it start an export.
+    return !isImgName(url.pathname) && url.pathname !== '/api/site/raw';
   }
   // A file name a picture link or ![[embed]] points at (by extension; HEIC and TIFF too, which most browsers cannot show).
   const IMG_NAME = /\.(?:png|jpe?g|jfif|gif|webp|avif|svg|bmp|ico|apng|tiff?|heic|heif)$/i;
@@ -454,11 +474,15 @@ export const MD = (() => {
 
   // <destination> may hold spaces; a bare destination may not, except a picture's file name (RE_IMG_SP).
   const LINK_DEST = String.raw`\(\s*(?:<([^<>\n]*)>|([^\s<>()]*(?:\([^\s()]*\)[^\s<>()]*)*))(?:\s+(?:"([^"]*)"|'([^']*)'))?\s*\)`;
-  const RE_IMG = new RegExp(String.raw`!\[([^\]]*)\]` + LINK_DEST, 'g');
-  const RE_IMG_SP = new RegExp(String.raw`!\[([^\]]*)\]\(\s*([^\s<>()"'][^<>()"'\n]*?\.(?:png|jpe?g|jfif|gif|webp|avif|svg|bmp|ico|apng|tiff?|heic|heif))(?:\s+(?:"([^"]*)"|'([^']*)'))?\s*\)`, 'gi');
+  const RE_IMG = new RegExp(String.raw`!\[([^\]]{0,2000})\]` + LINK_DEST, 'g');
+  const RE_IMG_SP = new RegExp(String.raw`!\[([^\]]{0,2000})\]\(\s*([^\s<>()"'][^<>()"'\n]*?\.(?:png|jpe?g|jfif|gif|webp|avif|svg|bmp|ico|apng|tiff?|heic|heif))(?:\s+(?:"([^"]*)"|'([^']*)'))?\s*\)`, 'gi');
   const RE_LINK = new RegExp(String.raw`\[((?:[^\[\]]|\[[^\[\]]*\])*)\]` + LINK_DEST, 'g');
   const RE_REFLINK = /(!?)\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\[([^\]]*)\]/g;
   const RE_SHORTREF = /(!?)\[((?:[^\[\]]|\[[^\[\]]*\])+)\](?![\[(])/g;
+
+  // An address is written once and used any number of times: a long one would make a page of a few KB
+  // as large as it likes. Ten times the page is plenty.
+  const afford = (ref, ctx) => (ctx.room -= ref.href.length + ref.title.length) > 0;
 
   // Converts inline Markdown to HTML. Finished fragments are parked in `store` and
   // referenced by \u0000n\u0000 placeholders so later passes never touch them.
@@ -481,9 +505,7 @@ export const MD = (() => {
     if (ctx.fn && s.includes('[^')) s = s.replace(/\[\^([^\]\s]+)\]/g, (all, id) => {
       const k = id.toLowerCase();
       if (!ctx.fn.defs[k]) return all;
-      let n = ctx.fn.order.indexOf(k);
-      if (n < 0) n = ctx.fn.order.push(k) - 1;
-      n++;
+      const n = ctx.fn.num[k] ??= ctx.fn.order.push(k);
       const r = ctx.fn.refs[k] = (ctx.fn.refs[k] || 0) + 1;
       return ph(`<sup class="fnref"${note(ctx, 'fn', id)} id="fnref-${n}${r > 1 ? '-' + r : ''}"><a href="#fn-${n}" aria-label="Footnote ${n}">${n}</a></sup>`);
     });
@@ -506,12 +528,12 @@ export const MD = (() => {
     s = s.replace(RE_LINK, (_, text, a, b, t1, t2) => lnk(a ?? b, inl(text, ctx, store), t1 || t2));
     s = s.replace(RE_REFLINK, (all, bang, text, id) => {
       const ref = ctx.refs[(id || text).toLowerCase().trim().replace(/\s+/g, ' ')];
-      if (!ref) return all;
+      if (!ref || !afford(ref, ctx)) return all;
       return bang ? img(ref.href, text, ref.title) : lnk(ref.href, inl(text, ctx, store), ref.title);
     });
     s = s.replace(RE_SHORTREF, (all, bang, text) => {
       const ref = ctx.refs[text.toLowerCase().trim().replace(/\s+/g, ' ')];
-      if (!ref) return all;
+      if (!ref || !afford(ref, ctx)) return all;
       return bang ? img(ref.href, text, ref.title) : lnk(ref.href, inl(text, ctx, store), ref.title);
     });
     s = esc(s);
@@ -527,16 +549,28 @@ export const MD = (() => {
       return pre + ph(link(raw.startsWith('www.') ? 'https://' + raw : raw, u)) + tail;
     });
     if (!ctx.noTags && s.includes('#')) s = tagsIn(s, ph);
-    s = s
-      .replace(/\*\*\*(?=\S)([\s\S]*?\S)\*\*\*/g, '<strong><em>$1</em></strong>')
-      .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, '<strong>$1</strong>')
-      .replace(/(^|[^\w])__(?=\S)([\s\S]*?\S)__(?!\w)/g, '$1<strong>$2</strong>')
-      .replace(/\*(?=[^\s*])([\s\S]*?[^\s*])\*/g, '<em>$1</em>')
-      .replace(/(^|[^\w])_(?=[^\s_])([\s\S]*?[^\s_])_(?!\w)/g, '$1<em>$2</em>')
-      .replace(/~~(?=\S)([\s\S]*?\S)~~/g, '<del>$1</del>')
-      .replace(/==(?=[^\s=])([\s\S]*?[^\s=])==/g, '<mark>$1</mark>')
-      .replace(/(?: {2,}|\\)\n/g, '<br>\n');
+    s = pairs(s, /\*\*\*(?=\S)/g, /\S\*\*\*/g, '<strong><em>', '</em></strong>');
+    s = pairs(s, /\*\*(?=\S)/g, /\S\*\*/g, '<strong>', '</strong>');
+    s = pairs(s, /(^|[^\w])__(?=\S)/g, /\S__(?!\w)/g, '<strong>', '</strong>');
+    s = pairs(s, /\*(?=[^\s*])/g, /[^\s*]\*/g, '<em>', '</em>');
+    s = pairs(s, /(^|[^\w])_(?=[^\s_])/g, /[^\s_]_(?!\w)/g, '<em>', '</em>');
+    s = pairs(s, /~~(?=\S)/g, /\S~~/g, '<del>', '</del>');
+    s = pairs(s, /==(?=[^\s=])/g, /[^\s=]==/g, '<mark>', '</mark>');
+    s = s.replace(/(?: {2,}|\\)\n/g, '<br>\n');
     return s;
+  }
+  // What stands between marks, in tags: `open` is the mark before it (after m[1], if any), `close` its last
+  // character and the mark after it. Where no mark closes any more, none that opens later is closed
+  // either: thousands of them don't each look through the rest of the text.
+  function pairs(s, open, close, before, after) {
+    let out = '', at = 0, m;
+    while ((m = open.exec(s))) {
+      const from = close.lastIndex = open.lastIndex, c = close.exec(s);
+      if (!c) break;
+      out += s.slice(at, m.index) + (m[1] || '') + before + s.slice(from, c.index + 1) + after;
+      at = open.lastIndex = close.lastIndex;
+    }
+    return at ? out + s.slice(at) : s;
   }
   // #tags (not in headings, code or URLs); need at least one letter so "#1" stays text.
   const RE_TAG = /(^|[\s(])#([\p{L}\p{N}_](?:[\p{L}\p{N}_\/-]*[\p{L}\p{N}_])?)/gu;
@@ -549,7 +583,10 @@ export const MD = (() => {
   // asked for while the newer one fills up is forgotten.
   const KEPT = 6000;
   let kept = new Map(), older = new Map();
+  const MAX_TEXT = 50000, DATA_URI = /data:image\/[^\s)>"']*/g;
   function inline(src, ctx) {
+    // One paragraph of more than 50 KB (pictures written into it aside) is no text anybody wrote: shown as it is.
+    if (src.length > MAX_TEXT && src.replace(DATA_URI, '').length > MAX_TEXT) return esc(src);
     const alone = !src.includes('[') || (!src.includes('[^') && !src.includes('[[') && !hasAny(ctx.refs));
     if (!alone || src.length > 5000) return inlineNow(src, ctx);
     const key = (ctx.noTags ? 1 : 0) + (relImg ? 2 : 0) + (keepUrls ? 4 : 0) + src;
@@ -583,9 +620,9 @@ export const MD = (() => {
   }
   function slug(text, ctx) {
     let base = text.toLowerCase().trim().replace(/[^\p{L}\p{N}\s-]/gu, '').replace(/\s+/g, '-') || 'section';
-    let s = base, n = 1;
+    let s = base, n = ctx.slugs[base] || 1;      // (the number to try next: hundreds may have the same title)
     while (ctx.slugs[s]) s = `${base}-${n++}`;
-    ctx.slugs[s] = true;
+    ctx.slugs[base] = n; ctx.slugs[s] ||= 1;
     return s;
   }
   function heading(level, text, ctx, ln, attr) {
@@ -627,7 +664,7 @@ export const MD = (() => {
 
   // Quotes, lists, callouts and notes within each other: past this many (a line of "- - - - …") what is
   // inside is shown as it is written, so that no page can use up the browser's stack.
-  const MAX_NEST = 60;
+  const MAX_NEST = 60, MAX_ADDED = 20000;
   function blocks(lines, lns, ctx, top) {
     if (ctx.nest >= MAX_NEST) return `<p>${esc(lines.join('\n').trim())}</p>\n`;
     ctx.nest++;
@@ -660,7 +697,7 @@ export const MD = (() => {
         if (lng === 'mermaid') { out += `<div class="mmd"${attr(start)}${ctx.edit ? note(ctx, 'md', raw()) : ''} data-ln="${lns[start] + 1}" data-src="${esc(body.join('\n'))}"></div>\n`; continue; }
         out += `<div class="codeblock"${attr(start)}${note(ctx, 'info', info)}><div class="cb-bar">${lng ? `<span class="cb-lang">${esc(lng)}</span>` : ''}` +
           `<button type="button" class="cb-copy" data-copy>Copy</button></div><pre><code${lng ? ` class="language-${esc(lng)}"` : ''}>` +
-          `${highlight(body.join('\n'), lng)}</code></pre></div>\n`;
+          `${(ctx.code += body.join('\n').length) > MAX_COLOURED ? esc(body.join('\n')) : highlight(body.join('\n'), lng)}</code></pre></div>\n`;
         continue;
       }
       // ATX heading
@@ -702,7 +739,9 @@ export const MD = (() => {
           while (i < n && lines[i].trim() && (lines[i].includes('|') || !isBlockStart(lines[i])) && !RE.fence.test(lines[i]) && !RE.quote.test(lines[i])) {
             const row = splitRow(lines[i]);
             if (row.length > head.length) ctx.cut.add(lns[i]);     // cells past the last column are not shown
-            html += '<tr>' + head.map((_, k) => cell('td', row[k] || '', k)).join('') + '</tr>';
+            // Cells a row leaves out are added, up to a point: a wide table with many short rows would become millions.
+            const wide = row.length < head.length && (ctx.cells += head.length - row.length) > MAX_ADDED ? row.length : head.length;
+            html += '<tr>' + head.slice(0, wide).map((_, k) => cell('td', row[k] || '', k)).join('') + '</tr>';
             i++;
           }
           out += html + '</tbody></table></div>\n';
@@ -925,10 +964,11 @@ export const MD = (() => {
     // Front matter is not shown (its lines are blanked, so data-line numbers stay right).
     if (!from0) for (let k = frontMatter(lines); k >= 0; k--) lines[k] = '';
     const names = () => Object.create(null);   // keyed by what the document says: `constructor` is a name like any other
-    const ctx = { refs: names(), headings: [], slugs: names(), wiki: opts.wiki, embed: opts.embed, fn: { defs: names(), order: [], refs: names() }, cuts: [], starts: [], nest: 0, edit: !!opts.edit,
+    const ctx = { refs: names(), headings: [], slugs: names(), wiki: opts.wiki, embed: opts.embed, fn: { defs: names(), order: [], refs: names(), num: names() }, cuts: [], starts: [], nest: 0, edit: !!opts.edit,
+      room: Math.max(1e6, 10 * src.length), code: 0, cells: 0,   // how much references, coloured code and missing cells took
       cut: new Set() };                           // lines holding something no block shows: definitions, too many cells
     // opts.defs: another parse's link and footnote definitions (its `defs`), to render one block of that text alone.
-    if (opts.defs) { Object.assign(ctx.refs, opts.defs.refs); Object.assign(ctx.fn.defs, opts.defs.notes); ctx.fn.order = opts.defs.order.slice(); }
+    if (opts.defs) { Object.assign(ctx.refs, opts.defs.refs); Object.assign(ctx.fn.defs, opts.defs.notes); ctx.fn.order = opts.defs.order.slice(); ctx.fn.order.forEach((k, i) => { ctx.fn.num[k] = i + 1; }); }
     relImg = !!opts.relImg;
     keepUrls = !!opts.edit;
     let fence = null;
@@ -984,7 +1024,8 @@ export const MD = (() => {
     if (html.includes('\u0002TOC\u0002')) {
       const hs = ctx.headings, min = hs.length ? Math.min(...hs.map(h => h.level)) : 1;
       const list = hs.length ? '<ul>' + hs.map(h => `<li style="--l:${h.level - min}"><a href="#${esc(h.id)}">${esc(h.text)}</a></li>`).join('') + '</ul>' : '<p class="empty-doc">No headings yet.</p>';
-      const toc = x => x.split('\u0002TOC\u0002').join('<p class="toc-title">Contents</p>' + list);
+      const all = '<p class="toc-title">Contents</p>' + list;
+      const toc = x => { let n = 0; return x.replace(/\u0002TOC\u0002/g, () => (n++ && n * all.length > 1e6 ? '' : all)); };   // (hundreds of them, with hundreds of headings each …)
       html = toc(html);
       if (parts) parts = parts.map(toc);
       if (shown) shown = shown.map(toc);
@@ -996,7 +1037,7 @@ export const MD = (() => {
       let b = k + 1 < ctx.starts.length ? ctx.starts[k + 1] : lines.length;
       while (b > a + 1 && !lines[b - 1].trim()) b--;
       let hidden = false;
-      for (const x of ctx.cut) if (x >= a && x < b) { hidden = true; break; }
+      for (let x = a; x < b && !hidden; x++) hidden = ctx.cut.has(x);
       return { a: a + from0, b: b + from0, hidden, html: shown[k] };
     });
     return { html, notes, headings: ctx.headings, parts, blocks: at, defs: { refs: ctx.refs, notes: ctx.fn.defs, order: ctx.fn.order } };

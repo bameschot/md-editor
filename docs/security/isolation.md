@@ -78,7 +78,7 @@ There is no host to enforce permissions, so the server does: each person may pus
 
 ## Disk room
 
-Each editor has a quota (`quota_mb`, 500 MB by default) for their working copy, its own git objects and their trash. Saving something larger is refused, and the editor says so; making things smaller, deleting and moving always work.
+Each editor has a quota (`quota_mb`, 500 MB by default) for their working copy, its own git objects and their trash. Every saved version counts, because git keeps it. At the limit, saving is refused, and the editor says so; deleting always works. [The details](operating-safely.md#limits)
 
 ## The isolation tests
 

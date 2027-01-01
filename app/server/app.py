@@ -1,6 +1,7 @@
 """The application: wiring, routes, cookies and the request-level security rules."""
 
 import collections
+import contextlib
 import hmac
 import html
 import ipaddress
@@ -24,7 +25,7 @@ from .files import IMAGE_TYPES, MAX_IMAGE, MAX_MD, TRASH, FileError, ext_of, ima
 from .gitcore import GitCoreError, GitService
 from .gitrun import Git, GitError, LocalGit
 from .hosts import HostError, adapter_for
-from .httpserver import LOGIN_PATHS, HTTPError, Response, parse_cookies
+from .httpserver import LOGIN_PATHS, HTTPError, Response, parse_cookies, plain_address
 from .presence import MAX_PATH, Presence
 from .quota import ENTRY, Quota, QuotaError
 from .sessions import DEVICE, SessionStore, device
@@ -198,6 +199,7 @@ class App:
         self.quota = Quota((cfg.quota_mb << 20) if cfg.mode == "server" else 0, self.spaces.user_dir)
         self.events = EventBus()
         self.gitsvc = GitService(cfg, self.git, self.local_git, self.mirror, self.auth, self.events, self.spaces)
+        self.gitsvc.crowded, self.gitsvc.on_maintained = self.quota.crowded, self.quota.recount
         self.auth.on_over = self.gitsvc.login_over
         self.spaces.on_change = self.gitsvc.note_change
         self.site = SiteService(cfg, self.git, self.local_git, self.mirror, self.spaces, cfg.templates)
@@ -335,7 +337,7 @@ class App:
         client = peer
         for hop in reversed([h.strip() for v in headers.get_all("X-Forwarded-For") or [] for h in v.split(",")]):
             try:
-                client = str(ipaddress.ip_address(hop.strip("[]")))
+                client = plain_address(str(ipaddress.ip_address(hop.strip("[]"))))
             except ValueError:
                 break  # not an address: what came before it can't be trusted either
             if not self._trusted(client):
@@ -760,7 +762,14 @@ class App:
     def api_git_resolve(self, req):
         r = self._repo(req)
         d = req.json()
-        return self._git(lambda: Response.json({**r.resolve(d.get("ours"), d.get("theirs"), d.get("choices")), "status": r.status()}))
+        choices = d.get("choices") if isinstance(d.get("choices"), dict) else {}
+        # The pages sent along, once in the working copy and once in git; what was there stays in git too.
+        size = sum(2 * (len(c["content"].encode("utf-8", "replace")) + ENTRY) for c in choices.values() if isinstance(c, dict) and isinstance(c.get("content"), str))
+        with self._room(req.session.account, size, True) as unused:
+            resp = self._git(lambda: Response.json({**r.resolve(d.get("ours"), d.get("theirs"), d.get("choices")), "status": r.status()}))
+            if resp.status != 200:
+                unused()
+            return resp
 
     def _login_first(self, req):
         """Publishing changes what everyone reads, so a login of long ago doesn't do (server.
@@ -949,18 +958,33 @@ class App:
             ("X-Mtime", str(mtime)), ("X-Type", ctype), ("X-Blob", blob_id(data)), ("Content-Disposition", "attachment"),
             ("Content-Security-Policy", "sandbox; default-src 'none'")])
 
-    def _room(self, account: str, old: int, new: int) -> None:
+    @contextlib.contextmanager
+    def _room(self, account: str, cost: int, tidying: bool = False):
+        """Around a write that takes `cost` bytes of the account's room, or 507. What is yielded: call
+        it when nothing was written after all (an exception does it by itself)."""
         try:
-            self.quota.check(account, old, new)
+            self.quota.take(account, cost, tidying)
         except QuotaError as e:
             raise HTTPError(e.status, str(e)) from None
+        try:
+            yield lambda: self.quota.note(account, -cost)
+        except BaseException:
+            self.quota.note(account, -cost)
+            raise
 
     def api_fs_write(self, req):
         tree = self._tree(req)
+        path, new = req.arg("path") or "", len(req.body)
+        there = self._fs(tree.exists, req.arg("path"))
+        old = tree.size(path) if there else 0
+        # A page's every version is stored as a git object, which costs about its size again (until the
+        # next count, which sees what git compressed). A picture's former one is in git already, most likely.
+        cost = (new - old if there else new + ENTRY) + new + ENTRY if path.lower().endswith(".md") else new if there else new + ENTRY
+        with self._room(req.session.account, cost, there and new <= old) as unused:
+            return self._write(req, tree, unused)
+
+    def _write(self, req, tree, unused):
         account = req.session.account
-        old = tree.size(req.arg("path") or "")
-        entry = 0 if self._fs(tree.exists, req.arg("path")) else ENTRY
-        self._room(account, old, len(req.body) + entry)
         base = req.arg("base")
         if base is not None:
             # A write queued offline (Q15): only onto the version it was made from ("none": onto
@@ -977,6 +1001,7 @@ class App:
                 now = "none" if data is None else blob_id(data)
                 if now != base:
                     text = data.decode("utf-8", "replace") if data is not None and (req.arg("path") or "").lower().endswith(".md") else None
+                    unused()
                     return Response.json({"error": "the page changed meanwhile", "blob": now, "text": text}, 409)
                 mtime = self._fs(tree.write, req.arg("path"), req.body)
         else:
@@ -996,8 +1021,6 @@ class App:
                 raise HTTPError(401, "log in again") from None  # the person was removed just now
             if not local:
                 self.gitsvc.stored(account, req.arg("path"), blob_id(req.body))
-        # A page's stored version costs about its size again (until the next count, which sees what git compressed).
-        self.quota.note(account, entry + len(req.body) - old + (ENTRY + len(req.body) if (req.arg("path") or "").lower().endswith(".md") else 0))
         # The id the conditional write above compares with (git's SHA-1 blob id, whatever the repo's format).
         return Response.json({"mtime": mtime, "blob": blob_id(req.body)})
 
@@ -1023,11 +1046,10 @@ class App:
         if new:  # the folders above it are made too, up to hundreds in one request
             parts = path.split("/")
             there = next((i for i in range(len(parts)) if not self._fs(tree.exists, "/".join(parts[:i + 1]))), len(parts))
-            size = ENTRY * (len(parts) - there)
-            self._room(req.session.account, 0, size)
-        self._fs(tree.mkdir, path)
-        if new:
-            self.quota.note(req.session.account, size)
+            with self._room(req.session.account, ENTRY * (len(parts) - there)):
+                self._fs(tree.mkdir, path)
+        else:
+            self._fs(tree.mkdir, path)
         if new:  # no file changed, so nothing else tells this person's other windows
             self.events.publish(req.session.account, "changed", {"paths": [path]})
         # git keeps no empty folders: a new one gets a README.md titled after it (its landing page).
@@ -1042,9 +1064,15 @@ class App:
     def api_fs_move(self, req):
         tree = self._tree(req)
         d = req.json()
-        self._fs(tree.move, d.get("from"), d.get("to"))
+        account, to = req.session.account, d.get("to")
+        if isinstance(to, str) and to.startswith(TRASH + "/"):  # deleting: whatever room is left
+            self._fs(tree.move, d.get("from"), to)
+        else:
+            with self._room(account, 0, True):
+                self._fs(tree.move, d.get("from"), to)
         # Links to what moved (and the moved pages' own relative links) are rewritten (same commit).
-        relinked = self._fs(relink.relink, tree, d["from"], d["to"], self._finder(req.session.account))
+        relinked = self._fs(relink.relink, tree, d["from"], d["to"], self._finder(account))
+        self.quota.note(account, sum(tree.size(p) for p in relinked))  # git keeps them as they were too
         # A folder renamed while its README is still the generated one: the title follows the name.
         if not d["to"].startswith(TRASH) and self._fs(tree.exists, d["to"] + "/README.md"):
             readme = d["to"] + "/README.md"

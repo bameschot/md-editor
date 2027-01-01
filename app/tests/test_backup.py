@@ -15,6 +15,7 @@ import unittest
 from unittest import mock
 
 from app.server import backup, check, cli, util
+from app.server.app import App
 from app.server.locks import FileLock
 from app.server.workers import claim_data
 from app.tests.support import Running, make_config
@@ -291,6 +292,63 @@ class RestoreTest(Base):
         self.rewrite(self.path, rename)
         self.refused("damaged")
         self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "escaped.md")))
+
+    def test_a_changed_backup_runs_no_program(self):
+        """Whoever can change a backup could have git run programs as the server, once it is put back."""
+        ran = os.path.join(self.tmp.name, "RAN")
+        bad = (f'[filter "e"]\n\tclean = touch {ran}; cat\n\tsmudge = touch {ran}; cat\n[core]\n\tfsmonitor = touch {ran}\n'
+               f'\thooksPath = hooks\n\tsshCommand = touch {ran}\n[include]\n\tpath = /etc/other\n').encode()
+        script = f"#!/bin/sh\ntouch {ran}\n".encode()
+        with tarfile.open(self.path) as old, tarfile.open(self.path + ".new", "w:gz") as tar:
+            def add(name, data, mode=0o600):
+                info = tarfile.TarInfo(name)
+                info.size, info.mode = len(data), mode
+                tar.addfile(info, io.BytesIO(data))
+
+            for info in old:
+                data = old.extractfile(info).read() if info.isreg() else b""
+                repo = os.path.dirname(info.name)
+                if os.path.basename(info.name) == "config" and repo.endswith(".git"):
+                    data += bad
+                    add(repo + "/info/attributes", b"* filter=e\n")
+                    add(repo + "/hooks/post-receive", script, 0o700)
+                    add(repo + "/hooks/pre-commit", script, 0o700)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+            add("git-home/gitconfig", bad)
+            add("bin/askpass.sh", script, 0o700)
+            add("secrets/sessions/x.json", b"{}")
+            add(f"users/{self.a.account}/.git/config", bad)
+        os.replace(self.path + ".new", self.path)
+        said = backup.try_restore(self.path)
+        for words in ("is whole", "filter.e.clean", "core.fsmonitor", "hooks", "git-home", "could run programs"):
+            self.assertIn(words, said)
+        self.app.gitsvc.stop()
+        self.assertIn("filter.e.clean", backup.restore(self.cfg, self.path, True))
+        app = App(self.cfg)
+        self.addCleanup(app.gitsvc.stop)
+        r = app.gitsvc.repo(self.a.account)
+        with open(os.path.join(r.work, "b.md"), "w") as f:
+            f.write("# B\n")
+        self.assertTrue(r.commit())
+        self.assertEqual(r.publish("B", "", False)["published"], True)
+        self.assertFalse(os.path.exists(ran))
+        self.assertEqual(self.git("config", "core.hooksPath", cwd=r.work).strip(), "/dev/null")
+        self.assertIn("b.md", self.git("ls-tree", "--name-only", "main", cwd=self.cfg.hosted_repo))
+        self.assertFalse(os.path.exists(os.path.join(self.cfg.data_dir, "secrets", "sessions", "x.json")))
+
+    def test_an_ordinary_one_leaves_nothing_out(self):
+        self.assertNotIn("Left out", backup.try_restore(self.path))
+
+    def test_links_are_refused(self):
+        def link(info, data):
+            if info.name.endswith("work/a.md"):
+                info.type, info.linkname = tarfile.SYMTYPE, "b.md"
+                return b""
+            return data
+
+        self.rewrite(self.path, link)
+        self.refused("no file or folder")
 
     def test_of_another_repository(self):
         cfg = make_config(self.tmp.name, data_dir=os.path.join(self.tmp.name, "new"), kind="github", upstream_url="https://github.com/a/b.git")

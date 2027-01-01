@@ -68,7 +68,9 @@ Check a changed configuration before the restart: `python3.14 -m app check-confi
 
 ### Someone's disk room is full
 
-`admin usage` shows how much each person uses. Ask them to publish, and to empty the trash. If the limit is simply too low, raise `quota_mb` and restart.
+`admin usage` shows how much each person uses. Ask them to publish, and to empty the trash. Deleted files make room at once; what git keeps of earlier versions goes [within two hours](../security/operating-safely.md#limits). If the limit is simply too low, raise `quota_mb` and restart.
+
+What is published counts for nobody: it is everyone's, on `main`. On a server-hosted repository it stays on your disk, so look at that now and then as well.
 
 ## Updating
 

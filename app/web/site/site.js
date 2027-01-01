@@ -251,7 +251,7 @@ function render(md, path) {
       if (code && navigator.clipboard) navigator.clipboard.writeText(code.textContent).then(() => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 1500); });
     });
   }
-  diagrams(docEl);
+  diagrams(docEl, true);
   return r.headings;
 }
 const slugify = t => t.toLowerCase().trim().replace(/[^\p{L}\p{N}\s-]/gu, '').replace(/\s+/g, '-');

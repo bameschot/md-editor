@@ -289,16 +289,16 @@ class QuotaTest(HostedTest):
     def test_nobody_is_refused_on_an_estimate(self):
         now, q = [100.0], Quota(100, lambda account: "/nowhere")
         with mock.patch("app.server.quota.time.monotonic", lambda: now[0]), mock.patch("app.server.quota.folder_size", return_value=10) as count:
-            q.check("a", 0, 50)
+            q.take("a", 50)
             q.note("a", 95)  # more than it turned out to be
             now[0] += 6
-            q.check("a", 0, 50)
+            q.take("a", 50)
             self.assertEqual(count.call_count, 2)
             count.return_value = 90
             q.note("a", 95)
             now[0] += 6
             for _ in range(5):
-                self.assertRaises(Exception, q.check, "a", 0, 50)
+                self.assertRaises(Exception, q.take, "a", 50)
             self.assertEqual(count.call_count, 3, "someone at the limit doesn't have it counted with every save")
 
 

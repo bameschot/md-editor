@@ -23,6 +23,7 @@ from urllib.parse import quote
 
 from . import mdindex
 from .files import IMAGE_TYPES, FileError, blob_id, check_path, ext_of, image_type
+from .gitrun import NO_SUBMODULES
 
 PARSE_CACHE = 20000
 MAX_RESULTS = 50
@@ -251,7 +252,7 @@ class SiteService:
             # upstream show main's newer version, not a stale copy marked as a draft).
             mb = g.run(["merge-base", "HEAD", base], cwd=work, check=False)
             since = mb.stdout.decode().strip() if mb.returncode == 0 and mb.stdout.strip() else base
-            changed = g.run(["diff", "--name-status", "-z", "--no-renames", since], cwd=work).stdout.decode("utf-8", "replace").split("\0")
+            changed = g.run(["diff", "--name-status", "-z", "--no-renames", NO_SUBMODULES, since], cwd=work).stdout.decode("utf-8", "replace").split("\0")
             changes = [(changed[i], changed[i + 1]) for i in range(0, len(changed) - 1, 2)]
         else:
             changes = []

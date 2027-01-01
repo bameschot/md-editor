@@ -200,6 +200,20 @@ class HostedServerTest(unittest.TestCase):
         self.assertEqual(st, 409, body)
         self.assertEqual([u.login for u in parse_users(git_show(self.cfg.hosted_repo, USERS_PATH)).users], ["dee"])
 
+    def test_nobody_registers_as_somebody_else(self):
+        """The name and the address are all that says whose work a page is, in git."""
+        def add(login, name, email):
+            return self.run_.client().post("/api/register", {"invite": code, "login": login, "name": name, "email": email, "method": "key"})[::2]
+
+        self.register("ann")
+        code = self.app.accounts.create_invite()
+        for name, email, words in (("Bob", "ANN@example.com", "email address"), (" ANN ", "b@example.com", "this name"), ("\uff21nn", "b@example.com", "this name")):
+            st, body = add("bob", name, email)
+            self.assertEqual(st, 409, name)
+            self.assertIn(words, body["error"])
+        self.assertEqual(add("bob", "Bob", "b@example.com")[0], 200, "the invite is still good")
+        self.assertEqual([u.name for u in parse_users(git_show(self.cfg.hosted_repo, USERS_PATH)).users], ["Ann", "Bob"])
+
     def test_an_event_stream_that_never_starts_holds_nothing(self):
         c, body = self.register("ann")
         account = body["user"]["account"]

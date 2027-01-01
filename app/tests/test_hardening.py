@@ -6,6 +6,7 @@ import stat
 import subprocess
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 from app.server import quota as quota_mod
@@ -66,6 +67,60 @@ class QuotaTest(HostedMixin, unittest.TestCase):
         # After the next count, the room freed is there again.
         self.app.quota.forget(a.account)
         self.assertEqual(put(a, "assets/p3.png", picture(280))[0], 200)
+
+    def test_saving_the_same_size_again_and_again_stops_too(self):
+        """git keeps every version, so a page that never grows could fill the disk."""
+        a = self.register("ann")
+        kept = 0
+        for i in range(12):  # text that doesn't compress
+            st, _, body = put(a, "big.md", os.urandom(75_000).hex().encode())
+            if st != 200:
+                break
+            kept += 1
+        self.assertEqual(st, 507, "150 KB that git keeps each time, with 1 MB of room")
+        self.assertIn("within two hours", body["error"])
+        self.assertGreater(kept, 1)
+        home = os.path.join(self.cfg.data_dir, "users", a.account)
+        self.assertLess(quota_mod.folder_size(home), 1.3 * (1 << 20))
+        # Pictures the same way: git has the former one once it is committed.
+        self.assertEqual(put(a, "p.png", picture(280))[0], 507)
+        # What makes room works still.
+        self.assertEqual(put(a, "big.md", b"# Short\n")[0], 200)
+        self.assertEqual(a.post("/api/fs/move", {"from": "big.md", "to": ".trash/big.md"})[0], 200)
+
+    def test_many_saves_at_once_dont_share_the_same_room(self):
+        a = self.register("ann")
+        put(a, "a.md", b"# A\n")
+        with ThreadPoolExecutor(10) as ex:
+            done = list(ex.map(lambda i: put(a, f"assets/p{i}.png", picture(280))[0], range(10)))
+        self.assertEqual((done.count(200), done.count(507)), (3, 7))
+
+    def test_a_save_that_fails_takes_no_room(self):
+        a = self.register("ann")
+        put(a, "a.md", b"# A\n")
+        before = self.app.quota.known(a.account)
+        stale = a.request("PUT", "/api/fs/file?path=a.md&base=" + "0" * 40, b"x" * 100_000, headers={"Content-Type": "application/octet-stream"})
+        self.assertEqual(stale[0], 409)
+        self.assertEqual(put(a, "no.exe", b"x" * 100_000)[0], 415)
+        self.assertEqual(self.app.quota.known(a.account), before)
+
+    def test_old_versions_make_room_within_hours_when_it_runs_out(self):
+        a = self.register("ann")
+        self.assertIn(507, (put(a, "big.md", os.urandom(75_000).hex().encode())[0] for _ in range(12)))
+        r = self.app.gitsvc.repo(a.account)
+        r.commit()
+        self.assertTrue(self.app.quota.crowded(a.account))
+        objects = os.path.join(r.work, ".git", "objects")
+        past = time.time() - 2 * 3600
+        for d, _, names in os.walk(objects):
+            for n in names:
+                os.utime(os.path.join(d, n), (past, past))
+        r.gc_at = past
+        self.app.gitsvc.tick(wait=True)  # also while the editor is active
+        self.assertGreater(r.gc_at, past)
+        self.assertFalse(self.app.quota.crowded(a.account))
+        self.assertEqual(put(a, "big.md", b"# There is room again\n")[0], 200)
+        subprocess.run(["git", "fsck", "--no-progress"], cwd=r.work, env=ENV, check=True, capture_output=True)
 
     def test_counted_at_most_once_a_minute(self):
         a = self.register("ann")

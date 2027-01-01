@@ -17,7 +17,8 @@ tags: [security]
 1. You paste a token. The login page links to the place where your host makes them, filled in as far as the host allows. An administrator can ask for [tokens that expire soon enough, and refuse classic ones](#which-tokens-are-taken). The server asks the host who owns it (a stable account id, never the login name, which can be renamed and claimed by someone else) and what it may do on this repository.
 2. Write access makes you an editor, read access a viewer. No access: no login.
 3. **The first time**, an editor is asked for a display name and the email their commits will carry (the host's no-reply address is suggested where it has one). The server then adds a record to `.docs-editor/users.json` on `main`, committed with your own token. When `main` is protected, it goes through a pull request your token opens and merges; if that needs a review, you can log in once it is merged.
-4. Viewers get no record: they are known only for the length of their session.
+4. The name and the address must not be another editor's here: they are all that git says about who wrote something. Capitals and spaces make no difference. Two people with the same name add something that tells them apart, like a team.
+5. Viewers get no record: they are known only for the length of their session.
 
 ### Logging in at the host
 
@@ -62,6 +63,8 @@ Registering needs an invite code from an administrator (`python3 -m app admin â€
 
 - **An access key the server makes for you.** 256 random bits, shown once. The server keeps only its SHA-256, which is enough for a key that can't be guessed. Store it in a password manager.
 - **A secret of your own**, at least 16 characters. It is stored only as an scrypt hash with a salt of its own, because a chosen secret can be guessable. You log in with your account name and the secret, so a login costs exactly one scrypt check.
+
+The name and email address must not be those of another editor, as [on a git host](#on-a-token-host). The server can't check that an address is really yours, so give invite codes only to people you know.
 
 Everyone on a server-hosted repository is an editor.
 

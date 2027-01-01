@@ -16,6 +16,7 @@ import logging
 import os
 import re
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
@@ -48,6 +49,10 @@ class UsersUnreadable(UsersError):
 
 class ProtectedBranch(UsersError):
     """Upstream refused a direct commit to main (branch protection)."""
+
+
+class NameTaken(UsersError):
+    """Someone else has the name or the email address already."""
 
 
 class ReviewPending(UsersError):
@@ -369,10 +374,22 @@ class Mirror:
         return self.git.out(args, git_dir=self.system, env=env)
 
 
+def _alike(v: str) -> str:
+    """A name or address as it is compared: capitals, widths and spaces make no difference."""
+    return " ".join(unicodedata.normalize("NFKC", v).casefold().split())
+
+
 def add_user(user: User):
+    """Nobody gets a name or an email address that another editor has: it is what stands on the pages
+    and in the history they publish, and git knows people by nothing else."""
     def change(users):
         if any(u.host == user.host and u.id == user.id for u in users):
             return None
+        others = [u for u in users if u.host == user.host]  # those of another host can't log in here
+        if user.email and any(_alike(u.email) == _alike(user.email) for u in others):
+            raise NameTaken("another editor has this email address: enter your own")
+        if any(_alike(user.name) in (_alike(u.name), _alike(u.login)) for u in others):
+            raise NameTaken("another editor has this name: add something that tells you apart, like a surname or your team")
         return users + [user]
     return change
 
@@ -384,4 +401,4 @@ def remove_user(host: str, ident: str):
     return change
 
 
-__all__ = ["Mirror", "User", "UsersError", "UsersFile", "UsersUnreadable", "ProtectedBranch", "ReviewPending", "GitError", "add_user", "remove_user", "parse_users", "dump_users"]
+__all__ = ["Mirror", "User", "UsersError", "UsersFile", "UsersUnreadable", "ProtectedBranch", "ReviewPending", "NameTaken", "GitError", "add_user", "remove_user", "parse_users", "dump_users"]

@@ -184,7 +184,7 @@ class AdminNextToServerTest(unittest.TestCase):
 
         def join(app, who):
             for i in range(4):
-                st = app.auth.register_local_account(app.accounts.create_invite(), f"{who}{i}", who, f"{who}@example.com", "key")
+                st = app.auth.register_local_account(app.accounts.create_invite(), f"{who}{i}", "", f"{who}{i}@example.com", "key")
                 out.append(st.session.account)
 
         ts = [threading.Thread(target=join, args=x) for x in ((self.app, "ann"), (other, "bo"))]
