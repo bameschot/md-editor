@@ -335,6 +335,61 @@ class HostedPublishTest(unittest.TestCase):
         self.assertEqual(status(), {"changed": 2, "paths": ["e/b.md", "e/f.md"], "pending": 0})
         self.assertEqual(self.files(a), {"e/b.md": "moved", "e/f.md": "added"})
 
+    def test_what_a_page_is_compared_with_while_it_is_written(self):
+        page = b"# Guide\n\n" + b"A line of some length, so that it is known again after a move.\n" * 5
+        self.publish_upstream({"guide.md": page, "other.md": b"# Other\n"})
+        a = self.register("ann")
+        main = self.main()
+
+        def compared(path):
+            st, _, out = a.get("/api/git/published?path=" + path)
+            self.assertEqual(st, 200, out)
+            return out["since"], out["from"]
+
+        move = lambda src, dst: self.assertEqual(a.post("/api/fs/move", {"from": src, "to": dst})[0], 200)
+        self.assertEqual(compared("guide.md"), (main, "guide.md"), "before there is a draft")
+        r = self.repo(a)
+        put(a, "guide.md", page + b"More.\n")
+        put(a, "new.md", b"# New\n")
+        self.assertEqual((compared("guide.md"), compared("new.md"), compared("nowhere.md")), ((main, "guide.md"), (main, None), (main, None)))
+        self.assertEqual(r.status()["pending"], 2, "looking commits nothing")
+        # A moved page is compared with itself, before it is committed and after, and when it moves on.
+        move("guide.md", "d/manual.md")
+        move("d", "e")
+        self.assertEqual(compared("e/manual.md"), (main, "guide.md"))
+        r.commit()
+        self.assertEqual(compared("e/manual.md"), (main, "guide.md"))
+        move("e/manual.md", "book.md")
+        self.assertEqual(compared("book.md"), (main, "guide.md"))
+        # Others publish: it stays what the draft began with, until that is merged in.
+        self.publish_upstream({"other.md": b"# Other\n\nTheirs.\n"})
+        a.post("/api/git/fetch", {})
+        self.assertEqual(compared("other.md"), (main, "other.md"))
+        self.assertEqual(a.post("/api/git/update", {})[0], 200)
+        self.assertEqual(compared("other.md"), (self.main(), "other.md"))
+        st, _, text = a.get(f"/api/site/version?path=other.md&commit={self.main()}", raw=True)
+        self.assertEqual((st, text), (200, b"# Other\n\nTheirs.\n"))
+        for bad in ("../x", ".git/config", "", "a//b.md"):
+            self.assertIn(a.get("/api/git/published?path=" + bad)[0], (400, 403, 404), bad)
+        self.assertEqual(self.run_.client().get("/api/git/published?path=other.md")[0], 401)
+
+    def test_the_window_lists_many_pages(self):
+        a = self.register("ann")
+        a.get("/api/fs/tree")
+        r = self.repo(a)
+        for i in range(320):
+            with open(os.path.join(r.work, f"p{i:03}.md"), "w", encoding="utf-8") as f:
+                f.write(f"# Page {i}\n\nWords.\n" if i % 2 else "")
+        with open(os.path.join(r.work, "é x.svg"), "w", encoding="utf-8") as f:
+            f.write("<svg/>")
+        pre = a.post("/api/git/publish/preview")[2]
+        self.assertEqual((len(pre["files"]), pre["more_files"]), (321, 0))
+        self.assertEqual({f["path"]: f["title"] for f in pre["files"] if f["path"] in ("p001.md", "p002.md", "p319.md", "é x.svg")},
+                         {"p001.md": "Page 1", "p002.md": "P002", "p319.md": "Page 319", "é x.svg": "é x.svg"})
+        with mock.patch("app.server.gitcore.MAX_PREVIEW", 300):
+            pre = a.post("/api/git/publish/preview")[2]
+        self.assertEqual((len(pre["files"]), pre["more_files"]), (300, 21))
+
     def test_discard_and_undo(self):
         page = b"# Guide\n\n" + b"A line of some length, so that it is known again after a move.\n" * 5
         self.publish_upstream({"guide.md": page, "old.md": b"# Old\n", "other.md": b"# Other\n\nSee [it](guide.md).\n", "pic.svg": b"<svg/>"})
@@ -841,6 +896,7 @@ class SoloPublishTest(unittest.TestCase):
         put(self.c, "README.md", b"# Changed\n")
         st = self.c.get("/api/git/status")[2]
         self.assertEqual((st["own"], st["changed"], st["pending"]), (True, 0, 1))
+        self.assertEqual(self.c.get("/api/git/published?path=README.md")[2], {"since": git("rev-parse", "main", cwd=self.solo), "from": "README.md"}, "there too you see what you changed")
         for path, d in (("publish/preview", {}), ("discard", {"path": "README.md"})):
             self.assertEqual(self.c.post("/api/git/" + path, d)[0], 409)
         self.assertEqual(self.c.get("/api/git/status")[2]["pending"], 1, "looking commits nothing there")

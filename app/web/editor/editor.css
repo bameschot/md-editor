@@ -364,7 +364,8 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 .seg{display:flex;padding:3px;gap:2px;border-radius:9px;background:var(--hover);flex:none}
 .seg button{height:26px;padding:0 11px;border-radius:7px;font-size:12.5px;font-weight:500;color:var(--muted)}
 .seg button:hover{color:var(--text)}
-.seg [data-view="edit"] .ic{display:none;width:16px;height:16px;vertical-align:-3px}
+.seg button[hidden]{display:none}
+.seg .ic{display:none;width:16px;height:16px;vertical-align:-3px}
 .seg button[aria-pressed="true"]{background:var(--panel);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.08)}
 
 /* ===================== Toolbar ===================== */
@@ -421,6 +422,38 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 .app[data-view="visual"] .panes{grid-template-columns:1fr}
 .app[data-view="visual"] .pane-visual{display:block}
 .app[data-view="visual"] .pane-editor,.app[data-view="visual"] .pane-preview{display:none}
+/* The changes beside the text (changes.js), in the preview's place. */
+.pane-changes{display:none;flex-direction:column}
+.app.changes .panes{grid-template-columns:minmax(240px,var(--split,50%)) 0 minmax(240px,1fr)}
+.app.changes .pane-changes{display:flex;grid-column:3;grid-row:1}
+.app.changes .pane-preview{display:none}
+.app.changes .splitter{display:block;grid-column:2;grid-row:1}
+.app.changes :is(.pane-editor,.pane-visual){grid-column:1;grid-row:1;border-right:1px solid var(--border)}
+.app.changes[data-view="preview"] .panes{grid-template-columns:1fr}
+.app.changes[data-view="preview"] .pane-changes{grid-column:1}
+.app.changes[data-view="preview"] .splitter{display:none}
+.app.changes[data-view="visual"] .find{right:auto;left:14px;width:min(460px,calc(var(--split,50%) - 28px))}
+.ch-head{display:flex;align-items:center;gap:4px;flex:none;min-height:40px;padding:4px 8px 4px 16px;border-bottom:1px solid var(--border)}
+.ch-head h2{margin:0 6px 0 0;font-size:13px;font-weight:600}
+.ch-head .icon-btn{width:28px;height:28px}
+.ch-head .icon-btn:disabled{opacity:.35;pointer-events:none}
+.ch-n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:12.5px;font-variant-numeric:tabular-nums}
+.ch-all{flex:none;height:28px;padding:0 9px;border-radius:7px;color:var(--accent-text);font-size:12.5px;font-weight:550}
+.ch-all:hover{background:var(--hover)}
+.ch-all[hidden]{display:none}
+.ch-body{flex:1;min-height:0;overflow:auto;scrollbar-width:thin;outline:none}
+.ch-body:focus-visible{box-shadow:inset 0 0 0 2px var(--accent)}
+.ch-body .diff [data-line]{cursor:pointer}
+.ch-none,.ch-new{margin:0;padding:16px;color:var(--muted);font-size:13px;line-height:1.5}
+.ch-new{padding-bottom:0}
+.diff mark{background:none;color:inherit;font-weight:700;border-radius:3px}
+.diff .add mark{background:color-mix(in srgb,var(--hl-ins) 30%,transparent)}
+.diff .del mark{background:color-mix(in srgb,var(--hl-del) 28%,transparent);text-decoration:line-through}
+.ch-body .diff .del,.pub-diff .diff .del{text-decoration:none}
+.diff:focus{outline:none}
+.diff .is-at{box-shadow:inset 3px 0 0 var(--accent)}
+.diff-more{display:block;margin:8px 0 0 16px;padding:6px 10px;border-radius:7px;color:var(--accent-text);font:550 12.5px/1.4 var(--font-ui)}
+.diff-more:hover{background:var(--hover)}
 /* withEditor(): the editor pane shown invisibly for one programmatic edit in Preview view, so execCommand can
    focus it and the change lands in the textarea's native undo history. */
 .app.ed-ghost[data-view] .pane-editor{display:block;position:fixed;left:0;top:0;width:min(100vw,900px);height:100px;opacity:0;pointer-events:none;z-index:-1}
@@ -972,7 +1005,9 @@ dialog::backdrop{background:rgba(10,10,20,.32)}
   .app[data-view="edit"] #editor{padding-left:max(48px, calc((100% - 1400px) / 2));padding-right:max(48px, calc((100% - 1400px) / 2))}
   .app[data-view="visual"] .md,.app[data-view="preview"] .md{max-width:calc(1400px + 96px);padding-left:48px;padding-right:48px}
 }
-@media (max-width: 900px){
+@media (max-width:1180px){.seg #changesBtn span{display:none}.seg #changesBtn .ic{display:inline-block}}
+@media (max-width:800px){.seg #changesBtn{display:none}}      /* (it is in the ⋯ menu too) */
+@media (max-width: 1100px){
   .seg button{padding:0 8px}
 }
 @media (max-width: 760px){
@@ -985,7 +1020,12 @@ dialog::backdrop{background:rgba(10,10,20,.32)}
   .scrim{display:block;position:fixed;inset:0;z-index:39;background:rgba(10,10,20,.3);opacity:0;pointer-events:none;transition:opacity .2s}
   .app.sb-open .scrim{opacity:1;pointer-events:auto}
   .seg .seg-split{display:none}
-  .panes,.app[data-view] .panes{grid-template-columns:1fr}
+  .panes,.app[data-view] .panes,.app.changes[data-view] .panes{grid-template-columns:1fr}
+  .app.changes :is(.pane-editor,.pane-visual,.splitter,.toolbar){display:none}
+  .app.changes .pane-changes{grid-column:1}
+  .ch-head .icon-btn{width:36px;height:36px}
+  .ch-all{height:36px}
+
   .splitter,.sb-resizer{display:none}
   .pane-editor{border-right:0}
   #editor{padding:22px 18px 40vh;font-size:15px;line-height:26px}
@@ -1006,6 +1046,7 @@ dialog::backdrop{background:rgba(10,10,20,.32)}
 }
 @media (max-width: 480px){
   .topbar{gap:3px}
+  .seg button{padding:0 7px}
   .seg [data-view="edit"] span{display:none}
   .seg [data-view="edit"] .ic{display:inline-block}
 }
@@ -1016,7 +1057,7 @@ dialog::backdrop{background:rgba(10,10,20,.32)}
   html,body{height:auto;overflow:visible;background:#fff}
   :root{--text:#111;--muted:#555;--faint:#888;--border:#ddd;--border-strong:#ccc;--code-bg:#f5f5f5;--accent-text:#3333aa;--bg:#fff;
 --mm-node:#eef0ff; --mm-node-stroke:#8b8bdc; --mm-cluster:#f5f5f1; --mm-cluster-stroke:#d9d9d2; --mm-line:#5c5c68; --mm-note:#fff5c4; --mm-note-stroke:#dcc56a; --mm-act:#e2e4fb; --mm-frame:#9a9aa6;--mm-c1:#5b5bd6; --mm-c2:#0f9d8a; --mm-c3:#e8833a; --mm-c4:#d6457a; --mm-c5:#3b82f6; --mm-c6:#a855f7; --mm-c7:#7a9a2e; --mm-c8:#c2410c; --mm-c9:#0891b2; --mm-c10:#be185d;}
-  .sidebar,.scrim,.topbar,.tabbar,.toolbar,.statusbar,.pane-editor,.pane-visual,.splitter,.toast,.dropzone,.menu,.cb-bar,.mmd-bar,.mm-float,.empty,.find,.focus-exit,.backlinks,.wl-pop{display:none!important}
+  .sidebar,.scrim,.topbar,.tabbar,.toolbar,.statusbar,.pane-editor,.pane-visual,.pane-changes,.splitter,.toast,.dropzone,.menu,.cb-bar,.mmd-bar,.mm-float,.empty,.find,.focus-exit,.backlinks,.wl-pop{display:none!important}
   .app,.main,.panes{display:block!important;height:auto!important}
   .pane-preview{display:block!important;overflow:visible!important}
   .md{max-width:none;padding:0;font-size:11.5pt}

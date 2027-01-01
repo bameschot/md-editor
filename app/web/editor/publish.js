@@ -12,6 +12,7 @@
      act.{check, update, commit}    the buttons under Details
      status(), upstream()           what git.js knows now
      view(path)         read that page
+     edit(path)         write in it, with its changes beside it
      active()           the page that is open
      reading()          whether the page behind it is the site, not the editor
      toast(text)        for when the window was closed meanwhile
@@ -22,22 +23,9 @@
 
 import { config } from './api.js';
 import { hostName } from '../hosts.js';
-import { diffLines } from './diff.js';
-import { versionText, versionUrl } from './merge.js';
+import { changesIn, countOf, discarded, discardTitle, isPage, openAll, STATUS, whereOf } from './allchanges.js';
+import { el, icon, plural } from './compare.js';
 
-export function el(tag, attrs = {}, ...kids) {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v == null || v === false) continue;
-    if (k === 'text') e.textContent = v;
-    else if (k === 'class') e.className = v;
-    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
-    else e.setAttribute(k, v === true ? '' : String(v));
-  }
-  e.append(...kids.flat().filter(k => k != null && k !== false));
-  return e;
-}
-export const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 export function ago(t) {
   if (!t) return '';
   const s = Math.max(0, Date.now() / 1000 - t);
@@ -48,70 +36,12 @@ export function ago(t) {
   if (s < 86400) return `${Math.round(s / 3600)} hours ago`;
   return new Date(t * 1000).toLocaleString();
 }
-function icon(name) {
-  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), use = document.createElementNS(NS, 'use');
-  svg.setAttribute('class', 'ic');
-  svg.setAttribute('aria-hidden', 'true');
-  use.setAttribute('href', '#i-' + name);
-  svg.append(use);
-  return svg;
-}
-const isPage = p => /\.md$/i.test(p);
-const isPicture = p => /\.(png|jpe?g|gif|webp|avif)$/i.test(p);   // what the server shows; an .svg is compared as the text it is
-/* "2 pages", or "3 files" when there is more than pages among them. */
-export const countOf = (n, paths) => plural(n, paths.every(isPage) ? 'page' : 'file');
-
-const STATUS = { added: 'New', edited: 'Edited', deleted: 'Deleted', moved: 'Moved', copied: 'Copied' };
 const FIRST = 8;      // pages listed before "Show all"
-const MAX_ROWS = 1500;   // lines of a comparison
 
 export function prLink(pr, text) {
   return pr && pr.url && pr.url.startsWith('https://')
     ? el('a', { href: pr.url, target: '_blank', rel: 'noopener noreferrer', text: text || `Open pull request #${pr.number}` })
     : null;
-}
-
-/* ---------- What changed in a page ---------- */
-// The words of a line that changed, marked in both versions of it.
-function words(was, now) {
-  const cut = s => s.match(/[\p{L}\p{N}_]+|\s+|[^\p{L}\p{N}_\s]/gu) || [];
-  const d = diffLines(cut(was), cut(now));
-  const same = d.reduce((n, [op, t]) => n + (op === '=' ? t.trim().length : 0), 0);
-  if (same * 3 < Math.max(was.trim().length, now.trim().length)) return null;   // another line altogether
-  const side = not => d.filter(([op]) => op !== not).map(([op, t]) => (op === '=' ? t : el('mark', { text: t })));
-  return [side('+'), side('-')];
-}
-function comparison(was, now) {
-  const lines = t => (t ? t.replace(/\n$/, '').split('\n') : []);
-  const d = diffLines(lines(was), lines(now)), box = el('div', { class: 'diff' }), near = new Uint8Array(d.length);
-  d.forEach((x, i) => { if (x[0] !== '=') for (let k = Math.max(0, i - 2); k <= Math.min(d.length - 1, i + 2); k++) near[k] = 1; });
-  let gap = 0, rows = 0;
-  const skipped = () => { if (gap) box.append(el('div', { class: 'gap', text: `⋯ ${plural(gap, 'unchanged line')}` })); gap = 0; };
-  const row = (cls, kids) => { rows++; box.append(el('div', { class: cls }, kids)); };
-  for (let i = 0; i < d.length && rows < MAX_ROWS;) {
-    if (!near[i]) { gap++; i++; continue; }
-    skipped();
-    if (d[i][0] === '=') { row(null, d[i][1] || ' '); i++; continue; }
-    const out = [], put = [];
-    while (i < d.length && d[i][0] !== '=') { (d[i][0] === '-' ? out : put).push(d[i][1]); i++; }
-    const pairs = out.length === put.length && out.length < 200 ? out.map((t, k) => words(t, put[k])) : [];
-    out.forEach((t, k) => row('del', (pairs[k] && pairs[k][0]) || t || ' '));
-    put.forEach((t, k) => row('add', (pairs[k] && pairs[k][1]) || t || ' '));
-  }
-  skipped();
-  if (rows >= MAX_ROWS) box.append(el('div', { class: 'gap', text: 'There is more; the rest is not shown here.' }));
-  return box;
-}
-async function changesIn(f, p) {
-  const before = f.status === 'added' || f.status === 'copied' || !p.since ? null : f.from || f.path, after = f.status === 'deleted' ? null : f.path;
-  if (isPicture(f.path)) {
-    const pic = (path, commit, label) => path && el('figure', {}, el('img', { src: versionUrl(commit, path), alt: '' }), el('figcaption', { text: label }));
-    return el('div', { class: 'pub-pics' }, pic(before, p.since, before === after || !after ? 'Before' : 'Before the move'), pic(after, p.head, 'Now'));
-  }
-  if (!isPage(f.path) && !/\.(svg|txt|csv|tsv|json|ya?ml|toml|xml|html?|css|js|mmd)$/i.test(f.path)) return el('p', { class: 'pub-none', text: 'Changes in this kind of file are not shown.' });
-  const [was, now] = await Promise.all([before ? versionText(p.since, before) : '', after ? versionText(p.head, after) : '']);
-  if (was === now) return el('p', { class: 'pub-none', text: f.from ? 'Only its place changed.' : 'The text is the same.' });
-  return comparison(was, now);
 }
 
 /* ---------- The window ---------- */
@@ -138,7 +68,7 @@ export function publishAgain() { if (dlg && !win.isDone()) win.again(); }
 
 function build(h) {
   const base = () => (h.status() || {}).base || 'main';
-  let mine = null, p = null, working = false, finished = false, leaving = false, typed = false, all = false, shown = new Set();
+  let mine = null, p = null, working = false, finished = false, leaving = false, typed = false, all = false, shown = new Set(), last = null;
   const head = el('h2', { id: 'pubHead' });
   const body = el('div', { class: 'dlg-body' }), foot = el('div', { class: 'dlg-actions' });
   const err = el('p', { class: 'pub-error', role: 'alert', hidden: true });
@@ -172,22 +102,22 @@ function build(h) {
     const name = f.title || f.path;
     const open = el('button', { type: 'button', class: 'pub-row', 'aria-expanded': 'false', title: 'See what changed', onclick: () => flip(out.hidden) }, icon('chev'),
       el('span', { class: `pub-st is-${f.status}`, text: STATUS[f.status] || 'Edited' }),
-      el('span', { class: 'pub-name' }, el('b', { text: name }), el('code', { text: f.from && f.from !== f.path ? `${f.from} → ${f.path}` : f.path })));
+      el('span', { class: 'pub-name' }, el('b', { text: name }), el('code', { text: whereOf(f) })));
     async function flip(on) {
       out.hidden = !on; open.setAttribute('aria-expanded', String(on));
-      if (on) shown.add(key); else shown.delete(key);
+      if (on) shown.add(last = key); else shown.delete(key);
       if (!on || out.firstChild) return;
       out.append(el('p', { class: 'pub-none', text: 'Comparing…' }));
       const q = p;
-      try { out.replaceChildren(await changesIn(f, q)); } catch (x) { out.replaceChildren(el('p', { class: 'pub-none', text: x.message || String(x) })); }
+      try { out.replaceChildren((await changesIn(f, q)).box); } catch (x) { out.replaceChildren(el('p', { class: 'pub-none', text: x.message || String(x) })); }
     }
     if (shown.has(key)) flip(true);
     const drop = el('button', { type: 'button', class: 'btn pub-discard', 'aria-label': `Discard the changes in ${name}`, text: 'Discard',
-      title: f.status === 'added' ? 'Remove this new page' : f.status === 'deleted' ? 'Bring this page back' : `Make this page as it is on ${base()} again`,
+      title: discardTitle(f, base()),
       onclick: () => work(drop, '', async () => {
         const what = await h.discard(f.path);
         await again();
-        say(f.status === 'added' ? `${name} is removed.` : f.status === 'deleted' ? `${name} is back.` : `${name} is as it is on ${base()} again.`, 'Undo',
+        say(discarded(f, name, base()), 'Undo',
           b => work(b, '', async () => { await h.undo(what); await again(); }));
         said.querySelector('button').focus();
       }) });
@@ -197,12 +127,17 @@ function build(h) {
     said.replaceChildren(el('span', { text }), ...(label ? [el('button', { type: 'button', class: 'pub-undo', text: label, onclick: e => fn(e.currentTarget) })] : []));
     said.hidden = false;
   }
+  function large() {
+    if (working) return;
+    openAll(p, { ...h, publish: null, edit: h.edit && (path => { leaving = true; close(); h.edit(path); }), changed: q => { if (dlg === mine) show(q); } }, last);
+  }
   function list() {
     const n = p.files.length + (p.more_files || 0), few = all ? p.files : p.files.slice(0, FIRST), rest = n - few.length;
-    return [el('h3', { class: 'pub-h', text: `${countOf(n, p.files.map(f => f.path))} changed` }),
+    return [el('div', { class: 'pub-top' }, el('h3', { class: 'pub-h', text: `${countOf(n, p.files.map(f => f.path))} changed` }),
+      el('button', { type: 'button', class: 'pub-large', id: 'pubLarge', title: 'The pages on the left, what changed on the right', onclick: large, text: 'Open in a large view' })),
       el('ul', { class: 'pub-files', 'aria-label': 'What is published' }, few.map(row),
-        rest ? el('li', { class: 'pub-rest' }, all || p.files.length <= FIRST ? `and ${p.more_files} more`
-          : el('button', { type: 'button', text: `Show ${rest} more`, onclick: () => { all = true; show(p); } })) : null),
+        rest ? el('li', { class: 'pub-rest' }, all || p.files.length <= FIRST ? `and ${p.more_files.toLocaleString('en')} more`
+          : el('button', { type: 'button', text: `Show ${rest.toLocaleString('en')} more`, onclick: () => { all = true; show(p); } })) : null),
       said];
   }
 

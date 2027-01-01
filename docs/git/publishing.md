@@ -24,6 +24,7 @@ Press it, and a window shows:
 
 - **the pages you changed**: new, edited, moved or deleted. Click one to see what changed in it, line by line, with the changed words marked. Changed pages also have an amber dot in the editor's page list;
 - **Discard** beside each page. It makes the page as it is on `main` again: an edited page gets its old text, a new one is removed, a deleted one comes back, a moved one returns to its place with the links to it. **Undo** takes that back, until you close the window. The menu of a page in the list has **Discard changes** too;
+- **Open in a large view**, for [all changes at once](#looking-at-your-changes);
 - **What did you change?**, suggested from the pages: it becomes the commit message on `main`. Under it there is room for why you made the change, or what a reviewer should look at.
 
 Then choose:
@@ -34,6 +35,17 @@ Then choose:
 **Details**, at the bottom, has your draft branch, its commits and its backup, whether `main` moved, and **Check for updates**. It opens by itself when something is wrong there.
 
 When your last login is more than three days ago, the editor asks you to log in again when you press **Publish now** or **Ask for review**, in the page, and goes on where you were. Your administrator [sets how long](../reference/configuration.md) that is.
+
+## Looking at your changes
+
+You can see what you changed at any time, without publishing:
+
+- **In the page you're writing**: press **Changes** at the top right, next to **Preview**. What changed since the published version stands beside the text, in the Visual and the Markdown view, and follows what you type. The arrows go from change to change; click a line to go to it in the text. In a small window **Changes in this page** is in the ⋯ menu, and takes the place of the text until you click a line or close it.
+- **In all pages**: press **All pages** there, **All changed pages** in the ⋯ menu, or **Open in a large view** in the publish window. The changed pages are on the left and the changes on the right, nearly as large as the window. **N** and **P** go to the next and the previous change, also from one page to the next. **Edit this page** opens the page in the editor with its changes beside it, and **Discard** takes them back.
+
+Up to 2,000 changed pages are listed. Of a very long page you see the first 1,500 lines of the comparison, with a button for the rest.
+
+The published version is the one your draft began with. When others published since, it becomes theirs as soon as you [update](updates-and-conflicts.md).
 
 ## What happens
 

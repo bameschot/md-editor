@@ -4,4 +4,6 @@ export function onServerEvent() {}
 export function startGit() {}
 export function publish() {}
 export function discardPage() {}
+export function allChanges() {}
+export const published = async path => ({ path, from: null, since: null, text: null });
 export const isChanged = () => false;

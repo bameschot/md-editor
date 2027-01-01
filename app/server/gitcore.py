@@ -54,6 +54,7 @@ ACTIVE_FOR = 900
 TICK = 2
 TIP_FOR = 600  # seconds a copy's branch and head are remembered at most, should anything but this server change it
 MAX_LISTED = 50
+MAX_PREVIEW = 2000  # changed pages the publish window lists
 MAX_MARKED = 500  # changed pages that status() names, for the marks in the page list
 FALLBACK_IDENTITY = ("Docs Editor", "docs-editor@localhost")
 TITLE_MAX = 120
@@ -146,7 +147,7 @@ class UserRepo:
         self.busy = threading.Lock()  # one background job per working copy at a time
         self._tip_was = None  # see _tip()
         self._unsaved = (None, set())  # (git_version, paths): what is not committed, as status() last saw it, and saved since
-        self._drafted = (None, set())  # (what it was worked out for, the paths that differ from main in the draft's commits)
+        self._drafted = (None, None, [])  # (what it was worked out for, and _mine() for it)
         self.moves = []  # (from, to) since the last commit, while git still sees a page gone and a new one
         self.upstream_untold = False  # main moved while no editor was open to hear of it
         self.publishing = False
@@ -283,7 +284,7 @@ class UserRepo:
         event = {"paths": list(paths)[:MAX_LISTED]}
         unsaved = self._saved(paths)
         if unsaved is not None:
-            event.update(pending=len(unsaved), changed=len(self._once(unsaved | self._drafted[1])))
+            event.update(pending=len(unsaved), changed=len(self._once(unsaved | {p[-1] for _, p in self._drafted[2]})))
         self.svc.events.publish(self.account, "changed", event)
 
     def _saved(self, paths) -> set | None:
@@ -784,13 +785,39 @@ class UserRepo:
         return self._name_status(["diff", "--name-status", "-z", "-M", base, head])
 
     def _title_of(self, ref: str, path: str) -> str:
+        return self._titles([(ref, path)])[0]
+
+    def _titles(self, pages: list) -> list[str]:
+        """The title of each (commit, path)."""
         from . import mdindex
 
-        if not path.lower().endswith(".md"):
-            return posixpath.basename(path)
-        p = self.g(["cat-file", "blob", f"{ref}:{path}"], check=False)
-        text = p.stdout[:200_000].decode("utf-8", "replace") if p.returncode == 0 else ""
-        return mdindex.parse(path, text).title if text else mdindex.title_from_name(path)
+        out = []
+        for i in range(0, len(pages), 200):  # so many in memory at a time
+            some = pages[i:i + 200]
+            read = [(c, p) for c, p in some if p.lower().endswith(".md") and "\n" not in p]
+            texts = dict(zip(read, self._blobs([f"{c}:{p}" for c, p in read]), strict=True))
+            for c, p in some:
+                text = texts.get((c, p), b"")[:200_000].decode("utf-8", "replace")
+                out.append(mdindex.parse(p, text).title if text else mdindex.title_from_name(p) if p.lower().endswith(".md") else posixpath.basename(p))
+        return out
+
+    def _blobs(self, names: list) -> list[bytes]:
+        """The contents of these blobs, in one git call; b"" for what is none."""
+        if not names:
+            return []
+        out = self.g(["cat-file", "--batch"], stdin="".join(n + "\n" for n in names).encode("utf-8", "surrogateescape")).stdout
+        blobs, i = [], 0
+        for n in names:
+            nl = out.index(b"\n", i)
+            head = out[i:nl].rsplit(b" ", 2)
+            if len(head) == 3 and head[1] == b"blob" and head[2].isdigit():
+                size = int(head[2])
+                blobs.append(out[nl + 1:nl + 1 + size])
+                i = nl + 2 + size
+            else:  # "<name> missing"
+                blobs.append(b"")
+                i = nl + 1
+        return blobs
 
     def _suggest(self, changes, head: str, base: str | None) -> str:
         verbs = {"A": "Add", "D": "Delete", "R": "Move"}
@@ -833,12 +860,30 @@ class UserRepo:
             theirs = self.out(["rev-parse", target]) if target else None
             base, changes = self._mine(head, theirs) if head and self.on_bundle(branch) else (None, [])
             words = {"A": "added", "D": "deleted", "R": "moved", "C": "copied"}
-            files = [{"status": words.get(c, "edited"), "path": p[-1], "from": p[0] if len(p) > 1 else None,
-                      "title": self._title_of(base if c == "D" and base else head, p[0] if c == "D" else p[-1])}
-                     for c, p in changes[:MAX_LISTED]]
+            listed = changes[:MAX_PREVIEW]
+            titles = self._titles([(base if c == "D" and base else head, p[-1]) for c, p in listed])
+            files = [{"status": words.get(c, "edited"), "path": p[-1], "from": p[0] if len(p) > 1 else None, "title": t}
+                     for (c, p), t in zip(listed, titles, strict=True)]
             behind = int(self.out(["rev-list", "--count", f"{head}..{theirs}" if head else theirs]) or 0) if theirs else 0
             return {"branch": branch, "since": base, "head": head, "base": self.base_branch(), "strategy": self.strategy(), "files": files,
-                    "more_files": max(0, len(changes) - MAX_LISTED), "behind": behind, "title": self._suggest(changes, head, base) if changes else "", "pr": self.pr, "review": self.review}
+                    "more_files": max(0, len(changes) - MAX_PREVIEW), "behind": behind, "title": self._suggest(changes, head, base) if changes else "", "pr": self.pr, "review": self.review}
+
+    def published(self, path) -> dict:
+        """What the page at `path` is compared with while it is written: where the draft left main
+        (`since`), and the page's name there (`from`), or None for a page that is new. Nothing is
+        committed for it."""
+        from .files import check_path
+
+        check_path(path)
+        with self.lock:
+            _, head, _ = self._work_state()
+            ahead, behind = self._ahead_behind(head)
+            base, changes = self._left(head, ahead, behind)
+            for src, dst in reversed(self.moves):
+                if path == dst or path.startswith(dst + "/"):
+                    path = src + path[len(dst):]
+            path = next((p[0] for c, p in changes if c == "R" and p[-1] == path), path)
+            return {"since": base, "from": path if base and self.ok(["cat-file", "-e", f"{base}:{path}"]) else None}
 
     # ---- taking a change back --------------------------------------------------------------------
 
@@ -1280,19 +1325,23 @@ class UserRepo:
         return (int(self.out(["rev-list", "--count", head, "--"])) if head else 0), 0
 
     def _committed(self, head: str | None, ahead: int, behind: int) -> set:
-        """The paths in which the draft's commits differ from main. Worked out once per commit: the
-        status is asked for after every save."""
+        """The paths in which the draft's commits differ from main."""
+        return {p[-1] for _, p in self._left(head, ahead, behind)[1]}
+
+    def _left(self, head: str | None, ahead: int, behind: int) -> tuple[str | None, list]:
+        """_mine() for main as it is now, worked out once per commit: the status is asked for after
+        every save."""
         key = (head, ahead, behind)
         if self._drafted[0] != key:
-            paths = set()
+            base, changes = head, []
             if head and ahead:
                 target = self._target() if self.local else f"refs/remotes/origin/{self.base_branch()}"
                 try:
-                    paths = {p[-1] for _, p in self._mine(head, target)[1]}
+                    base, changes = self._mine(head, target)
                 except GitError:  # a history that has nothing in common with main's
                     log.warning("what the draft of %s changed could not be worked out", self.account)
-            self._drafted = (key, paths)
-        return self._drafted[1]
+            self._drafted = (key, base, changes)
+        return self._drafted[1:]
 
     def _once(self, changed: set) -> set:
         """Without the former names of pages that moved since the last commit."""

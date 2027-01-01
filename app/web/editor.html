@@ -72,6 +72,7 @@
     <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="M3.5 17.5v-10a2 2 0 0 1 2-2h3.6l2 2.2h6.4a2 2 0 0 1 2 2v1.1M3.5 17.5l2.3-5.9a1.6 1.6 0 0 1 1.5-1h12.4a1 1 0 0 1 .9 1.4l-2.3 5.8a1.6 1.6 0 0 1-1.5 1H5.5a2 2 0 0 1-2-1.3z"/></symbol>
     <symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2.2h7.4a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2zM12 11v5M9.5 13.5h5"/></symbol>
     <symbol id="i-sort" viewBox="0 0 24 24"><path d="M4 6h11M4 12h8M4 18h5M17 5v14M14 16l3 3 3-3"/></symbol>
+    <symbol id="i-diff" viewBox="0 0 24 24"><path d="M12 4v9M7.5 8.5h9M7.5 19h9"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
     <symbol id="i-command" viewBox="0 0 24 24"><path d="m6 8 4 4-4 4M12 16h6"/></symbol>
     <symbol id="i-select" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><path d="m8 12.2 2.8 2.8L16.3 9"/></symbol>
@@ -147,6 +148,7 @@
         <button type="button" data-view="edit" aria-pressed="false" title="Markdown"><span>Markdown</span><svg class="ic"><use href="#i-code"/></svg></button>
         <button type="button" data-view="split" class="seg-split" aria-pressed="true">Split</button>
         <button type="button" data-view="preview" aria-pressed="false">Preview</button>
+        <button type="button" id="changesBtn" aria-label="Changes" aria-pressed="false" aria-controls="changesPane" title="What you changed in this page, beside the text" hidden><span>Changes</span><svg class="ic" aria-hidden="true"><use href="#i-diff"/></svg></button>
       </div>
       <button class="icon-btn focus-pv" id="focusPvBtn" type="button" aria-label="Focus mode"><svg class="ic"><use href="#i-focus"/></svg></button>
       <button class="net-badge" id="netBadge" type="button" hidden></button>
@@ -235,6 +237,7 @@
         <div class="remote-bar" id="remoteBar" role="status" hidden><svg class="ic"><use href="#i-image"/></svg><span id="remoteMsg"></span><button type="button" class="btn" id="remoteLoad">Load remote images</button></div>
         <article class="md" id="preview"></article>
       </section>
+      <section class="pane pane-changes" id="changesPane" aria-label="Changes"></section>
     </div>
 
     <div class="empty" id="empty" hidden>

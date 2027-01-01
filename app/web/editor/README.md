@@ -18,6 +18,9 @@ ES modules that the server serves as they are, with no build step:
 | `bridge.js` | new: how the site (`../site/site.js`) and the editor hand over (Edit, Publish, Back to reading) on the same page |
 | `diff.js` | new: Myers diff, diff3, and Markdown blocks (replaces md-editor's LCS line diff) |
 | `merge.js`, `merge.css` | new: resolving an update's conflicts |
+| `compare.js` | new: two versions of a text as one, by line and by word, with the number and place of each change |
+| `changes.js` | new: the Changes pane, beside the text in the preview's place: the open page against the version the draft began with (`/api/git/published`) |
+| `allchanges.js` | new: every changed page in a large view, and what changed in one page for the Publish window (styles in `git.css`) |
 | `publish.js` | new: the Publish window: changed pages and what changed in them, the summary, reviews, what was published, and Details (styles in `git.css`) |
 | `relogin.js` | new: logging in without leaving the page: when the session is over, before publishing, or when asked for |
 | `account.js`, `account.css` | new: the account menu, for the site too, and the word before a session ends |
@@ -79,7 +82,7 @@ Run from the repo root, it would overwrite these files, so it is a record now: c
 - **File names** are made from the title in kebab-case (`Setup guide` → `setup-guide.md`).
 - **The trash** (`.trash/` to the editor) lives in the repository's git directory, never in the
   tracked files.
-- **Version control.** `editor.js` starts `git.js` at boot with five hooks: `flush` (write what is typed before a commit or merge), `rescan` (read the files again after a merge, or after another page of the same user changed them), `activePath` (to say when the open page changed upstream), `marks` (the list shows which pages are changed) and `toast`. `flush` also writes a new page that is still being typed, which otherwise waits three seconds: publishing takes it along. An update with conflicts opens `merge.js`; **Publish…** in the branch panel opens `publish.js`.
+- **Version control.** `editor.js` starts `git.js` at boot with these hooks: `flush` (write what is typed before a commit or merge), `rescan` (read the files again after a merge, or after another page of the same user changed them), `activePath` (to say when the open page changed upstream), `marks` (the list shows which pages are changed), `based` (the open page is compared with another version now), `changes` (open the Changes pane) and `toast`. `flush` also writes a new page that is still being typed, which otherwise waits three seconds: publishing takes it along. An update with conflicts opens `merge.js`; the Publish button opens `publish.js`.
 - **No workspace switching, service worker or install prompt** with the server: the workspace button's menu logs out.
   The standalone app ([`../../standalone/`](../../standalone/README.md)) has them back: `backend.js`'s `standalone`
   flag turns on md-editor's switching between browser storage (`HOME_WS`, a folder in IndexedDB) and folders on

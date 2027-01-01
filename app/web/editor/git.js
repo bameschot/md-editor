@@ -7,7 +7,10 @@ import { api, forgetListing, ownChange, sameAgain, streamDown, streamHeard } fro
 import { comeBack, leavePage, loggedOut, session } from './api.js';
 import { openMerge } from './merge.js';
 import { bridge } from './bridge.js';
-import { closePublish, countOf, el, openDone, openPublish, plural, publishAgain, publishError, publishOpen, refreshDetails } from './publish.js';
+import { countOf, openAll } from './allchanges.js';
+import { el, plural } from './compare.js';
+import { versionText } from './merge.js';
+import { closePublish, openDone, openPublish, publishAgain, publishError, publishOpen, refreshDetails } from './publish.js';
 import { loginAgain, withLogin } from './relogin.js';
 
 const $ = s => document.querySelector(s);
@@ -18,12 +21,22 @@ const btn = $('#gitBtn'), label = $('#gitLabel'), bar = $('#gitBar');
 // The pages that differ from main, for the button and for the marks in the page list.
 let marked = new Set();
 export const isChanged = path => marked.has(path);
+/* What a page is compared with: {path, from, since, text}, text null for a new page. `had`: an earlier
+   answer, which comes back when it still holds. */
+export async function published(path, had) {
+  const { since, from } = await api('GET', '/api/git/published?path=' + encodeURIComponent(path));
+  if (had && had.path === path && had.since === since && had.from === from) return had;
+  return { path, from, since, text: from ? (await versionText(since, from)).replace(/\r\n?/g, '\n') : null };
+}
+let compared = '';   // what the draft is compared with: another one after an update, a publish or a discard
 function setStatus(s) {
   status = s;
   const now = new Set(s.paths || []);
   const same = now.size === marked.size && [...now].every(p => marked.has(p));
   marked = now;
   if (!same) deps.marks();
+  const key = `${s.branch} ${s.head} ${s.ahead} ${s.behind}`;
+  if (key !== compared) { compared = key; deps.based(!!s.own); }
   render();
 }
 
@@ -139,12 +152,17 @@ async function preview() {
 export function publish() {
   return run('One moment…', async () => { openPublish(status && status.own ? null : await preview(), handlers); });
 }
+/* Every changed page, in the large view. */
+export function allChanges(path) {
+  return run('One moment…', async () => { openAll(await preview(), { ...handlers, publish }, path); });
+}
 const reading = () => document.body.classList.contains('mode-site');
 const handlers = {
   send: sendPublish, preview, discard, undo,
   act: { check, update, commit: commitNow },
   status: () => status, upstream: () => upstream,
   view: path => bridge.showSite && bridge.showSite(path),
+  edit: async path => { if (reading()) await bridge.edit(path); else bridge.openPath(path); deps.changes(); },
   active: () => deps.activePath(),
   reading, toast: text => deps.toast(text),
   closed: () => { if (reading() && bridge.refresh) bridge.refresh(); },   // the page behind it may be no draft any more

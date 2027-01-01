@@ -97,4 +97,5 @@ Formatting, lists, find, folding, pages and views work as above. Moving and dupl
 | Focus mode (Esc to leave) | Ctrl+Shift+F |
 | Present from the slide at the caret | Shift+F5 |
 | Link graph | Ctrl+Alt+G |
+| All changed pages: next, previous change | N, P |
 | Picture viewer: zoom, fit, previous, next | + −, 0, ←, → |

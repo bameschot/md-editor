@@ -687,6 +687,7 @@ bridge.showSite = async path => {
   await route();
 };
 
+bridge.edit = edit;
 bridge.refresh = async () => { nav = null; await route(false); };
 // Publishing without going back to the editor first: its window, over the page.
 async function publishHere() {

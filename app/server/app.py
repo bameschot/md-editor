@@ -252,6 +252,7 @@ class App:
             ("POST", "/api/fs/remove"): self.api_fs_remove,
             ("GET", "/api/events"): self.api_events,
             ("GET", "/api/git/status"): self.api_git_status,
+            ("GET", "/api/git/published"): self.api_git_published,
             ("POST", "/api/git/commit"): self.api_git_commit,
             ("POST", "/api/git/fetch"): self.api_git_fetch,
             ("POST", "/api/git/update"): self.api_git_update,
@@ -747,6 +748,11 @@ class App:
     def api_git_status(self, req):
         r = self._repo(req)
         return self._git(lambda: Response.json(r.status()))
+
+    def api_git_published(self, req):
+        """What the editor compares a page with while it is written: {since, from}."""
+        r = self._repo(req)
+        return self._git(lambda: Response.json(self._fs(r.published, req.arg("path") or "")))
 
     def api_git_commit(self, req):
         r = self._repo(req)

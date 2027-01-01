@@ -4,7 +4,8 @@ import { MD } from './md.js';
 import { MM } from './mm.js';
 import { session, store, root, logout, config, standalone, filesKnown, filesMark, forgetListing } from './backend.js';
 import { accountMenu } from './account.js';
-import { discardPage, isChanged, publish, startGit } from './git.js';
+import { allChanges, discardPage, isChanged, publish, startGit } from './git.js';
+import { createChanges } from './changes.js';
 import { bridge } from './bridge.js';
 import { diff3, diffLines } from './diff.js';
 import { api, sessions } from './api.js';
@@ -1201,6 +1202,7 @@ function renderPreview() {
   if (settings.sideTab === 'outline') renderOutline();
   renderStats();
   visFollow();
+  changes.update();
   requestAnimationFrame(() => { computeAnchors(); if (document.activeElement === editor) queueSync('ed'); });
 }
 // The preview's top-level blocks as last drawn ({html, key, el}; key: the HTML without line numbers).
@@ -1285,7 +1287,7 @@ function pvRenumber(el, html) {
 // current and draw the preview once it is shown again (applyView).
 function scheduleRender() {
   clearTimeout(renderTimer);
-  renderTimer = setTimeout(effView() === 'edit' || effView() === 'visual' ? renderHiddenPreview : renderPreview, active && active.content.length > 60000 ? 260 : 90);
+  renderTimer = setTimeout(effView() === 'edit' || effView() === 'visual' || changesOn ? renderHiddenPreview : renderPreview, active && active.content.length > 60000 ? 260 : 90);
 }
 function renderHiddenPreview() {
   renderTimer = 0;
@@ -1294,6 +1296,7 @@ function renderHiddenPreview() {
   if (settings.sideTab === 'outline') renderOutline();
   renderStats();
   visFollow();
+  changes.update();
 }
 
 /* =====================================================================
@@ -1835,7 +1838,7 @@ editor.addEventListener('pointerup', updateCurLine);
 let anchors = null, expectEd = null, expectPv = null, syncRaf = 0;
 function computeAnchors() {
   anchors = null;
-  if (!active || app.dataset.view !== 'split' || narrowMQ.matches) return;
+  if (!active || app.dataset.view !== 'split' || changesOn || narrowMQ.matches) return;
   const blocks = Array.from(preview.children).filter(el => el.dataset.line !== undefined);
   if (!blocks.length) return;
   const edY = measureLines(editor.value, blocks.map(b => toView(+b.dataset.line)));
@@ -1894,6 +1897,7 @@ preview.addEventListener('load', () => { cancelAnimationFrame(resizeRaf); resize
 
 function lineStart(text, line) { let pos = 0; for (let k = 0; k < line && pos !== -1; k++) { pos = text.indexOf('\n', pos); if (pos !== -1) pos++; } return pos < 0 ? text.length : pos; }
 function goToHeading(id, line) {
+  if (changesOn && narrowMQ.matches) setChanges(false);
   const view = app.dataset.view;
   if (view === 'visual') {
     const k = headingsNow().findIndex(h => h.id === id), hs = vis.headings(), el = hs.length === headingsNow().length ? hs[k] : null;
@@ -5618,6 +5622,8 @@ const COMMANDS = () => [
   { label: mmCurveLabel(), icon: 'diagram', run: toggleMmCurve },
   active && { label: 'Focus mode', icon: 'focus', hint: combo('mod', 'shift', 'F'), run: () => setFocus(true) },
   active && { label: 'Version history', icon: 'history', run: openHistory },
+  active && hasGit && { label: changesOn ? 'Hide changes' : 'Changes in this page', icon: 'diff', run: () => setChanges(!changesOn) },
+  hasGit && !ownBranch && { label: 'All changed pages', icon: 'diff', run: () => allChanges(active && active._path) },
   { label: 'Link graph', icon: 'graph', hint: combo('mod', 'alt', 'G'), run: openGraph },
   active && { label: active.goal ? 'Change word goal…' : 'Set word goal…', icon: 'target', run: setGoal },
   active && { label: 'View: Visual', icon: 'file', run: () => setView('visual') },
@@ -6316,6 +6322,7 @@ function refreshFind(reveal) {
   if (reveal) revealMatch();
 }
 function openFind(withReplace) {
+  if (changesOn && narrowMQ.matches) setChanges(false);
   if (!active || effView() === 'preview') return false;     // (there the browser's own find works)
   if (effView() === 'visual') {
     visPart.close();
@@ -7244,6 +7251,7 @@ function toggleTask(line, checked) {
 /* =====================================================================
    View mode, theme, sidebar
    ===================================================================== */
+let changesOn = false, hasGit = false, ownBranch = false;   // the Changes pane (changes.js), and whether there is something to compare with
 let focusOn = false, focusFrom = 'edit', focusView = 'edit';     // focus mode shows the editor, or the preview when started from Preview
 const narrowView = () => (settings.mobileView === 'split' ? 'edit' : settings.mobileView) || (settings.view === 'visual' ? 'visual' : 'edit');
 const effView = () => (focusOn ? focusView : narrowMQ.matches ? narrowView() : settings.view || 'split');
@@ -7258,17 +7266,23 @@ function applyView() {
   const v = effView(), was = app.dataset.view;
   if (was === 'visual' && v !== 'visual') { visPart.close(); vis.leave(); edOwn = vis.text(); if (active && visDoc === active.id) foldsDue = { id: active.id, text: active.content, lines: visFoldLines() }; visualEl.blur(); $('#visualLink').hidden = $('#visualTable').hidden = true; visTools.hide(); }
   app.dataset.view = v;
-  if (v !== 'edit' && v !== 'visual' && previewStale) renderPreview();
+  app.classList.toggle('changes', changesOn);
+  if (v !== 'edit' && v !== 'visual' && previewStale && !changesOn) renderPreview();
   if (v === 'visual') { if (!visFollow() && was !== v) visFolds(); } else if (v !== 'preview') { visToEditor(); edFolds(); }
   vis.mark(v === 'visual' && focusOn);
   if (find.open) findPlace();
   if (was !== v) { if (find.open && v === 'preview') closeFind(false); findPlace(); find.pos = v === 'visual' ? null : editor.selectionStart; find.text = null; if (find.open && v !== 'visual') renderEditorHL(); visFind(true); }
   if (was !== v) visToolbar();
-  $$('.seg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === v)));
+  // With the changes beside it, Split is the Markdown text, and Preview (or a narrow window) the changes alone.
+  const pressed = !changesOn ? v : narrowMQ.matches || v === 'preview' ? '' : v === 'split' ? 'edit' : v;
+  $$('.seg [data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === pressed)));
+  $('#changesBtn').setAttribute('aria-pressed', String(changesOn));
+  changes.set(changesOn, ownBranch);
   requestAnimationFrame(() => { computeAnchors(); queueSync('ed'); });
 }
 function setView(v) {
   const from = effView(), at = active && from !== v ? viewPlace(from) : null;
+  if (narrowMQ.matches || v === 'split' || v === 'preview') changesOn = false;   // the preview has their place
   rememberView();
   if (narrowMQ.matches) settings.mobileView = v; else settings.view = v;
   saveSettings();
@@ -7277,6 +7291,34 @@ function setView(v) {
   if (at && (from === 'visual' || v === 'visual')) goToPlace(at, v);
   mfUpdate();
 }
+/* The Changes pane stands beside the text in the preview's place, or alone in a narrow window. */
+const changes = createChanges($('#changesPane'), {
+  path: () => (active && !active.deleted ? active._path || '' : null),
+  text: () => active.content,
+  caret: () => (effView() === 'visual' ? vis.has(document.activeElement) : document.activeElement === editor) && !narrowMQ.matches ? presentLine() : null,
+  go: (line, caret) => {
+    if (narrowMQ.matches) { if (!caret) return; setChanges(false); }
+    if (effView() === 'preview') return;
+    const pos = lineStart(active.content, line);
+    if (effView() === 'visual') { visPart.close(); if (caret) { vis.focus(); vis.goTo(pos); vis.reveal(); } else visShowLine(line); return; }
+    toView(line, true);   // opens a fold that hides it
+    const p = edPos(pos);
+    editor.setSelectionRange(p, p);
+    if (caret) editor.focus({ preventScroll: true });
+    updateCurLine(); revealCaret();
+  },
+  all: path => allChanges(path),
+  close: () => setChanges(false),
+});
+function setChanges(on) {
+  if (on && (!hasGit || !active)) return;
+  if (on && focusOn) setFocus(false);
+  rememberView();
+  changesOn = on;
+  applyView();
+  mfUpdate();
+}
+$('#changesBtn').addEventListener('click', () => setChanges(!changesOn));
 function applyTheme() {
   const t = settings.theme;
   if (gDlg.open) requestAnimationFrame(() => { renderGraphLegend(); graphDraw(); });
@@ -7312,6 +7354,7 @@ function toggleSidebar() {
 function setFocus(on) {
   if (on === focusOn || (on && !active)) return;
   rememberView();
+  changesOn = false;
   if (on) focusView = /^(?:preview|visual)$/.test(effView()) ? effView() : 'edit';
   focusOn = on;
   closeMenu(); closeDrawer();
@@ -8126,7 +8169,7 @@ $('#importBtn').addEventListener('click', pickFiles);
 $('#emptyImport').addEventListener('click', pickFiles);
 $('#remoteLoad').addEventListener('click', () => setRemote(active, true));
 fileInput.addEventListener('change', () => importFiles(Array.from(fileInput.files)));
-$$('.seg button').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
+$$('.seg [data-view]').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
 $$('.sb-tabs [role=tab]').forEach(b => b.addEventListener('click', () => { if (b.dataset.tab === 'docs' && trashView) setTrashView(false); setSideTab(b.dataset.tab); }));
 $('.sb-tabs').addEventListener('keydown', e => {
   if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
@@ -8626,6 +8669,8 @@ $('#moreBtn').addEventListener('click', e => {
     { label: 'Present from this slide', icon: 'present-here', hint: combo('shift', 'F5'), action: presentHere },
     { label: 'Focus mode', icon: 'focus', hint: combo('mod', 'shift', 'F'), action: () => setFocus(true) },
     { label: 'Version history', icon: 'history', action: openHistory },
+    hasGit && { label: changesOn ? 'Hide changes' : 'Changes in this page', icon: 'diff', action: () => setChanges(!changesOn) },
+    hasGit && !ownBranch && { label: 'All changed pages', icon: 'diff', action: () => allChanges(active._path) },
     { label: 'Link graph', icon: 'graph', hint: combo('mod', 'alt', 'G'), action: openGraph },
     hasRemote(active) && { label: remoteOk(active) ? 'Block remote images' : 'Load remote images', icon: 'image', action: () => setRemote(active, !remoteOk(active)) },
     hasImages(active) && { label: 'Collapse all images', icon: 'image', action: () => imgcAll(true) },
@@ -9614,5 +9659,7 @@ startGit({
   activePath: bridge.activePath,
   rescan: () => { forgetListing(); if (FS && FS.ready && !fsScanning) fsRun(() => fsScanTimed(false)); },
   toast,
-  marks: () => renderList(),   // other pages are changed now
+  marks: () => { renderList(); changes.update(); },   // other pages are changed now, or have another name
+  based: own => { ownBranch = own; if (!hasGit) { hasGit = true; $('#changesBtn').hidden = false; } changes.set(changesOn, own); changes.again(); },   // compared with another version now
+  changes: () => setChanges(true),
 });
