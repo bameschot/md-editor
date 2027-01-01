@@ -219,6 +219,25 @@ class DiagramBoxTest(VisualPage, unittest.TestCase):
         self.page.evaluate("() => { const p = document.querySelector('#visualPane'); p.scrollTop = 0; }")      # out of sight
         expect(self.pop).to_be_hidden()
 
+    def test_the_box_makes_its_own_room(self):
+        """Made higher, by its handle or by a line, the box still covers nothing, and no size is changed while sizes are watched."""
+        self.page.evaluate("() => { window.loops = 0; addEventListener('error', e => { if (/ResizeObserver/.test(e.message)) loops++; }); }")
+        covers = """() => { const b = document.querySelector('.v-part').getBoundingClientRect(), d = document.querySelector('#visual .v-open');
+          return b.top - d.getBoundingClientRect().bottom > 0 && b.bottom < d.nextElementSibling.getBoundingClientRect().top; }"""
+        for before in (BEFORE, ("word " * 30 + "\n\n") * 220 + BEFORE):
+            self.box(FLOW, before, AFTER + "text\n\n" * 9)
+            for n in range(5):
+                self.type(f"k{n}")
+                self.keys("Escape") if self.pop.is_visible() else None
+                self.keys("Enter")
+                self.assertTrue(self.page.evaluate(covers), n)
+            self.area.evaluate("e => { e.style.height = '330px'; }")
+            self.page.wait_for_timeout(150)
+            self.assertTrue(self.page.evaluate(covers))
+            self.area.evaluate("e => { e.style.height = ''; }")
+            self.view("edit")
+        self.assertEqual(self.page.evaluate("loops"), 0)
+
     def test_asking_where_there_is_nothing(self):
         self.box(FLOW)
         for key in ("Alt+Escape", SPACE):

@@ -156,7 +156,7 @@ export function createPart(h) {
     if (!p) return;
     if (e.isComposing) { if (p.kind === 'diagram') h.typing.input(e); return; }
     grow(); offer(); clearTimeout(timer);
-    if (h.vis().text().length < 30000) put(); else timer = setTimeout(() => { put(); follow(); }, 200);
+    if (h.vis().text().length < 30000) put(); else { place(); timer = setTimeout(() => { put(); follow(); }, 200); }
     follow();
     if (p.kind === 'diagram') h.typing.input(e);
   });
@@ -185,7 +185,9 @@ export function createPart(h) {
   document.addEventListener('pointerup', () => { setTimeout(() => { pressed = false; }, 0); }, true);
   document.addEventListener('click', e => { if (p && e.timeStamp > since && !e.composedPath().includes(box) && !e.target.closest('dialog')) close(); });
   box.addEventListener('focusout', e => { if (p && !pressed && e.relatedTarget && !box.contains(e.relatedTarget) && !e.relatedTarget.closest('dialog')) close(); });
-  const sizes = new ResizeObserver(() => place());
+  // (a frame later: room made for the box gives the page another size, which is watched too)
+  let sized = 0;
+  const sizes = new ResizeObserver(() => { sized ||= requestAnimationFrame(() => { sized = 0; place(); }); });
   sizes.observe(box); sizes.observe(h.root);
   return { open, close, again, line: () => (p ? p.at : null), flush: () => { if (timer) put(); }, isOpen: () => !!p };
 }
