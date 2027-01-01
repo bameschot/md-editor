@@ -1,5 +1,5 @@
 ---
-order: 8
+order: 9
 tags: [editor]
 ---
 # Keyboard shortcuts
@@ -94,6 +94,7 @@ Formatting, lists, find, folding, pages and views work as above. Moving and dupl
 | Does | Keys |
 |---|---|
 | Toggle preview | Ctrl+Alt+P |
+| Comment on what is selected, or on the line at the caret | Ctrl+Alt+M |
 | Focus mode (Esc to leave) | Ctrl+Shift+F |
 | Present from the slide at the caret | Shift+F5 |
 | Link graph | Ctrl+Alt+G |

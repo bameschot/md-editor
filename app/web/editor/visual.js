@@ -20,7 +20,7 @@
    Empty paragraphs aren't in the Markdown: they stay on the page until something is typed or the
    block is drawn again. */
 import { MD } from './md.js';
-import { elements, elementsOf, editable, replaceBlocks, replaceEach, shape, write as markdown, styleOf, HOLDER } from './mdwrite.js';
+import { elements, elementsOf, editable, endOfPage, replaceBlocks, replaceEach, shape, write as markdown, styleOf, HOLDER } from './mdwrite.js';
 import { structure, isBox, isEl, isText, isFixed, TEXT, altGr } from './vstruct.js';
 import { tables } from './vtable.js';
 import { finder } from './vfind.js';
@@ -619,9 +619,9 @@ export function createVisual(h) {
   // A new footnote at the caret: its text at the end of the page, its number here. Its number's element.
   // Definitions of footnotes at the end of the source: [{id, lines}].
   function addNotes(add, at) {
-    const kept = text.replace(/\s+$/, ''), end = linesOf(kept).length - 1, eol = eolOf(text);
+    const cut = endOfPage(text), own = text.slice(cut), kept = text.slice(0, cut).replace(/\s+$/, ''), end = linesOf(kept).length - 1, eol = eolOf(text);
     const after = Object.values(doc.defs.notes).some(d => d.line <= end && end < d.line + d.lines.length);
-    setSource(kept + (kept ? eol + (after ? '' : eol) : '') + add.map(x => `[^${x.id}]: ${x.lines.map((l, k) => (k && l ? '    ' : '') + l).join(eol)}`).join(eol) + (/\n$/.test(text) ? eol : ''), null, at);
+    setSource(kept + (kept ? eol + (after ? '' : eol) : '') + add.map(x => `[^${x.id}]: ${x.lines.map((l, k) => (k && l ? '    ' : '') + l).join(eol)}`).join(eol) + (own ? eol + eol + own.trimStart() : /\n$/.test(text) ? eol : ''), null, at);
   }
   const nextNote = () => String(Math.max(0, ...Object.keys(doc.defs.notes).map(Number).filter(x => x > 0)) + 1);
   // Markdown with the text of its footnotes: {md: without it, add: those this document hasn't yet}. One whose name has
@@ -1827,7 +1827,9 @@ export function createVisual(h) {
     if (e.key === 'Tab' && !mod && !e.altKey && !leaving && line && kind(line) === 'cell') { run(() => nextCell(e.shiftKey)); return; }
     if (e.key === 'Tab' && !mod && !e.altKey && !leaving && line && (kind(line) === 'code' || itemOf(line))) { run(() => act(() => move(e.shiftKey, true))); return; }
     // To the page's start or end: browsers don't get there from a block selected whole.
-    const far = el && mod && !e.shiftKey && !e.altKey && { [h.mac ? 'ArrowUp' : 'Home']: 1, [h.mac ? 'ArrowDown' : 'End']: -1 }[e.key];
+    // And with footnotes under the page, its end is not in them: Firefox goes to where their links are.
+    const to = mod && !e.altKey && { [h.mac ? 'ArrowUp' : 'Home']: 1, [h.mac ? 'ArrowDown' : 'End']: -1 }[e.key], far = (el || (tail && to < 0)) && !e.shiftKey && to;
+    if (tail && to < 0 && e.shiftKey && !el) { run(() => { const s = D.getSelection(), us = kids().flatMap(unitsIn); if (s.anchorNode) select([s.anchorNode, s.anchorOffset], endOf(us[us.length - 1])); reveal(); }); return; }
     if (far) { run(() => { const us = kids().flatMap(unitsIn), u = far > 0 ? us[0] : us[us.length - 1]; caretAt(u, far > 0 ? 0 : Infinity); reveal(); }); return; }
     if (mod) return;
     // Something to type in above a list, a quote or code that begins the page.

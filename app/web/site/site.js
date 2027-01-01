@@ -13,6 +13,7 @@
 import { MD } from '../editor/md.js';
 import { diagrams, renderMarkdown } from '../editor/render.js';
 import { diffLines } from '../editor/diff.js';
+import { withoutComments } from '../editor/comments.js';
 import { accountMenu, readOnlyNote } from '../editor/account.js';
 import { api, config, logoutNow, session } from '../editor/api.js';
 import { bridge } from '../editor/bridge.js';
@@ -353,12 +354,12 @@ async function showHistory(path, commit, mode) {
     el('p', { class: 'site-empty' }, el('a', { href: urlOf(path), text: 'Back to the page' }))];
   if (!v) { fill(docEl, ...head, el('p', { class: 'site-empty', text: 'No versions yet: this page has not been committed.' })); return; }
   const r = await fetch(`/api/site/version?path=${encodeURIComponent(v.path)}&commit=${v.commit}`, { headers: { 'X-Docs-Editor': '1' }, credentials: 'same-origin' });
-  const text = r.ok ? await r.text() : '';
+  const text = r.ok ? withoutComments(await r.text()) : '';
   const tabs = el('div', { class: 'seg site-v-tabs', role: 'group', 'aria-label': 'Show' },
     el('a', { href: `${base}&v=${v.commit}`, 'aria-pressed': String(mode !== 'changes'), class: 'site-v-tab', text: 'This version' }),
     el('a', { href: `${base}&v=${v.commit}&show=changes`, 'aria-pressed': String(mode === 'changes'), class: 'site-v-tab', text: 'Changes since' }));
   const body = el('div', { class: 'site-v-body' });
-  if (mode === 'changes') body.append(changes(text, page.text));
+  if (mode === 'changes') body.append(changes(text.trimEnd(), withoutComments(page.text).trimEnd()));
   else {
     const md = el('div', { class: 'md site-v-doc' });
     renderMarkdown(md, text, { imageUrl: rel => { const p = resolvePath(v.path, rel); return p == null ? null : `/api/site/version?path=${encodeURIComponent(p)}&commit=${v.commit}`; } });

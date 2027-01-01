@@ -6,6 +6,9 @@ import { session, store, root, logout, config, standalone, filesKnown, filesMark
 import { accountMenu } from './account.js';
 import { allChanges, discardPage, isChanged, publish, startGit } from './git.js';
 import { createChanges } from './changes.js';
+import { createComments } from './commentpane.js';
+import { locate as locatePlace, nameOf, placeOf, readPage, rowOf, sourceOf, startsOf, trimmed } from './anchors.js';
+import { commentsHtml, readComments, withCommentsOf, withoutComments } from './comments.js';
 import { bridge } from './bridge.js';
 import { diff3, diffLines } from './diff.js';
 import { api, sessions } from './api.js';
@@ -492,7 +495,7 @@ function plainWarm() {
   setTimeout(step, 1500);
 }
 function plainText(content) {
-  const lines = content.split('\n'), fm = MD.frontMatter(lines);   // front matter is metadata, not text
+  const lines = withoutComments(content).split('\n'), fm = MD.frontMatter(lines);   // front matter is metadata, not text
   for (const f of MD.fences(lines)) { lines[f.a] = ' '; if (!f.open) lines[f.b] = ' '; }   // the fence lines, not the code
   return stripInline(lines.slice(fm + 1).join('\n')
     .replace(/^[ \t]*\[toc\][ \t]*$/gim, ' ')
@@ -926,7 +929,7 @@ const countWords = text => (text.match(/[\p{L}\p{N}][\p{L}\p{N}'’_-]*/gu) || [
 let goalSeen = { id: null, done: false };      // to celebrate reaching a goal once, while writing
 function renderStats() {
   if (!active) return;
-  const text = active.content;
+  const text = withoutComments(active.content);
   const words = countWords(text);
   const mins = Math.max(1, Math.round(words / 220));
   $('#stats').textContent = `${words.toLocaleString()} ${words === 1 ? 'word' : 'words'} · ${text.length.toLocaleString()} characters · ${mins} min read`;
@@ -945,7 +948,7 @@ function renderGoal(words) {
 }
 async function setGoal() {
   if (!active) return;
-  const d = active, words = countWords(d.content);
+  const d = active, words = countWords(withoutComments(d.content));
   const v = await promptDialog(d.goal ? `Word goal (now ${words.toLocaleString()} words). Leave empty to remove it.` : `Word goal for this document (now ${words.toLocaleString()} words)`,
     'e.g. 1000', d.goal ? 'Save' : 'Set goal', ['250', '500', '1000', '1500', '2000', '5000']);
   if (v == null) return;
@@ -1137,6 +1140,7 @@ function imgcAll(on) {
   for (const b of boxes) imgcApply(b, on);
   toast(on ? 'All images collapsed' : 'All images expanded');
 }
+const hasComments = doc => !!doc && doc.content.includes('<!-- comments') && readComments(doc.content).length > 0;
 const hasImages = doc => !!doc && /!\[/.test(doc.content);
 /* Remote images: a picture on another site would tell that site who opened the document and when,
    so the parser leaves it without a src (data-remote) and nothing is fetched until the document is
@@ -1188,6 +1192,7 @@ function renderPreview() {
   const all = active.content.trim() && parts.length ? parts.slice() : ['<p class="empty-doc">Nothing to preview yet.</p>'];
   const back = backlinksHtml(active);
   if (back) all.push(back);
+  if (printNoted) all.push(commentsHtml(active.content));
   if (!pvPatch(all)) {
     preview.innerHTML = all.join('');
     const kids = preview.children;
@@ -1204,6 +1209,7 @@ function renderPreview() {
   renderStats();
   visFollow();
   changes.update();
+  comments.update(); comments.repaint();
   requestAnimationFrame(() => { computeAnchors(); if (document.activeElement === editor) queueSync('ed'); });
 }
 // The preview's top-level blocks as last drawn ({html, key, el}; key: the HTML without line numbers).
@@ -1288,16 +1294,18 @@ function pvRenumber(el, html) {
 // current and draw the preview once it is shown again (applyView).
 function scheduleRender() {
   clearTimeout(renderTimer);
-  renderTimer = setTimeout(effView() === 'edit' || effView() === 'visual' || changesOn ? renderHiddenPreview : renderPreview, active && active.content.length > 60000 ? 260 : 90);
+  renderTimer = setTimeout(effView() === 'edit' || effView() === 'visual' || sideOn() ? renderHiddenPreview : renderPreview, active && active.content.length > 60000 ? 260 : 90);
 }
 function renderHiddenPreview() {
   renderTimer = 0;
   if (!active) return;
+  if (/^(?:split|preview)$/.test(effView()) && !sideOn()) { renderPreview(); return; }      // (shown since)
   previewStale = headingsStale = true;
   if (settings.sideTab === 'outline') renderOutline();
   renderStats();
   visFollow();
   changes.update();
+  comments.update(); comments.repaint();
 }
 
 /* =====================================================================
@@ -1482,6 +1490,7 @@ function hlInline(str, off) {
 function hlLine(line, state, setext) {
   let m;
   if (state === 'y') return span('fmt', hlText(line, 0));   // YAML front matter
+  if (state === 'c') return span('own', hlText(line, 0));   // comments on the page
   if (state === 'f' || state.startsWith('fm')) return /^ {0,3}(`{3,}|~{3,})[ \t]*$/.test(line) ? span('m', hlText(line, 0)) : state !== 'f' ? hlMermaid(line, state) : span('cb', hlText(line, 0));
   if (state === 't') return hlTableRow(line, 0);
   if (state === 'o' && (m = line.match(/^( {0,3})(`{3,}|~{3,})(.*)$/))) return hlText(m[1], 0) + span('m', hlText(m[2], m[1].length)) + span('li', hlText(m[3], m[1].length + m[2].length));
@@ -1611,7 +1620,8 @@ function renderEditorLines() {
   // A full pass when what every line depends on changed (find marks, search terms, front matter,
   // diagram errors: hlFull); otherwise start at the first changed line and stop as soon as the
   // scanner state matches the last pass again in the unchanged tail.
-  const sig = (fm ? 'F' : '') + '\u0001' + hlTerms.join('\u0001');
+  const own = MD.commentBlocks(lines), isOwn = k => own.some(c => k >= c.a && k <= c.b);      // (the page's comments)
+  const sig = (fm ? 'F' : '') + '\u0001' + own.map(c => c.b - c.a).join() + '\u0001' + hlTerms.join('\u0001');
   const full = hlFull || !!fm || sig !== hlSig || fmEnd !== hlFm || !hlSrc.length || hlCache.size > 2 * N + 2000;
   hlFull = false; hlSig = sig; hlFm = fmEnd;
   const next = new Array(N), st = new Array(N), cache = full ? new Map() : hlCache;
@@ -1659,10 +1669,12 @@ function renderEditorLines() {
     // Tables: a row with pipes followed by a delimiter row starts one; it runs to the next blank line.
     if (i > fmEnd && !fence && !table && l.includes('|') && i + 1 < N && RE_HL_DELIM.test(lines[i + 1]) && lines[i + 1].includes('-')) table = true;
     else if (table && !l.trim()) table = false;
-    const f = i > fmEnd ? l.match(/^ {0,3}(`{3,}|~{3,})(.*)$/) : null;
+    const mine = own.length > 0 && isOwn(i);
+    if (mine) { fence = null; table = false; setext = 0; }
+    const f = i > fmEnd && !mine ? l.match(/^ {0,3}(`{3,}|~{3,})(.*)$/) : null;
     const opens = !fence && !!f && !(f[1][0] === '`' && f[2].includes('`'));
     if (opens) table = false;
-    let state = i <= fmEnd ? 'y' : fence ? 'f' : opens ? 'o' : table ? 't' : '';
+    let state = mine ? 'c' : i <= fmEnd ? 'y' : fence ? 'f' : opens ? 'o' : table ? 't' : '';
     if (fence && fenceMm) { state = 'fm:' + mmCtx + (mmErr.get(i) === l ? '!' : ''); mmCtx = MD.mmNext(mmCtx, l); }
     const key = state + '\u0001' + setext + '\u0001' + rkey + '\u0001' + l;
     let h = cache.get(key) ?? hlCache.get(key);
@@ -1839,7 +1851,7 @@ editor.addEventListener('pointerup', updateCurLine);
 let anchors = null, expectEd = null, expectPv = null, syncRaf = 0;
 function computeAnchors() {
   anchors = null;
-  if (!active || app.dataset.view !== 'split' || changesOn || narrowMQ.matches) return;
+  if (!active || app.dataset.view !== 'split' || sideOn() || narrowMQ.matches) return;
   const blocks = Array.from(preview.children).filter(el => el.dataset.line !== undefined);
   if (!blocks.length) return;
   const edY = measureLines(editor.value, blocks.map(b => toView(+b.dataset.line)));
@@ -1898,7 +1910,7 @@ preview.addEventListener('load', () => { cancelAnimationFrame(resizeRaf); resize
 
 function lineStart(text, line) { let pos = 0; for (let k = 0; k < line && pos !== -1; k++) { pos = text.indexOf('\n', pos); if (pos !== -1) pos++; } return pos < 0 ? text.length : pos; }
 function goToHeading(id, line) {
-  if (changesOn && narrowMQ.matches) setChanges(false);
+  if (narrowMQ.matches) sideOff();
   const view = app.dataset.view;
   if (view === 'visual') {
     const k = headingsNow().findIndex(h => h.id === id), hs = vis.headings(), el = hs.length === headingsNow().length ? hs[k] : null;
@@ -1984,7 +1996,8 @@ function foldRangeAt(lines, L) {
   if (line == null || !line.trim() || (lines[z + 1] != null && isFoldTok(lines[z + 1]))) return null;
   const { code, fences, fm } = foldLinesInfo(lines);
   if (L <= fm) return null;
-  const trim = (a, b) => { while (b >= a && !lines[b].trim()) b--; return b >= a ? { a, b } : null; };
+  const own = MD.commentBlocks(lines).find(c => c.a > L);          // (the page's comments are in no section)
+  const trim = (a, b) => { if (own) b = Math.min(b, own.a - 1); while (b >= a && !lines[b].trim()) b--; return b >= a ? { a, b } : null; };
   const fence = fences.find(f => f.a === L);
   if (fence) return trim(L + 1, fence.open ? fence.b : fence.b - 1);
   if (code[L]) return null;
@@ -2271,6 +2284,7 @@ function openDoc(id, { focus = false, tab = 'open' } = {}) {
     tabFile(id, tab === 'bg' ? 'open' : tab);
   }
   mainField.pairs = [];
+  flushSave(); comments.keep();
   rememberView();
   flushSave();
   histFlush();
@@ -2297,13 +2311,14 @@ function openDoc(id, { focus = false, tab = 'open' } = {}) {
   renderPreview();
   renderHeader();
   renderList();
-  const vs = viewState.get(doc.id);
+  const vs = viewState.get(doc.id), held = document.activeElement;
   requestAnimationFrame(() => {
     expectEd = vs ? vs.ed : 0; edScroll.scrollTop = expectEd;
     expectPv = vs ? vs.pv : 0; previewPane.scrollTop = expectPv;
     visualPane.scrollTop = vs && vs.vi || 0;
     if (vs) editor.setSelectionRange(vs.s, vs.e); else editor.setSelectionRange(0, 0);
-    if (focus) focusDoc();
+    const now = document.activeElement;            // (not away from somebody who went on to write a comment or to search)
+    if (focus && (now === held || !now || !now.closest('#commentsPane, #find'))) focusDoc();
   });
   if (narrowMQ.matches) closeDrawer();
 }
@@ -2532,7 +2547,7 @@ $('#confirmDialog').addEventListener('click', e => { if (e.target === e.currentT
 function duplicateDoc(id) {
   const src = docs.find(d => d.id === id);
   if (!src) return;
-  const lines = src.content.split('\n');
+  const lines = withoutComments(src.content).split('\n');    // (they are about the other page)
   const k = lines.findIndex(l => l.trim());
   if (k >= 0 && /^\s*#{1,6}\s+\S/.test(lines[k])) lines[k] = lines[k].replace(/\s*#*\s*$/, '') + ' (copy)';
   const d = makeDoc(lines.join('\n'), folderOf(src));
@@ -2557,6 +2572,7 @@ function onContentChanged(e) {
   const before = active.content;
   active.content = unfoldText(editor.value);
   histOnChange(active, before);
+  comments.typed();
   if (edOwn !== null) edOwn = edOwn === before ? active.content : null;
   active.updated = Date.now();
   if (effView() === 'visual') { if (e) { visBase ??= before; visPart.close(); vis.update(active.content, true); } }   // (a command changed it, or, without e, visual.js did)
@@ -3894,7 +3910,8 @@ function renderDiff(oldText, newText) {
 const histDlg = $('#histDialog');
 let histItems = [], histSel = 0, histMode = 'diff', histDocId = null;
 // Versions come from git (Q13): every commit that changed the page, following renames. A version's
-// text is fetched when it is shown.
+// text is fetched when it is shown. The page's comments are no part of its versions: an older one is shown without
+// them, and when it is restored those of now stay.
 async function openHistory() {
   if (!active) return;
   flushSave(); histFlush();
@@ -3903,7 +3920,7 @@ async function openHistory() {
   if (standalone) {
     // No git: the snapshots this browser kept as you wrote (md-editor's history).
     await snapshot(active.id, active.content, 'auto');     // make sure "now" is in the list
-    histItems = (await histList(active.id)).filter(r => r.content !== active.content);   // identical versions add nothing
+    histItems = (await histList(active.id)).map(r => ({ ...r, content: withoutComments(r.content) })).filter((r, k, all) => r.content !== histNow(r.content) && !(k && all[k - 1].content === r.content));   // identical versions add nothing
   } else if (active._path) {
     try {
       const { versions } = await api('GET', '/api/site/history?path=' + encodeURIComponent(active._path));
@@ -3916,6 +3933,11 @@ async function openHistory() {
   if (!histDlg.open) histDlg.showModal();
   const first = $('#histList .hist-item'); if (first) first.focus();
 }
+// The page as it is now, to compare a version with. (Comments leave one line end before them, whatever there was.)
+function histNow(was) {
+  const t = active ? withoutComments(active.content) : '';
+  return active && t !== active.content && t.trimEnd() === was.trimEnd() ? was : t;
+}
 const KIND_LABEL = { open: 'Opened', big: 'Before a large change', restore: 'Before restore', disk: 'Changed on disk' };
 const wordsOf = t => (t.match(/[\p{L}\p{N}][\p{L}\p{N}'’_-]*/gu) || []).length;
 function renderHistList() {
@@ -3924,12 +3946,11 @@ function renderHistList() {
       : active && active._path ? 'No versions yet. Edits become a version (a commit) automatically after a while, and when you publish.' : 'Not saved yet.'}</li>`;
     return;
   }
-  const cur = active ? active.content : '';
   $('#histList').innerHTML = histItems.map((r, i) => {
     const d = new Date(r.ts);
     const when = relTime(r.ts) + (Date.now() - r.ts >= 3600e3 && d.toDateString() !== new Date().toDateString() ? ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
     if (!r.commit) {   // a snapshot kept in this browser (standalone)
-      const delta = r.content.length - cur.length;
+      const cur = histNow(r.content), delta = r.content.length - cur.length;
       const meta = r.content === cur ? 'Same as current' : `${wordsOf(r.content).toLocaleString()} words · ${delta === 0 ? 'same length' : (delta > 0 ? '+' : '−') + Math.abs(delta).toLocaleString() + ' chars vs now'}`;
       return `<li><button type="button" class="hist-item" role="option" data-i="${i}" aria-selected="${i === histSel}" title="${esc(d.toLocaleString())}">` +
         `<span class="hist-when">${esc(when)}${KIND_LABEL[r.kind] ? `<span class="hist-tag">${esc(KIND_LABEL[r.kind])}</span>` : ''}</span>` +
@@ -3950,13 +3971,14 @@ function renderHistView() {
     if (!r.loading) {
       r.loading = fetch(`/api/site/version?path=${encodeURIComponent(r.path)}&commit=${r.commit}`, { headers: { 'X-Docs-Editor': '1' }, credentials: 'same-origin' })
         .then(res => (res.ok ? res.text() : Promise.reject(new Error(`The server refused (${res.status})`))))
-        .then(t => { r.content = t; }, e => { r.content = ''; toast('Could not read that version: ' + e.message); })
+        .then(t => { r.content = withoutComments(t); }, e => { r.content = ''; toast('Could not read that version: ' + e.message); })
         .then(() => { if (histItems[histSel] === r) renderHistView(); });
     }
     return;
   }
-  $('#histRestore').disabled = r.content === active.content;
-  if (histMode === 'diff') box.innerHTML = renderDiff(r.content, active.content);
+  const cur = histNow(r.content);
+  $('#histRestore').disabled = r.content === cur;
+  if (histMode === 'diff') box.innerHTML = renderDiff(r.content, cur);
   else if (histMode === 'preview') { box.innerHTML = `<article class="md">${r.content.trim() ? MD.parse(r.content, { relImg: !!FS }).html : '<p class="empty-doc">This version is empty.</p>'}</article>`; resolveImages(box, docs.find(d => d.id === histDocId)); renderDiagrams(box, null); }
   else box.innerHTML = `<pre class="hist-src">${esc(r.content)}</pre>`;
   box.scrollTop = 0;
@@ -3994,7 +4016,7 @@ $('#histRestore').addEventListener('click', async () => {
   await snapshot(active.id, active.content, 'restore');   // the current text stays recoverable
   histDlg.close();
   if (effView() === 'preview') setView(narrowMQ.matches ? 'edit' : 'split');
-  edit(0, editor.value.length, r.content, 0, 0);           // one undo step in the editor too
+  edit(0, editor.value.length, hasComments(active) ? withCommentsOf(r.content, active.content) : r.content, 0, 0);           // one undo step in the editor too
   edScroll.scrollTop = 0;
   toast('Version restored. Undo or open history to go back.');
 });
@@ -5435,7 +5457,7 @@ function copyRich() {
   if (!active) return;
   flushSave();
   const doc = active, md = mdOpts(doc), box = document.createElement('div');
-  let plain = doc.content, part = false, own = '';
+  let plain = withoutComments(doc.content), part = false, own = '';
   const sel = getSelection(), inPv = sel && sel.rangeCount && !sel.isCollapsed && (effView() === 'visual' ? visualEl : preview).contains(sel.anchorNode) && effView() !== 'edit';
   if (inPv) {
     const r = sel.getRangeAt(0);
@@ -5577,10 +5599,11 @@ async function exportBox(doc, wiki) {
 }
 const exportPage = (title, body, css = '', nav = '', searchLabel = 'Search this document') =>
   exportPageOf({ title, body, css, nav, cssSrc: CSS_SOURCE.textContent, lang: document.documentElement.lang || 'en', searchLabel });
-async function exportHtml(doc) {
+async function exportHtml(doc, noted) {
   if (!doc) return;
   flushSave();
   const { box, missing } = await exportBox(doc);
+  if (noted) box.insertAdjacentHTML('beforeend', commentsHtml(doc.content));
   const nav = exportNavList(exportHeads(box));
   download(fileNameOf(doc, '.html'), await exportPage(titleOf(doc), box.innerHTML, '', nav), 'text/html');
   toast(missing ? `Exported as HTML (${missing} ${missing === 1 ? 'image was' : 'images were'} not found)` : 'Exported as HTML');
@@ -5672,7 +5695,7 @@ async function newFromTemplate(tpl, folder = newDocFolder()) {
 }
 function saveAsTemplate(d) {
   const fid = ensureRootFolder(TEMPLATES_DIR);
-  const copy = makeDoc(d.content, fid);
+  const copy = makeDoc(withoutComments(d.content), fid);
   docs.push(copy); saveDocsNow(); renderList();
   toast(`Saved “${titleOf(d)}” as a template`, { label: 'Open', fn: () => openDoc(copy.id) });
 }
@@ -5735,6 +5758,8 @@ const COMMANDS = () => [
   active && { label: 'Focus mode', icon: 'focus', hint: combo('mod', 'shift', 'F'), run: () => setFocus(true) },
   active && { label: 'Version history', icon: 'history', run: openHistory },
   active && hasGit && { label: changesOn ? 'Hide changes' : 'Changes in this page', icon: 'diff', run: () => setChanges(!changesOn) },
+  active && { label: 'Comment', icon: 'comment', hint: combo('mod', 'alt', 'M'), run: () => setTimeout(commentHere) },
+  active && { label: commentsOn ? 'Hide comments' : 'Comments on this page', icon: 'comment', run: () => setComments(!commentsOn) },
   hasGit && !ownBranch && { label: 'All changed pages', icon: 'diff', run: () => allChanges(active && active._path) },
   { label: 'Link graph', icon: 'graph', hint: combo('mod', 'alt', 'G'), run: openGraph },
   active && { label: active.goal ? 'Change word goal…' : 'Set word goal…', icon: 'target', run: setGoal },
@@ -5756,7 +5781,10 @@ const COMMANDS = () => [
   active && { label: 'Duplicate document', icon: 'copy', run: () => duplicateDoc(active.id) },
   active && { label: 'Export as HTML', icon: 'file', run: () => exportHtml(active) },
   active && { label: 'Download .md', icon: 'download', run: () => download(fileNameOf(active, '.md'), active.content, 'text/markdown') },
-  active && { label: 'Print / save as PDF', icon: 'print', run: printDoc },
+  active && { label: 'Print / save as PDF', icon: 'print', run: () => printDoc() },
+  active && hasComments(active) && { label: 'Export as HTML, with the comments', icon: 'comment', run: () => exportHtml(active, true) },
+  active && hasComments(active) && { label: 'Print with the comments', icon: 'comment', run: () => printDoc(true) },
+  standalone && { label: settings.commentName ? `Change your name for comments (${settings.commentName})` : 'Your name for comments', icon: 'comment', run: () => comments.rename() },
   active && { label: 'Copy as rich text', icon: 'copy', hint: combo('mod', 'shift', 'C'), run: copyRich },
   active && { label: 'Present as slides', icon: 'present', run: () => setTimeout(present) },
   active && { label: 'Present from this slide', icon: 'present-here', hint: combo('shift', 'F5'), run: (l => () => setTimeout(() => presentHere(l)))(presentLine()) },
@@ -5979,9 +6007,10 @@ async function tagMany(list) {
   let n = 0;
   for (const d of list) {
     if (tagsOf(d).has(k)) continue;
-    const body = d.content.replace(/\s+$/, ''), last = body.slice(body.lastIndexOf('\n') + 1);
+    const own = d.content.split('\n'), c = MD.commentBlocks(own).pop(), end = c && !own.slice(c.b + 1).some(l => l.trim()) ? c.a : own.length;      // (before the page's comments)
+    const body = own.slice(0, end).join('\n').replace(/\s+$/, ''), last = body.slice(body.lastIndexOf('\n') + 1);
     const onlyTags = /^(\s*#[\p{L}\p{N}_][\p{L}\p{N}_\/-]*)+\s*$/u.test(last) && !/^ {0,3}#{1,6}\s/.test(last);
-    d.content = (onlyTags ? body + ' #' + tag : (body ? body + '\n\n' : '') + '#' + tag) + '\n';
+    d.content = (onlyTags ? body + ' #' + tag : (body ? body + '\n\n' : '') + '#' + tag) + '\n' + (end < own.length ? '\n' + own.slice(end).join('\n') : '');
     d.updated = now; n++;
     if (d === active) { const s = editor.selectionStart, e = editor.selectionEnd; editor.value = d.content; editor.setSelectionRange(s, e); renderEditorHL(); renderPreview(); }
   }
@@ -6369,6 +6398,12 @@ function buildFindRe(q) {
   for (const [p, f] of tries) { try { return { re: new RegExp(p, f), err: '' }; } catch {} }
   return { re: null, err: 'Invalid pattern' };
 }
+// The page's comments are not its text, in this view neither: replacing a word must not change who said what.
+// A function of a match, from s to e: where to go on behind the comments it is in, or 0.
+function findSkip(text) {
+  const lines = text.includes('<!-- comments') ? srcLines(text) : null, all = lines ? MD.commentBlocks(lines).map(c => [startsOf(text)[c.a], startsOf(text)[c.b] + lines[c.b].length]) : [];
+  return (s, e) => { const c = all.find(([a, b]) => s < b && e > a); return c ? c[1] : 0; };
+}
 // Recompute matches when the text or the query changed; keep the current match pinned to `pos`.
 function findSync(text) {
   if (!find.open || effView() === 'visual') return;      // (there it is the page that is searched: visFind())
@@ -6379,10 +6414,12 @@ function findSync(text) {
   const ms = [];
   find.capped = false;
   if (find.re) {
-    const re = find.re; re.lastIndex = 0;
+    const re = find.re, skip = findSkip(text); re.lastIndex = 0;
     let m;
     while ((m = re.exec(text))) {
       if (!m[0]) { re.lastIndex++; continue; }        // zero-length matches are not results
+      const over = skip(m.index, m.index + m[0].length);
+      if (over) { re.lastIndex = Math.max(over, m.index + 1); continue; }
       if (ms.length >= FIND_MAX) { find.capped = true; break; }
       ms.push({ s: m.index, e: m.index + m[0].length, m: settings.findRegex ? m : null });
     }
@@ -6434,7 +6471,7 @@ function refreshFind(reveal) {
   if (reveal) revealMatch();
 }
 function openFind(withReplace) {
-  if (changesOn && narrowMQ.matches) setChanges(false);
+  if (narrowMQ.matches) sideOff();
   if (!active || effView() === 'preview') return false;     // (there the browser's own find works)
   if (effView() === 'visual') {
     visPart.close();
@@ -6528,9 +6565,9 @@ function replaceAll() {
   const back = document.activeElement, text = editor.value;
   // Re-run without the result cap so "All" really means all.
   const all = [];
-  const re = find.re; re.lastIndex = 0;
+  const re = find.re, skip = findSkip(text); re.lastIndex = 0;
   let m;
-  while ((m = re.exec(text))) { if (!m[0]) { re.lastIndex++; continue; } all.push({ s: m.index, e: m.index + m[0].length, m: settings.findRegex ? m : null }); }
+  while ((m = re.exec(text))) { const over = m[0] ? skip(m.index, m.index + m[0].length) : 0; if (!m[0] || over) { re.lastIndex = Math.max(over, m.index + 1); continue; } all.push({ s: m.index, e: m.index + m[0].length, m: settings.findRegex ? m : null }); }
   let out = '', k = all[0].s;
   for (const x of all) { out += text.slice(k, x.s) + replacementFor(x, text); k = x.e; }
   find.pos = all[0].s;
@@ -7363,14 +7400,17 @@ function toggleTask(line, checked) {
 /* =====================================================================
    View mode, theme, sidebar
    ===================================================================== */
-let focusChanges = false, backToChanges = false;   // open before focus mode, and before Ctrl+Alt+P
+let focusChanges = false, focusComments = false, backToChanges = false, backToComments = false;   // open before focus mode, and before Ctrl+Alt+P
 let changesOn = false, hasGit = false, ownBranch = false;   // the Changes pane (changes.js), and whether there is something to compare with
+let commentsOn = false;                          // the Comments pane (commentpane.js), in the same place
+const sideOn = () => changesOn || commentsOn;
+const sideOff = () => { if (changesOn) setChanges(false); else if (commentsOn) setComments(false); };
 let focusOn = false, focusFrom = 'edit', focusView = 'edit';     // focus mode shows the editor, or the preview when started from Preview
 const narrowView = () => (settings.mobileView === 'split' ? 'edit' : settings.mobileView) || (settings.view === 'visual' ? 'visual' : 'edit');
 // Changes stands beside the text: from Preview that is the view written in last, and Preview comes back after it.
 let textView = null;
 const besideView = () => (/^(?:visual|edit|split)$/.test(textView || settings.lastView) ? textView || settings.lastView : 'split');
-const wideView = () => (changesOn && settings.view === 'preview' ? besideView() : settings.view || 'split');
+const wideView = () => (sideOn() && settings.view === 'preview' ? besideView() : settings.view || 'split');
 const effView = () => (focusOn ? focusView : narrowMQ.matches ? narrowView() : wideView());
 // A window made narrow or wide (a phone that is turned) stays in the Visual view, or out of it.
 function keepVisual() {
@@ -7384,23 +7424,26 @@ function applyView() {
   if (was === 'visual' && v !== 'visual') { visPart.close(); vis.leave(); edOwn = vis.text(); if (active && visDoc === active.id) foldsDue = { id: active.id, text: active.content, lines: visFoldLines() }; visualEl.blur(); $('#visualLink').hidden = $('#visualTable').hidden = true; visTools.hide(); }
   app.dataset.view = v;
   if (v !== 'preview' && !focusOn && !narrowMQ.matches) textView = v;
-  app.classList.toggle('changes', changesOn);
-  if (v !== 'edit' && v !== 'visual' && previewStale && !changesOn) renderPreview();
+  app.classList.toggle('beside', sideOn()); app.classList.toggle('changes', changesOn); app.classList.toggle('comments', commentsOn);
+  if (v !== 'edit' && v !== 'visual' && previewStale && !sideOn()) renderPreview();
   if (v === 'visual') { if (!visFollow() && was !== v) visFolds(); } else if (v !== 'preview') { visToEditor(); edFolds(); }
   vis.mark(v === 'visual' && focusOn);
   if (find.open) findPlace();
   if (was !== v) { if (find.open && v === 'preview') closeFind(false); findPlace(); find.pos = v === 'visual' ? null : editor.selectionStart; find.text = null; if (find.open && v !== 'visual') renderEditorHL(); visFind(true); }
   if (was !== v) visToolbar();
   // With the changes beside it, Split is the Markdown text; in a narrow window the changes are alone.
-  const pressed = !changesOn ? v : narrowMQ.matches ? '' : v === 'split' ? 'edit' : v;
+  const pressed = !sideOn() ? v : narrowMQ.matches ? '' : v === 'split' ? 'edit' : v;
   $$('.seg [data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === pressed)));
   $('#changesBtn').setAttribute('aria-pressed', String(changesOn));
+  $('#commentsBtn').setAttribute('aria-pressed', String(commentsOn));
   changes.set(changesOn, ownBranch);
+  comments.set(commentsOn); comments.repaint();
   requestAnimationFrame(() => { computeAnchors(); queueSync('ed'); });
 }
 function setView(v) {
+  comments.keep();
   const from = effView(), at = active && from !== v ? viewPlace(from) : null;
-  if (narrowMQ.matches || v === 'split' || v === 'preview') { changesOn = false; if (!narrowMQ.matches) settings.changes = false; }   // the preview has their place
+  if (narrowMQ.matches || v === 'split' || v === 'preview') { changesOn = commentsOn = false; if (!narrowMQ.matches) settings.changes = false; }   // the preview has their place
   rememberView();
   if (narrowMQ.matches) settings.mobileView = v; else settings.view = v;
   saveSettings();
@@ -7432,13 +7475,202 @@ function setChanges(on) {
   if (on && focusOn) setFocus(false);
   rememberView();
   const from = effView(), at = active ? viewPlace(from) : null;
-  changesOn = on;
+  changesOn = on; if (on) commentsOn = false;
   if (!narrowMQ.matches) { settings.changes = on; saveSettings(); }   // a narrow window always begins with the text
   applyView();
   if (at && effView() !== from) goToPlace(at, effView());
   mfUpdate();
 }
 $('#changesBtn').addEventListener('click', () => setChanges(!changesOn));
+/* ---------- Comments (commentpane.js, and comments.js: how they are kept in the page) ---------- */
+const C_MARKS = ['c-open', 'c-now'];
+let cmLive = null, cmSaid = 0, cmOpen = 0;                   // the page as it is shown in this view, read: {root, doc, text, p}
+// The page the reader sees: read once for each text. Null where it is only Markdown.
+function cmPage() {
+  const v = effView(), root = v === 'visual' ? visualEl : v === 'preview' || (v === 'split' && !sideOn()) ? preview : null;
+  if (!root || !active) return null;
+  if (!cmLive || cmLive.root !== root || cmLive.doc !== active.id || cmLive.text !== active.content || !cmLive.p.shown()) cmLive = { root, doc: active.id, text: active.content, p: readPage(root) };
+  return cmLive.p;
+}
+// A place of one reading of the page in another one of it, which hardly ever differs.
+function cmIn(to, from, at) {
+  if (at.thing) return { thing: to.things[from.things.indexOf(at.thing)] };
+  return to === from || to.t === from.t || !at.e ? at : locatePlace(to, nameOf(from, at));
+}
+function cmPaint(list, p) {
+  if (!BR_OK) return;
+  const out = { 'c-open': [], 'c-now': [] }, v = effView(), live = list.length && !(narrowMQ.matches && sideOn()) ? cmPage() : null;
+  for (const x of list) {
+    let r = null;
+    if (live) { const at = x.at.thing ? null : cmIn(live, p, x.at); r = at && at.e ? live.range(at.s, at.e) : null; if (r) out[x.now ? 'c-now' : 'c-open'].push(new StaticRange(r)); }
+    if (v === 'edit' || v === 'split') for (const q of cmLines(sourceOf(p, active.content, x.at))) out[x.now ? 'c-now' : 'c-open'].push(q);
+  }
+  for (const k of C_MARKS) if (out[k].length) { const g = new Highlight(...out[k]); g.priority = k === 'c-now' ? 1 : 0; CSS.highlights.set(k, g); } else CSS.highlights.delete(k);
+}
+// A piece of the text in the coloured lines behind the textarea, line by line; what is folded has none.
+function cmLines({ a, b }) {
+  const text = active.content, out = [];
+  if (!hlEls.length) return out;
+  let L = rowOf(text, a), p = startsOf(text)[L];
+  for (; p < b; L++) {
+    const z = text.indexOf('\n', p), end = z < 0 ? text.length : z, k = toView(L), row = viewStarts().starts[k] === L ? hlEls[k] : null;
+    if (row && !isFoldTok(srcLines(editor.value)[k] || '')) { const s = hlPoint(row, Math.max(a, p) - p), e = hlPoint(row, Math.min(b, end) - p); if (s && e) out.push(new StaticRange({ startContainer: s[0], startOffset: s[1], endContainer: e[0], endOffset: e[1] })); }
+    if (z < 0) break;
+    p = z + 1;
+  }
+  return out;
+}
+function hlPoint(row, k) {
+  const w = document.createTreeWalker(row, 4);
+  let last = null;
+  while (w.nextNode()) { const n = w.currentNode; last = n; if (k <= n.data.length) return [n, k]; k -= n.data.length; }
+  return last && [last, last.data.length];
+}
+// Who writes here, where nobody logs in.
+async function askName() {
+  const v = await promptDialog('Your name, as it stands with your comments', 'Name', settings.commentName ? 'Change' : 'Continue', [], settings.commentName || '');
+  if (!v || !v.trim()) return null;
+  settings.commentName = v.trim().slice(0, 80); saveSettings();
+  return settings.commentName;
+}
+const K_WORDS = 'md-editor:comment-words';     // of the page typed in last: {page, x}
+const pageOf = id => { const d = docs.find(x => x.id === id); return (d && d._path) || id; };
+const comments = createComments($('#commentsPane'), {
+  path: () => (active && !active.deleted ? active.id : null),
+  there: id => docs.some(d => d.id === id && !d.deleted),
+  text: () => active.content,
+  note(id, x) {
+    const some = Object.keys(x).length > 0;
+    if (some || readJSON(K_WORDS, {}).page === pageOf(id)) writeJSON(K_WORDS, some ? { page: pageOf(id), x } : {});
+  },
+  noted(id) { const had = readJSON(K_WORDS, {}); return (had.page === pageOf(id) && had.x) || {}; },
+  parsed() { const root = document.implementation.createHTMLDocument('').createElement('article'); root.innerHTML = MD.parse(active.content, mdOpts(active)).html; return root; },
+  ready: () => { if (active && effView() === 'visual') { visPart.flush(); vis.flush(); } },
+  write: cmWrite,
+  async me() { return standalone ? settings.commentName || askName() : session.user.name || session.user.login; },
+  rename: standalone ? askName : null,
+  known: () => (standalone ? settings.commentName : session.user && (session.user.name || session.user.login)) || null,
+  paint: cmPaint,
+  show: cmShow,
+  back: () => { if (narrowMQ.matches) setComments(false); focusDoc(); },
+  start: commentHere,
+  menu: openMenu, toast,
+  counted(n) {
+    // (in a narrow window the button is in the ⋯ menu, and that says so)
+    cmOpen = n;
+    for (const c of [$('#commentsBtn b'), $('#moreBtn b')]) { c.textContent = n || ''; c.hidden = !n; }
+    if (n) $('#moreBtn b').insertAdjacentHTML('beforeend', `<span class="only-said"> open ${n === 1 ? 'comment' : 'comments'}</span>`);
+    $('#commentsBtn').setAttribute('aria-label', n ? `Comments, ${n} open` : 'Comments');
+  },
+  open: () => setComments(true),
+  close: () => { setComments(false); if (!narrowMQ.matches) focusDoc(); },
+});
+function setComments(on) {
+  if (on && !active) return;
+  if (on && focusOn) setFocus(false);
+  rememberView();
+  const from = effView(), at = active ? viewPlace(from) : null;
+  commentsOn = on;
+  if (on) { changesOn = false; if (!narrowMQ.matches) { settings.changes = false; saveSettings(); } }
+  applyView();
+  if (at && effView() !== from) goToPlace(at, effView());
+  mfUpdate();
+}
+$('#commentsBtn').addEventListener('click', () => setComments(!commentsOn));
+$('#commentBtn').addEventListener('mousedown', e => e.preventDefault());
+$('#commentBtn').addEventListener('click', commentHere);
+// The text with other comments in it: one step for Undo, and the caret, the keyboard and what is in sight stay.
+function cmWrite(next) {
+  const was = active.content;
+  if (next === was) return;
+  const held = document.activeElement;
+  if (effView() === 'visual') { visPart.flush(); if (active.content !== was) return; const top = visualPane.scrollTop; vis.newStep(); vis.setSource(next); visualPane.scrollTop = top; }
+  else {
+    let a = 0, z = 0;
+    while (a < was.length && a < next.length && was[a] === next[a]) a++;
+    while (z < was.length - a && z < next.length - a && was[was.length - 1 - z] === next[next.length - 1 - z]) z++;
+    const put = next.slice(a, next.length - z), A = edPos(a), B = Math.max(A, edPos(was.length - z)), s = editor.selectionStart, e = editor.selectionEnd, top = edScroll.scrollTop, d = put.length - (B - A);
+    const map = x => (x <= A ? x : x >= B ? x + d : Math.min(x, A + put.length));
+    visReplay = true;
+    try { edit(A, B, put, map(s), map(e)); } finally { visReplay = false; }
+    onContentChanged(null);
+    edScroll.scrollTop = top;
+  }
+  if (held && held !== document.activeElement && held.isConnected) held.focus({ preventScroll: true }); else if (!held || held === document.body) document.activeElement?.blur();
+}
+// That place in sight, in the view there is.
+function cmShow(at, p) {
+  if (narrowMQ.matches) setComments(false);
+  const v = effView(), src = sourceOf(p, active.content, at);
+  if (v === 'visual' || v === 'preview') {
+    const live = cmPage(), q = cmIn(live, p, at), pane = v === 'visual' ? visualPane : previewPane, first = q.thing ? q.thing.el : q.e ? live.range(q.s, q.e) : null;
+    const el = first && (first.startContainer ? first.startContainer.parentElement : first);
+    if (!el) { if (v === 'visual') visShowLine(rowOf(active.content, src.a)); return; }
+    if (v === 'visual') vis.show(el);
+    for (let d = el; d && d !== pane; d = d.parentElement) if (d.tagName === 'DETAILS') d.open = true;
+    const r = first.getBoundingClientRect(), b = pane.getBoundingClientRect();
+    if (r.top < b.top + 8 || r.bottom > b.bottom - 24) pane.scrollTop += r.top - b.top - b.height / 3;
+    return;
+  }
+  toView(rowOf(active.content, src.a), true);
+  const a = edPos(src.a), held = document.activeElement;
+  editor.setSelectionRange(a, a);
+  updateCurLine(); revealCaret();
+  if (held !== document.activeElement) held.focus({ preventScroll: true });
+}
+// A comment on what is selected, or else on the line the caret is in.
+function commentHere() {
+  if (!active) return;
+  closeMenu();
+  const where = cmSelected(), id = active.id;
+  if (!commentsOn) setComments(true);
+  if (active && active.id === id) comments.start(where);
+}
+function cmSelected() {
+  const v = effView(), p = comments.page();
+  if (v === 'visual' || v === 'preview') {
+    visPart.close();
+    const live = cmPage(), sel = getSelection(), s = v === 'visual' ? vis.state() : {}, el = s.part || s.image;
+    const thing = el && live.things.find(x => x.el === el || el.contains(x.el));
+    if (thing) return cmIn(p, live, { thing });
+    let r = v === 'visual' ? vis.selected() : sel.rangeCount && !sel.isCollapsed && preview.contains(sel.anchorNode) ? sel.getRangeAt(0) : null;
+    if (!r) {                                    // the line the caret is in, without what is under it
+      const c = v === 'visual' && vis.caretRange(), n = c && (c.startContainer.nodeType === 1 ? c.startContainer.childNodes[c.startOffset] || c.startContainer : c.startContainer), e = n && (n.nodeType === 1 ? n : n.parentElement).closest('p,li,td,th,h1,h2,h3,h4,h5,h6,pre,dt,dd,.callout-title');
+      if (!e || !live || !visualEl.contains(e)) return { page: true };
+      const sub = e.matches('li') && e.querySelector('ul,ol');
+      r = document.createRange(); r.selectNodeContents(e); if (sub) r.setEndBefore(sub);
+    }
+    const at = trimmed(live, live.pos(r.startContainer, r.startOffset), live.pos(r.endContainer, r.endOffset));
+    return at ? cmIn(p, live, at) : { page: true };
+  }
+  const text = active.content, full = x => unfoldText(editor.value.slice(0, x)).length;
+  let a = full(editor.selectionStart), b = full(editor.selectionEnd);
+  if (a === b) { a = text.lastIndexOf('\n', a - 1) + 1; b = text.indexOf('\n', a); if (b < 0) b = text.length; }
+  return text.slice(a, b).trim() ? placeOf(p, text, a, b) : { page: true };
+}
+// The comment the caret is on, in the pane.
+function cmCaret() {
+  clearTimeout(cmSaid);
+  if (commentsOn && !narrowMQ.matches) cmSaid = setTimeout(() => {
+    if (!commentsOn || !active) return;
+    if (effView() === 'visual') { const c = vis.has(document.activeElement) && vis.caretRange(), live = c && cmPage(); if (live && live.t === comments.page().t) comments.caret(live.pos(c.startContainer, c.startOffset)); return; }
+    if (document.activeElement !== editor) return;
+    const a = unfoldText(editor.value.slice(0, editor.selectionStart)).length, hit = comments.near((p, at) => { const s = sourceOf(p, active.content, at); return s.a <= a && a <= s.b; });
+    if (hit) comments.caret(hit.s);
+  }, 120);
+}
+// Safari and Chromium have one history for all fields of a page: Undo in the text first takes back, one by one, what was
+// typed in the comments since. So it goes on until the text is another one, and what is written there stays.
+editor.addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (!(isMac ? e.metaKey : e.ctrlKey) || e.altKey || e.isComposing || (k !== 'z' && !(k === 'y' && !isMac && !e.shiftKey))) return;
+  e.preventDefault();
+  const was = editor.value, boxes = $$('#commentsPane textarea, #find input').map(b => [b, b.value]);
+  for (let n = 0; n < 5000 && editor.value === was && document.execCommand(k === 'y' || e.shiftKey ? 'redo' : 'undo');) n++;
+  for (const [b, v] of boxes) if (b.value !== v) b.value = v;
+  if (document.activeElement !== editor) editor.focus({ preventScroll: true });
+});
+editor.addEventListener('keyup', cmCaret); editor.addEventListener('mouseup', cmCaret);
 function applyTheme() {
   const t = settings.theme;
   if (gDlg.open) requestAnimationFrame(() => { renderGraphLegend(); graphDraw(); });
@@ -7474,8 +7706,9 @@ function toggleSidebar() {
 function setFocus(on) {
   if (on === focusOn || (on && !active)) return;
   rememberView();
-  if (on) { focusChanges = changesOn; focusView = /^(?:preview|visual)$/.test(effView()) ? effView() : 'edit'; }
+  if (on) { focusChanges = changesOn; focusComments = commentsOn; focusView = /^(?:preview|visual)$/.test(effView()) ? effView() : 'edit'; }
   focusOn = on;
+  commentsOn = !on && focusComments && !narrowMQ.matches;
   changesOn = !on && focusChanges && !narrowMQ.matches;   // (there is only the text there; they come back after it)
   closeMenu(); closeDrawer();
   app.classList.toggle('focus', on);
@@ -7794,6 +8027,7 @@ function visState() {
   visDetails.update(vis.text());
   if (focusOn) vis.mark(true);
   const s = vis.state();
+  cmCaret();
   visSay(s.part);
   for (const k of ['bold', 'italic', 'strike', 'code', 'link']) $(`#toolbar [data-cmd="${k}"]`).setAttribute('aria-pressed', String(k === 'link' ? !!s.linked : s.marks.includes(k)));
   $('#toolbar [data-cmd="heading"]').setAttribute('aria-pressed', String(/^h/.test(s.block || '')));
@@ -7873,6 +8107,7 @@ function visBlockItems() {
 let visSwap = null;                              // the picture that the next one chosen takes the place of
 const visTools = createTools({
   root: visualEl, pane: visualPane, vis: () => vis, text: visualText, picture: visualImage, menu: openMenu, icon, combo, mac: isMac, toast, foldKeys: FOLD_KEYS,
+  comment: commentHere,
   follow: a => { if (a.matches('a.wikilink')) followWiki(a.dataset.wl, a.dataset.wh); else if (!followLink(a, false)) window.open(a.href, '_blank', 'noopener,noreferrer'); },
   tableCmds: visTableItems, blockItems: visBlockItems, calloutItems,
   openPart: el => { visPart.open(el); if (focusOn) vis.mark(true); },
@@ -8173,6 +8408,7 @@ const SHORTCUTS = [
   ['Inline code', combo('mod', 'E')], ['Link', combo('mod', 'K')], ['Heading 1 / 2 / 3', combo('mod', 'alt', '1') + ' – 3'],
   ['Numbered list', combo('mod', 'shift', '7')], ['Bulleted list', combo('mod', 'shift', '8')], ['Task list', combo('mod', 'shift', '9')],
   ['Quote', combo('mod', 'shift', '.')], ['Code block', combo('mod', 'alt', 'C')],
+  ['Comment on what is selected, or on the line at the cursor', combo('mod', 'alt', 'M')],
   ['Indent / outdent lines (a list item by one level)', combo('mod', ']') + ' / ' + combo('mod', '[')], ['Indent / outdent (list items, selections)', 'Tab / ' + combo('shift', 'Tab')],
   ['Next / previous table cell', 'Tab / ' + combo('shift', 'Tab')], ['Format table', combo('mod', 'alt', 'T')], ['Format document', combo('shift', 'alt', 'F')],
   ['Present from the slide at the cursor', combo('shift', 'F5')], ['Fold / unfold the section at the cursor', FOLD_KEYS[0] + ' / ' + FOLD_KEYS[1]], ['Paste without formatting', isMac ? combo('mod', 'alt', 'shift', 'V') : combo('mod', 'shift', 'V')],
@@ -8215,11 +8451,12 @@ const TB_TITLES = {
   strike: `Strikethrough (${combo('mod', 'shift', 'X')})`, quote: `Quote (${combo('mod', 'shift', '.')})`,
   callout: 'Note (a tip, a warning …)', ul: `Bulleted list (${combo('mod', 'shift', '8')})`, ol: `Numbered list (${combo('mod', 'shift', '7')})`,
   task: `Task list (${combo('mod', 'shift', '9')})`, indent: `Indent (${combo('mod', ']')})`, outdent: `Outdent (${combo('mod', '[')})`, code: `Inline code (${combo('mod', 'E')})`,
-  codeblock: `Code block (${combo('mod', 'alt', 'C')})`, link: `Link (${combo('mod', 'K')})`, image: 'Image (upload, paste or drop one too)', table: 'Table', diagram: 'Diagram (Mermaid flowchart, sequence, state, class, ER or pie)', hr: 'Divider',
+  codeblock: `Code block (${combo('mod', 'alt', 'C')})`, link: `Link (${combo('mod', 'K')})`, comment: `Comment (${combo('mod', 'alt', 'M')})`, image: 'Image (upload, paste or drop one too)', table: 'Table', diagram: 'Diagram (Mermaid flowchart, sequence, state, class, ER or pie)', hr: 'Divider',
   formatDoc: `Format document: align tables, tidy spacing and diagrams (${combo('shift', 'alt', 'F')})`,
 };
 for (const b of visualText.querySelectorAll('[data-pick]')) b.title = { ...TB_TITLES, highlight: `Highlight (${combo('mod', 'shift', 'H')})`, type: b.title }[b.dataset.pick];
 $$('#toolbar [data-cmd]').forEach(b => { b.title = TB_TITLES[b.dataset.cmd] || ''; });
+$('#commentBtn').title = `Comment on what is selected (${combo('mod', 'alt', 'M')})`;
 $('#focusBtn').title = `Focus mode (${combo('mod', 'shift', 'F')})`;
 $('#presentBtn').title = 'Present as slides';
 $('#presentBtn').addEventListener('click', present);
@@ -8654,7 +8891,9 @@ function presRows(src, fits) {
   return out;
 }
 function presSlides(text) {
-  const lines = text.split('\n'), fm = MD.frontMatter(lines), code = MD.codeLines(lines);
+  const lines = text.split('\n');
+  for (const c of MD.commentBlocks(lines)) lines.fill('', c.a, c.b + 1);
+  const fm = MD.frontMatter(lines), code = MD.codeLines(lines);
   const ok = i => i > fm && !code[i];
   const rule = i => ok(i) && /^ {0,3}-{3,}[ \t]*$/.test(lines[i]) && (i === fm + 1 || !lines[i - 1].trim());
   const cuts = [];
@@ -8860,7 +9099,10 @@ function presWake() {
   p.idle = setTimeout(() => p.el.classList.remove('pr-ui'), 2000);
 }
 
-function printDoc() {
+let printNoted = false;                          // with the page's comments under it
+addEventListener('afterprint', () => { if (printNoted) { printNoted = false; renderPreview(); } });
+function printDoc(noted) {
+  printNoted = noted === true;
   flushSave(); renderPreview();
   for (const im of preview.querySelectorAll('img[loading="lazy"]')) im.loading = 'eager';   // collapsed images too: print shows them all
   // The Android app prints through the system print dialog; its native side sends afterprint when done.
@@ -8873,13 +9115,16 @@ $('#moreBtn').addEventListener('click', e => {
   openMenu(e.currentTarget, [
     { label: 'Download .md', icon: 'download', action: () => download(fileNameOf(active, '.md'), active.content, 'text/markdown') },
     { label: 'Export as HTML', icon: 'file', action: () => exportHtml(active) },
-    { label: 'Print / save as PDF', icon: 'print', action: printDoc },
+    hasComments(active) && { label: 'Export as HTML, with the comments', icon: 'comment', action: () => exportHtml(active, true) },
+    { label: 'Print / save as PDF', icon: 'print', action: () => printDoc() },
+    hasComments(active) && { label: 'Print with the comments', icon: 'comment', action: () => printDoc(true) },
     { label: 'Copy as rich text', icon: 'copy', hint: combo('mod', 'shift', 'C'), action: copyRich },
     { label: 'Present', icon: 'present', action: present },
     { label: 'Present from this slide', icon: 'present-here', hint: combo('shift', 'F5'), action: presentHere },
     { label: 'Focus mode', icon: 'focus', hint: combo('mod', 'shift', 'F'), action: () => setFocus(true) },
     { label: 'Version history', icon: 'history', action: openHistory },
     hasGit && { label: changesOn ? 'Hide changes' : 'Changes in this page', icon: 'diff', action: () => setChanges(!changesOn) },
+    { label: commentsOn ? 'Hide comments' : cmOpen ? `Comments (${cmOpen} open)` : 'Comments', icon: 'comment', action: () => setComments(!commentsOn) },
     hasGit && !ownBranch && { label: 'All changed pages', icon: 'diff', action: () => allChanges(active._path) },
     { label: 'Link graph', icon: 'graph', hint: combo('mod', 'alt', 'G'), action: openGraph },
     hasRemote(active) && { label: remoteOk(active) ? 'Block remote images' : 'Load remote images', icon: 'image', action: () => setRemote(active, !remoteOk(active)) },
@@ -8957,10 +9202,11 @@ document.addEventListener('keydown', e => {
     e.preventDefault(); closeMenu(); stepTab(e.key === 'ArrowLeft' ? -1 : 1); return;
   }
   const mod = (e.metaKey || e.ctrlKey) && !altGr(e, isMac);
-  if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); if (active) { saveDocsNow(); toast('Saved'); } return; }
+  if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); if (active) { leave(); saveDocsNow(); toast('Saved'); } return; }
   // Quick switcher replaces the browser's Print (still in the ⋯ menu); with Shift it opens on commands.
   if (mod && !e.altKey && e.code === 'KeyP') { e.preventDefault(); if (qsDlg.open) qsDlg.close(); else openSwitcher(e.shiftKey ? '>' : ''); return; }
   if (mod && e.altKey && !e.shiftKey && keyOf(e) === 'n') { e.preventDefault(); newDoc(); return; }
+  if (mod && e.altKey && !e.shiftKey && keyOf(e) === 'm') { e.preventDefault(); if (!document.querySelector('dialog[open]') && !pres) commentHere(); return; }
   if (mod && e.altKey && !e.shiftKey && keyOf(e) === 'g') { e.preventDefault(); if (!document.querySelector('dialog[open]')) openGraph(); return; }
   if (mod && e.altKey && !e.shiftKey && keyOf(e) === 'd') { e.preventDefault(); if (!document.querySelector('dialog[open]')) openToday(); return; }
   // Find: mod+F; replace: mod+H (Windows/Linux) or mod+Alt+F (everywhere; Cmd+H hides apps on macOS).
@@ -8976,9 +9222,10 @@ document.addEventListener('keydown', e => {
     if (effView() === 'preview') {
       setView(narrowMQ.matches ? settings.lastMobileView || 'edit' : (settings.lastView || 'split'));
       if (backToChanges && !narrowMQ.matches) setChanges(true);
-      backToChanges = false;
+      if (backToComments && !narrowMQ.matches) setComments(true);
+      backToChanges = backToComments = false;
     } else {
-      backToChanges = changesOn;
+      backToChanges = changesOn; backToComments = commentsOn;
       if (narrowMQ.matches) settings.lastMobileView = effView(); else settings.lastView = effView();
       setView('preview');
     }
@@ -9015,10 +9262,11 @@ window.addEventListener('drop', e => {
 });
 
 // Keep data safe when leaving, and pick up edits made in another tab.
-window.addEventListener('beforeunload', flushSave);   // the earlier it is on its way, the better
-window.addEventListener('pagehide', () => { flushSave(); histFlush(); });
+const leave = () => { flushSave(); comments.keep(); flushSave(); };      // (comments say which words they are about by now)
+window.addEventListener('beforeunload', e => { leave(); if (comments.unsent()) e.preventDefault(); });   // the earlier it is on its way, the better
+window.addEventListener('pagehide', () => { leave(); histFlush(); });
 window.addEventListener('docs-editor:over', () => { flushSave(); histFlush(); });   // logged out: kept in this browser at once
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { flushSave(); histFlush(); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { leave(); histFlush(); } });
 window.addEventListener('beforeprint', () => { if (active) renderPreview(); });
 window.addEventListener('storage', e => {
   if (FS) return;                     // a folder workspace follows the disk instead
@@ -9763,7 +10011,7 @@ $('#wsBtn').addEventListener('click', e => {
     cur !== HOME_WS.id && { label: `Remove “${FS.name}” from this list`, icon: 'x', action: () => forgetFolder(FS.id) },
   ]);
 });
-if (!standalone) sessions.save = async () => { flushSave(); histFlush(); await fsQueue; await settle(); };
+if (!standalone) sessions.save = async () => { leave(); histFlush(); await fsQueue; await settle(); };
 bridge.theme = { get: () => settings.theme, set: setTheme };
 if (!standalone) {
   for (const b of $$('.acc-btn.in-editor')) {
@@ -9852,7 +10100,7 @@ if (standalone) $('#doneBtn').hidden = true;   // no read-mode site to go back t
 // The read-mode site (site/site.js) opens documents here and comes back with "Back to reading".
 // Everything typed is saved after this, a page begun a moment ago too: it goes along with a publish.
 const saveAll = async () => {
-  flushSave(); histFlush();
+  leave(); histFlush();
   if (FS && active && !active._path && !active.deleted && active.content.trim()) { fsNow = true; fsSchedule(); }
   await fsQueue;
 };
@@ -9875,6 +10123,7 @@ startPresence({ onChange: () => { renderList(); renderHeader(); } });
 startOffline({ toast, rescan: () => { forgetListing(); if (FS && FS.ready && !fsScanning) fsRun(() => fsScanTimed(false)); } });
 startGit({
   flush: saveAll,
+  openComments: paths => docs.reduce((n, d) => n + (!d.deleted && paths.includes(d._path) ? readComments(d.content).filter(t => !t.done).length : 0), 0),
   activePath: bridge.activePath,
   rescan: () => { forgetListing(); if (FS && FS.ready && !fsScanning) fsRun(() => fsScanTimed(false)); },
   look: () => { forgetListing(); return fsRun(() => fsScanTimed(false)); },

@@ -232,8 +232,13 @@ class DiagramBoxTest(VisualPage, unittest.TestCase):
                 self.keys("Enter")
                 self.assertTrue(self.page.evaluate(covers), n)
             self.area.evaluate("e => { e.style.height = '330px'; }")
-            self.page.wait_for_timeout(150)
-            self.assertTrue(self.page.evaluate(covers))
+            # (the browser tells of the new size when it draws, which on a busy machine takes more than a moment)
+            for _ in range(100):
+                if self.page.evaluate(covers):
+                    break
+                self.page.wait_for_timeout(50)
+            self.page.wait_for_timeout(100)
+            self.assertTrue(self.page.evaluate(covers), "and it stays so")
             self.area.evaluate("e => { e.style.height = ''; }")
             self.view("edit")
         self.assertEqual(self.page.evaluate("loops"), 0)

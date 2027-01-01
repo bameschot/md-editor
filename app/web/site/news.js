@@ -8,7 +8,7 @@ import { api, session } from '../editor/api.js';
 const KEY = 'site:news';
 const SHOWN = 8;             // pages of one change shown before "and … more"
 const VISIT = 30 * 60000;    // for this long after opening the page, what was new is still marked
-const WORDS = { new: 'New', changed: 'Changed', moved: 'Moved', deleted: 'Deleted' };
+const WORDS = { new: 'New', changed: 'Changed', moved: 'Moved', deleted: 'Deleted', comments: 'Comments' };
 
 export function setupNews({ el, fill, ago, urlOf, folderUrl, isEditor, nav, onCount, onChange }) {
   const local = `docs-site:${session.user.account}`;

@@ -21,6 +21,9 @@ ES modules that the server serves as they are, with no build step:
 | `compare.js` | new: two versions of a text as one, by line and by word, with the number and place of each change |
 | `changes.js` | new: the Changes pane, beside the text in the preview's place: the open page against the version the draft began with (`/api/git/published`) |
 | `allchanges.js` | new: every changed page in a large view, and what changed in one page for the Publish window (styles in `git.css`) |
+| `commentpane.js` | new: the Comments pane, in the same place: writing, answering and resolving comments on the page |
+| `comments.js` | new: how comments are kept in the page's own file, read and written (the server's half is `app/server/comments.py`) |
+| `anchors.js` | new: where in the page a comment belongs: its words found again, and followed while the text changes |
 | `publish.js` | new: the Publish window: changed pages and what changed in them, the summary, reviews, what was published, and Details (styles in `git.css`) |
 | `relogin.js` | new: logging in without leaving the page: when the session is over, before publishing, or when asked for |
 | `account.js`, `account.css` | new: the account menu, for the site too, and the word before a session ends |

@@ -898,6 +898,30 @@ export const MD = (() => {
     }
     return -1;
   }
+  // Comments on the page (comments.js) are kept in the file, in an HTML comment that other tools don't show:
+  // from a line `<!-- comments` to a line `-->`, outside of code blocks. [{a, b}], first and last line.
+  function commentBlocks(lines) {
+    const out = [];
+    let fence = null, b = -1;                     // b: the next line that closes one
+    if (!lines.some(l => l.startsWith('<!-- comments'))) return out;
+    const last = new Map();                       // by kind of fence the last line that closes one
+    const closed = () => {
+      let k = last.get(fence);
+      if (k === undefined) { const re = new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`); for (k = lines.length - 1; k >= 0 && !re.test(lines[k]);) k--; last.set(fence, k); }
+      return k;
+    };
+    for (let i = frontMatter(lines) + 1; i < lines.length; i++) {
+      const l = lines[i], m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(l), ends = k => { const c = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(lines[k]); return c && c[1][0] === fence[0] && c[1].length >= fence.length; };
+      if (/^<!-- comments[ \t]*$/.test(l)) {
+        if (b <= i) for (b = i + 1; b < lines.length && !/^-->[ \t]*$/.test(lines[b]);) b++;
+        // (a code block only just begun above them, and not closed below, doesn't make them code)
+        if (b < lines.length && !(fence && closed() > i)) { out.push({ a: i, b }); i = b; fence = null; continue; }
+      }
+      if (fence) { if (ends(i)) fence = null; }
+      else if (m && !(m[1][0] === '`' && m[2].includes('`'))) fence = m[1];
+    }
+    return out;
+  }
   // A code block that opens on a list item's first line (`- ```js`): its last line, or -1. It ends with its
   // fence, or with its item. (Its closing fence must not be taken for one that opens.)
   function itemFence(lines, i) {
@@ -925,13 +949,14 @@ export const MD = (() => {
       if (!f) { if (!(m[1][0] === '`' && m[2].includes('`'))) f = { a: i, fence: m[1], info: m[2] }; }
       else if (m[1][0] === f.fence[0] && m[1].length >= f.fence.length && !m[2].trim()) { f.b = i; out.push(f); f = null; }
     }
-    if (f) { f.b = lines.length - 1; f.open = true; out.push(f); }
+    // (the page's comments behind one that isn't closed are not in it)
+    if (f) { const c = commentBlocks(lines).find(x => x.a > f.a); f.b = c ? c.a - 1 : lines.length - 1; f.open = true; out.push(f); }
     return out;
   }
-  // Per line: true inside a fence (its body and its fence lines).
+  // Per line: true inside a fence (its body and its fence lines), and in the page's comments: neither is its text.
   function codeLines(lines) {
     const code = new Array(lines.length).fill(false);
-    for (const f of fences(lines)) code.fill(true, f.a, f.b + 1);
+    for (const f of [...fences(lines), ...commentBlocks(lines)]) code.fill(true, f.a, f.b + 1);
     return code;
   }
   // Headings that are underlined: [{k: the first line, u: the underline, level}], as blocksIn() reads them outside lists and
@@ -964,6 +989,10 @@ export const MD = (() => {
     // NUL and U+0002 mark places in the HTML while it is made (inl(), [TOC]): never the document's own.
     const lines = src.replace(/[\u0000\u0002]/g, '\ufffd').replace(/\r\n?/g, '\n').split('\n').map(l => l.replace(/^\t+/, t => '    '.repeat(t.length)));
     // Front matter is not shown (its lines are blanked, so data-line numbers stay right).
+    if (!from0) for (const c of commentBlocks(lines)) {
+      if (lines.slice(c.b + 1).some(l => l.trim())) { lines.fill('', c.a, c.b + 1); continue; }
+      for (lines.length = c.a; lines.length > 1 && !lines[lines.length - 1].trim();) lines.pop();      // (at the end: no more lines)
+    }
     if (!from0) for (let k = frontMatter(lines); k >= 0; k--) lines[k] = '';
     const names = () => Object.create(null);   // keyed by what the document says: `constructor` is a name like any other
     const ctx = { refs: names(), headings: [], slugs: names(), wiki: opts.wiki, embed: opts.embed, fn: { defs: names(), order: [], refs: names(), num: names() }, cuts: [], starts: [], nest: 0, edit: !!opts.edit,
@@ -1045,5 +1074,5 @@ export const MD = (() => {
     return { html, notes, headings: ctx.headings, parts, blocks: at, defs: { refs: ctx.refs, notes: ctx.fn.defs, order: ctx.fn.order } };
   }
 
-  return { parse, highlight, tokens, safeUrl, isRemote, frontMatter, fences, codeLines, underlined, fenceLang, mmNext, mmTokens, wikiTarget, isImgName, cellBars, rowCells, calloutIcons: CALLOUT_ICONS };
+  return { parse, highlight, tokens, safeUrl, isRemote, frontMatter, commentBlocks, fences, codeLines, underlined, fenceLang, mmNext, mmTokens, wikiTarget, isImgName, cellBars, rowCells, calloutIcons: CALLOUT_ICONS };
 })();

@@ -17,6 +17,7 @@ from .files import FileError, check_path
 ENTRIES = 50  # changes in one answer
 SCAN = 300  # commits looked at for them
 MAX_PAGES = 200  # listed for one change
+MAX_SAID = 100  # in a change of more pages than this nobody looks which had only comments
 MAX_LISTED = 1000  # pages in one list of the health page
 MAX_TARGETS = 50  # broken links of one page
 HOPS = 20  # moves followed from an old address
@@ -119,9 +120,10 @@ class Upkeep:
             return self.site.git, {"git_dir": self.site.mirror.dir}, [v.base]
         return self.site.repo_loc(v)
 
-    def changes(self, v, before: str | None = None) -> dict:
+    def changes(self, v, before: str | None = None, editor: bool = True) -> dict:
         """What was published on main, newest first: each with who, when, what for, and the pages.
-        `before`: older ones, from this commit on (the last answer's `next`)."""
+        `before`: older ones, from this commit on (the last answer's `next`). Pages on which only the
+        comments changed are for editors: who reads the site doesn't see comments."""
         if not v.base:
             return {"changes": [], "next": None}
         local = self.site.cfg.mode == "local"
@@ -137,25 +139,30 @@ class Upkeep:
         for c in found:
             pages = []
             for p in c["pages"]:
+                if p["change"] == "comments" and not editor:
+                    continue
                 d = v.docs.get(p["path"])
                 pages.append({**p, "title": d.title if d else mdindex.title_from_name(p["path"]), "url": self.site.url(p["path"]) if d else None})
-            out.append({**c, "pages": pages})
+            if pages:
+                out.append({**c, "pages": pages})
         return {"changes": out, "next": after}
 
     def _read_changes(self, g, loc, start: str) -> tuple:
         # Along main only: a merged pull request is one change, with everything it brought.
-        text = g.run(["log", "--first-parent", "-m", "-M", "-n", str(SCAN), "-z", "--name-status",
+        text = g.run(["log", "--first-parent", "-m", "-M", "-n", str(SCAN), "-z", "--raw", "--no-abbrev",
                       "--format=%x1e%H%x00%P%x00%an%x00%ct%x00%s%x00%b%x00", start], **loc).stdout.decode("utf-8", "replace")
-        out, now, after = [], {}, None  # now: what a path of back then is called today
+        read, now = [], {}  # now: what a path of back then is called today
         for rec in re.split(r"(?:^|\0)\x1e", text)[1:]:  # no message can hold a \0
             f = rec.split("\0")
             if len(f) < 6 or not COMMIT.fullmatch(f[0]):
                 continue
             commit, parents, name, at, subject, body = f[:6]
             after = parents.split()[0] if parents else None
+            read.append((None, after))
             names, i, pages, listed = [n.lstrip("\n") for n in f[6:]], 0, [], set()
             while i < len(names):
-                code = names[i][:1]
+                raw = names[i].rpartition(" ")  # ":100644 100644 <blob> <blob> M"
+                code = raw[2][:1] if names[i][:1] == ":" else ""
                 if code not in ("A", "M", "D", "T", "R", "C") or i + 1 >= len(names):
                     i += 1
                     continue
@@ -171,14 +178,28 @@ class Upkeep:
                 page = {"path": today, "change": {"A": "new", "C": "new", "D": "deleted", "R": "moved"}.get(code, "changed")}
                 if code == "R" and self._is_page(old):
                     page["from"] = old
+                if code == "M":
+                    page["blobs"] = tuple(raw[0].split(" ")[2:4])
                 pages.append(page)
             if not pages:
                 continue
             if len(parents.split()) > 1 and body.strip():  # "Merge pull request #12 …": its title comes after
                 subject = body.strip().splitlines()[0]
-            out.append({"commit": commit, "name": name, "at": int(at), "message": subject[:300], "pages": pages[:MAX_PAGES], "more": max(0, len(pages) - MAX_PAGES)})
+            read[-1] = ({"commit": commit, "name": name, "at": int(at), "message": subject[:300], "pages": pages[:MAX_PAGES], "more": max(0, len(pages) - MAX_PAGES)}, after)
+        out, after = [], None
+        for c, parent in read:
+            after = parent
+            if not c:
+                continue
+            out.append(c)
             if len(out) == ENTRIES:
                 break
+        pages = [p for c in out for p in c["pages"] if len(c["pages"]) <= MAX_SAID]
+        said = self.site.only_comments(g, loc, [p["blobs"] for p in pages if "blobs" in p])
+        for c in out:
+            for p in c["pages"]:
+                if p.pop("blobs", None) in said:
+                    p["change"] = "comments"
         return out, after
 
     def _is_page(self, path: str) -> bool:

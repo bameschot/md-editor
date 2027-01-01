@@ -808,6 +808,72 @@ class PublishUITest(BrowserTest):
         ctx.close()
         self.assertEqual([m for m in self.problems if "status of 409" not in m], [])
 
+    def test_comments_are_kept_in_the_page(self):
+        from app.tests.test_gitcore import git, put
+
+        repo = self.run_.app.cfg.hosted_repo
+        publish(self.run_, self.tmp.name, {"ops/deploy.md": DEPLOY})
+        c, ctx = self.login_as("ann")
+        self.run_.app.gitsvc.repo(next(u.account for u in self.run_.app.mirror.users() if u.login == "ann")).update()
+        p = self.page
+        p.goto(self.base + "/docs/ops/deploy?edit")
+        expect(p.locator("#docName")).to_have_text("Deploying")
+        p.locator('.seg button[data-view="visual"]').click()
+        # Two comments on the page, one of them resolved.
+        p.locator("#commentsBtn").click()
+        pane = p.locator("#commentsPane")
+        pane.get_by_role("button", name="Comment on the whole page").click()
+        for k, words in enumerate(("Who keeps this?", "Done with")):
+            if k:
+                p.locator("#visual p", has_text="Use the previous tag").click()
+                p.keyboard.press("Control+Alt+m")
+            p.keyboard.type(words)
+            p.keyboard.press("Control+Enter")
+            expect(pane.locator(".cm.is-at p").last).to_have_text(words)
+        expect(pane.locator(".cm b").first).to_have_text("ann")  # (the account's name: nobody is asked)
+        pane.locator(".cm", has_text="Done with").get_by_role("button", name="Resolve").click()
+        expect(p.locator("#saveState")).to_have_text(re.compile("Saved|All changes"))
+        # What changed are only comments; that is not a change of the text.
+        p.locator("#changesBtn").click()
+        expect(p.locator("#changesPane")).to_contain_text("Only comments changed in this page.")
+        p.locator("#gitBtn").click()
+        dlg = p.locator(".pub-dlg")
+        expect(dlg).to_contain_text("1 open comment stays with the pages")
+        dlg.locator("#pubTitle").fill("Ask who keeps it")
+        dlg.locator("#pubGo").click()
+        expect(dlg).to_contain_text("Everyone can see it now")
+        text = git("--git-dir", repo, "show", "main:ops/deploy.md")
+        self.assertIn("ann, ", text)
+        self.assertIn("Who keeps this?", text)
+        self.assertNotIn("Done with", text, "what is resolved goes")
+        p.keyboard.press("Escape")
+        p.locator("#commentsBtn").click()
+        expect(pane.locator(".cm")).to_have_count(1)
+        expect(pane.locator(".cm-done")).to_be_hidden()
+        # The site doesn't show them.
+        p.goto(self.base + "/docs/ops/deploy")
+        expect(p.locator(".site-article h1")).to_have_text("Deploying")
+        expect(p.locator(".site-article")).not_to_contain_text("Who keeps this")
+        # The same paragraph and the comments changed on both sides: a choice about the paragraph, and all the comments.
+        c.refresh_csrf()
+        put(c, "ops/deploy.md", text.replace("previous tag.", "previous tag, said Ann.").replace("keeps this?", "keeps this?\nann, 2027-01-04 10:00 UTC: I do.").encode())
+        publish(self.run_, self.tmp.name, {"ops/deploy.md": text.replace("previous tag.", "previous tag, said Bo.").replace("\n-->", "\n\n[bo12] on the page\nBo, 2027-01-04 11:00 UTC: And this?\n-->").encode()})
+        p.goto(self.base + "/docs/ops/deploy?edit")
+        expect(p.locator("#docName")).to_have_text("Deploying")
+        p.locator("#gitBtn").click()
+        dlg.locator("#pubGo").click()
+        merge = p.locator(".merge-dlg")
+        expect(merge.locator(".mg-conflict")).to_have_count(1)
+        expect(merge).not_to_contain_text("comments")
+        merge.get_by_role("button", name="Use yours").click()
+        merge.get_by_role("button", name="Finish update").click()
+        expect(dlg).to_contain_text("Everyone can see it now")
+        text = git("--git-dir", repo, "show", "main:ops/deploy.md")
+        for said in ("said Ann.", "Who keeps this?", "UTC: I do.", "UTC: And this?"):
+            self.assertIn(said, text)
+        ctx.close()
+        self.assertEqual([m for m in self.problems if "status of 409" not in m], [])
+
 
 GUIDE = b"# Guide\n\nStep one.\n\n## Later\n\nStep two.\n"
 

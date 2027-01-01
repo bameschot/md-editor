@@ -36,12 +36,13 @@ These work in the docs editor, its site and its exports. Elsewhere they show as 
 | Definition lists | a term, then `: definition` | a paragraph |
 | Table of contents | `[TOC]` on a line of its own | `[TOC]` |
 | Tags | `#word` in the text | text |
+| [Comments on the page](../using/comments.md) | `<!-- comments` … `-->` at the end | hidden, as any HTML comment |
 
 The editor writes standard relative links, never wiki links, when you pick a page from the `[[` suggestions, so new pages stay portable.
 
 ## Not supported
 
-- **HTML in Markdown** is shown as text, never run: no `<details>`, `<br>` or comments. Use a foldable callout instead of `<details>`.
+- **HTML in Markdown** is shown as text, never run: no `<details>`, `<br>` or comments (but for the one with the [comments on the page](../using/comments.md#where-they-are-kept), which isn't shown). Use a foldable callout instead of `<details>`.
 - Maths (`$…$`), sub- and superscript, emoji shortcodes (`:smile:`) and custom heading ids (`{#id}`).
 - Links with `javascript:` and similar addresses are dropped; only web, mail and relative addresses work.
 

@@ -10,7 +10,7 @@ const NEAR = 26;                                // px around a table in which it
 /* h: root, pane: as for createVisual(); vis(): what that returned. text, picture, link: the bars. menu(anchor, items, back):
    show a menu. icon(name), combo(...keys), mac, foldKeys: the keys that fold and unfold. follow(a): open a link. tableCmds(state().table): {row, col}.
    blockItems(): the menu of what a line can be. calloutItems(type, set).
-   describe(im), replace(im, at): ask for a picture's description, or another picture. openPart(el). say(text): for a screen reader.
+   describe(im), replace(im, at): ask for a picture's description, or another picture. openPart(el). say(text): for a screen reader. comment(): on what is selected.
    images(files): pictures pasted. toast(text). busy(): something else is shown at the caret. */
 export function createTools(h) {
   const { root, pane } = h, D = root.ownerDocument, $ = (s, e) => e.querySelector(s);
@@ -48,7 +48,7 @@ export function createTools(h) {
       over(h.picture, at);
       return;
     }
-    for (const b of h.text.querySelectorAll('[data-pick]')) if (b.dataset.pick !== 'type') b.setAttribute('aria-pressed', String(b.dataset.pick === 'link' ? !!s.linked : s.marks.includes(b.dataset.pick)));
+    for (const b of h.text.querySelectorAll('[data-pick]')) if (!/^(?:type|comment)$/.test(b.dataset.pick)) b.setAttribute('aria-pressed', String(b.dataset.pick === 'link' ? !!s.linked : s.marks.includes(b.dataset.pick)));
     $('[data-pick="type"]', h.text).hidden = s.cells || (/^(?:table|title)$/.test(s.block) && !s.wide);
     $('[data-pick="link"]', h.text).hidden = s.wide;
     over(h.text, at);
@@ -84,7 +84,7 @@ export function createTools(h) {
   h.text.addEventListener('click', e => {
     const b = e.target.closest('[data-pick]');
     if (!b) return;
-    if (b.dataset.pick === 'type') h.menu(b, h.blockItems()); else cmd(b.dataset.pick);
+    if (b.dataset.pick === 'type') h.menu(b, h.blockItems()); else if (b.dataset.pick === 'comment') h.comment(); else cmd(b.dataset.pick);
   });
   h.picture.addEventListener('click', e => {
     const b = e.target.closest('[data-pic]'), im = now && now.image;
@@ -259,6 +259,7 @@ export function createTools(h) {
     if (hd && v.foldable(hd)) add({ name: 'fold', label: v.folded(hd) ? 'Show this section' : 'Fold this section', icon: 'chev', hint: h.foldKeys[v.folded(hd) ? 1 : 0], action: () => { v.focus(); told(v.fold(hd)); } });
     if (s.block && !sel && !t && !/^(?:codeblock|title)$/.test(s.block)) add({ name: 'type', label: 'Turn into…', icon: 'format', action: () => h.menu(point, h.blockItems(), () => v.focus()) });
     if (s.callout && box && !sel) add({ name: 'callout', label: 'Kind of note…', icon: 'note', action: () => h.menu(point, h.calloutItems(s.callout, x => cmd('callout', x)), () => v.focus()) });
+    add({ name: 'comment', label: 'Comment', icon: 'comment', hint: h.combo('mod', 'alt', 'M'), action: () => { v.focus(); h.comment(); } });
     if (im || s.part) add({ name: 'remove', label: 'Delete', icon: 'trash', danger: true, action: () => { v.focus(); if (im) v.setPicture(im, { remove: true }); else v.removeSelected(); } });
     return out;
   }

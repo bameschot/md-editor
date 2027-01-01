@@ -173,6 +173,7 @@ const handlers = {
     if (deps.activePath() === path) deps.changes(); else deps.toast(`${path} could not be opened`);
   }),
   active: () => deps.activePath(),
+  comments: files => deps.openComments(files.map(f => f.path)),
   reading, toast: text => deps.toast(text),
   closed: () => { if (reading() && bridge.refresh) bridge.refresh(); },   // the page behind it may be no draft any more
 };

@@ -16,9 +16,11 @@ from bisect import bisect_left
 from dataclasses import dataclass, field
 from urllib.parse import unquote
 
+from . import comments
+
 MAX_TEXT = 200_000
 
-RE_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+RE_FENCE = comments.RE_FENCE
 RE_ATX = re.compile(r"^ {0,3}(#{1,6})(?=[ \t]|$)(.*)$")
 RE_LINK = re.compile(r"(?<!!)\[((?:[^\[\]]|\[[^\]]*\])*)\]\(\s*(<[^>]*>|[^)\s]+)(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)")
 RE_REFDEF = re.compile(r"^ {0,3}\[(?!\^)[^\]]+\]:\s*<?([^\s>]+)>?")  # not a [^footnote]: that is text
@@ -327,6 +329,7 @@ def plain(line: str) -> str:
 def parse(path: str, text: str) -> Doc:
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     fm, skip = front_matter(lines)
+    lines = comments.blanked(lines)
     headings, targets, wiki, tags, out, shown, embeds = [], [], [], [], [], [], []
     fence = None
     listed = blank = indented = False  # in a list (its items' lines are indented too); after an empty line; in indented code
