@@ -43,6 +43,7 @@ const ODD = 'span[style],font,p,div,h1,h2,h3,h4,h5,h6';
    link. openPart(el): show the source of a block that
    can't be typed in, or of a footnote (its number, or its text below). askLink({text, href, has}): resolves to {text, href}, {remove: true} or null. refused(): a change
    that Markdown can't hold was taken back. toMd(html, text): pasted text as Markdown, or null: as it is.
+   pictures(html, rtf, text): saves those that come with it, then calls pasteIn(); false: nothing to wait for.
    copy(text, button). bar(): the first button of the bar shown for where the caret is, if any. text(): the document as it is
    by now, if it changed elsewhere meanwhile. mac: ⌘ instead of Ctrl. */
 export function createVisual(h) {
@@ -1683,14 +1684,15 @@ export function createVisual(h) {
     const s = f.getData('text/plain');
     if ([...f.files].some(x => /^image\//.test(x.type)) && !s.trim()) return;             // (pictures: the page around this takes them)
     e.preventDefault();
-    pasteIn(s, f.getData('text/html'), f.getData('text/markdown'));
+    pasteIn(s, f.getData('text/html'), f.getData('text/markdown'), f.getData('text/rtf'));
   }
-  function pasteIn(s, html, own) {
+  function pasteIn(s, html, own, rtf = '') {
     if (/^https?:\/\/\S+$/.test(s.trim())) snug();
     const line = lineNow(), r = range(), text1 = line && !crosses(r) && kind(line) === 'code';
     if (r && !r.collapsed && !crosses(r) && !text1 && /^https?:\/\/\S+$/.test(s.trim()) && !/^https?:\/\//.test(r.toString())) { act(() => { const a = linkOver(range(), s.trim()); if (a) behind(a); }); return; }
     const cells = !asText && line && kind(line) === 'cell' && !html && /\t/.test(s) && s.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n').map(l => l.split('\t'));
     if (cells) { act(() => { const q = here(); if (q) insertInCell(q.line, q.n, [gridOf(cells)]); }); return; }
+    if (!asText && !text1 && html && !boardMd(s, own) && h.pictures?.(html, rtf, s)) return;      // (it comes back here when they are saved)
     const md = asText ? null : text1 ? (s.trim() ? null : h.toMd(html, s)) : boardMd(s, own) || h.toMd(html, s);
     if (md) insertMd(md); else if (s) act(() => insert(s));
   }
@@ -1708,6 +1710,13 @@ export function createVisual(h) {
   function clip(e, away) {
     const r = range();
     if (elsewhere(e) || !r || r.collapsed || !e.clipboardData || (S.locked(r.commonAncestorContainer) && !picked())) return;
+    const { s, md, one } = taken(r);
+    e.preventDefault();
+    putBoard(e.clipboardData, s, md, one, o);
+    if (away) act(() => remove(range()));
+  }
+  // What a selection holds: {s: its text, md: its Markdown, one: the line it is a piece of}.
+  function taken(r) {
     const one = !crosses(r) && lineOf(r.startContainer), some = cellsNow(r), box = D.createElement('div'), all = r.cloneRange();
     const rowAt = x => { const l = lineOf(x); return l && kind(l) === 'cell' ? l.parentNode : null; };
     if (!one && !some) {                                                      // (of a table reached, whole rows)
@@ -1729,11 +1738,9 @@ export function createVisual(h) {
       }
       md = markdown([...box.children], styleOf(text));
     }
-    e.preventDefault();
     const row = x => [...x.children].map(c => plainOf(c).replace(/\s+/g, ' ').trim()).join('\t');
     const s = (some ? T.rowsOf(T.part(some.t, some)).map(row).join('\n') : one ? plainOf(r.cloneContents()) : shownText()).replaceAll(HOLDER, '');
-    putBoard(e.clipboardData, s, md, one, o);
-    if (away) act(() => remove(range()));
+    return { s, md, one };
   }
   const boards = { copy: e => clip(e, false), cut: e => clip(e, true), paste: pasted };
   for (const t in boards) {
@@ -2325,7 +2332,7 @@ export function createVisual(h) {
     has: n => root.contains(n),
     text: () => text,
     caretRange: () => { const r = range(); if (r) return r.cloneRange(); const p = spot && placeOf(spot.a), x = p && D.createRange(); if (x) x.setStart(...p); return x || null; },
-    selected: () => { const r = range(); return r && !r.collapsed ? r : null; },
+    selected: () => { const r = range(); return r && !r.collapsed ? r : null; }, taken,
     elementAt: line => { const k = lineBlock(line); if (k >= 0) show(items[k].el); return k < 0 ? null : items[k].el; },
     lineAt: y => { const k = items.findIndex(x => x.el.getBoundingClientRect().bottom > y); return k < 0 ? 0 : doc.blocks[k].a; },
     line: () => text.slice(0, placeIn(caret() || spot)).split('\n').length - 1,
