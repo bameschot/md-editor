@@ -318,6 +318,57 @@ class VisualAppTest(Cases, unittest.TestCase):
         self.keys("Shift+F5")
         expect(self.page.locator(".pr-count")).to_have_text("2 / 3")
 
+    def test_slides_fit_any_screen(self):
+        rows = [f"| Task {i} | Somebody |" for i in range(1, 41)]
+        self.write("# A\n\nSome words.\n\n# B\n\n| What | Who |\n|---|---|\n" + "\n".join(rows) + "\n")
+        self.caret("Some words.", 1)
+        # Where the slide is, whether all it holds is on it, and the size its text has on the screen.
+        seen = """() => { const s = document.querySelector('.pr-slide'), b = s.getBoundingClientRect(), all = [...s.querySelectorAll('h1,p,td')].map(x => x.getBoundingClientRect());
+          return { mid: [b.left + b.right - innerWidth, b.top + b.bottom - innerHeight].every(x => Math.abs(x) < 2), on: b.left > -1 && b.top > -1 && all.length > 1 && all.every(r => r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight),
+            size: parseFloat(getComputedStyle(s).fontSize) * b.width / s.offsetWidth }; }"""
+        for w, h in ((390, 780), (844, 390), (820, 1180), (1100, 700), (1920, 1080)):
+            with self.subTest(f"{w} x {h}"):
+                self.page.set_viewport_size({"width": w, "height": h})
+                self.page.locator("#moreBtn").click()
+                self.page.locator(".menu .menu-item", has_text="Present").first.click()
+                count = self.page.locator(".pr-count")
+                expect(count).to_contain_text("1 / ")
+                shown = set()
+                for i in range(n := int(count.text_content().split("/")[1])):
+                    expect(count).to_have_text(f"{i + 1} / {n}")
+                    got = self.page.evaluate(seen)
+                    self.assertTrue(got["mid"] and got["on"] and got["size"] > 11, (i, got))
+                    shown |= set(self.page.locator(".pr-slide td:first-child").all_text_contents())
+                    self.page.keyboard.press("ArrowRight")
+                self.assertEqual(len(shown), 40)
+                self.keys("Escape")
+                expect(count).to_have_count(0)
+
+    def test_turning_a_phone_while_presenting(self):
+        self.write("# A\n\n# B\n\n| What | Who |\n|---|---|\n" + "\n".join(f"| Task {i} | Somebody |" for i in range(1, 81)) + "\n\n# C\n")
+        self.page.evaluate("delete Element.prototype.requestFullscreen")      # (as on an iPhone; and a full-screen window can't be resized)
+        self.page.set_viewport_size({"width": 844, "height": 390})
+        self.page.locator("#moreBtn").click()
+        self.page.locator(".menu .menu-item", has_text="Present").first.click()
+        cells, count = self.page.locator(".pr-slide td:first-child"), self.page.locator(".pr-count")
+        for _ in range(4):
+            self.keys("ArrowRight")
+        first, before = cells.first.text_content(), count.text_content()
+        self.turn(390, 844)
+        self.assertIn(first, cells.all_text_contents())
+        self.assertNotEqual(count.text_content(), before)
+        top, upright = cells.first.text_content(), count.text_content()
+        self.page.set_viewport_size({"width": 390, "height": 800})     # (the address bar came: the same slides)
+        self.page.wait_for_timeout(100)
+        self.assertEqual(count.text_content(), upright)
+        self.turn(844, 390)
+        self.assertIn(top, cells.all_text_contents())
+        self.assertEqual(count.text_content().split("/")[1], before.split("/")[1])
+
+    def turn(self, w, h):
+        self.page.set_viewport_size({"width": w, "height": h})
+        self.page.wait_for_function("t => { const s = document.querySelector('.pr-slide'); return (s.offsetHeight > s.offsetWidth) === t; }", arg=h > w)
+
     # ---------- changed elsewhere ----------
     def outside(self, a, b, until=True):
         self.page.wait_for_timeout(300)

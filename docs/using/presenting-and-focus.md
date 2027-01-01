@@ -26,7 +26,7 @@ Where we are.
 - Faster search
 ```
 
-Each slide is drawn at 1280 × 720 and scaled to the screen. Text shrinks until the slide fits, so pictures and diagrams stay on it. A long table or code block goes over as many slides as it needs, each repeating the table's header and the slide's heading. The show keeps your theme and asks for full screen.
+Each slide is drawn at 1280 × 720 and scaled to the screen. On a screen that is higher than wide, such as a phone held upright, the slides are upright too and hold less beside and more below each other; turn the phone for wide ones. Text shrinks until the slide fits, so pictures and diagrams stay on it. A long table or code block goes over as many slides as it needs, each repeating the table's header and the slide's heading. The show keeps your theme and asks for full screen.
 
 | Key | Does |
 |---|---|
@@ -34,6 +34,8 @@ Each slide is drawn at 1280 × 720 and scaled to the screen. Text shrinks until 
 | ← ↑ PageUp Backspace, or a click on the left fifth | previous slide |
 | Home / End | first / last slide |
 | Esc | end the show |
+
+On a phone or tablet, tap to go on, tap the left edge to go back, or use the buttons at the top right, which also end the show.
 
 ## Focus mode
 

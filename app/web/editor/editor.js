@@ -8417,8 +8417,8 @@ addEventListener('afterprint', () => { for (const d of document.querySelectorAll
    ⋯ menu, palette and outline headings, starts at the slide holding the caret). The document is cut
    into slides by presSlides(): at "---" lines (with a blank line or the start above, outside code and
    front matter) when it has any, else before every # and ## heading. Each slide is parsed on its
-   own with mdOpts() and drawn into a 1280 × 720 box (.pr-slide) whose font shrinks until the content
-   fits, then the box is scaled to the window, so pictures and diagrams stay inside it too. The overlay
+   own with mdOpts() and drawn into a 1280 × 720 box (.pr-slide), or on an upright screen (a phone) one
+   720 wide and as tall as the screen's shape makes it, whose font shrinks until the content fits, then the box is scaled to the window, so pictures and diagrams stay inside it too. The overlay
    asks for full screen (leaving full screen ends the show), keeps the theme, and takes every key
    while it shows: → ↓ Space PageDown Enter next, ← ↑ PageUp Backspace back, Home / End, Esc ends.
    A click goes on (on the left fifth: back); links still work, a [[link]] does nothing.
@@ -8578,7 +8578,7 @@ function presentLine() {
 }
 // Present from the slide holding the caret (or a given document line, e.g. an outline heading).
 function presentHere(line) { present(typeof line === 'number' ? line : presentLine()); }
-let pres = null;     // {el, stage, slides, i, doc}
+let pres = null;     // {el, stage, sources, slides: [{text, of: its source}], i, doc, w, h, tall}
 function present(fromLine) {
   if (!active || pres) return;
   flushSave(); closeMenu();
@@ -8592,7 +8592,22 @@ function present(fromLine) {
     + `<button type="button" class="icon-btn" data-pr="next" aria-label="Next slide">${icon('chev')}</button>`
     + `<button type="button" class="icon-btn" data-pr="end" aria-label="End the presentation (Esc)">${icon('x')}</button></div>`;
   document.body.append(el);
-  pres = { el, stage: el.querySelector('.pr-stage'), slides, i: 0, doc: active, idle: 0 };
+  pres = { el, stage: el.querySelector('.pr-stage'), sources: slides, slides: [], i: 0, doc: active, idle: 0 };
+  presShape();
+  const start = presCut(fromLine);
+  el.addEventListener('click', presClick);
+  el.addEventListener('mousemove', presWake);
+  document.addEventListener('keydown', presKey, true);
+  addEventListener('resize', presResize);
+  document.addEventListener('fullscreenchange', presFsChange);
+  el.focus();
+  if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
+  presShow(start);
+  presWake();
+}
+// The slides, for a screen of this shape. Returns the one that holds a line of the document.
+function presCut(fromLine) {
+  const p = pres;
   // Long tables and code go over several slides: measured off screen at PRES_MIN.
   const fits = src => {
     const box = presBuild(src);
@@ -8602,35 +8617,48 @@ function present(fromLine) {
     box.remove();
     return ok;
   };
-  pres.slides = [];
+  p.slides = [];
   let start = 0;
-  for (const sl of slides) {
+  for (const sl of p.sources) {
     const outs = presSplit(sl.text, fits);
-    if (typeof fromLine === 'number' && sl.a <= fromLine) start = pres.slides.length + presPick(outs, sl.text, fromLine - sl.a);
-    pres.slides.push(...outs);
+    if (typeof fromLine === 'number' && sl.a <= fromLine) start = p.slides.length + presPick(outs, sl.text, fromLine - sl.a);
+    p.slides.push(...outs.map(text => ({ text, of: sl })));
   }
-  el.addEventListener('click', presClick);
-  el.addEventListener('mousemove', presWake);
-  document.addEventListener('keydown', presKey, true);
-  addEventListener('resize', presFit);
-  document.addEventListener('fullscreenchange', presFsChange);
-  el.focus();
-  if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
-  presShow(start);
-  presWake();
+  return start;
+}
+// The screen's shape: whether a slide is to have another one, and then which.
+function presShape() {
+  const p = pres, w = p.stage.clientWidth, h = p.stage.clientHeight, tall = h > w, height = tall ? Math.round(720 * h / w) : 720;
+  // (an upright one that only gets a little lower or higher, as when a phone's address bar goes, keeps its slides)
+  if (p.h && p.tall === tall && Math.abs(height - p.h) < p.h * 0.15) return false;
+  p.tall = tall; p.w = tall ? 720 : 1280; p.h = height;
+  p.el.classList.toggle('pr-tall', tall);
+  p.el.style.setProperty('--pr-w', p.w + 'px'); p.el.style.setProperty('--pr-h', p.h + 'px');
+  return true;
+}
+// The screen was turned or the window got another size: on with what is being shown, on slides of the new shape.
+function presResize() {
+  if (!pres) return;
+  const p = pres, was = p.slides[p.i], before = p.slides[p.i - 1];
+  if (!presShape()) { presFit(); return; }
+  const seen = new Set(before && before.of === was.of ? before.text.split('\n') : []);
+  const line = was.text.split('\n').find(l => l.trim() && !seen.has(l));
+  presCut();
+  const own = p.slides.filter(s => s.of === was.of);
+  presShow(p.slides.indexOf(own.find(s => s.text.split('\n').includes(line)) || own[0]));
 }
 function presEnd() {
   if (!pres) return;
   const { el } = pres;
   pres = null;
   document.removeEventListener('keydown', presKey, true);
-  removeEventListener('resize', presFit);
+  removeEventListener('resize', presResize);
   document.removeEventListener('fullscreenchange', presFsChange);
   if (document.fullscreenElement === el) document.exitFullscreen().catch(() => {});
   el.remove();
   focusDoc();
 }
-function presFsChange() { if (pres && !document.fullscreenElement) presEnd(); else presFit(); }
+function presFsChange() { if (pres && !document.fullscreenElement) presEnd(); else presResize(); }
 // A slide's box, not yet in the stage: parsed, diagrams drawn and sized up, pictures resolved.
 function presBuild(src) {
   const p = pres;
@@ -8645,7 +8673,7 @@ function presBuild(src) {
   // Diagrams grow to fill the slide (up to 1.8 times their size); presFit() shrinks text, not them.
   for (const svg of box.querySelectorAll('.mmd-canvas svg')) {
     const w = +svg.getAttribute('width'), h = +svg.getAttribute('height');
-    if (w && h) { const k = Math.min(1.8, 1088 / w, 440 / h); svg.style.width = Math.round(w * k) + 'px'; svg.style.height = Math.round(h * k) + 'px'; }
+    if (w && h) { const k = Math.min(1.8, (p.w - (p.tall ? 80 : 192)) / w, (p.h - 280) / h); svg.style.width = Math.round(w * k) + 'px'; svg.style.height = Math.round(h * k) + 'px'; }
   }
   box.querySelectorAll('input[type=checkbox]').forEach(cb => { cb.disabled = true; });
   box.querySelectorAll('img').forEach(im => { im.loading = 'eager'; });
@@ -8654,7 +8682,7 @@ function presBuild(src) {
 function presShow(i) {
   const p = pres;
   p.i = Math.max(0, Math.min(p.slides.length - 1, i));
-  const box = presBuild(p.slides[p.i]);
+  const box = presBuild(p.slides[p.i].text);
   p.stage.replaceChildren(box);
   box.querySelectorAll('img').forEach(im => im.addEventListener('load', presFit));
   p.el.querySelector('.pr-count').textContent = `${p.i + 1} / ${p.slides.length}`;
@@ -8677,8 +8705,8 @@ function presFit() {
   while (f > PRES_MIN && (over() || wide())) { f -= 2; box.style.fontSize = f + 'px'; }
   for (let k = 0.9; svgs.length && k > 0.25 && over(); k -= 0.1) sizeSvgs(k);
   while (f > 12 && (over() || wide())) { f -= 2; box.style.fontSize = f + 'px'; }
-  const k = Math.min(innerWidth / 1280, innerHeight / 720);
-  box.style.transform = `scale(${k})`;
+  const k = Math.min(pres.stage.clientWidth / pres.w, pres.stage.clientHeight / pres.h);
+  box.style.transform = `translate(-50%, -50%) scale(${k})`;
 }
 function presKey(e) {
   if (!pres) return;
