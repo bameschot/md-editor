@@ -1653,6 +1653,25 @@ class SessionOverUITest(TokenHostUI):
         dlg.get_by_role("button", name="Log in as someone else").click()
         expect(p.locator("input[name=token]")).to_be_visible()
 
+    def test_a_page_nobody_is_at(self):
+        """What it asks for by itself is marked, so that it doesn't keep the session (api.js)."""
+        p = self.page
+        self.log_in("tok-ann-1", p)
+        self.open_editor("docs")
+        ask = """async () => { const m = await import('/static/editor/api.js'); await m.api('GET', '/api/git/status'); return Date.now() - m.sessions.used; }"""
+        marked = lambda r: r.request.headers.get("x-background")
+        with p.expect_response("**/api/git/status") as r:
+            p.evaluate(ask)
+        self.assertIsNone(marked(r.value))
+        p.evaluate("() => { const now = Date.now; window.__ahead = 3600000; Date.now = () => now() + __ahead; }")
+        with p.expect_response("**/api/git/status") as r:
+            self.assertGreater(p.evaluate(ask), 3000000, "and isn't counted here either")
+        self.assertEqual(marked(r.value), "1")
+        p.keyboard.press("Shift")
+        with p.expect_response("**/api/git/status") as r:
+            self.assertLess(p.evaluate(ask), 5000)
+        self.assertIsNone(marked(r.value))
+
     def test_edit_pressed_before_the_page_is_there(self):
         p = self.page
         self.log_in("tok-ann-1", p)

@@ -587,9 +587,9 @@ class Azure(Adapter):
         u = _json(body).get("authenticatedUser")
         u = u if isinstance(u, dict) else {}
         uid = _text(u.get("id"))
-        if uid.lower() == self.ANONYMOUS or _text(u.get("descriptor")).startswith("System:"):
+        if uid.lower() == self.ANONYMOUS or _text(u.get("descriptor")).lower().startswith("system:"):
             raise BadToken("the host rejected the token")
-        if not re.fullmatch(r"[0-9a-fA-F-]{36}", uid):
+        if not re.fullmatch(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", uid) or not uid.strip("0-"):  # all zeros: nobody
             raise HostError("Azure DevOps returned no account id")
         account = u.get("properties")
         account = account.get("Account") if isinstance(account, dict) else None

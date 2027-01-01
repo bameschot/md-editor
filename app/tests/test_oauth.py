@@ -272,6 +272,25 @@ class LoginTest(OAuthTest):
         self.assertIn("single sign-on", out["error"])
         self.assertEqual(out["no_access"], {"login": "out", "link": "https://github.com/orgs/acme/sso"})
         self.assertEqual(self.grants(), set())
+        self.until(lambda: self.host.revoked, "the host forgets a login nobody here uses")
+        self.assertEqual(self.host.revoked[0][:2], ("DELETE", "/applications/the-client/token"))
+
+    def test_a_login_that_leads_to_nothing_is_taken_back(self):
+        b = self.browser()
+        mine = self.auth.token_for(self.session(b))
+        self.host.user = (4, "dan")
+        self.assertIn("someone else's login", b.back(b.to_host(account=ANN, again=True))["error"])
+        self.until(lambda: self.host.revoked)
+        self.assertNotEqual(self.host.revoked[0][3], mine, "only the new one")
+        self.assertEqual(b.get("/api/session")[0], 200)
+        # One that was never registered, once its ten minutes are over.
+        d = Browser(self.run_.port)
+        ticket = d.back(d.to_host())["register"]["ticket"]
+        self.assertEqual(len(self.host.revoked), 1)
+        with self.later(700):
+            self.auth.sweep()
+        self.until(lambda: len(self.host.revoked) == 2)
+        self.assertEqual(d.post("/api/register/token", {"ticket": ticket, "name": "Dan", "email": "dan@example.com"})[0], 410)
 
     def test_when_the_setup_is_wrong(self):
         with open(self.cfg.client_secret_file, "w") as f:

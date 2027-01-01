@@ -191,6 +191,10 @@ class SessionStore:
         """Seconds until the session is over at the latest, however much it is used."""
         return s.created + self.max_s - util.now()
 
+    def idle_left(self, s: Session) -> int:
+        """Seconds until it is over if nobody uses it."""
+        return s.seen + self.idle_s - util.now()
+
     def of(self, account: str) -> list[Session]:
         """The account's sessions, the one used last first."""
         t = util.now()

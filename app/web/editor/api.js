@@ -53,8 +53,16 @@ export async function saveAll() {
     sessions.tell('leaving');
   });
 }
+// Whether somebody is at this page: they typed, clicked or scrolled a short while ago. What a page does by
+// itself (presence, looking at changes) isn't use of the session, and is marked for the server.
+const THERE = 600000;
+let touched = Date.now();
+for (const kind of ['pointerdown', 'keydown', 'input', 'wheel', 'touchmove']) addEventListener(kind, ev => { if (ev.isTrusted) touched = Date.now(); }, { capture: true, passive: true });
+export const lastTouched = () => touched;
+const attended = () => Date.now() - touched < THERE;
+const baseHeaders = () => (attended() ? BASE_HEADERS : { ...BASE_HEADERS, 'X-Background': '1' });
 let told = 0;
-export function used() {
+function used() {
   const now = sessions.used = Date.now();
   if (now - told > 60000) { told = now; sessions.tell('used'); }
 }
@@ -71,7 +79,8 @@ async function newAlready() {
   return sameAgain().catch(() => false);
 }
 // Why a session ended that had time left, as far as a page can tell.
-const endedEarly = () => (config.mode === 'local' || session.at + session.left * 1000 <= Date.now() || sessions.used + session.idle * 1000 <= Date.now() ? ''
+const endedEarly = () => (config.mode === 'local' || session.at + session.left * 1000 <= Date.now() || sessions.used + session.idle * 1000 <= Date.now() + 120000 ? ''   // (the server's count is up to a minute behind)
+ 
   : `This login was ended: on another of your devices, by an administrator${config.kind === 'hosted' ? '' : ', or because the host no longer accepts it'}`);
 export function comeBack(why = endedEarly()) {
   if (going) return new Promise(() => {});
@@ -86,7 +95,7 @@ export function comeBack(why = endedEarly()) {
 // `now`: don't wait for a login when the session is over, but say so at once (an error with status 401).
 export async function call(method, path, opts = {}, again = false) {
   let { json, body, type, keepalive, now } = opts;
-  const headers = { ...BASE_HEADERS };
+  const there = attended(), headers = { ...baseHeaders() };
   if (method !== 'GET' && session) headers['X-CSRF-Token'] = session.csrf;
   if (json !== undefined) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(json); }
   else if (body !== undefined) headers['Content-Type'] = type || 'application/octet-stream';
@@ -102,7 +111,7 @@ export async function call(method, path, opts = {}, again = false) {
     await back;
     return call(method, path, opts);
   }
-  if (session) used();
+  if (session && there) used();
   // The same account logged in again elsewhere in this browser (a new session, a new CSRF token):
   // take the new token and try once more.
   if (r.status === 403 && method !== 'GET' && session && !again) {
@@ -118,13 +127,14 @@ function over(msg) { const e = domError('NotAllowedError', msg); e.status = 401;
 // Whether this browser is (still, or again) logged in as the person this page is for; if so, the page
 // goes on with that session. For anybody else, or when they may do something else now, it starts over.
 export async function sameAgain() {
-  const s = await fetch('/api/session', { headers: BASE_HEADERS, credentials: 'same-origin', cache: 'no-store' });
+  const s = await fetch('/api/session', { headers: baseHeaders(), credentials: 'same-origin', cache: 'no-store' });
   if (s.status === 401) return false;
   if (!s.ok) throw httpError(s.status);
   const now = await s.json();
   if (now.user.account !== session.user.account || now.user.role !== session.user.role) { leavePage(); return new Promise(() => {}); }
   Object.assign(session, now, { at: Date.now() });
-  used();
+  sessions.used = Date.now() - (now.idle - now.idle_left) * 1000;   // maybe in another tab
+  if (attended()) used();
   return true;
 }
 

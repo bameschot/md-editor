@@ -13,7 +13,7 @@
 
    Nothing here builds HTML: names from the server only reach the page through the editor's esc(). */
 
-import { api, call, config, domError, httpError, loggedOut, logoutNow, sameAgain, session, used } from './api.js';
+import { api, call, config, domError, httpError, loggedOut, logoutNow, sameAgain, session } from './api.js';
 import * as offline from './offline.js';
 
 export { api, config, sameAgain, session };
@@ -79,7 +79,6 @@ let ours = 0;   // how often this page itself changed the list
 let heardAt = 0, streaming = false;
 export function streamHeard() {
   heardAt = Date.now();
-  used();   // the open stream keeps the session going
   if (!streaming) { streaming = true; forgetListing(); }   // what changed before it was there went unheard
 }
 export function streamDown() { streaming = false; }

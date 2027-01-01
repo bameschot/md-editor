@@ -4,7 +4,7 @@
 
    Everything shown reaches the page through textContent. */
 
-import { api, comeBack, config, loggedOut, sameAgain, saveAll, session, sessions, startOver, stillIn } from './api.js';
+import { api, comeBack, config, lastTouched, loggedOut, sameAgain, saveAll, session, sessions, startOver, stillIn } from './api.js';
 import { hue, initials } from './people.js';
 import { askForAccess, copyText, hostLogo, hostName, repoPath } from '../hosts.js';
 
@@ -154,8 +154,7 @@ export function readOnlyNote(button) {
 
 /* ---------- Before the session ends ---------- */
 // Reading counts as use, though it asks the server for nothing: it is told now and then.
-let touched = 0, card = null, later = 0, checked = Date.now();
-for (const kind of ['pointerdown', 'keydown', 'scroll']) addEventListener(kind, () => { touched = Date.now(); }, { capture: true, passive: true });
+let card = null, later = 0, checked = Date.now();
 
 async function look() {
   if (loggedOut() || config.mode === 'local') return;
@@ -171,7 +170,7 @@ async function look() {
     if (!(await sameAgain().catch(() => true))) comeBack(idle < ends ? 'You were away for a long time, so your session ended' : 'Your session ended: a login doesn’t last for ever');
     return;
   }
-  if (touched > sessions.used && now - sessions.used > 300000) { await api('GET', '/api/session').catch(() => {}); return; }
+  if (lastTouched() > sessions.used && now - sessions.used > 300000 && now - lastTouched() < 420000) { await api('GET', '/api/session').catch(() => {}); return; }
   if (left > SOON * 1000) { hide(); return; }
   if (now < later) return;
   show(Math.max(1, Math.round(left / 60000)), idle < ends);

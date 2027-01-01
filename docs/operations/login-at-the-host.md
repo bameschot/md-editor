@@ -154,6 +154,9 @@ help = "mailto:docs@example.com"     # or an https address
 
 All four are optional; the limits are in [the configuration](../reference/configuration.md#site). They work with every way of logging in.
 
+> [!NOTE]
+> Everybody who can open the login page can also find out **which repository it is for**: its host, its owner and its name. People need them to log in and to ask for access, so your own title and text only keep them off the first page. Nothing from inside the repository is shown before the login. If the name alone should stay unknown, let only your own network reach the server: see [HTTPS, proxies and networks](https-and-networks.md#only-on-a-private-network).
+
 ## Try it before you announce it
 
 These are the things only your own host can show. With Microsoft Entra ID, go through all of them: the docs editor's tests run against a simulated one.

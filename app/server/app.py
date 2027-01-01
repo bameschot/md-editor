@@ -158,7 +158,7 @@ class EventStream:
 
     def beat(self) -> tuple[bytes, bool]:
         """What it hears after EVENT_PING seconds without anything else, and whether it goes on."""
-        live = self.app.sessions.lookup(self.cookie)  # logged out or removed meanwhile: end the stream
+        live = self.app.sessions.lookup(self.cookie, use=False)  # logged out, removed or unused too long meanwhile: end the stream
         if not live or live.account != self.account:
             return sse.encode("logout", {}), False
         if not self.app.auth.keep(live):
@@ -167,7 +167,10 @@ class EventStream:
         return sse.encode("ping", {}), True  # an event, not a comment: the page counts on hearing it
 
 
-CHECK = "/api/session/check"  # whether the session goes on, without that counting as use of it
+CHECK = "/api/session/check"  # whether the session goes on
+# An open page asks for these by itself, and marks what else it does while nobody is there with the header
+# X-Background (api.js). None of it counts as use of the session, which ends after its idle time.
+BY_ITSELF = (CHECK, "/api/events")
 
 
 class App:
@@ -297,7 +300,7 @@ class App:
     def may_send(self, headers) -> bool:
         """Whether a request with these headers may have a large body: only an editor's. (Which worker
         the account belongs to doesn't matter here; the request itself is checked as any other.)"""
-        s = self.sessions.lookup(parse_cookies(headers.get("Cookie", "")).get(self.cookie_name))
+        s = self.sessions.lookup(parse_cookies(headers.get("Cookie", "")).get(self.cookie_name), use=False)
         return s is not None and s.role == "editor"
 
     # ---- request-level rules ---------------------------------------------------------------
@@ -406,7 +409,8 @@ class App:
         return req.method == "GET" and req.path.startswith("/static/")
 
     def session_of(self, req):
-        return self.sessions.lookup(req.cookies.get(self.cookie_name), use=req.path != CHECK)
+        somebody = req.path not in BY_ITSELF and req.headers.get("X-Background") != "1"
+        return self.sessions.lookup(req.cookies.get(self.cookie_name), use=somebody)
 
     def handle(self, req, session=None):
         """`session`: the request's, when it was looked up from its cookie just now."""
@@ -600,7 +604,7 @@ class App:
 
     def api_session(self, req):
         s = self._someone(req)
-        return Response.json({"user": self._me(s), "csrf": s.csrf, "login": self.auth.login_kind(s), "left": self.sessions.left(s), "idle": self.sessions.idle_s})
+        return Response.json({"user": self._me(s), "csrf": s.csrf, "login": self.auth.login_kind(s), "left": self.sessions.left(s), "idle": self.sessions.idle_s, "idle_left": self.sessions.idle_left(s)})
 
     def api_sessions(self, req):
         """Where somebody is logged in, for their account menu."""

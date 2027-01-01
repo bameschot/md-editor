@@ -287,6 +287,30 @@ class DevicesTest(TokenCareTest):
             self.assertEqual(c.get("/api/session/check")[0], 401)
         self.assertEqual(self.run_.client().get("/api/session/check")[0], 401)
 
+    def test_an_open_page_is_not_somebody(self):
+        """Nor do the event stream of an open page, and what it asks for while nobody is there."""
+        from app.server.app import EventStream
+        from app.tests.test_gitcore import put
+
+        c = self.login()
+        put(c, "a.md", b"# A\n")
+        s = self.app.sessions.all()[0]
+        stream = EventStream(self.app, s.account, self.app.gitsvc.repo(s.account), c.cookie.split("=", 1)[1])
+        quiet = {"X-Background": "1"}
+        with self.later(80000):
+            self.assertIn(b"event: ping", stream.beat()[0])
+            st, _, body = c.request("GET", "/api/session", headers=quiet)
+            self.assertEqual(st, 200)
+            self.assertAlmostEqual(body["idle_left"], 6400, delta=5)
+            self.assertEqual(c.request("POST", "/api/presence", {"pid": "0" * 24, "path": None}, headers=quiet)[0], 200)
+        with self.later(86000):  # somebody is back in time
+            self.assertEqual(c.get("/api/session")[2]["idle_left"], 86400)
+        with self.later(86000 + 86300):
+            self.assertIn(b"event: ping", stream.beat()[0])
+        with self.later(86000 + 86500):
+            self.assertEqual(stream.beat(), (b"event: logout\ndata: {}\n\n", False))
+            self.assertEqual(c.get("/api/session")[0], 401)
+
     def test_names_of_devices(self):
         from app.server.sessions import device
 

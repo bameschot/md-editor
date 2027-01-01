@@ -93,7 +93,7 @@ format = "text"
 | `data_dir` | `data` | everything the server keeps: secrets, sessions, the mirror, working copies. See [Backups](../security/operating-safely.md#backups). |
 | `key_file` | `secrets/server.key` in `data_dir` | the server key in a file of its own, so that a copy of the data folder is worth nothing: 32 random bytes or 64 hexadecimal digits. The server doesn't make this file; see [The server key](../security/token-store.md#the-server-key). |
 | `quota_mb` | `500` | disk room per editor: their working copy, its own git objects, their trash. `0` turns it off. |
-| `session_idle_hours` | `24` | a session ends after this long unused (1 to 8760) |
+| `session_idle_hours` | `24` | a session ends after this long unused (1 to 8760). A page that only stands open doesn't count as use. |
 | `session_max_days` | `7` | and at the latest this long after login (1 to 3650) |
 | `publish_login_hours` | `72` | publishing asks for a new login, in the page, when the last one is longer ago than this (0 to 8760). `0` turns it off. |
 | `login_limit` | `10` | logins and registrations a minute from one network address, right ones included (1 to 1000). Raise it when many people share one address, such as an office. However high it is, no more than 10 of them may be wrong. |

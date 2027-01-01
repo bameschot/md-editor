@@ -132,10 +132,12 @@ class AzureTest(unittest.TestCase):
     def test_nobody_is_not_somebody(self):
         """Where projects are public, Azure DevOps answers people who aren't logged in too."""
         for who in ({"id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "providerDisplayName": "Anonymous"},
-                    {"id": "0c9a6a0e-4b2c-4c2a-9a0b-1c2d3e4f5a6b", "descriptor": "System:PublicAccess;aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}):
+                    {"id": "0c9a6a0e-4b2c-4c2a-9a0b-1c2d3e4f5a6b", "descriptor": "System:PublicAccess;aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"},
+                    {"id": "0c9a6a0e-4b2c-4c2a-9a0b-1c2d3e4f5a6b", "descriptor": "system:publicaccess;x"}):
             with self.assertRaises(BadToken):
                 Azure("https://dev.azure.com", self.UP, fake({"_apis/connectionData": (200, {}, {"authenticatedUser": who})})).check("tok")
-        for odd in ({}, {"authenticatedUser": None}, {"authenticatedUser": {"id": "x"}}):
+        for odd in ({}, {"authenticatedUser": None}, {"authenticatedUser": {"id": "x"}}, {"authenticatedUser": {"id": "-" * 36}},
+                    {"authenticatedUser": {"id": "00000000-0000-0000-0000-000000000000"}}):
             with self.assertRaises(HostError):
                 Azure("https://dev.azure.com", self.UP, fake({"_apis/connectionData": (200, {}, odd)})).check("tok")
 
