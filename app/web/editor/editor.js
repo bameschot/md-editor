@@ -2311,13 +2311,14 @@ function openDoc(id, { focus = false, tab = 'open' } = {}) {
   renderPreview();
   renderHeader();
   renderList();
-  const vs = viewState.get(doc.id);
+  const vs = viewState.get(doc.id), held = document.activeElement;
   requestAnimationFrame(() => {
     expectEd = vs ? vs.ed : 0; edScroll.scrollTop = expectEd;
     expectPv = vs ? vs.pv : 0; previewPane.scrollTop = expectPv;
     visualPane.scrollTop = vs && vs.vi || 0;
     if (vs) editor.setSelectionRange(vs.s, vs.e); else editor.setSelectionRange(0, 0);
-    if (focus) focusDoc();
+    const now = document.activeElement;            // (not away from somebody who went on to write a comment or to search)
+    if (focus && (now === held || !now || !now.closest('#commentsPane, #find'))) focusDoc();
   });
   if (narrowMQ.matches) closeDrawer();
 }

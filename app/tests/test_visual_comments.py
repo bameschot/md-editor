@@ -458,6 +458,22 @@ class CommentsTest(VisualPage, unittest.TestCase):
         self.assertEqual(self.heads(), ['"two items", in Release', '"one item", in Release'])
         self.assertFalse(self.page.evaluate(asks))
 
+    def test_a_page_that_opens_slowly_leaves_the_keyboard(self):
+        """Its text gets the keyboard a frame later: not when somebody is in a comment by then."""
+        self.write(noted(PAGE, thread("a", '"two items", in Release', ("Bo", "x"))))
+        self.pane()
+        self.keys("Control+Alt+n")
+        expect(self.cards).to_have_count(0)
+        self.page.evaluate("() => { const r = window.requestAnimationFrame; window.requestAnimationFrame = f => r(() => setTimeout(() => f(performance.now()), 400)); }")
+        self.page.locator("#tabList [role=tab]").first.click()
+        box = self.cards.locator("textarea")
+        box.focus()
+        self.page.wait_for_timeout(700)
+        expect(box).to_be_focused()
+        self.type("a reply")
+        self.keys("Control+Enter")
+        expect(self.cards.locator("li p")).to_have_text(["x", "a reply"])
+
     def test_a_reply_survives_undo_in_the_text(self):
         self.write(noted(PAGE, thread("a", '"two items", in Release', ("Bo", "x"))))
         self.pane()
