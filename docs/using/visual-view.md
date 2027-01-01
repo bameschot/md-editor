@@ -6,7 +6,7 @@ tags: [editor]
 
 **Visual**, the first of the view buttons at the top right, shows the finished page and lets you type in it, as in Word or Google Docs. You don't see any Markdown. The page is still saved as Markdown, and only what you change is rewritten: the rest of the file stays exactly as it was, so a small edit is a small change in git.
 
-You can switch views at any moment. The editor remembers the last one, and a phone has its own choice.
+You can switch views at any moment. The editor remembers the last one, and a phone has its own choice. Making the window narrow, or turning the phone, leaves you in the Visual view.
 
 ## Formatting
 
@@ -43,7 +43,7 @@ It opens a menu with what fits the spot: a link, a picture, a table, code, a hea
 
 ## Folding sections
 
-Point at a heading and click the arrow beside it to hide what is under it. On a touch screen, tap the heading for the arrow. Click the arrow or the **⋯** to show it again. **Ctrl+Shift+[** and **Ctrl+Shift+]** (⌘⌥[ and ⌘⌥] on a Mac) do the same for the section the caret is in, and **Fold all sections** is in the command palette. Folding only changes what you see. Searching, or typing there, shows a section again, and what you copy includes what is folded. Sections stay folded when you switch to the Markdown view and back, or open another page in between, until you close or reload the editor.
+Point at a heading and click the arrow beside it to hide what is under it. On a touch screen, tap the heading for the arrow. Click the arrow or the **⋯** to show it again. **Ctrl+Shift+[** and **Ctrl+Shift+]** (⌘⌥[ and ⌘⌥] on a Mac) do the same for the section the caret is in, and **Fold all sections** is in the command palette. Folding only changes what you see. Searching, or typing there, shows a section again, and what you copy includes what is folded. Sections stay folded when you switch to the Markdown view and back, or open another page in between, until you close or reload the editor. Lists and code that you folded in the Markdown view are open here, and folded again when you go back.
 
 ## Lists, quotes and code
 
@@ -88,5 +88,5 @@ A screen reader is told what is selected and how to open it.
 - In rare cases a change can't be written as Markdown. The editor then takes it back and says so.
 - **Find and replace** searches the text you see, so `bold words` is found even where only *bold* is bold. Page details aren't searched. Some matches in embedded pages and diagrams can't be replaced from here; a message says how many were left.
 - **Format document** and the coloured source are only in the Markdown and Split views.
-- Undo goes back through what you did in this view. In the Markdown view, all of that is undone in one step.
+- Undo goes back through what you did in this view. What you changed in another view in between is undone in one step, here and there.
 - Typing stays quick on long pages. You only start to notice the length above about 1 MB of text.

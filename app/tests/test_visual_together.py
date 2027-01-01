@@ -257,6 +257,100 @@ class VisualTogetherTest(VisualPage, unittest.TestCase):
         self.keys(UNDO, UNDO, UNDO)
         self.assertEqual(md, self.md())
 
+    # ---------- from one view to another ----------
+    def lines(self):
+        """The Markdown view's lines, a fold as …"""
+        return self.page.evaluate("[...document.querySelectorAll('.hl-in .hl-ln')].map(x => (x.querySelector('.fold-ph') ? '…' : x.textContent.replace(/\\u200b/g, ''))).filter(x => x).join('|')")
+
+    def put(self, n):
+        self.page.evaluate("n => { const e = document.querySelector('#editor'); e.focus(); e.setSelectionRange(n, n); }", n)
+
+    def test_what_is_folded_in_the_markdown_comes_back(self):
+        md = "# T\n\n- i\n  - j\n\n## One\n\naaa\n\n```\nx\ny\n```\n"
+        rest = "|## One|aaa|```|x|y|```"
+        for at, type_at, want in (
+            (6, None, "# T|- i|…" + rest),
+            (6, ("T", 1), "# Tq|- i|…" + rest),
+            (6, ("aaa", 1), "# T|- i|…" + rest.replace("aaa", "aqaa")),
+            (6, ("i", 1), "# T|- iq|…" + rest),
+            (6, ("j", 1), "# T|- i|  - jq" + rest),                 # (not over what was just written)
+            (md.index("```"), ("T", 1), "# Tq|- i|  - j|## One|aaa|```|…|```"),
+        ):
+            with self.subTest(at=at, type_at=type_at):
+                self.write(md)
+                self.view("edit")
+                self.put(at)
+                self.keys("ControlOrMeta+Shift+BracketLeft")
+                self.assertIn("…", self.lines())
+                self.view("visual")
+                if type_at:
+                    self.caret(*type_at)
+                    self.type("q")
+                self.view("preview")
+                self.view("edit")
+                self.page.wait_for_timeout(60)
+                self.assertEqual(want, self.lines())
+
+    def test_underlined_headings_fold(self):
+        md = "Top\n===\n\nin\n\nSub\nmore\n---\n\nccc\n\n## Atx\n\nddd\n"
+        self.write(md)
+        self.view("edit")
+        for at in ("Sub", "more", "---", "ccc"):
+            with self.subTest(at=at):
+                self.put(md.index(at) + 1)
+                self.keys("ControlOrMeta+Shift+BracketLeft")
+                self.assertEqual("Top|===|in|Sub|more|---|…|## Atx|ddd", self.lines())
+                self.keys("ControlOrMeta+Shift+BracketRight")
+                self.assertEqual(md, self.md())
+        b = self.page.locator(".hl-in .hl-ln").nth(6).bounding_box()
+        self.page.mouse.move(b["x"] + 20, b["y"] + 8)
+        self.page.locator('#editorPane .fold-btn[title^="Fold"]').click()
+        self.view("visual")
+        expect(self.page.locator("#visual > p", has_text="ccc")).to_be_hidden()
+        self.caret("Sub", 1)
+        self.type("q")
+        self.view("edit")
+        self.assertEqual("Top|===|in|Squb|more|---|…|## Atx|ddd", self.lines())
+        self.view("visual")
+        self.caret("Sq", 1)
+        self.keys("ControlOrMeta+Shift+BracketRight")
+        self.caret("Top", 1)
+        self.keys("ControlOrMeta+Shift+BracketLeft")
+        self.view("edit")
+        self.assertEqual("Top|===|…", self.lines())
+
+    def test_undo_goes_back_over_the_markdown_view(self):
+        self.write("one\n\n- [ ] a\n")
+        self.caret("one", 3)
+        self.type(" vis")
+        self.view("edit")
+        self.put(0)
+        self.type("md ")
+        self.view("preview")
+        self.page.wait_for_timeout(60)
+        self.page.locator("#preview input[type=checkbox]").click()
+        self.view("visual")
+        self.caret("md", 1)
+        for want in ("one vis\n\n- [ ] a\n", "one\n\n- [ ] a\n"):
+            self.keys(UNDO)
+            self.same(want)
+        self.keys("ControlOrMeta+Shift+z", "ControlOrMeta+Shift+z")
+        self.same("md one vis\n\n- [x] a\n")
+
+    def test_a_narrow_window_stays_in_the_visual_view(self):
+        self.write("one two\n")
+        for start, want in (("visual", ["visual", "visual"]), ("split", ["edit", "split"]), ("edit", ["edit", "edit"])):
+            with self.subTest(start=start):
+                self.page.set_viewport_size({"width": 1280, "height": 720})
+                self.view(start)
+                for width, view in zip((500, 1280), want):
+                    self.page.set_viewport_size({"width": width, "height": 720})
+                    expect(self.page.locator("#app")).to_have_attribute("data-view", view)
+        self.page.set_viewport_size({"width": 500, "height": 720})
+        self.view("visual")
+        self.page.set_viewport_size({"width": 1280, "height": 720})
+        expect(self.page.locator("#app")).to_have_attribute("data-view", "visual")
+
 
 if __name__ == "__main__":
     unittest.main()

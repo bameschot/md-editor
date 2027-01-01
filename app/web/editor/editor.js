@@ -51,7 +51,7 @@ const keyOf = e => (isMac ? e.code.replace(/^(Key|Digit)/, '') : e.key).toLowerC
 const K_DOCS = 'md-editor:docs';
 const K_SETTINGS = 'md-editor:settings';
 const K_FOLDERS = 'md-editor:folders';
-const DEFAULT_SETTINGS = { collapsed: [], theme: 'auto', view: 'split', mobileView: 'edit', activeId: null, sidebar: true, sideTab: 'docs', seeded: false, split: 0.5, mmCurve: 'smooth',
+const DEFAULT_SETTINGS = { collapsed: [], theme: 'auto', view: 'split', mobileView: null, activeId: null, sidebar: true, sideTab: 'docs', seeded: false, split: 0.5, mmCurve: 'smooth',
   findCase: false, findWord: false, findRegex: false };
 
 function readJSON(key, fallback) {
@@ -1961,25 +1961,34 @@ const RE_FOLD_H = /^ {0,3}(#{1,6})(?:[ \t]|$)/, RE_FOLD_LI = /^(\s*)(?:[-*+]|\d+
 let foldInfo = null;
 function foldLinesInfo(lines) {
   if (foldInfo && foldInfo.lines === lines) return foldInfo;
-  return (foldInfo = { lines, code: MD.codeLines(lines), fences: MD.fences(lines), fm: MD.frontMatter(lines) });
+  const code = MD.codeLines(lines), fm = MD.frontMatter(lines), under = new Map(), heads = new Map();
+  for (const h of MD.underlined(lines, code, isFoldTok)) { under.set(h.k, h); for (let k = h.k + 1; k <= h.u; k++) heads.set(k, h.k); }
+  return (foldInfo = { lines, code, fences: MD.fences(lines), fm, under, heads });
+}
+// An underlined heading has more lines than one: the first, for any of them; and the last, for the first.
+const foldHead = (lines, L) => foldLinesInfo(lines).heads.get(L) ?? L;
+const foldHeadEnd = (lines, L) => foldLinesInfo(lines).under.get(L)?.u ?? L;
+function foldLevel(lines, L) {
+  const { code, fm, under } = foldLinesInfo(lines), m = L > fm && !code[L] && RE_FOLD_H.exec(lines[L]);
+  return m ? m[1].length : under.get(L)?.level || 0;
 }
 function foldRangeAt(lines, L) {
-  const line = lines[L];
-  if (line == null || !line.trim() || (lines[L + 1] != null && isFoldTok(lines[L + 1]))) return null;
+  const line = lines[L], z = foldHeadEnd(lines, L);
+  if (line == null || !line.trim() || (lines[z + 1] != null && isFoldTok(lines[z + 1]))) return null;
   const { code, fences, fm } = foldLinesInfo(lines);
   if (L <= fm) return null;
   const trim = (a, b) => { while (b >= a && !lines[b].trim()) b--; return b >= a ? { a, b } : null; };
   const fence = fences.find(f => f.a === L);
   if (fence) return trim(L + 1, fence.open ? fence.b : fence.b - 1);
   if (code[L]) return null;
-  let m = RE_FOLD_H.exec(line);
-  if (m) {
-    const lvl = m[1].length;
+  const lvl = foldLevel(lines, L);
+  if (lvl) {
     let b = lines.length - 1;
-    for (let k = L + 1; k < lines.length; k++) { const h = !code[k] && RE_FOLD_H.exec(lines[k]); if (h && h[1].length <= lvl) { b = k - 1; break; } }
-    return trim(L + 1, b);
+    for (let k = z + 1; k < lines.length; k++) { const n = foldLevel(lines, k); if (n && n <= lvl) { b = k - 1; break; } }
+    return trim(z + 1, b);
   }
-  if ((m = RE_FOLD_LI.exec(line))) {
+  const m = RE_FOLD_LI.exec(line);
+  if (m) {
     const ind = m[1].length;
     let b = L;
     for (let k = L + 1; k < lines.length; k++) {
@@ -1992,8 +2001,9 @@ function foldRangeAt(lines, L) {
 }
 // The line a fold command at view line L acts on: L itself, or the nearest heading above whose section holds L.
 function foldTarget(lines, L) {
+  L = foldHead(lines, L);
   if (foldRangeAt(lines, L)) return L;
-  for (let k = L - 1; k >= 0; k--) { const r = foldRangeAt(lines, k); if (r && r.b >= L && RE_FOLD_H.test(lines[k])) return k; }
+  for (let k = L - 1; k >= 0; k--) { const r = foldLevel(lines, k) && foldRangeAt(lines, k); if (r && r.b >= L) return k; }
   return -1;
 }
 function foldAt(L) {
@@ -2022,7 +2032,7 @@ function unfoldAt(p, caretIn) {
 // View line L's fold: the token on the line after it (a folded line) or on L itself (the placeholder).
 function unfoldLine(L, caretIn) {
   const v = editor.value, lines = srcLines(v);
-  for (const k of [L + 1, L]) if (lines[k] != null && isFoldTok(lines[k])) return unfoldAt(lineStart(v, k), caretIn);
+  for (const k of [foldHeadEnd(lines, foldHead(lines, L)) + 1, L]) if (lines[k] != null && isFoldTok(lines[k])) return unfoldAt(lineStart(v, k), caretIn);
   return false;
 }
 function toggleFoldAt(L) { if (!unfoldLine(L)) { const lines = srcLines(editor.value), t = foldTarget(lines, L); if (t >= 0) foldAt(t); } }
@@ -2044,53 +2054,69 @@ function unfoldAll() {
 // title heading stays open). One undo step.
 function foldAll() {
   if (!active) return;
-  const v = unfoldText(editor.value), hs = foldHeads(v);
+  const v = unfoldText(editor.value), lines = v.split('\n'), hs = lines.map((_, k) => ({ k, lvl: foldLevel(lines, k) })).filter(h => h.lvl);
   if (!hs.length) { toast('No headings to fold.'); return; }
   const min = Math.min(...hs.map(h => h.lvl)), skip = hs.filter(h => h.lvl === min).length === 1 ? min : 0;
-  foldAllApply(foldHeadsIn(v, hs, h => h.lvl !== skip), editor.value);
+  foldAllApply(foldedText(lines, hs.filter(h => h.lvl !== skip).map(h => h.k)), editor.value);
 }
-function foldHeads(v) {
-  const lines = v.split('\n'), code = MD.codeLines(lines), fm = MD.frontMatter(lines), hs = [];
-  lines.forEach((l, k) => { const m = k > fm && !code[k] && RE_FOLD_H.exec(l); if (m) hs.push({ k, lvl: m[1].length }); });
-  return hs;
-}
-// The text with the sections of these headings ({k: line, lvl}) folded that `pick` wants.
-function foldHeadsIn(v, hs, pick) {
-  const lines = v.split('\n');
-  // Sections nest, so folding from the last heading up puts inner folds' tokens inside outer ones.
+// The text with what these of its lines can fold folded.
+function foldedText(lines, which) {
+  // They nest, so folding from the last up puts inner folds' tokens inside outer ones.
   // `cur` keeps one slot per full line: a fold's first line becomes its token, the rest null.
-  const cur = lines.slice(), used = new Set(v.match(RE_FOLD_TOKS) || []);
-  for (let j = hs.length - 1; j >= 0; j--) {
-    const h = hs[j];
-    if (!pick(h)) continue;
-    let b = lines.length - 1;
-    for (let k = j + 1; k < hs.length; k++) if (hs[k].lvl <= h.lvl) { b = hs[k].k - 1; break; }
-    while (b > h.k && !lines[b].trim()) b--;
-    if (b <= h.k) continue;
+  const cur = lines.slice(), used = new Set(lines.join('\n').match(RE_FOLD_TOKS) || []), done = [];
+  for (const L of [...which].sort((a, b) => b - a)) {
+    const r = foldRangeAt(lines, L);
+    if (!r || done.some(x => x.a <= r.b && x.b > r.b)) continue;
     let c = null;
     for (let n = 0; n < 6400 && !c; n++) { const t = String.fromCharCode(foldNext); foldNext = foldNext >= 0xF8FF ? 0xE000 : foldNext + 1; if (!foldTexts.has(t) && !used.has(t)) c = t; }
     if (!c) break;
-    foldTexts.set(c, cur.slice(h.k + 1, b + 1).filter(x => x !== null).join('\n'));
-    cur[h.k + 1] = c; cur.fill(null, h.k + 2, b + 1);
+    foldTexts.set(c, cur.slice(r.a, r.b + 1).filter(x => x !== null).join('\n'));
+    cur[r.a] = c; cur.fill(null, r.a + 1, r.b + 1);
+    while (done.length && done[done.length - 1].b <= r.b) done.pop();
+    done.push(r);
   }
   return cur.filter(x => x !== null).join('\n');
 }
-/* Sections stay folded from view to view, and when a document is opened again: the Visual view tells which headings'
-   sections it has folded, as lines of the whole text, and here is where the textarea says and takes the same. */
+/* What is folded stays so from view to view, and when a document is opened again: the Visual view tells which headings'
+   sections it has folded, as lines of the whole text, and here is where the textarea says and takes the same. Lists and
+   code can only be folded here: the Visual view leaves them open, and they are folded again after it. */
 let foldsDue = null;                             // {id, text, lines}: folded in the Visual view, not yet here
+let foldsElse = null;                            // {id, text, lines}: what was folded here that the Visual view doesn't
 function edFoldLines() {
-  const out = [];
+  const v = editor.value, out = [];
+  if (!hasFolds(v)) return out;
+  const lines = unfoldText(v).split('\n');
   let n = 0;
-  if (hasFolds(editor.value)) (function walk(t) {
-    let head = -1;
-    for (const l of t.split('\n')) if (isFoldTok(l)) { if (head >= 0) out.push(head); walk(foldTexts.get(l)); } else { head = RE_FOLD_H.test(l) ? n : -1; n++; }
-  })(editor.value);
-  return out;
+  (function walk(t) {
+    for (const l of t.split('\n')) if (isFoldTok(l)) { if (n) out.push(foldHead(lines, n - 1)); walk(foldTexts.get(l)); } else n++;
+  })(v);
+  return out.sort((a, b) => a - b);
 }
 // … the text with exactly those folded, or null if it is that way.
-function edFolded(lines) {
-  const v = unfoldText(editor.value), want = new Set(lines), hs = foldHeads(v).filter(h => want.has(h.k));
-  return hs.map(h => h.k).join() === edFoldLines().sort((a, b) => a - b).join() ? null : foldHeadsIn(v, foldHeads(v), h => want.has(h.k));
+function edFolded(want) {
+  const lines = unfoldText(editor.value).split('\n'), now = [...new Set(want)].filter(L => foldRangeAt(lines, L)).sort((a, b) => a - b);
+  return now.join() === edFoldLines().join() ? null : foldedText(lines, now);
+}
+// Lines of one text in another that it became. Those that are gone are left out.
+function followLines(lines, was, now) {
+  if (was === now || !lines.length) return lines;
+  const at = new Map(), want = new Set(lines), parts = diffLines(was.split('\n'), now.split('\n'));
+  let a = 0, b = 0;
+  for (let k = 0; k < parts.length;) {
+    if (parts[k][0] === '=') { at.set(a++, b++); k++; continue; }
+    let gone = 0, came = 0;
+    for (; k < parts.length && parts[k][0] !== '='; k++) if (parts[k][0] === '-') gone++; else came++;
+    if (gone === came) for (let n = 0; n < gone; n++) at.set(a + n, b + n);               // (changed where they stand)
+    a += gone; b += came;
+  }
+  return [...want].filter(L => at.has(L)).map(L => at.get(L));
+}
+// All that is folded while the Visual view is on.
+function visFoldLines() {
+  const own = vis.foldLines();
+  if (!foldsElse || foldsElse.id !== visDoc) return own;
+  const now = vis.text(), lines = now.split('\n'), here = now === foldsElse.text ? -1 : vis.line();     // (not over what was just written)
+  return [...own, ...followLines(foldsElse.lines, foldsElse.text, now).filter(L => { const r = foldRangeAt(lines, L); return r && !(here >= r.a && here <= r.b); })];
 }
 const foldsOf = d => (d && active && d.id === active.id && d.text === active.content ? d.lines : null);
 // A place in the whole text, in the text as it is shown here; in a folded section, the end of its heading.
@@ -2154,9 +2180,9 @@ foldBtn.type = 'button'; foldBtn.className = 'fold-btn'; foldBtn.hidden = true; 
 editorPane.append(foldBtn);
 let foldHover = -1, foldRaf = 0;
 function foldBtnAt(clientY) {
-  const L = lineAtY(clientY), lines = srcLines(editor.value);
+  const lines = srcLines(editor.value), L = foldHead(lines, lineAtY(clientY)), z = foldHeadEnd(lines, L);
   if (L < 0 || !hlEls[L]) { foldBtn.hidden = true; foldHover = -1; return; }
-  const folded = lines[L + 1] != null && isFoldTok(lines[L + 1]);
+  const folded = lines[z + 1] != null && isFoldTok(lines[z + 1]);
   if (!folded && !foldRangeAt(lines, L)) { foldBtn.hidden = true; foldHover = -1; return; }
   foldHover = L;
   const pr = editorPane.getBoundingClientRect(), r = hlEls[L].getBoundingClientRect();
@@ -2209,7 +2235,7 @@ for (const type of ['copy', 'cut']) editor.addEventListener(type, e => {
    ===================================================================== */
 function rememberView() {
   if (effView() === 'visual') { visPart.close(); vis.flush(); }
-  const vf = effView() === 'visual' ? vis.foldLines() : foldsOf(foldsDue);
+  const vf = effView() === 'visual' ? visFoldLines() : foldsOf(foldsDue);
   if (active) viewState.set(active.id, { vf, t: active.content, s: editor.selectionStart, e: editor.selectionEnd, ed: edScroll.scrollTop, pv: previewPane.scrollTop, vi: visualPane.scrollTop, v: hasFolds(editor.value) ? editor.value : null });
 }
 function showEmpty(on) {
@@ -2524,6 +2550,7 @@ function onContentChanged(e) {
   const before = active.content;
   active.content = unfoldText(editor.value);
   histOnChange(active, before);
+  if (edOwn !== null) edOwn = edOwn === before ? active.content : null;
   active.updated = Date.now();
   if (effView() === 'visual') { if (e) { visBase ??= before; visPart.close(); vis.update(active.content, true); } }   // (a command changed it, or, without e, visual.js did)
   else renderEditorHL();
@@ -7215,13 +7242,18 @@ function toggleTask(line, checked) {
    View mode, theme, sidebar
    ===================================================================== */
 let focusOn = false, focusFrom = 'edit', focusView = 'edit';     // focus mode shows the editor, or the preview when started from Preview
-const effView = () => {
-  const v = focusOn ? focusView : narrowMQ.matches ? (settings.mobileView === 'split' ? 'edit' : settings.mobileView) || 'edit' : settings.view || 'split';
-  return v;
-};
+const narrowView = () => (settings.mobileView === 'split' ? 'edit' : settings.mobileView) || (settings.view === 'visual' ? 'visual' : 'edit');
+const effView = () => (focusOn ? focusView : narrowMQ.matches ? narrowView() : settings.view || 'split');
+// A window made narrow or wide (a phone that is turned) stays in the Visual view, or out of it.
+function keepVisual() {
+  const was = app.dataset.view, key = narrowMQ.matches ? 'mobileView' : 'view', to = narrowMQ.matches ? narrowView() : settings.view;
+  if (focusOn || !active || was === 'preview' || (was === 'visual') === (to === 'visual')) return;
+  settings[key] = was === 'visual' ? was : narrowMQ.matches ? 'edit' : 'split';
+  saveSettings();
+}
 function applyView() {
   const v = effView(), was = app.dataset.view;
-  if (was === 'visual' && v !== 'visual') { visPart.close(); vis.leave(); if (active && visDoc === active.id) foldsDue = { id: active.id, text: active.content, lines: vis.foldLines() }; visualEl.blur(); $('#visualLink').hidden = $('#visualTable').hidden = true; visTools.hide(); }
+  if (was === 'visual' && v !== 'visual') { visPart.close(); vis.leave(); edOwn = vis.text(); if (active && visDoc === active.id) foldsDue = { id: active.id, text: active.content, lines: visFoldLines() }; visualEl.blur(); $('#visualLink').hidden = $('#visualTable').hidden = true; visTools.hide(); }
   app.dataset.view = v;
   if (v !== 'edit' && v !== 'visual' && previewStale) renderPreview();
   if (v === 'visual') { if (!visFollow() && was !== v) visFolds(); } else if (v !== 'preview') { visToEditor(); edFolds(); }
@@ -7358,6 +7390,7 @@ $('#focusExit').addEventListener('click', () => setFocus(false));
 const visualEl = $('#visual'), visualPane = $('#visualPane'), visualLink = $('#visualLink'), visualTable = $('#visualTable'), visualText = $('#visualText'), visualImage = $('#visualImage');
 let visBase = null;          // the text from before the changes the textarea's undo doesn't know yet
 let visReplay = false, visDoc = null;
+let edOwn = null;            // the text, as long as only the person changed it since the Visual view was left
 // While the page is typed in, its text is put into the textarea only now and then: on a long page that takes longer
 // than all the rest of a key. Whoever asks the textarea gets the text as it is, and it is put in before a place in it is used.
 let edNext = null, edNextAt = 0;
@@ -7434,7 +7467,14 @@ visualEl.addEventListener('click', e => {
   if (b) mmAction(b.dataset.mm, b.closest('.mmd').querySelector('svg.mm-svg'), null);
 });
 // The same sections folded as in the view before, or when the document was last open.
-function visFolds() { if (active) vis.setFolds(foldsOf(foldsDue) || edFoldLines()); foldsDue = null; }
+function visFolds() {
+  const lines = foldsOf(foldsDue) || edFoldLines();
+  foldsDue = foldsElse = null;
+  if (!active) return;
+  vis.setFolds(lines);
+  const own = new Set(vis.foldLines()), rest = lines.filter(L => !own.has(L));
+  if (rest.length) foldsElse = { id: active.id, text: active.content, lines: rest };
+}
 function edFolds() {
   const lines = foldsOf(foldsDue), v = lines && edFolded(lines), focus = document.activeElement;
   foldsDue = null;
@@ -7447,6 +7487,10 @@ function edFolds() {
 // Show the open document as it is now, if the view is on. Whether it was another one before.
 function visFollow() {
   if (!active || effView() !== 'visual') return;
+  const own = edOwn === active.content;
+  edOwn = null;
+  // (changed in another view: one step for Undo here)
+  if (own && visDoc === active.id && vis.text() !== active.content) { vis.enter(); vis.update(active.content, true); visDetails.update(active.content, true); visState(); return; }
   if (visDoc !== active.id || (app.dataset.view !== 'visual' && vis.text() !== active.content)) { visPart.close(); visDoc = active.id; vis.open(active.content); visFolds(); visDetails.update(active.content, true); visState(); return true; }
   vis.enter();
   if (vis.text() !== active.content) {           // changed elsewhere: not for Undo here
@@ -8742,7 +8786,7 @@ window.addEventListener('storage', e => {
   else renderList();
 });
 
-narrowMQ.addEventListener('change', () => { closeDrawer(); applyView(); mfUpdate(); });
+narrowMQ.addEventListener('change', () => { closeDrawer(); keepVisual(); applyView(); mfUpdate(); });
 darkMQ.addEventListener('change', applyTheme);
 setInterval(() => { if (document.visibilityState === 'visible') { purgeExpired(); renderHeader(); if (settings.sideTab === 'docs' && !search.value) renderList(); } }, 60000);
 

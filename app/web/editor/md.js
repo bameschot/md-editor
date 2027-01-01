@@ -893,6 +893,28 @@ export const MD = (() => {
     for (const f of fences(lines)) code.fill(true, f.a, f.b + 1);
     return code;
   }
+  // Headings that are underlined: [{k: the first line, u: the underline, level}], as blocksIn() reads them outside lists and
+  // quotes. `stop`: says of a line that nothing goes on over it.
+  function underlined(lines, code = codeLines(lines), stop = null) {
+    const out = [];
+    let s = -1;                                 // where the paragraph that may be one starts; -2: in something else until a blank line
+    for (let i = frontMatter(lines) + 1; i < lines.length; i++) {
+      const l = lines[i];
+      if (!l.trim() || code[i] || (stop && stop(l)) || RE.atx.test(l) || /^ {0,3}\[\^[^\]\s]+\]:/.test(l) || RE.refDef.test(l)) { s = -1; continue; }
+      if (s === -2) { if (/^\S/.test(l) && RE.hr.test(l)) s = -1; continue; }
+      if (s >= 0 && /^[=-]/.test(l)) {
+        const level = RE.setext1.test(l) ? 1 : RE.setext2.test(l) ? 2 : 0;
+        if (level) { out.push({ k: s, u: i, level }); s = -1; continue; }
+      }
+      if (RE.hr.test(l)) { s = -1; continue; }
+      const next = lines[i + 1], row = l.includes('|') && next !== undefined && RE.tableDelim.test(next) && next.includes('-');
+      if (s < 0 || row) {
+        if (/^\s/.test(l) || RE.quote.test(l) || RE.list.test(l) || (row && splitRow(l).length === splitRow(next).length) || dlAt(lines, i)) s = -2;
+        else s = /^\[toc\][ \t]*$/i.test(l) ? -1 : i;
+      } else if (isBlockStart(l)) s = -2;
+    }
+    return out;
+  }
   // A fence's language: the first word of its info string, lower case, braces dropped (```{js}).
   const fenceLang = info => (info.trim().split(/\s+/)[0] || '').toLowerCase().replace(/^\{|\}$/g, '');
   // opts.at: the document's line that src begins at, to parse one block of it (with opts.defs) as it stands there.
@@ -980,5 +1002,5 @@ export const MD = (() => {
     return { html, notes, headings: ctx.headings, parts, blocks: at, defs: { refs: ctx.refs, notes: ctx.fn.defs, order: ctx.fn.order } };
   }
 
-  return { parse, highlight, tokens, safeUrl, isRemote, frontMatter, fences, codeLines, fenceLang, mmNext, mmTokens, wikiTarget, isImgName, cellBars, rowCells, calloutIcons: CALLOUT_ICONS };
+  return { parse, highlight, tokens, safeUrl, isRemote, frontMatter, fences, codeLines, underlined, fenceLang, mmNext, mmTokens, wikiTarget, isImgName, cellBars, rowCells, calloutIcons: CALLOUT_ICONS };
 })();

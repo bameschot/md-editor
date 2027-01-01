@@ -40,7 +40,7 @@ Pasted or dropped pictures are saved into an `assets/` folder beside the page, a
 
 ## Folding
 
-Hover a heading, an opening code fence or a list item with nested items, and click the arrow in the margin to fold its section behind a single *⋯ N lines* line. Folding only hides text in the editor: the preview, search, saving and links always use all of it. Folded sections stay folded in the [Visual view](visual-view.md) too.
+Hover a heading (also one underlined with `===` or `---`), an opening code fence or a list item with nested items, and click the arrow in the margin to fold its section behind a single *⋯ N lines* line. Folding only hides text in the editor: the preview, search, saving and links always use all of it. Folded sections stay folded in the [Visual view](visual-view.md) too.
 
 ## Find and replace
 
