@@ -4,9 +4,9 @@
 
    Everything shown reaches the page through textContent. */
 
-import { api, comeBack, config, loggedOut, sameAgain, session, sessions, startOver } from './api.js';
+import { api, comeBack, config, lastTouched, loggedOut, sameAgain, saveAll, session, sessions, startOver, stillIn } from './api.js';
 import { hue, initials } from './people.js';
-import { askForAccess, copyText, hostLogo, hostName } from '../hosts.js';
+import { askForAccess, copyText, hostLogo, hostName, repoPath } from '../hosts.js';
 
 let shut = null;   // closes the menu that is open
 // First of all listeners: while reading, the site lets no key through to the page below (site.js).
@@ -68,7 +68,14 @@ export function accountMenu(button, { theme, logout }) {
 
   function open() {
     const u = session.user, local = config.mode === 'local';
-    const devices = el('div', { class: 'acc-devices' });
+    const devices = el('div', { class: 'acc-devices' }), err = el('p', { class: 'lg-error', role: 'alert', hidden: true });
+    const leave = async everywhere => {
+      const all = panel.querySelectorAll('.acc-out button');
+      for (const b of all) b.disabled = true;
+      err.hidden = true;
+      try { await saveAll(); await logout(everywhere); } catch (x) { err.textContent = x.message; err.hidden = false; }
+      for (const b of all) b.disabled = false;
+    };
     panel = el('div', { class: 'acc-menu', role: 'dialog', 'aria-label': 'Your account', tabindex: '-1' },
       el('div', { class: 'acc-who' }, avatar('big'), el('div', {},
         el('b', { text: who() }),
@@ -79,10 +86,10 @@ export function accountMenu(button, { theme, logout }) {
         devices),
       el('div', { class: 'acc-part' }, appearance(theme)),
       el('div', { class: 'acc-part acc-out' },
-        el('button', { type: 'button', text: 'Log out', onclick: () => { close(); logout(false); } }),
+        el('button', { type: 'button', text: 'Log out', onclick: () => leave(false) }),
         local ? null : el('button', { type: 'button', text: 'Log out on all devices', onclick: () => {
-          if (confirm('Log out here and everywhere else you are logged in?')) { close(); logout(true); }
-        } })));
+          if (confirm('Log out here and everywhere else you are logged in?')) leave(true);
+        } }), err));
     document.body.append(panel);
     const r = button.getBoundingClientRect();
     panel.style.top = `${Math.round(r.bottom + 6)}px`;
@@ -132,12 +139,13 @@ export function readOnlyNote(button) {
     const copied = el('button', { type: 'button', class: 'btn primary', text: 'Copy a request', onclick: async () => {
       copied.textContent = (await copyText(askForAccess(config, session.user.login, 'edit'))) ? 'Copied' : 'Could not copy';
     } });
+    const err = el('p', { class: 'lg-error', role: 'alert', hidden: true });
     const dlg = el('dialog', { class: 'lg-dlg', 'aria-labelledby': 'roTitle' },
       el('h2', { id: 'roTitle', text: 'You can read these docs, not edit them' }),
-      el('p', { class: 'lg-text', text: `Your account at ${at}, ${session.user.login}, can read ${config.upstream.split('/').slice(1).join('/')} but not change it. Ask whoever manages it for write access there; then log in again, and every page has an Edit button.` }),
+      el('p', { class: 'lg-text', text: `Your account at ${at}, ${session.user.login}, can read ${repoPath(config)} but not change it. Ask whoever manages it for write access there; then log in again, and every page has an Edit button.` }), err,
       el('div', { class: 'dlg-actions' },
         el('button', { type: 'button', class: 'btn', text: 'Close', onclick: () => dlg.close() }),
-        el('button', { type: 'button', class: 'btn', text: 'I have access now', onclick: startOver }), copied));
+        el('button', { type: 'button', class: 'btn', text: 'I have access now', onclick: () => startOver().catch(x => { err.textContent = x.message; err.hidden = false; }) }), copied));
     dlg.addEventListener('close', () => dlg.remove());
     document.body.append(dlg);
     dlg.showModal();
@@ -146,20 +154,23 @@ export function readOnlyNote(button) {
 
 /* ---------- Before the session ends ---------- */
 // Reading counts as use, though it asks the server for nothing: it is told now and then.
-let touched = 0, card = null, later = 0;
-for (const kind of ['pointerdown', 'keydown', 'scroll']) addEventListener(kind, () => { touched = Date.now(); }, { capture: true, passive: true });
+let card = null, later = 0, checked = Date.now();
 
 async function look() {
   if (loggedOut() || config.mode === 'local') return;
   const now = Date.now(), ends = session.at + session.left * 1000, idle = sessions.used + session.idle * 1000;
   const left = Math.min(ends, idle) - now;
+  if (left > 0 && document.visibilityState === 'visible' && now - checked > 50000) {
+    checked = now;
+    if (!(await stillIn().catch(() => true))) { hide(); comeBack(); return; }
+  }
   if (left <= 0) {
     hide();
     // Another tab may have gone on with it.
     if (!(await sameAgain().catch(() => true))) comeBack(idle < ends ? 'You were away for a long time, so your session ended' : 'Your session ended: a login doesn’t last for ever');
     return;
   }
-  if (touched > sessions.used && now - sessions.used > 300000) { await api('GET', '/api/session').catch(() => {}); return; }
+  if (lastTouched() > sessions.used && now - sessions.used > 300000 && now - lastTouched() < 420000) { await api('GET', '/api/session').catch(() => {}); return; }
   if (left > SOON * 1000) { hide(); return; }
   if (now < later) return;
   show(Math.max(1, Math.round(left / 60000)), idle < ends);
@@ -179,5 +190,7 @@ function show(minutes, idle) {
     el('button', { type: 'button', class: 'acc-x', 'aria-label': 'Close', text: '×', onclick: () => { later = Date.now() + SOON * 1000; hide(); } }));
   document.body.append(card);
 }
+// Logged in again in another tab: this one goes on with the new session, and has nothing to warn about.
+sessions.onLogin(() => { if (!loggedOut()) sameAgain().then(look).catch(() => {}); });
 setInterval(look, 30000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') look(); });

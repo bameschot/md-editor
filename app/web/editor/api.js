@@ -6,14 +6,18 @@ const BASE_HEADERS = { 'X-Docs-Editor': '1' }, LOGOUT = '/api/logout';
 
 /* ---------- When the session is over ---------- */
 
-// The page goes away: to the login, at this address or at `to`. What is being kept in this browser gets there first.
+// The page goes away: to the login, at this address or at `to`. What is typed is kept in this browser first.
+let going = false;
 export function leavePage(to) {
-  setTimeout(() => { if (to) location.replace(to); else location.reload(); }, 400);
+  going = true;
+  dispatchEvent(new Event('docs-editor:over'));
+  setTimeout(() => { if (to) location.replace(to); else location.reload(); }, 600);
 }
 
 // Logins and logouts of this browser, told to its other tabs; and when its session was last used
-// (`used`), which keeps it from ending.
+// (`used`), which keeps it from ending. `save`: the editor's, has everything typed on its way.
 export const sessions = {
+  save: null,
   ch: new BroadcastChannel('docs-editor:session'),
   used: Date.now(),
   tell(what) { this.ch.postMessage(what); },
@@ -23,12 +27,43 @@ export const sessions = {
     return () => this.ch.removeEventListener('message', on);
   },
 };
-sessions.ch.addEventListener('message', ev => {
+sessions.ch.addEventListener('message', async ev => {
   if (ev.data === 'out') location.replace('/');   // somebody logged out on purpose: nothing stays on the screen
   else if (ev.data === 'used') sessions.used = Date.now();
+  else if (ev.data === 'leaving' && sessions.save) {
+    sessions.tell('saving');
+    try { await sessions.save(); } finally { sessions.tell('saved'); }
+  }
 });
+
+// Before logging out: what is typed here and in this browser's other tabs is saved, while it still can be.
+// The others come last: when two have a change to one page, what stays waiting is theirs, and is asked about.
+export async function saveAll() {
+  if (sessions.save) await sessions.save();
+  await new Promise(done => {
+    let busy = 0;
+    const end = () => { clearTimeout(first); clearTimeout(last); sessions.ch.removeEventListener('message', on); done(); };
+    const on = ev => {
+      if (ev.data === 'saving') { busy++; clearTimeout(first); }
+      else if (ev.data === 'saved' && !--busy) first = setTimeout(end, 150);   // another may be about to say so
+    };
+    let first = setTimeout(end, 250);
+    const last = setTimeout(end, 5000);   // nobody has anything; one doesn't answer
+    sessions.ch.addEventListener('message', on);
+    sessions.tell('leaving');
+  });
+}
+// Whether somebody is at this page: they opened it, typed, clicked or scrolled a short while ago. What a page does by
+// itself (presence, looking at changes) isn't use of the session, and is marked for the server.
+const THERE = 600000;
+const opened = Date.now();
+let touched = 0;
+for (const kind of ['pointerdown', 'keydown', 'input', 'wheel', 'touchmove']) addEventListener(kind, ev => { if (ev.isTrusted) touched = Date.now(); }, { capture: true, passive: true });
+export const lastTouched = () => touched;
+const attended = () => Date.now() - Math.max(touched, opened) < THERE;
+const baseHeaders = () => (attended() ? BASE_HEADERS : { ...BASE_HEADERS, 'X-Background': '1' });
 let told = 0;
-export function used() {
+function used() {
   const now = sessions.used = Date.now();
   if (now - told > 60000) { told = now; sessions.tell('used'); }
 }
@@ -36,10 +71,22 @@ export function used() {
 // Asks for a login over the page, once for everyone who waits for it, and ends when there is one.
 // The page is told: to keep what is typed ("docs-editor:over"), and to connect again and send it ("docs-editor:back").
 let asking = null;
-export const loggedOut = () => !!asking;
-export function comeBack(why) {
+export const loggedOut = () => !!asking || going;
+// The answer can be about the session from before, when somebody is just logging in again in this browser.
+let looked = 0;
+async function newAlready() {
+  if (Date.now() - looked < 5000) return false;
+  looked = Date.now();
+  return sameAgain().catch(() => false);
+}
+// Why a session ended that had time left, as far as a page can tell.
+const endedEarly = () => (config.mode === 'local' || session.at + session.left * 1000 <= Date.now() || sessions.used + session.idle * 1000 <= Date.now() + 120000 ? ''   // (the server's count is up to a minute behind)
+ 
+  : `This login was ended: on another of your devices, by an administrator${config.kind === 'hosted' ? '' : ', or because the host no longer accepts it'}`);
+export function comeBack(why = endedEarly()) {
+  if (going) return new Promise(() => {});
   if (!asking) setTimeout(() => dispatchEvent(new Event('docs-editor:over')));
-  asking ||= import('./relogin.js').then(m => m.askToGoOn(why)).then(() => {
+  asking ||= newAlready().then(yes => yes || import('./relogin.js').then(m => m.askToGoOn(why))).then(() => {
     asking = null;
     dispatchEvent(new Event('docs-editor:back'));
   }, () => { leavePage(); return new Promise(() => {}); });   // it can't be loaded: the login page, then
@@ -49,7 +96,7 @@ export function comeBack(why) {
 // `now`: don't wait for a login when the session is over, but say so at once (an error with status 401).
 export async function call(method, path, opts = {}, again = false) {
   let { json, body, type, keepalive, now } = opts;
-  const headers = { ...BASE_HEADERS };
+  const there = attended(), headers = { ...baseHeaders() };
   if (method !== 'GET' && session) headers['X-CSRF-Token'] = session.csrf;
   if (json !== undefined) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(json); }
   else if (body !== undefined) headers['Content-Type'] = type || 'application/octet-stream';
@@ -65,7 +112,7 @@ export async function call(method, path, opts = {}, again = false) {
     await back;
     return call(method, path, opts);
   }
-  if (session) used();
+  if (session && there) used();
   // The same account logged in again elsewhere in this browser (a new session, a new CSRF token):
   // take the new token and try once more.
   if (r.status === 403 && method !== 'GET' && session && !again) {
@@ -81,14 +128,22 @@ function over(msg) { const e = domError('NotAllowedError', msg); e.status = 401;
 // Whether this browser is (still, or again) logged in as the person this page is for; if so, the page
 // goes on with that session. For anybody else, or when they may do something else now, it starts over.
 export async function sameAgain() {
-  const s = await fetch('/api/session', { headers: BASE_HEADERS, credentials: 'same-origin', cache: 'no-store' });
+  const s = await fetch('/api/session', { headers: baseHeaders(), credentials: 'same-origin', cache: 'no-store' });
   if (s.status === 401) return false;
   if (!s.ok) throw httpError(s.status);
   const now = await s.json();
   if (now.user.account !== session.user.account || now.user.role !== session.user.role) { leavePage(); return new Promise(() => {}); }
   Object.assign(session, now, { at: Date.now() });
-  used();
+  sessions.used = Date.now() - (now.idle - now.idle_left) * 1000;   // maybe in another tab
+  if (attended()) used();
   return true;
+}
+
+// Whether this browser is logged in, without that counting as use of the session. Throws when the server doesn't say.
+export async function stillIn() {
+  const r = await fetch('/api/session/check', { headers: BASE_HEADERS, credentials: 'same-origin', cache: 'no-store' });
+  if (!r.ok && r.status !== 401) throw httpError(r.status);
+  return r.ok;
 }
 
 async function callJSON(method, path, opts) {
@@ -123,13 +178,15 @@ export let session = null;
 export const config = await (await fetch('/api/config', { headers: BASE_HEADERS, credentials: 'same-origin' })).json();
 
 // `everywhere`: on all devices. When the server deleted its copy of the token, the login page says
-// that the token itself still works on the host.
-export async function logoutNow(everywhere = false) {
+// that the token itself still works on the host. `forget` deletes what this browser keeps, once it is
+// done. Throws, with words for a person, when they are still logged in.
+export async function logoutNow(everywhere = false, forget = null) {
   try {
     const r = await callJSON('POST', LOGOUT, { json: { everywhere } });
     if (r.at_host) sessionStorage.setItem('docs-editor:token-deleted', 'host');
     else if (r.token_deleted) sessionStorage.setItem('docs-editor:token-deleted', '1');
-  } catch { /* gone already */ }
+  } catch (e) { stillHere(e); }
+  if (forget) await forget();
   sessions.tell('out');
   location.replace('/');
 }
@@ -137,6 +194,10 @@ export async function logoutNow(everywhere = false) {
 // To the login page and back to this address: what somebody may do is looked up when they log in, and
 // registering is done there.
 export async function startOver() {
-  try { await callJSON('POST', LOGOUT, { json: { everywhere: false } }); } catch { /* gone already */ }
+  try { await callJSON('POST', LOGOUT, { json: { everywhere: false } }); } catch (e) { stillHere(e); }
   leavePage();
+}
+function stillHere(e) {
+  if (e.status === 401) return;   // gone already
+  throw new Error(`You are still logged in: ${e.status ? `the server answered “${e.message}”` : 'the server can’t be reached'}. Try again in a moment.`);
 }

@@ -19,9 +19,27 @@ Edit `docs-editor.toml` there. At least `public_hosts` has to be the name people
 public_hosts = ["docs.example.com"]
 ```
 
-It starts with a repository the server keeps itself. For one on GitHub, GitLab, Gitea or Azure DevOps, set `kind` and `url` under `[upstream]`: see [Git hosts and tokens](../git/hosts.md). Leave the paths as they are: they are the ones inside the container.
+It starts with a repository the server keeps itself. For one on GitHub, GitLab, Gitea or Azure DevOps, set `kind` and `url` under `[upstream]`: [Connect your git host](../operations/connect-your-git-host.md) has the steps. Leave the paths as they are: they are the ones inside the container.
 
-## 2. A certificate
+## 2. The server key
+
+It protects the logins and tokens the server keeps. Left to itself, the server makes one inside `/data`, where a copy of that volume takes it along. So make it yourself, beside `docs-editor.toml`:
+
+```sh
+(umask 077; openssl rand -hex 32 > server.key)
+sudo chown 10001 server.key && sudo chmod 400 server.key
+```
+
+Take the `#` off `key_file` in `docs-editor.toml`, and hand the file to the container. Changes like this one belong in `compose.override.yaml`, beside `compose.yaml`, so that an update never touches them:
+
+```yaml
+services:
+  docs-editor:
+    volumes:
+      - ./server.key:/config/server.key:ro
+```
+
+## 3. A certificate
 
 The container serves HTTPS itself. Put the certificate for that name, and its key, in `certs/`, readable by the container's user:
 
@@ -34,7 +52,7 @@ A renewed pair, copied there the same way, is picked up within a minute.
 
 **Behind a reverse proxy** that serves HTTPS, leave the certificate out instead: remove `tls_cert` and `tls_key`, set `proxy = true` and `trusted_proxies` to the network the proxy reaches the container from, and publish the port to the proxy only. The guide has [ready files for this](../operations/setting-up.md#docker-with-caddy-which-gets-the-certificate-itself), with Caddy or with a proxy on the machine itself.
 
-## 3. Start it
+## 4. Start it
 
 ```sh
 docker compose up -d --build
@@ -44,7 +62,7 @@ docker compose logs -f
 
 It is now at `https://docs.example.com`, on port 443. To use another port, change `443:8443` in `compose.yaml` and list the name with that port in `public_hosts`.
 
-## 4. Let people in
+## 5. Let people in
 
 With a server-hosted repository, make an invite code for each person:
 
@@ -73,7 +91,7 @@ The other [admin commands](../reference/admin-commands.md) work the same way.
   docker compose up -d
   ```
 
-  Do this regularly, also when the editor itself hasn't changed: a running container gets no security updates for Python, git or the system. `--pull` fetches the newest base image, and `--no-cache` installs git anew; without them Docker may use the old ones it has.
+  [Updating](../operations/day-to-day.md#updating) says what to look at first, and how to go back. Do this regularly, also when the editor itself hasn't changed: a running container gets no security updates for Python, git or the system. `--pull` fetches the newest base image, and `--no-cache` installs git anew; without them Docker may use the old ones it has.
 - **Memory.** `compose.yaml` allows the container 2 GB (`mem_limit`), so that it can never take all of the machine's. One process needed about 0.3 GB with 1000 people in normal use, and git some more. If `docker stats` shows it close to the limit, raise it.
 - **Logs.** `docker compose logs`. Docker keeps the last 500 MB of them (`logging` in `compose.yaml`).
 - **Hardening.** `compose.yaml` runs it with a read-only file system, without capabilities and without a way to gain privileges, and with a limit on memory, processes and open files.

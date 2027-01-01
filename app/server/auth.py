@@ -141,10 +141,10 @@ class Auth:
             raise AuthError(f"this server only takes tokens that expire within {days} days, and this one {has}: make a new one", 403)
 
     @staticmethod
-    def _same(account: str | None, expected: str | None) -> None:
+    def _same(account: str | None, expected: str | None, login: str = "") -> None:
         """Logging in again in an open page is for the person whose page it is."""
         if expected is not None and account is not None and account != expected:
-            raise AuthError("that is someone else's login; to change accounts, log out first", 403)
+            raise AuthError("that is someone else's login, and the page is for the account it was opened with", 403, {"other": login} if login else None)
 
     def login_is_old(self, session) -> bool:
         """Whether publishing needs a new login first (server.publish_login_hours)."""
@@ -174,6 +174,13 @@ class Auth:
         except HostError as e:
             raise AuthError(str(e), 502) from None
         try:
+            return self._enter_with(grant, expected)
+        except AuthError:  # nobody here uses it, so it shouldn't go on working there
+            self._take_back(grant)
+            raise
+
+    def _enter_with(self, grant: Grant, expected: str | None) -> Started | dict:
+        try:
             check = self.adapter.check(grant.access)
         except BadToken:
             raise AuthError(f"{self.provider.label} let you in, but the repository's host doesn't accept the login; the administrator has to look at the app's permissions", 403) from None
@@ -193,7 +200,7 @@ class Auth:
         token = login.access if isinstance(login, Grant) else login
         ident = check.identity
         account = util.account_key(ident.host, ident.id)
-        self._same(account, expected)
+        self._same(account, expected, ident.login)
         if check.role == "editor":
             self._refresh(token, self._git_user(check))
             user = self._find(ident.host, ident.id)
@@ -225,9 +232,11 @@ class Auth:
         try:
             self.mirror.change_users(add_user(user), f"Register {ident.login} in the docs editor", (name, email), token, self._git_user(check), self.adapter)
         except ReviewPending as e:
+            self._take_back(login)
             where = f" ({e.url})" if e.url else ""
             raise AuthError(f"The main branch is protected, so a pull request that adds you was opened{where}. Log in again once it is merged.", 409) from None
         except ProtectedBranch:
+            self._take_back(login)
             raise AuthError("the main branch is protected, so registration cannot be committed yet; ask a maintainer to add you to .docs-editor/users.json", 409) from None
         except (UsersError, GitError, OSError) as e:
             with self._lock:
@@ -262,7 +271,7 @@ class Auth:
     def _prune_pending(self):
         t = util.now()
         for k in [k for k, v in self._pending.items() if v[0] < t]:
-            del self._pending[k]
+            self._take_back(self._pending.pop(k)[1])
 
     def git_user(self, session) -> str:
         """The user name git sends with the session's token (some hosts want the login)."""
@@ -666,9 +675,14 @@ class Auth:
         self.on_drop(session.account)
 
     def _tell_host(self, session, everywhere: bool) -> None:
-        """Have the host forget the login, without waiting for it: what is stored here is deleted anyway."""
+        """Have the host forget the login of a session that ends: what is stored here is deleted anyway."""
         grant = self._grant(session.id, xor(session.s, session.p))
-        if not grant:
+        if grant:
+            self._take_back(grant, everywhere)
+
+    def _take_back(self, grant: str | Grant, everywhere: bool = False) -> None:
+        """Have the host forget a login, without waiting for it. A pasted token (str) is its owner's business."""
+        if not isinstance(grant, Grant) or not self.provider:
             return
 
         def tell():

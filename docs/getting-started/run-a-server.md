@@ -11,7 +11,7 @@ One server with 4 cores handles about 1000 people with the editor open, up to ab
 
 To run it in a container instead, see [Run it with Docker](run-with-docker.md).
 
-## 1. A user and a folder
+## 1. A user, a folder and a key
 
 Run the server as its own, unprivileged OS user. It refuses to start as root.
 
@@ -20,7 +20,11 @@ sudo useradd --system --create-home --home-dir /srv/docs-editor docs-editor
 sudo chmod 755 /srv/docs-editor
 sudo -u docs-editor git clone https://github.com/<you>/md-editor.git /srv/docs-editor/app-src
 sudo install -d -o docs-editor -g docs-editor -m 700 /srv/docs-editor/data /srv/docs-editor/certs
+sudo install -d -m 755 /etc/docs-editor
+openssl rand -hex 32 | sudo install -m 400 -o docs-editor /dev/stdin /etc/docs-editor/server.key
 ```
+
+The last two make [the server key](../security/token-store.md#the-server-key), which protects the logins and tokens the server keeps, outside the data folder.
 
 Everything the server writes goes into its data folder, private to that user: files are `0600` and folders `0700`. A data folder that others can open is closed at start-up, with a warning.
 
@@ -43,7 +47,7 @@ The `upstream` section of the configuration decides where the repository is and 
 | `github`, `gitlab`, `gitea`, `azure` | on that host (`upstream.url`) | their own token for the host | whoever has write access there; read access makes a viewer |
 | `hosted` | a bare repository the server keeps itself | an invite code, then an access key or their own secret | everyone who registered |
 
-See [Git hosts and tokens](../git/hosts.md) for what each host needs.
+[Connect your git host](../operations/connect-your-git-host.md) has the steps for each.
 
 ## 4. The configuration
 
@@ -55,6 +59,7 @@ public_hosts = ["docs.example.com"]
 tls_cert = "/srv/docs-editor/certs/fullchain.pem"
 tls_key = "/srv/docs-editor/certs/privkey.pem"
 data_dir = "/srv/docs-editor/data"
+key_file = "/etc/docs-editor/server.key"
 
 [upstream]
 kind = "github"

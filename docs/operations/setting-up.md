@@ -168,16 +168,24 @@ git --version          # 2.38 or newer
 python3.14 --version
 ```
 
-If your system has Python 3.14, install it from there. Ubuntu 24.04 and Debian 13, for example, come with an older one. Then put 3.14 beside it with [uv](https://docs.astral.sh/uv/); the system's own Python stays as it is:
+If your system has Python 3.14, install it from there. Ubuntu 24.04 and Debian 13, for example, come with an older one. Then put 3.14 beside it with [uv](https://docs.astral.sh/uv/getting-started/installation/); the system's own Python stays as it is. Install uv for yourself first (its site has other ways too, such as `pipx install uv`), and open a new terminal:
 
 ```sh
-sudo env UV_PYTHON_INSTALL_DIR=/opt/python uv python install --no-bin 3.14
+curl -LsSf https://astral.sh/uv/install.sh -o uv-install.sh
+less uv-install.sh          # have a look at what it does
+sh uv-install.sh
+```
+
+Then let it put Python where the server can read it. `$(command -v uv)` is there because `sudo` doesn't look in your own folders:
+
+```sh
+sudo env UV_PYTHON_INSTALL_DIR=/opt/python "$(command -v uv)" python install --no-bin 3.14
 sudo ln -s /opt/python/cpython-3.14-linux-x86_64-gnu/bin/python3.14 /usr/local/bin/python3.14
 ```
 
 (On ARM machines the folder has `aarch64` in its name: see `ls /opt/python`.)
 
-### 2. A user and its folders
+### 2. A user, its folders and the server key
 
 ```sh
 sudo useradd --system --create-home --home-dir /srv/docs-editor docs-editor
@@ -185,6 +193,15 @@ sudo chmod 755 /srv/docs-editor
 sudo -u docs-editor git clone https://github.com/<you>/md-editor.git /srv/docs-editor/app-src
 sudo install -d -o docs-editor -g docs-editor -m 700 /srv/docs-editor/data /srv/docs-editor/certs /srv/docs-editor/backups
 ```
+
+The server key protects the logins and tokens the server keeps. Left to itself, the server makes one inside the data folder, where a copy of that folder takes it along. So make it yourself, in a place of its own:
+
+```sh
+sudo install -d -m 755 /etc/docs-editor
+openssl rand -hex 32 | sudo install -m 400 -o docs-editor /dev/stdin /etc/docs-editor/server.key
+```
+
+It needs no backup: with a new one, everybody just logs in again. More: [The server key](../security/token-store.md#the-server-key).
 
 ### 3. The configuration
 
@@ -198,6 +215,7 @@ public_hosts = ["docs.example.com"]
 tls_cert = "certs/fullchain.pem"
 tls_key = "certs/privkey.pem"
 data_dir = "data"
+key_file = "/etc/docs-editor/server.key"
 
 [upstream]
 kind = "github"        # or gitlab, gitea (also Forgejo), azure
@@ -239,20 +257,40 @@ The server listens on port 8443. For the usual port 443, choose one:
 - a reverse proxy in front;
 - `port = 443` in the configuration, and the two `CAP_NET_BIND_SERVICE` lines in the unit switched on. The server still isn't root.
 
-Open that one port in the firewall and nothing else, then ask from another machine:
+### 6. Close everything else
+
+Open port 443 in the firewall, the one you administer the machine through, and nothing else. On Ubuntu and Debian:
 
 ```sh
-curl https://docs.example.com/healthz      # {"ok": true}
+sudo ufw allow OpenSSH        # first, or you lock yourself out
+sudo ufw allow 443/tcp
+sudo ufw allow 80/tcp         # only for a proxy that redirects, or for Let's Encrypt
+sudo ufw enable
+sudo ufw status
 ```
 
-### 6. The repository
+On Fedora, RHEL and their relatives:
 
-**On a git host:**
+```sh
+sudo firewall-cmd --permanent --add-service=https
+sudo firewall-cmd --reload
+sudo firewall-cmd --list-all
+```
 
-- The repository must exist, with at least one commit on `main`.
-- Publishing uses a pull request that is **squash-merged**, so squash merging must be allowed in the repository's settings.
-- Protecting `main` is fine. If it needs reviews, people tick **Leave the pull request open for review** when they publish, and it is merged on the host. An editor's first login adds them to `.docs-editor/users.json` on `main`; that then needs a merged pull request as well.
-- Give people write access to edit, or read access to read.
+Then ask from **another** machine. The first has to answer, the second must not:
+
+```sh
+curl https://docs.example.com/healthz                         # {"ok": true}
+curl -k --max-time 5 https://docs.example.com:8443/healthz    # a timeout, or "connection refused"
+```
+
+[The machine itself](../security/operating-safely.md#the-machine-itself) needs a few more things: updates by themselves, an encrypted disk, and a safe way in for you.
+
+### 7. The repository
+
+**On a git host:** follow [Connect your git host](connect-your-git-host.md). It has the steps for GitHub, GitLab, Gitea, Forgejo and Azure DevOps: the repository's settings, its address, the test of the way there, and how people log in.
+
+Protecting `main` is fine. If it needs reviews, people tick **Leave the pull request open for review** when they publish, and it is merged on the host. An editor's first login adds them to `.docs-editor/users.json` on `main`; that then needs a merged pull request as well.
 
 **Kept by the server:** it starts empty. To bring pages along, do it **before the first start**, or with the server stopped and an empty `data/repos`. On your own computer:
 
@@ -267,7 +305,7 @@ cd /srv/docs-editor
 sudo -u docs-editor sh -c 'umask 077; mkdir -p data/repos; git clone --bare --branch main docs.bundle data/repos/docs.git'
 ```
 
-### 7. Let people in, and finish
+### 8. Let people in, and finish
 
 - **On a git host**, send people the address, and [the rights their token needs](../git/hosts.md#tokens-each-host-needs). Or spare them the tokens: let them [log in at the host](login-at-the-host.md), with the company's single sign-on.
 - **Kept by the server**, make an invite code for each person. It works once, for 72 hours:
@@ -283,7 +321,7 @@ Log in yourself, change a page and publish it. Then [set up backups, logs and al
 
 ## Docker
 
-[Run it with Docker](../getting-started/run-with-docker.md) has the steps: edit `docs-editor.toml`, put the certificate in `certs/`, make the `backups` folder, and run `docker compose up -d --build` in `deploy/docker`. What to know besides:
+[Run it with Docker](../getting-started/run-with-docker.md) has the steps: edit `docs-editor.toml`, make the server key, put the certificate in `certs/`, make the `backups` folder, and run `docker compose up -d --build` in `deploy/docker`. What to know besides:
 
 - **Your own changes** to the Compose file belong in `compose.override.yaml` beside it. Docker reads it by itself, and `git pull` never touches it.
 - **Ports go around the firewall.** A port that Docker publishes is reachable from outside even when `ufw` blocks it. To keep it on the machine, publish it as `127.0.0.1:8443:8443`.
@@ -356,7 +394,40 @@ The configuration is the same as with Caddy above: the container sees the machin
 
 ## Kubernetes
 
-It is one pod with one volume. This manifest runs it behind your ingress, which serves HTTPS:
+It is one pod with one volume, behind your ingress, which serves HTTPS. Nobody has run this manifest yet, so try it before you count on it.
+
+### 1. An image
+
+There is no published one. Build it from the `Dockerfile` in the source, and push it to your own registry:
+
+```sh
+docker build -t registry.example.com/docs-editor:2026-12-25 .
+docker push registry.example.com/docs-editor:2026-12-25
+```
+
+### 2. The server key
+
+In a Secret, so that it isn't in the volume with the data:
+
+```sh
+openssl rand -hex 32 > server.key
+kubectl create secret generic docs-editor-key --from-file=server.key
+rm server.key
+```
+
+### 3. Which network the ingress is in
+
+The server believes what its proxy says about who is asking, so name that network as narrowly as you can:
+
+```sh
+kubectl get pods -n ingress-nginx -o wide       # the IP column: 10.42.1.17, for example
+```
+
+Pods get new addresses, so take the network they come from (often a `/16`, here `10.42.0.0/16`). Every other pod is in it too, which is why the manifest has a network policy that lets only the ingress in.
+
+### 4. The manifest
+
+Put in your own host name, image, repository, network and, if yours isn't `ingress-nginx`, the namespace and class of your ingress. Then `kubectl apply -f docs-editor.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -368,8 +439,9 @@ data:
     [server]
     public_hosts = ["docs.example.com"]
     proxy = true
-    trusted_proxies = ["10.0.0.0/8"]   # the network your ingress pods are in
-    data_dir = "/data/editor"          # a folder in the volume, not the volume itself
+    trusted_proxies = ["10.42.0.0/16"]   # the network your ingress pods are in: step 3
+    data_dir = "/data/editor"            # a folder in the volume, not the volume itself
+    key_file = "/keys/server.key"
     [upstream]
     kind = "github"
     url = "https://github.com/acme/handbook.git"
@@ -428,12 +500,15 @@ spec:
           volumeMounts:
             - {name: data, mountPath: /data}
             - {name: config, mountPath: /config, readOnly: true}
+            - {name: key, mountPath: /keys, readOnly: true}
             - {name: tmp, mountPath: /tmp}
       volumes:
         - name: data
           persistentVolumeClaim: {claimName: docs-editor}
         - name: config
           configMap: {name: docs-editor}
+        - name: key
+          secret: {secretName: docs-editor-key, defaultMode: 0440}
         - name: tmp
           emptyDir: {}
 ---
@@ -446,13 +521,65 @@ spec:
   ports:
     - port: 80
       targetPort: 8443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy           # only the ingress reaches the pod
+metadata:
+  name: docs-editor
+spec:
+  podSelector:
+    matchLabels: {app: docs-editor}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: ingress-nginx}
+      ports:
+        - port: 8443
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: docs-editor
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: 25m
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [docs.example.com]
+      secretName: docs-example-com-tls     # the certificate, from cert-manager or made by hand
+  rules:
+    - host: docs.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: docs-editor
+                port: {number: 80}
 ```
 
-- **The image:** there is no published one. Build it from the `Dockerfile` in the source and push it to your own registry.
+### 5. Look whether it is right
+
+```sh
+kubectl rollout status deploy/docs-editor
+kubectl logs deploy/docs-editor
+curl https://docs.example.com/healthz                       # {"ok": true}
+kubectl run probe --rm -it --restart=Never --image=busybox -- wget -T 5 -qO- http://docs-editor/healthz
+```
+
+The last one asks from another pod, and **must time out**. If it answers, your cluster doesn't apply network policies: not every network plugin does. Then any pod could pretend to be the proxy, so get that right before people use it.
+
+### What to know besides
+
+- The log says at each start that others can read the server key's file: that is group 10001, the pod's own.
 - **The volume:** block storage (`ReadWriteOnce`), not NFS.
 - **`trusted_proxies`** has to cover the ingress pods' addresses. If it doesn't, everyone gets "this server is reached through its proxy".
-- **The ingress** needs what [any proxy](https-and-networks.md#any-other-proxy) needs. With ingress-nginx, these annotations: `nginx.ingress.kubernetes.io/proxy-body-size: 25m`, `proxy-read-timeout: "3600"` and `proxy-buffering: "off"` (with the same beginning).
-- **A network policy** that lets only the ingress reach the pod is a good second lock.
+- **Another ingress** than ingress-nginx needs what [any proxy](https-and-networks.md#any-other-proxy) needs.
+- **From the ingress to the pod**, logins go in plain HTTP. Where that isn't good enough, [encrypt that part too](https-and-networks.md#when-the-proxy-is-on-another-machine).
 - **Admin commands:** `kubectl exec deploy/docs-editor -- python -m app admin -c /config/docs-editor.toml invite`
 - **Logging in at the git host:** [its secret's file](login-at-the-host.md#the-secrets-file) comes from a Kubernetes Secret.
 - **A changed configuration** needs a new start: `kubectl rollout restart deploy/docs-editor`.
@@ -469,12 +596,82 @@ The server needs the internet only to reach a git host. In a closed network, use
 
 ## Several repositories
 
-One server serves one repository. For another one, run a second server beside it with its own data folder, configuration, port (`port = 8444`), backups and **host name**. Don't tell them apart by port only: browsers share cookies between the ports of a name, so logging in to one would log you out of the other.
+One server serves one repository on one git host. For another one, on the same host or a different one, run a second server beside it: one for the handbook on GitHub, say, and one for the manuals on your own GitLab. People log in to each by itself, with their account on that host.
 
-- **Linux:** a second user and home folder (`/srv/handbook-editor`) and a copy of the unit file with the new paths. That also keeps the two apart if something goes wrong in one of them.
-- **Docker:** a second copy of `deploy/docker`, with `docker compose -p handbook …` in every command.
+Each has its own:
 
-A reverse proxy in front lets them share port 443, with one block for each name.
+| | First | Second |
+|---|---|---|
+| Host name | `docs.example.com` | `manuals.example.com` |
+| Port behind the proxy | 8443 | 8444 |
+| User and home folder (Linux) | `docs-editor`, `/srv/docs-editor` | `manuals-editor`, `/srv/manuals-editor` |
+| Folder (Docker) | `deploy/docker` | `deploy/manuals` |
+| Server key, data folder, backups | its own | its own |
+| [Registration for the login button](login-at-the-host.md) | its own | its own |
+
+**The host names must differ**, not only the ports: browsers share cookies between the ports of a name, so logging in to one would log you out of the other.
+
+### On Linux
+
+Both behind [a reverse proxy](https-and-networks.md#behind-a-reverse-proxy), which lets them share port 443. With the first one running, for the second:
+
+1. A user of its own, so that trouble in one doesn't reach the other. The steps are those of [the recipe](#2-a-user-its-folders-and-the-server-key), with the other name:
+
+   ```sh
+   sudo useradd --system --create-home --home-dir /srv/manuals-editor manuals-editor
+   sudo chmod 755 /srv/manuals-editor
+   sudo -u manuals-editor git clone https://github.com/<you>/md-editor.git /srv/manuals-editor/app-src
+   sudo install -d -o manuals-editor -g manuals-editor -m 700 /srv/manuals-editor/data /srv/manuals-editor/backups
+   sudo install -d -m 755 /etc/manuals-editor
+   openssl rand -hex 32 | sudo install -m 400 -o manuals-editor /dev/stdin /etc/manuals-editor/server.key
+   ```
+
+2. Its configuration, in `/srv/manuals-editor/docs-editor.toml`:
+
+   ```toml
+   [server]
+   bind = "127.0.0.1"
+   port = 8444
+   public_hosts = ["manuals.example.com"]
+   proxy = true
+   trusted_proxies = ["127.0.0.1"]
+   data_dir = "data"
+   key_file = "/etc/manuals-editor/server.key"
+
+   [upstream]
+   kind = "gitlab"
+   url = "https://gitlab.example.com/acme/manuals.git"
+   ```
+
+3. Its unit, made from the shipped one:
+
+   ```sh
+   sed -e 's#/srv/docs-editor#/srv/manuals-editor#g' -e 's/^User=.*/User=manuals-editor/' -e 's/^Description=.*/Description=Docs editor for the manuals/' \
+     /srv/manuals-editor/app-src/deploy/systemd/docs-editor.service | sudo tee /etc/systemd/system/manuals-editor.service
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now manuals-editor
+   ```
+
+4. In the proxy, a second block for `manuals.example.com` that passes on to `http://127.0.0.1:8444`, with a certificate for that name.
+5. [Connect its git host](connect-your-git-host.md), and give it [its own lines](../security/backups-and-alerts.md#3-every-night) for the backup and the check.
+
+### With Docker
+
+```sh
+cd md-editor/deploy
+mkdir manuals && cp docker/compose.yaml docker/docs-editor.toml manuals/ && cd manuals
+```
+
+Edit `docs-editor.toml` there, make a [new server key](../getting-started/run-with-docker.md#2-the-server-key) and a `backups` folder, and give it another port in its `compose.override.yaml`, where the name keeps the two apart:
+
+```yaml
+name: manuals
+services:
+  docs-editor:
+    ports: !override ["127.0.0.1:8444:8443"]
+```
+
+Then `docker compose up -d --build` in that folder. Every other command works there too, for that server only. For the proxy's settings, see [Behind a proxy that runs on the machine itself](#behind-a-proxy-that-runs-on-the-machine-itself), with another subnet than the first.
 
 ## Only for reading
 

@@ -25,6 +25,13 @@ const LOGOS = {
 export const hostName = (cfg) => (HOSTS[cfg.kind] || {}).name || (cfg.upstream || '').split('/')[0] || 'the host';
 export const hostLogo = (cfg) => logo((HOSTS[cfg.kind] || {}).logo);
 
+// The repository as people know it, without what addresses need ("%20", Azure's "/_git/"); `repoPath`: without the host.
+export function repository(cfg) {
+  const where = (cfg.upstream || '').replace('/_git/', '/');
+  try { return decodeURIComponent(where); } catch { return where; }
+}
+export const repoPath = (cfg) => repository(cfg).split('/').slice(1).join('/');
+
 // Logging in at the host: who asks there, and the button that leads to it. Microsoft wants these words
 // beside its logo.
 const at = (cfg) => (HOSTS[cfg.kind] || {}).login || { name: hostName(cfg), logo: (HOSTS[cfg.kind] || {}).logo };
@@ -35,11 +42,11 @@ export const loginLabel = (cfg) => (cfg.kind === 'azure' ? 'Sign in with Microso
 // Somebody without the access they need has to ask whoever manages the repository: the words for it.
 // `what`: 'read', or 'edit' for somebody who can read already.
 export function askForAccess(cfg, login, what) {
-  const host = hostName(cfg), repo = cfg.upstream || '';
-  return `Hello,\n\nCould you give me access to ${repo.split('/').slice(1).join('/')}? My ${host} account is ${login}.\n\n`
+  const host = hostName(cfg);
+  return `Hello,\n\nCould you give me access to ${repoPath(cfg)}? My ${host} account is ${login}.\n\n`
     + (what === 'edit' ? 'I can read the docs already; to edit them I need write access to the repository.'
       : 'Read access is enough to read the docs. To edit them as well, I need write access.')
-    + `\n\nRepository: https://${repo}\nDocs: ${location.origin}/\n\nThank you!`;
+    + `\n\nRepository: https://${cfg.upstream}\nDocs: ${location.origin}/\n\nThank you!`;
 }
 // Whether it is on the clipboard now.
 export async function copyText(text) {

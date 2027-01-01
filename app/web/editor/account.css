@@ -24,6 +24,7 @@
 .lg-foot{margin:14px 0 0;text-align:center;font-size:13px}
 .lg-link{color:var(--accent-text);text-decoration:underline;text-underline-offset:2px}
 /* The session is over: whoever passes by doesn't read along until somebody is logged in again. */
+.lg-must:focus{outline:none}
 .lg-must::backdrop{background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
 .lg-must .btn:not(.lg-link){width:100%;height:42px;margin-top:14px;justify-content:center;font-size:14px}
 @media print{.lg-must{display:none}body:has(.lg-must)>*{display:none!important}}
@@ -32,7 +33,7 @@
 .acc-btn{display:inline-grid;place-items:center;flex:none;width:36px;height:36px;border-radius:50%}
 .acc-btn[hidden],.acc-side{display:none}
 /* No room for it beside the editor's buttons: it stands above the list of pages then. */
-@media (max-width:380px){.topbar .acc-btn{display:none}.acc-side:not([hidden]){display:inline-grid;margin-right:2px}.acc-side:not([hidden]) + .brand .logo{display:none}}
+@media (max-width:380px){.topbar .acc-btn{display:none}.acc-side:not([hidden]){display:inline-grid;margin-right:2px}.acc-side:not([hidden]) + .brand :is(.logo,.site-own){display:none}}
 .acc-btn:hover .acc-a,.acc-btn[aria-expanded="true"] .acc-a{box-shadow:0 0 0 3px var(--accent-soft)}
 .acc-a{display:inline-grid;place-items:center;flex:none;width:28px;height:28px;border-radius:50%;font-size:11.5px;font-weight:700;line-height:1;color:#fff;background:hsl(var(--hue,240) 50% 42%)}
 .acc-a.big{width:40px;height:40px;font-size:15px}
@@ -71,3 +72,5 @@
 .acc-x:hover{background:var(--hover)}
 @media (prefers-reduced-motion:reduce){.acc-menu,.acc-soon{animation:none}}
 @media print{.acc-menu,.acc-soon{display:none!important}}
+.brand .site-own{max-height:24px}
+.brand .site-own[hidden]{display:none}

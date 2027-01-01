@@ -100,15 +100,54 @@ With `--quiet` it says something only when it goes wrong, and cron mails what a 
 
 ## 4. A copy somewhere else
 
-Backups on the same machine don't help when the machine is lost, stolen or broken into. Let **another machine fetch them**, so that someone who takes over the server can't delete the copies as well:
+Backups on the same machine don't help when the machine is lost, stolen or broken into. Let **another machine fetch them**, so that someone who takes over the server can't delete the copies as well. Only the folder's owner can read it, so the other machine gets a key that lets it read this one folder as that owner, and do nothing else.
+
+**On the other machine**, as the user that will fetch them, make a key for this and nothing else:
 
 ```sh
-rsync -a backup@docs.example.com:/srv/docs-editor/backups/ /backups/docs-editor/
+ssh-keygen -t ed25519 -N "" -C docs-backup -f ~/.ssh/docs-backup
+cat ~/.ssh/docs-backup.pub
 ```
 
-The account it logs in with needs to read that folder and nothing else. If the copies go to a storage service, encrypt them first: `restic` and `borg` do that by themselves.
+**On the server, systemd**: put that line in place of `ssh-ed25519 AAAA… docs-backup`. `rrsync` comes with `rsync`, and hands out the folder read-only. The files belong to root, so that the server itself can't change who may come in:
 
-Keep a copy of the configuration file there too.
+```sh
+sudo apt install rsync
+sudo install -d -m 755 /srv/docs-editor/.ssh
+echo 'restrict,command="/usr/bin/rrsync -ro /srv/docs-editor/backups" ssh-ed25519 AAAA… docs-backup' \
+  | sudo tee /srv/docs-editor/.ssh/authorized_keys
+```
+
+**On the server, Docker**: the files belong to user 10001, so make an account with that number. The line then names the folder of your Compose file:
+
+```sh
+sudo apt install rsync
+sudo useradd --system --uid 10001 --create-home --home-dir /srv/docs-backup docs-backup
+sudo chmod 755 /srv/docs-backup
+sudo install -d -m 755 /srv/docs-backup/.ssh
+echo 'restrict,command="/usr/bin/rrsync -ro /srv/md-editor/deploy/docker/backups" ssh-ed25519 AAAA… docs-backup' \
+  | sudo tee /srv/docs-backup/.ssh/authorized_keys
+```
+
+**On the other machine again**, fetch them (with Docker, as `docs-backup@…`), and see that the key opens nothing else:
+
+```sh
+mkdir -p -m 700 ~/docs-editor-backups
+rsync -a --ignore-existing -e "ssh -i ~/.ssh/docs-backup" docs-editor@docs.example.com: ~/docs-editor-backups/
+ls -l ~/docs-editor-backups
+ssh -i ~/.ssh/docs-backup docs-editor@docs.example.com ls /      # has to be refused
+```
+
+`--ignore-existing` never touches a copy you have, so somebody on the server can't spoil the older ones. Put the `rsync` line into that user's crontab, some time after the nightly backup, with a second one that clears up:
+
+```text
+30 4 * * * rsync -a --ignore-existing -e "ssh -i ~/.ssh/docs-backup" docs-editor@docs.example.com: ~/docs-editor-backups/
+50 4 * * * find ~/docs-editor-backups -name 'docs-editor-*.tar.gz' -mtime +90 -delete
+```
+
+The copies hold names, email addresses and unpublished pages: the other machine's disk should be encrypted. If they go to a storage service, encrypt them first; `restic` and `borg` do that by themselves.
+
+Keep a copy of the configuration file there too, but not of the server key or the client secret.
 
 ## 5. Logs that can't fill the disk
 

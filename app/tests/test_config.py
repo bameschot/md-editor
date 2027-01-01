@@ -4,6 +4,7 @@ operator relies on: /healthz, stopping on SIGTERM, idle keep-alive connections a
 counted apart, and the shared mirror's refresh not holding up readers."""
 
 import contextlib
+import glob
 import io
 import json
 import logging
@@ -14,6 +15,8 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
+import textwrap
 import threading
 import time
 import tomllib
@@ -180,6 +183,32 @@ class ConfigFileTest(unittest.TestCase):
         self.assertEqual(api("azure", "https://dev.azure.com/o/p/_git/docs"), "https://dev.azure.com")
         cfg = config.load(self.conf(upstream='kind = "github"\nurl = "https://github.acme.internal/d/s.git"\napi = "https://api.acme.internal/v3"'))
         self.assertEqual(cfg.api_url, "https://api.acme.internal/v3", "an explicit api is kept")
+
+    def test_an_address_that_can_t_work_is_refused(self):
+        """These passed, and then nobody could log in. Each message says what to write instead."""
+        for kind, url, said in (
+                ("azure", "https://contoso@dev.azure.com/contoso/Docs/_git/handbook", 'leave out "contoso@", as in "https://dev.azure.com/contoso/Docs/_git/handbook"'),
+                ("azure", "https://contoso.visualstudio.com/Docs/_git/handbook", '"https://dev.azure.com/contoso/Docs/_git/handbook"'),
+                ("azure", "https://contoso.visualstudio.com/DefaultCollection/Our%20Docs/_git/handbook", '"https://dev.azure.com/contoso/Our%20Docs/_git/handbook"'),
+                ("azure", "https://contoso.visualstudio.com/_git/Docs", '"https://dev.azure.com/contoso/Docs/_git/Docs"'),
+                ("azure", "https://dev.azure.com/contoso/_git/Docs", '"https://dev.azure.com/contoso/Docs/_git/Docs"'),
+                ("azure", "https://dev.azure.com/contoso/Docs", "looks like"),
+                ("azure", "https://tfs.example.com/DefaultCollection/Docs/_git/handbook", "Azure DevOps Server, on machines of your own (tfs.example.com), isn't supported"),
+                ("github", "git@github.com:acme/handbook.git", 'as in "https://github.com/acme/handbook.git"'),
+                ("gitlab", "ssh://git@gitlab.example.com:2222/acme/handbook.git", 'as in "https://gitlab.example.com/acme/handbook.git"'),
+                ("github", "https://ann:secret@github.com/acme/handbook.git", "without credentials"),
+                ("github", "https://github.com/acme/handbook/tree/main", "looks like"),
+                ("github", "https://github.com/acme", "looks like"),
+                ("github", "https://github.com/acme/handbook?tab=readme", "what follows ? or #"),
+                ("gitlab", "https://gitlab.com/acme/handbook/-/tree/main", "looks like"),
+                ("gitea", "https://example.com/git/acme/handbook.git", 'set upstream.api too, like "https://example.com/git/api/v1"')):
+            with self.subTest(url):
+                self.refused(self.conf(upstream=f'kind = "{kind}"\nurl = "{url}"'), said)
+        for kind, url, api in (("gitlab", "https://gitlab.com/acme/team/handbook.git", ""), ("github", "https://github.com/acme/handbook/", ""),
+                               ("azure", "https://dev.azure.com/contoso/Our%20Docs/_git/handbook", ""),
+                               ("gitea", "https://example.com/git/acme/handbook.git", 'api = "https://example.com/git/api/v1"')):
+            with self.subTest(url):
+                self.assertEqual(config.load(self.conf(upstream=f'kind = "{kind}"\nurl = "{url}"\n{api}')).upstream_url, url)
 
     def test_check_config_command(self):
         out, err = io.StringIO(), io.StringIO()
@@ -588,6 +617,35 @@ class DeployTest(unittest.TestCase):
     def read(self, *path):
         with open(os.path.join(ROOT, *path), encoding="utf-8") as f:
             return f.read()
+
+    def test_every_configuration_in_the_docs_is_taken(self):
+        """With the files it names made up, and what it leaves out as in the recipes."""
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, data in (("cert", b"x"), ("logo.png", b"\x89PNG\r\n\x1a\n")):
+                with open(os.path.join(tmp, name), "wb") as f:
+                    f.write(data)
+            seen = 0
+            for page in sorted(glob.glob(os.path.join(ROOT, "docs", "**", "*.md"), recursive=True)):
+                for block in re.findall(r"^ *```toml\n(.*?)^ *```", self.read(page), re.S | re.M):
+                    d = tomllib.loads(textwrap.dedent(block))
+                    if not any(isinstance(v, dict) for v in d.values()):  # lines to add under [server]
+                        d = {"server": d}
+                    d["server"] = {"public_hosts": ["docs.example.com"], **d.get("server", {})}
+                    if not d["server"].get("proxy"):
+                        d["server"].update(tls_cert="cert", tls_key="cert")
+                    d["upstream"] = d.get("upstream", {})
+                    if d["upstream"].get("kind") != "hosted":
+                        d["upstream"] = {"kind": "github", "url": "https://github.com/acme/docs.git", **d["upstream"]}
+                    for section, key, value in (("login", "client_secret_file", "cert"), ("site", "logo", "logo.png")):
+                        if key in d.get(section, {}):
+                            d[section][key] = value
+                    path = os.path.join(tmp, "docs-editor.toml")
+                    with open(path, "w", encoding="utf-8") as f:
+                        f.write("".join(f"[{s}]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in t.items()) for s, t in d.items()))
+                    with self.subTest(page=os.path.relpath(page, ROOT), block=block[:60]):
+                        config.load(path)
+                    seen += 1
+            self.assertGreater(seen, 15)
 
     def test_the_unit_in_the_guide_is_the_shipped_one(self):
         self.assertIn("```ini\n" + self.read("deploy", "systemd", "docs-editor.service") + "```\n", self.read("docs", "security", "operating-safely.md"))

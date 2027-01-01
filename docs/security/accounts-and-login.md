@@ -26,15 +26,15 @@ When the administrator has [set it up](../operations/login-at-the-host.md), the 
 - It is OAuth 2.0's authorization code flow with PKCE (S256) and a client secret. The code in the address works once, only together with a proof that stays with the browser that started, and only for ten minutes.
 - Each login gets **tokens of its own**, which reach what you and the app may both reach. They end after one to eight hours, and the server renews them while you are logged in, beside your work: when the host can't be reached, you go on writing. Logging in on a second device leaves the first alone.
 - When the host won't renew a login (you were disabled, or the app was revoked), that session ends, and only that one.
-- **Logging out** deletes the tokens here, and tells GitHub and GitLab to forget them. You stay signed in at the host in that browser: on a shared computer, sign out there too.
+- **Logging out** deletes the tokens here, and tells GitHub and GitLab to forget them. You stay signed in at the host in that browser: on a shared computer, sign out there too. They are also told to forget a login that leads to nothing here: one without access, of another person than the page is for, or never registered.
 
 An administrator can allow only this: `methods = ["oauth"]`.
 
 ### Where you come out
 
-After the login you are on the page whose address you opened. Other tabs that wait for a login go on by themselves once you are logged in. Logging out yourself closes your pages in every tab, and leads to the login page.
+After the login you are on the page whose address you opened. Other tabs that wait for a login go on by themselves once you are logged in. Logging out yourself first saves what is open in any tab, asks before it deletes a change the server doesn't have, and then closes your pages in every tab. If the server can't be reached, it says that you are **still logged in**: on a shared computer, don't leave before it worked.
 
-**When your session ends while a page is open**, the page stays. A window over it asks you to log in, and blurs what is behind it. What you typed is kept, in this browser if the server didn't get it yet, and sent as soon as you are back. Only you can go on with that page: the server refuses anybody else's login there. They choose *Log in as someone else*.
+**When your session ends while a page is open**, the page stays. A window over it asks you to log in, and blurs what is behind it. What you typed is kept, in this browser if the server didn't get it yet, and sent as soon as you are back. Only you can go on with that page: the server refuses anybody else's login there. They choose *Log in as someone else*; GitHub and Microsoft then ask which account it is to be. The window also comes up, within a minute, when the login was ended on another device or by an administrator.
 
 **Ten minutes before it ends**, a small message says so, with a button to go on without a break.
 
@@ -97,7 +97,7 @@ On a token host, the host is asked again: for editors at every background fetch 
 
 - A login starts a session with a 256-bit random id, in a cookie that page scripts can't read (`HttpOnly`), that other sites can't send (`SameSite=Strict`) and, over HTTPS, that only this exact host gets (`Secure`, `__Host-` prefix).
 - The disk holds only the SHA-256 of a session id, so a copy of the sessions folder can't be used to log in.
-- A session ends after 24 hours unused or 7 days in total (`session_idle_hours`, `session_max_days`), at logout, when you log in again in the same browser, when the account gets a new token, when the host no longer accepts the token or the access, and when the person is removed.
+- A session ends after 24 hours unused (typing, clicking and scrolling count as use; a page that only stands open doesn't) or 7 days in total (`session_idle_hours`, `session_max_days`), at logout, when you log in again in the same browser, when the account gets a new token, when the host no longer accepts the token or the access, and when the person is removed.
 - **Publishing needs a recent login.** When the last one is more than 72 hours ago (`publish_login_hours`), the editor asks for your token, key or secret first, in the page, or opens the host's login in a window; nothing you typed is lost. That window protects against a stolen cookie, not against somebody who sits at your open browser: Microsoft is asked to check your password or second factor again, but the other hosts may send you straight back while you are signed in there. Lock your screen. So someone who gets hold of a cookie can't change what everyone reads for long. Editing, and the backup of your draft, go on without it.
 - **Your account menu** (your initials, at the top right of every page) says until when you are logged in and lists your devices, each with a button to log it out. The server keeps only a name such as "Firefox on Windows" for a device, not what the browser sent.
 - **Log out on all devices**, in the same menu, ends every session of yours at once. Use it when a laptop is lost. Logging out *one* other device deletes its tokens here. Only GitHub and GitLab can be told about a logout, and only by the device itself or by logging out everywhere.

@@ -93,7 +93,7 @@ format = "text"
 | `data_dir` | `data` | everything the server keeps: secrets, sessions, the mirror, working copies. See [Backups](../security/operating-safely.md#backups). |
 | `key_file` | `secrets/server.key` in `data_dir` | the server key in a file of its own, so that a copy of the data folder is worth nothing: 32 random bytes or 64 hexadecimal digits. The server doesn't make this file; see [The server key](../security/token-store.md#the-server-key). |
 | `quota_mb` | `500` | disk room per editor: their working copy, its own git objects, their trash. `0` turns it off. |
-| `session_idle_hours` | `24` | a session ends after this long unused (1 to 8760) |
+| `session_idle_hours` | `24` | a session ends after this long unused (1 to 8760). A page that only stands open doesn't count as use. |
 | `session_max_days` | `7` | and at the latest this long after login (1 to 3650) |
 | `publish_login_hours` | `72` | publishing asks for a new login, in the page, when the last one is longer ago than this (0 to 8760). `0` turns it off. |
 | `login_limit` | `10` | logins and registrations a minute from one network address, right ones included (1 to 1000). Raise it when many people share one address, such as an office. However high it is, no more than 10 of them may be wrong. |
@@ -108,9 +108,9 @@ format = "text"
 
 | Setting | Default | |
 |---|---|---|
-| `kind` | `hosted` | `github`, `gitlab`, `gitea` (also Forgejo), `azure`, or `hosted` (a bare repository in `data/repos/docs.git`). See [Git hosts and tokens](../git/hosts.md). |
-| `url` | | the repository's https address (token hosts) |
-| `api` | from `url` | the host's API address, where every login's token is sent. Left out, it is on the repository's own host: `api.github.com` for github.com, `https://<host>/api/v3` for GitHub Enterprise Server, `/api/v4` for GitLab, `/api/v1` for Gitea, `dev.azure.com` for Azure DevOps. Set it when your host's API lives elsewhere. It comes from this file only, never from a request. |
+| `kind` | `hosted` | `github`, `gitlab`, `gitea` (also Forgejo), `azure`, or `hosted` (a bare repository in `data/repos/docs.git`). [Connect your git host](../operations/connect-your-git-host.md) has the steps for each. |
+| `url` | | the repository's https address (token hosts), without a name or password in it. One that can't work with this `kind` is refused, with what to write instead. |
+| `api` | from `url` | the host's API address, where every login's token is sent. Left out, it is on the repository's own host: `api.github.com` for github.com, `https://<host>/api/v3` for GitHub Enterprise Server, `/api/v4` for GitLab, `/api/v1` for Gitea, `dev.azure.com` for Azure DevOps. Set it when your host's API lives elsewhere, or when a GitLab or Gitea is under a path, like `https://example.com/git/api/v1`. It comes from this file only, never from a request. |
 | `branch` | `main` | the published branch |
 | `fetch_interval` | `300` | seconds between fetches while someone has the editor open (30 to 86400). Host access is checked again at each; a viewer's at most once per interval, when they read. |
 | `token_max_days` | `0` | take only tokens that expire within this many days (GitHub and GitLab, which say so; 0 to 3650). `0`: any, also one without an expiry date, with a warning. It counts at login: to apply it to everybody now, end the sessions there are (`admin end-sessions`). |
@@ -134,7 +134,7 @@ For [logging in at the git host](../operations/login-at-the-host.md). Without th
 | Setting | Default | |
 |---|---|---|
 | `templates` | `templates` | the repository folder holding page templates; left out of the navigation |
-| `title` | the repository's name | the docs' own name, like `"Acme Handbook"`: on the login page, the site and in exports. At most 60 characters. |
+| `title` | the repository's name | the docs' own name, like `"Acme Handbook"`: on the login page, the site, in the editor and in exports. At most 60 characters. |
 | `text` | the repository | a line below it on the login page, at most 200 characters |
 | `logo` | the editor's | a picture file (PNG, JPEG, WebP, AVIF or GIF, 256 KB at most), shown up to 220 × 64 pixels large on the login page and small on the site. Read at the start. Choose one that can be seen on light and on dark. |
 | `help` | | where people find help with logging in: an https address, or `"mailto:docs@example.com"` |

@@ -2,7 +2,7 @@ import json
 import unittest
 from urllib.parse import parse_qsl, urlsplit
 
-from app.server.hosts import Azure, BadToken, GitHub, Gitea, GitLab, HostError, NeedsReview, NotMergeable, PullRequest, http_get
+from app.server.hosts import Azure, BadToken, GitHub, Gitea, GitLab, HostError, NeedsReview, NotMergeable, PullRequest, http_get, web_root
 
 
 def fake(routes):
@@ -110,20 +110,40 @@ class GiteaTest(unittest.TestCase):
 
 class AzureTest(unittest.TestCase):
     UP = "https://dev.azure.com/org/proj/_git/docs"
-    PROFILE = (200, {}, {"id": "0c9a6a0e-4b2c-4c2a-9a0b-1c2d3e4f5a6b", "displayName": "Di", "emailAddress": "di@example.com"})
+    WHO = (200, {}, {"authenticatedUser": {"id": "0c9a6a0e-4b2c-4c2a-9a0b-1c2d3e4f5a6b", "descriptor": "Microsoft.IdentityModel.Claims.ClaimsIdentity;t\\di@example.com",
+                                           "providerDisplayName": "Di", "properties": {"Account": {"$type": "System.String", "$value": "di@example.com"}}}})
 
     def test_editor_and_viewer(self):
         repo = (200, {}, {"id": "r1", "project": {"id": "p1"}})
-        g = fake({"profiles/me": self.PROFILE, "_apis/git/repositories/docs": repo, "_apis/permissions/": (200, {}, {"value": [True]})})
+        g = fake({"org/_apis/connectionData": self.WHO, "_apis/git/repositories/docs": repo, "_apis/permissions/": (200, {}, {"value": [True]})})
         c = Azure("https://dev.azure.com", self.UP, g).check("tok")
         self.assertEqual((c.identity.id, c.role), ("0c9a6a0e-4b2c-4c2a-9a0b-1c2d3e4f5a6b", "editor"))
+        self.assertEqual((c.identity.name, c.identity.login, c.identity.email), ("Di", "di@example.com", "di@example.com"))
         self.assertTrue(g.calls[0][1]["Authorization"].startswith("Basic "))
-        g = fake({"profiles/me": self.PROFILE, "_apis/git/repositories/docs": repo, "_apis/permissions/": (200, {}, {"value": [False]})})
+        self.assertEqual({urlsplit(u).netloc for u, _ in g.calls}, {"dev.azure.com"}, "the token goes nowhere but to the repository's own host")
+        g = fake({"org/_apis/connectionData": self.WHO, "_apis/git/repositories/docs": repo, "_apis/permissions/": (200, {}, {"value": [False]})})
         self.assertEqual(Azure("https://dev.azure.com", self.UP, g).check("tok").role, "viewer")
 
     def test_sign_in_page_means_bad_token(self):
-        g = fake({"profiles/me": (203, {}, {})})
+        g = fake({"org/_apis/connectionData": (203, {}, {})})
         with self.assertRaises(BadToken):
+            Azure("https://dev.azure.com", self.UP, g).check("tok")
+
+    def test_nobody_is_not_somebody(self):
+        """Where projects are public, Azure DevOps answers people who aren't logged in too."""
+        for who in ({"id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "providerDisplayName": "Anonymous"},
+                    {"id": "0c9a6a0e-4b2c-4c2a-9a0b-1c2d3e4f5a6b", "descriptor": "System:PublicAccess;aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"},
+                    {"id": "0c9a6a0e-4b2c-4c2a-9a0b-1c2d3e4f5a6b", "descriptor": "system:publicaccess;x"}):
+            with self.assertRaises(BadToken):
+                Azure("https://dev.azure.com", self.UP, fake({"_apis/connectionData": (200, {}, {"authenticatedUser": who})})).check("tok")
+        for odd in ({}, {"authenticatedUser": None}, {"authenticatedUser": {"id": "x"}}, {"authenticatedUser": {"id": "-" * 36}},
+                    {"authenticatedUser": {"id": "00000000-0000-0000-0000-000000000000"}}):
+            with self.assertRaises(HostError):
+                Azure("https://dev.azure.com", self.UP, fake({"_apis/connectionData": (200, {}, odd)})).check("tok")
+
+    def test_a_token_that_may_not_ask(self):
+        g = fake({"_apis/connectionData": self.WHO, "_apis/git/repositories/docs": (200, {}, {"id": "r1", "project": {"id": "p1"}}), "_apis/permissions/": (401, {}, {})})
+        with self.assertRaisesRegex(HostError, "this token ask whether you may push"):
             Azure("https://dev.azure.com", self.UP, g).check("tok")
 
     def test_url_shape(self):
@@ -133,8 +153,31 @@ class AzureTest(unittest.TestCase):
     def test_a_project_with_a_space(self):
         """Its address has %20 in it, which was quoted once more: then the host knows no such project."""
         repo = (200, {}, {"id": "r1", "project": {"id": "p1"}})
-        g = fake({"profiles/me": self.PROFILE, "org/Our%20Docs/_apis/git/repositories/the%20docs?": repo, "_apis/permissions/": (200, {}, {"value": [True]})})
+        g = fake({"org/_apis/connectionData": self.WHO, "org/Our%20Docs/_apis/git/repositories/the%20docs?": repo, "_apis/permissions/": (200, {}, {"value": [True]})})
         self.assertEqual(Azure("https://dev.azure.com", "https://dev.azure.com/org/Our%20Docs/_git/the%20docs", g).check("tok").role, "editor")
+
+
+class UnderAPathTest(unittest.TestCase):
+    """A GitLab or a Gitea at https://example.com/git: its API's address tells."""
+
+    def test_gitlab(self):
+        g = fake({"/gitlab/api/v4/user": (200, {}, {"id": 7, "username": "ann"}), "projects/acme%2Fteam%2Fdocs": (200, {}, {"permissions": {"project_access": {"access_level": 30}}})})
+        a = GitLab("https://example.com/gitlab/api/v4", "https://example.com/gitlab/acme/team/docs.git", g)
+        self.assertEqual(a.check("tok").role, "editor")
+        self.assertTrue(a.token_page(0).startswith("https://example.com/gitlab/-/user_settings/"))
+
+    def test_gitea(self):
+        g = fake({"/git/api/v1/user": (200, {}, {"id": 7, "login": "ann"}), "/git/api/v1/repos/acme/docs": (200, {}, {"permissions": {"push": True}})})
+        a = Gitea("https://example.com/git/api/v1", "https://example.com/git/acme/docs.git", g)
+        self.assertEqual(a.check("tok").role, "editor")
+        self.assertEqual(a.token_page(0), "https://example.com/git/user/settings/applications")
+
+    def test_where_it_begins(self):
+        for api, up, root in (("https://gitlab.com/api/v4", "https://gitlab.com/a/b/c.git", "https://gitlab.com"),
+                              ("https://api.example.com/x/api/v4", "https://example.com/x/a/b", "https://example.com"),  # elsewhere: says nothing
+                              ("https://example.com/x/api/v4", "https://example.com/xy/b", "https://example.com"),
+                              ("https://example.com/x/api/v4/", "https://example.com/x/a/b", "https://example.com/x")):
+            self.assertEqual(web_root(api, up), root)
 
 
 class TokenPageTest(unittest.TestCase):

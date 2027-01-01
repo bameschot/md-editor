@@ -4,3 +4,4 @@ export const domError = (name, msg) => new DOMException(msg || name, name);
 export const httpError = (status, msg) => domError('NotSupportedError', msg || `No server (${status})`);
 export async function call() { throw domError('NotSupportedError', 'There is no server in the standalone app'); }
 export async function logoutNow() {}
+export const sessions = {};

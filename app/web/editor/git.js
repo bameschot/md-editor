@@ -4,7 +4,7 @@
    Everything from the server reaches the page as text (textContent), never as HTML. */
 
 import { api, forgetListing, ownChange, sameAgain, streamDown, streamHeard } from './backend.js';
-import { comeBack, leavePage, session } from './api.js';
+import { comeBack, leavePage, loggedOut, session } from './api.js';
 import { openMerge } from './merge.js';
 import { openPublish, prLink } from './publish.js';
 import { loginAgain, withLogin } from './relogin.js';
@@ -257,7 +257,12 @@ function connect() {
   for (const [kind, fn] of extra) es.addEventListener(kind, e => fn(JSON.parse(e.data)));
   // What the file layer trusts its listing by: the stream is there, and said something lately.
   for (const kind of ['status', 'changed', 'files', 'ping']) es.addEventListener(kind, streamHeard);
-  es.addEventListener('error', streamDown);
+  // The browser connects again by itself when the connection is lost, but not after an answer that is no
+  // stream: a proxy's 502 while the server restarts, or a 401.
+  es.addEventListener('error', () => {
+    streamDown();
+    if (mine.readyState === EventSource.CLOSED) setTimeout(retry, 5000, mine);
+  });
   es.addEventListener('status', e => { status = JSON.parse(e.data); render(); });
   es.addEventListener('upstream', e => showUpstream(JSON.parse(e.data)));
   // A change made by another page of this user (or ours): look at the files and the status again,
@@ -315,6 +320,14 @@ function connect() {
     addEventListener('focus', back);
     document.addEventListener('visibilitychange', back);
   });
+}
+
+async function retry(was) {
+  if (was !== es || loggedOut()) return;   // connected since, or it will be after the login
+  let here = null;
+  try { here = await sameAgain(); } catch { /* the server is still away */ }
+  if (was !== es) return;
+  if (here) connect(); else if (here === false) comeBack(); else setTimeout(retry, 10000, was);
 }
 
 // A token the host refuses, or a login that ends soon: a new one, in this page.

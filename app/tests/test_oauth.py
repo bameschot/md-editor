@@ -272,6 +272,25 @@ class LoginTest(OAuthTest):
         self.assertIn("single sign-on", out["error"])
         self.assertEqual(out["no_access"], {"login": "out", "link": "https://github.com/orgs/acme/sso"})
         self.assertEqual(self.grants(), set())
+        self.until(lambda: self.host.revoked, "the host forgets a login nobody here uses")
+        self.assertEqual(self.host.revoked[0][:2], ("DELETE", "/applications/the-client/token"))
+
+    def test_a_login_that_leads_to_nothing_is_taken_back(self):
+        b = self.browser()
+        mine = self.auth.token_for(self.session(b))
+        self.host.user = (4, "dan")
+        self.assertIn("someone else's login", b.back(b.to_host(account=ANN, again=True))["error"])
+        self.until(lambda: self.host.revoked)
+        self.assertNotEqual(self.host.revoked[0][3], mine, "only the new one")
+        self.assertEqual(b.get("/api/session")[0], 200)
+        # One that was never registered, once its ten minutes are over.
+        d = Browser(self.run_.port)
+        ticket = d.back(d.to_host())["register"]["ticket"]
+        self.assertEqual(len(self.host.revoked), 1)
+        with self.later(700):
+            self.auth.sweep()
+        self.until(lambda: len(self.host.revoked) == 2)
+        self.assertEqual(d.post("/api/register/token", {"ticket": ticket, "name": "Dan", "email": "dan@example.com"})[0], 410)
 
     def test_when_the_setup_is_wrong(self):
         with open(self.cfg.client_secret_file, "w") as f:
@@ -609,6 +628,7 @@ class AgainTest(OAuthTest):
         self.host.user = (4, "dan")
         out = b.back(b.to_host(account=ANN, again=True))
         self.assertIn("someone else's login", out["error"])
+        self.assertEqual(out["other"], "dan", "for the page to say who it was")
         self.assertTrue(out["again"])
         self.assertEqual(b.post("/api/git/publish/preview", {})[0], 403)
         self.host.user = (1, "ann")
@@ -795,6 +815,8 @@ class SettingsTest(unittest.TestCase):
         cfg = load(self.conf("github", ""))
         self.assertEqual(cfg.login_methods, ["token"], "as before")
         self.assertIsNone(oauth.provider_for(cfg))
+        under = self.conf("gitlab", self.APP, 'https://example.com/gitlab/acme/docs.git"\napi = "https://example.com/gitlab/api/v4')
+        self.assertTrue(oauth.provider_for(load(under)).authorize_url("r", "s", "v").startswith("https://example.com/gitlab/oauth/authorize?"))
         for kind, where in (("github", "https://github.com/login/oauth/authorize?"), ("azure", "https://login.microsoftonline.com/contoso.example/oauth2/v2.0/authorize?"),
                             ("gitlab", "https://gitlab.com/oauth/authorize?"), ("gitea", "https://git.test/login/oauth/authorize?")):
             cfg = load(self.conf(kind, self.APP + ('tenant = "contoso.example"' if kind == "azure" else "")))

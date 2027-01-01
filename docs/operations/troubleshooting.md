@@ -1,5 +1,5 @@
 ---
-order: 4
+order: 6
 tags: [operations]
 ---
 # When something is wrong
@@ -21,6 +21,8 @@ Run them in `/srv/docs-editor/app-src`. With Docker: `docker compose run --rm do
 | `docs-editor needs Python 3.14 or newer` | another Python was used: write `python3.14`, and its full path in the unit file |
 | `don't run the server as root` | start it as its own user: `sudo -u docs-editor …`, or `User=` in the unit |
 | `config: …` | the configuration has a mistake; the message names the setting |
+| `config: upstream.url …`, after an update | newer versions refuse addresses with which nobody could log in. The message mostly has the right one: see [Connect your git host](connect-your-git-host.md) |
+| `server.key_file: no file at …` | the server key isn't where the configuration says: [make one](setting-up.md#2-a-user-its-folders-and-the-server-key). Everybody logs in again |
 | `no file at …`, `can't be read by this user` | the certificate isn't there, or doesn't belong to the server's user (Docker: 10001) |
 | `another server is running on the data folder` | it runs already, perhaps by hand in a terminal, or in a container that is still stopping |
 | `Permission denied`, with a port below 1024 | see [port 443](setting-up.md#5-start-it) |
@@ -48,6 +50,7 @@ Run them in `/srv/docs-editor/app-src`. With Docker: `docker compose run --rm do
 | `could not check the token with the host` | the server can't reach the host: see [below](#the-git-host-cant-be-reached) |
 | `The main branch is protected, so a pull request that adds you was opened` | somebody merges that pull request, then they log in again |
 | "You can't open … yet" | the page names their account and [what they can try](../security/accounts-and-login.md#when-you-have-no-access). Otherwise give the account access on the host. On GitHub, see also whether [the app](login-at-the-host.md#github) is installed on the repository, or whether the organisation still has to approve their token |
+| "You came back from GitHub as …" | their browser is signed in at the host as somebody else. They try again and choose the right account there, or at GitLab, Gitea and Forgejo sign out first |
 | no Edit button, but **Read only** | the host lets them read, not write. Give them write access there; then they choose **I have access now** |
 | `… doesn't accept this server's registration` | the client id, the client secret or the redirect address isn't what the host has; the log says which. Most often the secret has ended: put a new one into `client_secret_file` |
 | `redirect_uri` or `AADSTS50011`, on the host's own page | register the redirect address that `check-config` prints, letter for letter |

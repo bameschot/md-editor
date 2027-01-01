@@ -12,3 +12,4 @@ export async function enqueue() {}
 export function forget() {}
 export function sync() {}
 export async function beforeLogout() { return true; }
+export async function settle() {}
