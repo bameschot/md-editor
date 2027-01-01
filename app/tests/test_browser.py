@@ -1320,6 +1320,21 @@ class OwnNameUITest(TokenHostUI):
 class AccountMenuUITest(TokenHostUI):
     """Who is logged in, on the site and in the editor: one menu."""
 
+    def test_a_theme_chosen_just_before_editing(self):
+        p, held = self.page, []
+        self.log_in("tok-ann-1", p)
+        p.locator(".site-bar .acc-btn").click()
+        menu = p.get_by_role("dialog", name="Your account")
+        p.route("**/api/state", lambda r: held.append(r) if r.request.method == "PUT" and not held else r.continue_())
+        menu.get_by_role("button", name="Dark").click()
+        p.keyboard.press("Escape")
+        p.locator(".site-edit").click()
+        p.wait_for_timeout(700)  # the settings are still on their way
+        held[0].continue_()
+        p.wait_for_selector("html[data-ready]", state="attached")
+        expect(p.locator("body")).to_have_class(re.compile("mode-edit"))
+        self.assertEqual(p.evaluate("document.documentElement.dataset.theme"), "dark")
+
     def test_devices_and_appearance(self):
         p = self.page
         phone = self.browser.new_context(user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1")

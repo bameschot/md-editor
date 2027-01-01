@@ -614,6 +614,7 @@ async function exportNow() {
 // The server keeps an editor's settings; about viewers it keeps nothing, so theirs stays in this browser.
 const SETTINGS = 'md-editor:settings', THEME = 'docs-editor:theme';
 async function settingsNow() { return JSON.parse((await api('GET', '/api/state')).items?.[SETTINGS] || '{}'); }
+let kept = Promise.resolve();   // the choices made here are with the server
 const reading = {
   now: 'auto',
   get() { return this.now; },
@@ -623,7 +624,7 @@ const reading = {
   },
   set(t) {
     this.show(t);
-    if (isEditor) settingsNow().then(s => api('PUT', '/api/state', { json: { set: { [SETTINGS]: JSON.stringify({ ...s, theme: t }) } } })).catch(() => {});
+    if (isEditor) kept = kept.then(settingsNow).then(s => api('PUT', '/api/state', { json: { set: { [SETTINGS]: JSON.stringify({ ...s, theme: t }) } } })).catch(() => {});
     else try { if (t === 'auto') localStorage.removeItem(THEME); else localStorage.setItem(THEME, t); } catch { /* until the page closes */ }
   },
 };
@@ -643,7 +644,8 @@ function setMode(mode) {
 // The editor is loaded when it is first needed: it reads the whole working copy, which someone who
 // only came to read should not have to wait for (nor everyone else on the server).
 let editor = null;
-const loadEditor = () => (editor ||= import('../editor/editor.js'));
+// It starts with the settings the server has, so a theme chosen a moment ago goes there first.
+const loadEditor = () => (editor ||= kept.then(() => import('../editor/editor.js')));
 const wantsEdit = () => new URL(location.href).searchParams.has('edit');
 let opening = false;
 async function edit(path, push = true) {
