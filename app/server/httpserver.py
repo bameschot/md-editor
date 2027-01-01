@@ -58,10 +58,11 @@ STATE_CHANGING = ("POST", "PUT", "PATCH", "DELETE")
 
 
 class HTTPError(Exception):
-    def __init__(self, status: int, message: str = ""):
+    def __init__(self, status: int, message: str = "", data: dict | None = None):
         super().__init__(message)
         self.status = status
         self.message = message
+        self.data = data or {}  # more about it, for the page
 
 
 def parse_cookies(header: str) -> dict:
@@ -470,12 +471,12 @@ class Handler(BaseHTTPRequestHandler):
             began = time.monotonic()
             resp = app.serve(req, method == "HEAD")
         except HTTPError as e:
-            resp = Response.json({"error": e.message or "error"}, e.status)
+            resp = app.refusal(e, method, path, self.headers)
             if not consumed or e.status in (400, 408, 411, 413, 414):
                 self.close_connection = True
         except Exception:
             log.error("error handling %s %s:\n%s", method, printable(path), traceback.format_exc(limit=8))
-            resp = Response.json({"error": "internal error"}, 500)
+            resp = app.refusal(HTTPError(500, "internal error"), method, path, self.headers)
             self.close_connection = not consumed
         if began is not None and not resp.quiet:
             app.dashboard.meter.count(time.monotonic() - began, resp.status >= 500)

@@ -77,9 +77,9 @@ def modules() -> dict[str, Path]:
 
 
 def page() -> str:
-    """index.html: the editor's page, without the site, the git styles or the server's paths."""
+    """index.html: the editor's page, without the site, the git styles or the server's paths (HEAD has an icon of its own)."""
     html = (WEB / "editor.html").read_text(encoding="utf-8")
-    links = re.findall(r'^<(?:link rel="stylesheet" href|script type="module" src)="/static/[^"]+"[^>]*>(?:</script>)?\n', html, re.M)
+    links = re.findall(r'^<(?:link rel="(?:stylesheet|icon)"(?: type="image/png")? href|script type="module" src)="/static/[^"]+"[^>]*>(?:</script>)?\n', html, re.M)
     if not any("editor/editor.css" in l for l in links) or not any("site/site.js" in l for l in links):
         raise SystemExit("editor.html no longer loads /static/editor/editor.css and site.js (which loads the editor) the way this script expects")
     for l in links:

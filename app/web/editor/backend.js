@@ -8,11 +8,12 @@
      disk code (fsSync, fsScan, …) runs on it unchanged.
 
    Writes that can't reach the server wait in the offline queue (offline.js) and are sent later; the
-   files they are for read as the queued content meanwhile.
+   files they are for read as the queued content meanwhile. So do writes after the session has ended,
+   until somebody is logged in again.
 
    Nothing here builds HTML: names from the server only reach the page through the editor's esc(). */
 
-import { api, call, config, domError, httpError, logoutNow, sameAgain, session } from './api.js';
+import { api, call, config, domError, httpError, loggedOut, logoutNow, sameAgain, session, used } from './api.js';
 import * as offline from './offline.js';
 
 export { api, config, sameAgain, session };
@@ -78,6 +79,7 @@ let ours = 0;   // how often this page itself changed the list
 let heardAt = 0, streaming = false;
 export function streamHeard() {
   heardAt = Date.now();
+  used();   // the open stream keeps the session going
   if (!streaming) { streaming = true; forgetListing(); }   // what changed before it was there went unheard
 }
 export function streamDown() { streaming = false; }
@@ -89,12 +91,12 @@ export const filesKnown = m => hearing() && m > changedMark;
 const texts = new Map();   // path -> { m, blob, text }, until the page is read
 
 async function tree() {
-  if (list && leaving()) return list;   // the page is closing: what is typed must be on its way now
+  if (list && (leaving() || loggedOut())) return list;   // the page is closing, or can't ask: what is typed must be on its way now
   if (list && Date.now() - listAt < (filesKnown(listMark) ? LIST_LONG : LIST_TTL)) return list;
   if (!listing || listing.stale) {
     const old = list, me = { stale: false, p: null }, began = Date.now(), seen = filesMark(), was = ours;
     listing = me;
-    me.p = callJSON('GET', '/api/fs/tree' + (old ? '' : '?texts=1')).then(d => {
+    me.p = callJSON('GET', '/api/fs/tree' + (old ? '' : '?texts=1'), { now: !!old }).then(d => {
       if (me.stale && old) return tree();   // the files changed elsewhere meanwhile: look again (the first, big one is used, and followed by another)
       for (const e of d.entries) if (e.t !== undefined) { texts.set(e.p, { m: e.m, blob: e.b, text: e.t }); delete e.t; }
       list = new Map(d.entries.map(e => [e.p, { d: e.d, s: e.s, m: e.m }]));
@@ -105,7 +107,7 @@ async function tree() {
       kids = null;
       return list;
     }).catch(e => {
-      if (list && offline.isNetError(e)) { listAt = Date.now(); changedMark = ++mark; return list; }   // offline: the last listing
+      if (list && (offline.isNetError(e) || e.status === 401)) { listAt = Date.now(); changedMark = ++mark; return list; }   // offline, or logged out: the last listing
       throw e;
     }).finally(() => { if (listing === me) listing = null; });
   }
@@ -199,14 +201,14 @@ class Writable {
   async close() {
     const h = this.h, body = new Blob(this.parts);
     // Behind a change that is still waiting, or with no connection: into the queue (it keeps order).
-    if (offline.waiting(h.path) || offline.isOffline()) return this.queue(body);
+    if (offline.waiting(h.path) || offline.isOffline() || loggedOut()) return this.queue(body);
     let d;
     noteMine(h.path);   // before sending: the server's event about it can arrive before its answer
     try {
       // The browser finishes a keepalive request even when the page is gone (64 KB at most, all of them together).
-      d = await callJSON('PUT', enc(h.path), { body, type: 'application/octet-stream', keepalive: leaving() && body.size < 60000 });
+      d = await callJSON('PUT', enc(h.path), { body, type: 'application/octet-stream', now: true, keepalive: leaving() && body.size < 60000 });
     } catch (e) {
-      if (offline.isNetError(e)) return this.queue(body);
+      if (offline.isNetError(e) || e.status === 401) return this.queue(body);   // kept in this browser, whatever becomes of the page
       throw e;
     }
     offline.noteKnown(h.path, d.blob, /\.md$/i.test(h.path) ? await body.text() : null);

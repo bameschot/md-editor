@@ -21,7 +21,7 @@ There is one editor. The build copies the modules `editor.js` imports (following
 | `backend.js` | the session, per-user settings and the working copy | one local user; settings in `localStorage` under `docs-editor:*` (never md-editor's `md-editor:*` keys: every GitHub Pages project of an account shares one origin); `root` is browser storage; `standalone = true` |
 | `idbfs.js` | | browser storage: a directory handle over IndexedDB (`docs-editor:standalone:files`, stores `meta` and `data`), the same part of the File System Access API the server's working copy offers |
 | `api.js` | API calls | none |
-| `git.js`, `presence.js`, `offline.js` | version control, presence, the offline queue | nothing to do |
+| `git.js`, `presence.js`, `offline.js`, `account.js` | version control, presence, the offline queue, the account menu | nothing to do |
 
 `index.html` is `app/web/editor.html` without the site (`#site`, `site.css`, `site.js`), the git and merge
 styles and the server's `/static/` paths, with a Content-Security-Policy `<meta>` (the server's policy, since a

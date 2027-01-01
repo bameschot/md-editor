@@ -3,6 +3,7 @@ import { esc } from './util.js';
 import { MD } from './md.js';
 import { MM } from './mm.js';
 import { session, store, root, logout, config, standalone, filesKnown, filesMark, forgetListing } from './backend.js';
+import { accountMenu } from './account.js';
 import { startGit } from './git.js';
 import { bridge } from './bridge.js';
 import { diff3, diffLines } from './diff.js';
@@ -7287,9 +7288,9 @@ function applyTheme() {
   btn.title = label; btn.setAttribute('aria-label', label + ' (click to change)');
   applyImgBg();
 }
+function setTheme(t) { settings.theme = t; saveSettings(); applyTheme(); }
 function cycleTheme() {
-  settings.theme = { auto: 'light', light: 'dark', dark: 'auto' }[settings.theme] || 'auto';
-  saveSettings(); applyTheme();
+  setTheme({ auto: 'light', light: 'dark', dark: 'auto' }[settings.theme] || 'auto');
   toast(settings.theme === 'auto' ? 'Theme follows the system' : `${settings.theme[0].toUpperCase() + settings.theme.slice(1)} theme`);
 }
 function applySidebar() { app.classList.toggle('sb-collapsed', !settings.sidebar); }
@@ -8750,6 +8751,7 @@ window.addEventListener('drop', e => {
 // Keep data safe when leaving, and pick up edits made in another tab.
 window.addEventListener('beforeunload', flushSave);   // the earlier it is on its way, the better
 window.addEventListener('pagehide', () => { flushSave(); histFlush(); });
+window.addEventListener('docs-editor:over', () => { flushSave(); histFlush(); });   // logged out: kept in this browser at once
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { flushSave(); histFlush(); } });
 window.addEventListener('beforeprint', () => { if (active) renderPreview(); });
 window.addEventListener('storage', e => {
@@ -9467,25 +9469,15 @@ function showGate(kind) {
   $('#emptyAllow').hidden = $('#emptyLocal').hidden = kind !== 'permission';
 }
 function renderWsBtn() {
-  const b = $('#wsBtn'), home = standalone && (!FS || FS.id === HOME_WS.id), menu = !standalone || FS_OK;
+  const b = $('#wsBtn'), home = standalone && (!FS || FS.id === HOME_WS.id), menu = standalone && FS_OK;
   $('#wsName').textContent = FS && !home ? FS.name : 'Docs Editor';
-  b.title = !standalone ? `${FS ? FS.name : ''} · signed in as ${session.user.login}`
+  b.title = !standalone ? (FS ? FS.name : '')
     : !FS_OK ? 'Browser storage' : home ? 'Browser storage · switch storage' : `Folder “${FS.name}” · switch storage`;
   b.disabled = !menu;
   $('#wsChev').toggleAttribute('hidden', !menu);   // an SVG element has no .hidden property
   $('#wsLogo').hidden = !home; $('#wsFolderIc').hidden = home;
 }
 $('#wsBtn').addEventListener('click', e => {
-  if (!standalone) {
-    openMenu(e.currentTarget, [
-      { label: `Log out ${session.user.login}`, icon: 'x', action: async () => { flushSave(); histFlush(); await fsQueue; await logout(); } },
-      { label: 'Log out on all devices', icon: 'x', action: async () => {
-        if (!confirm('Log out here and everywhere else you are logged in?')) return;
-        flushSave(); histFlush(); await fsQueue; await logout(true);
-      } },
-    ]);
-    return;
-  }
   if (!FS_OK) return;
   const cur = FS ? FS.id : HOME_WS.id;
   openMenu(e.currentTarget, [
@@ -9496,6 +9488,13 @@ $('#wsBtn').addEventListener('click', e => {
     cur !== HOME_WS.id && { label: `Remove “${FS.name}” from this list`, icon: 'x', action: () => forgetFolder(FS.id) },
   ]);
 });
+bridge.theme = { get: () => settings.theme, set: setTheme };
+if (!standalone) {
+  for (const b of $$('.acc-btn.in-editor')) {
+    b.hidden = false;
+    accountMenu(b, { theme: bridge.theme, logout: async everywhere => { flushSave(); histFlush(); await fsQueue; await logout(everywhere); } });
+  }
+}
 $('#emptyAllow').addEventListener('click', fsReconnect);
 $('#emptyLocal').addEventListener('click', () => { wsEnter(HOME_WS, true); });
 

@@ -65,6 +65,24 @@ class ConfigFileTest(unittest.TestCase):
             self.assertIn(w, str(e.exception))
         return str(e.exception)
 
+    def test_own_name_and_logo(self):
+        png = os.path.join(self.tmp.name, "logo.png")
+        with open(png, "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\n" + b"0" * 100)
+        site = '[site]\ntitle = "Acme Handbook"\ntext = "How we work"\nlogo = "logo.png"\nhelp = "{}"'
+        for to in ("https://intranet.example/help", "mailto:docs@example.com"):
+            cfg = config.load(self.conf(extra=site.format(to)))
+            self.assertEqual((cfg.site_title, cfg.site_text, cfg.site_logo, cfg.site_help), ("Acme Handbook", "How we work", png, to))
+        for to in ("javascript:alert(1)", "http://intranet.example/", "help"):
+            self.refused(self.conf(extra=site.format(to)), "site.help")
+        self.refused(self.conf(extra='[site]\ntitle = "a\\nb"'), "site.title", "one line")
+        self.refused(self.conf(extra=f'[site]\ntitle = "{"x" * 61}"'), "at most 60")
+        self.refused(self.conf(extra='[site]\nlogo = "none.png"'), "site.logo")
+        for data, why in ((b"<svg></svg>", "must be a PNG"), (b"\x89PNG\r\n\x1a\n" + b"0" * (256 << 10), "larger than")):
+            with open(png, "wb") as f:
+                f.write(data)
+            self.refused(self.conf(extra='[site]\nlogo = "logo.png"'), why)
+
     def test_the_example_loads(self):
         shutil.copy(EXAMPLE, os.path.join(self.tmp.name, "example.toml"))
         cfg = config.load(os.path.join(self.tmp.name, "example.toml"))

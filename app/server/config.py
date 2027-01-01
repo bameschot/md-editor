@@ -2,6 +2,7 @@
 from here and never from a request (S11)."""
 
 import difflib
+import hashlib
 import ipaddress
 import os
 import re
@@ -10,6 +11,7 @@ from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from . import util
+from .files import image_type
 
 # Upstream kinds. Token hosts identify users through their API; "hosted" is a bare repo the
 # server keeps itself, where there are no tokens and everyone is an editor.
@@ -59,6 +61,10 @@ class Config:
     commit_interval: int = 600  # an editor's changes are committed this many seconds after the first of them
     presence_interval: int = 10  # seconds between updates about who has which page open, at the least
     fetch_interval: int = 300  # seconds between background fetches while a user is active
+    site_title: str = ""  # the docs' own name, on the login page and the site
+    site_text: str = ""  # a line below it, on the login page
+    site_logo: str | None = None  # a picture file
+    site_help: str = ""  # where somebody who can't log in finds help: an address, or mailto:
     templates: str = "templates"  # the repo's templates folder, left out of the site's nav
     local_checkout: str | None = None
     proxy: bool = False  # behind a reverse proxy that serves HTTPS (and may end TLS itself)
@@ -123,6 +129,12 @@ def _range(lo, hi=None):
     return check
 
 
+def _line(longest):
+    def check(v):
+        return None if len(v) <= longest and v.isprintable() else f"one line of at most {longest} characters"
+    return check
+
+
 SCHEMA = {
     "server": {
         "bind": (str, None),
@@ -165,6 +177,10 @@ SCHEMA = {
     },
     "site": {
         "templates": (str, None),
+        "title": (str, _line(60)),
+        "text": (str, _line(200)),
+        "logo": (str, None),
+        "help": (str, _line(500)),
     },
     "log": {
         "level": (str, _one_of("debug", "info", "warning", "error")),
@@ -223,6 +239,7 @@ def load(path: str) -> Config:
     srv = raw.get("server", {})
     up = raw.get("upstream", {})
     login = raw.get("login", {})
+    site = raw.get("site", {})
 
     def rel(p):
         return p if p is None or os.path.isabs(p) else os.path.normpath(os.path.join(base, p))
@@ -262,12 +279,41 @@ def load(path: str) -> Config:
         fetch_interval=up.get("fetch_interval", 300),
         proxy=srv.get("proxy", False),
         trusted_proxies=srv.get("trusted_proxies", []),
-        templates=raw.get("site", {}).get("templates", "templates"),
+        templates=site.get("templates", "templates"),
+        site_title=site.get("title", "").strip(),
+        site_text=site.get("text", "").strip(),
+        site_logo=rel(site.get("logo") or None),
+        site_help=site.get("help", "").strip(),
         log_level=raw.get("log", {}).get("level", "info"),
         log_format=raw.get("log", {}).get("format", "text"),
     )
     validate(cfg, login_set=bool(login))
     return cfg
+
+
+MAX_LOGO = 256 << 10
+
+
+def read_logo(path: str) -> tuple[bytes, str, str]:
+    """site.logo: (the picture, its type, a hash of it)."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read(MAX_LOGO + 1)
+    except OSError as e:
+        raise ConfigError(f"site.logo: cannot read {path}: {e.strerror or e}") from None
+    kind = image_type(data)
+    if not kind:
+        raise ConfigError(f"site.logo: {path} must be a PNG, JPEG, WebP, AVIF or GIF picture")
+    if len(data) > MAX_LOGO:
+        raise ConfigError(f"site.logo: {path} is larger than {MAX_LOGO >> 10} KB")
+    return data, kind, hashlib.sha256(data).hexdigest()[:16]
+
+
+def _check_site(cfg: Config) -> None:
+    if cfg.site_logo:
+        read_logo(cfg.site_logo)
+    if cfg.site_help and not re.fullmatch(r"(https://[^\s/?#]+|mailto:[^\s@]+@)\S+", cfg.site_help):
+        raise ConfigError(f'site.help must be an https address or "mailto:help@example.com", not {cfg.site_help!r}')
 
 
 def _check_login(cfg: Config, login_set: bool) -> None:
@@ -359,6 +405,7 @@ def validate(cfg: Config, login_set: bool = False) -> None:
         elif cfg.upstream_url or cfg.api_url:
             raise ConfigError("upstream.url and upstream.api are not used with kind = \"hosted\" (the repository is data/repos/docs.git): remove them, or set kind")
         _check_login(cfg, login_set)
+        _check_site(cfg)
         if cfg.token_max_days and cfg.kind not in ("github", "gitlab"):
             raise ConfigError("upstream.token_max_days works with github and gitlab only: " + (f"{cfg.kind} doesn't say when a token expires" if cfg.token_host else "there are no host tokens here"))
         if not cfg.classic_tokens and cfg.kind != "github":

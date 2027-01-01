@@ -215,6 +215,7 @@ export function startOffline(d) {
   deps = d;
   render();
   if (queue.size) sync();
+  addEventListener('docs-editor:back', () => sync());   // logged in again: what was kept meanwhile goes now
 }
 
 // Before logging out: try once more; anything still waiting is lost with the session's browser

@@ -40,10 +40,10 @@ SWEEP_EVERY = 60  # seconds between looks for tokens in memory whose sessions ha
 
 
 class AuthError(Exception):
-    def __init__(self, msg: str, status: int = 400, link: str = ""):
+    def __init__(self, msg: str, status: int = 400, data: dict | None = None):
         super().__init__(msg)
         self.status = status
-        self.link = link  # a page that helps
+        self.data = data  # more about it, for the login page
 
 
 @dataclass
@@ -123,7 +123,7 @@ class Auth:
         except HostError as e:
             raise AuthError(f"could not check the token with the host: {e}", 502) from None
         if check.role is None:
-            raise AuthError("this account has no access to the repository", 403)
+            raise self._no_access(check, "this account has no access to the repository")
         self._rules(check)
         return token, check
 
@@ -152,6 +152,8 @@ class Auth:
         return self.cfg.mode == "server" and hours > 0 and util.now() - session.created > hours * 3600
 
     def login_kind(self, session) -> str:
+        if self.cfg.mode == "local":
+            return "local"  # the link in the terminal
         if self.cfg.token_host:
             return "token" if "token" in self.cfg.login_methods and not (session.grant and self.provider) else "oauth"
         return self.accounts.login_kind(session.account)
@@ -178,12 +180,13 @@ class Auth:
         except HostError as e:
             raise AuthError(f"could not ask the host about your access: {e}", 502) from None
         if check.role is None:
-            raise AuthError(*self._no_access())
+            raise self._no_access(check)
         return self._enter(grant, check, expected)
 
-    def _no_access(self):
-        msg, link = self.adapter.no_access()
-        return msg, 403, link
+    def _no_access(self, check, msg: str = "") -> AuthError:
+        """Somebody the host knows, and doesn't show the repository to. The login page tells them what they can do."""
+        why, link = self.adapter.no_access()
+        return AuthError(msg or why, 403, {"no_access": {"login": check.identity.login, "link": link}})
 
     def _enter(self, login: str | Grant, check: Check, expected: str | None) -> Started | dict:
         """Somebody the host knows, with a pasted token or a grant."""
@@ -207,6 +210,8 @@ class Auth:
         return self._start(account, check.role, info, login, check.warnings)
 
     def register_token(self, ticket: str, name: str, email: str) -> Started:
+        if not valid_email(email):
+            raise AuthError("enter a valid email address for your commits")  # before the ticket is used up: they try again
         with self._lock:
             self._prune_pending()
             entry = self._pending.pop(ticket, None) if isinstance(ticket, str) else None
@@ -216,8 +221,6 @@ class Auth:
         token = login.access if isinstance(login, Grant) else login
         ident = check.identity
         name = clean_text(name, 200) or ident.name
-        if not valid_email(email):
-            raise AuthError("enter a valid email address for your commits")
         user = User(ident.host, ident.id, ident.login, name, email, util.now())
         try:
             self.mirror.change_users(add_user(user), f"Register {ident.login} in the docs editor", (name, email), token, self._git_user(check), self.adapter)
@@ -227,6 +230,8 @@ class Auth:
         except ProtectedBranch:
             raise AuthError("the main branch is protected, so registration cannot be committed yet; ask a maintainer to add you to .docs-editor/users.json", 409) from None
         except (UsersError, GitError, OSError) as e:
+            with self._lock:
+                self._pending[ticket] = entry  # the host was away, for instance: they try again, until it runs out
             raise AuthError(f"registration failed: {e}", 502) from None
         account = user.account
         self._mark(account)
@@ -651,6 +656,14 @@ class Auth:
         self.drop_token(session.account)  # another open session brings it back with its next request
         self.on_drop(session.account)
         return had and not left
+
+    def end(self, session) -> None:
+        """End a session from another one of the same account. Its tokens can't be read without its own
+        cookie, so a host they are from isn't told: they are deleted here."""
+        self._end(session.id)
+        self.forget_unused(session.account)
+        self.drop_token(session.account)
+        self.on_drop(session.account)
 
     def _tell_host(self, session, everywhere: bool) -> None:
         """Have the host forget the login, without waiting for it: what is stored here is deleted anyway."""

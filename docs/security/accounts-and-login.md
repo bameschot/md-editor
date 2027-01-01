@@ -14,14 +14,14 @@ tags: [security]
 
 ### On a token host
 
-1. You paste a token. An administrator can ask for [tokens that expire soon enough, and refuse classic ones](#which-tokens-are-taken). The server asks the host who owns it (a stable account id, never the login name, which can be renamed and claimed by someone else) and what it may do on this repository.
+1. You paste a token. The login page links to the place where your host makes them, filled in as far as the host allows. An administrator can ask for [tokens that expire soon enough, and refuse classic ones](#which-tokens-are-taken). The server asks the host who owns it (a stable account id, never the login name, which can be renamed and claimed by someone else) and what it may do on this repository.
 2. Write access makes you an editor, read access a viewer. No access: no login.
 3. **The first time**, an editor is asked for a display name and the email their commits will carry (the host's no-reply address is suggested where it has one). The server then adds a record to `.docs-editor/users.json` on `main`, committed with your own token. When `main` is protected, it goes through a pull request your token opens and merges; if that needs a review, you can log in once it is merged.
 4. Viewers get no record: they are known only for the length of their session.
 
 ### Logging in at the host
 
-When the administrator has [set it up](../operations/login-at-the-host.md), the login page has a button, **Log in with GitHub** (or Microsoft, GitLab, Gitea / Forgejo). You sign in at the host, with the company's single sign-on where there is one, and come back logged in. From there on it is as above: the same account, the same role, the same first registration.
+When the administrator has [set it up](../operations/login-at-the-host.md), the login page has a button, **Log in with GitHub** (or with GitLab; **Sign in with Microsoft** for Azure DevOps; for Gitea and Forgejo it names your host's address). You sign in at the host, with the company's single sign-on where there is one, and come back logged in. From there on it is as above: the same account, the same role, the same first registration.
 
 - It is OAuth 2.0's authorization code flow with PKCE (S256) and a client secret. The code in the address works once, only together with a proof that stays with the browser that started, and only for ten minutes.
 - Each login gets **tokens of its own**, which reach what you and the app may both reach. They end after one to eight hours, and the server renews them while you are logged in, beside your work: when the host can't be reached, you go on writing. Logging in on a second device leaves the first alone.
@@ -29,6 +29,20 @@ When the administrator has [set it up](../operations/login-at-the-host.md), the 
 - **Logging out** deletes the tokens here, and tells GitHub and GitLab to forget them. You stay signed in at the host in that browser: on a shared computer, sign out there too.
 
 An administrator can allow only this: `methods = ["oauth"]`.
+
+### Where you come out
+
+After the login you are on the page whose address you opened. Other tabs that wait for a login go on by themselves once you are logged in. Logging out yourself closes your pages in every tab, and leads to the login page.
+
+**When your session ends while a page is open**, the page stays. A window over it asks you to log in, and blurs what is behind it. What you typed is kept, in this browser if the server didn't get it yet, and sent as soon as you are back. Only you can go on with that page: the server refuses anybody else's login there. They choose *Log in as someone else*.
+
+**Ten minutes before it ends**, a small message says so, with a button to go on without a break.
+
+### When you have no access
+
+The host may know you and still not show you the repository. The page then says which account you came with and what you can do: switch to another account (GitHub and Microsoft ask which one; at the other hosts, sign out there first), sign in to your organisation where GitHub asks for its single sign-on, or copy a ready-made request for whoever manages the repository.
+
+People who can read but not edit see **Read only** where others have the Edit button. It explains why, and has such a request too.
 
 ### Which tokens are taken
 
@@ -85,7 +99,8 @@ On a token host, the host is asked again: for editors at every background fetch 
 - The disk holds only the SHA-256 of a session id, so a copy of the sessions folder can't be used to log in.
 - A session ends after 24 hours unused or 7 days in total (`session_idle_hours`, `session_max_days`), at logout, when you log in again in the same browser, when the account gets a new token, when the host no longer accepts the token or the access, and when the person is removed.
 - **Publishing needs a recent login.** When the last one is more than 72 hours ago (`publish_login_hours`), the editor asks for your token, key or secret first, in the page, or opens the host's login in a window; nothing you typed is lost. That window protects against a stolen cookie, not against somebody who sits at your open browser: Microsoft is asked to check your password or second factor again, but the other hosts may send you straight back while you are signed in there. Lock your screen. So someone who gets hold of a cookie can't change what everyone reads for long. Editing, and the backup of your draft, go on without it.
-- **Log out on all devices** ends every session of yours at once: in the editor's menu at the top left, and below your name on the site for people who only read. Use it when a laptop is lost.
+- **Your account menu** (your initials, at the top right of every page) says until when you are logged in and lists your devices, each with a button to log it out. The server keeps only a name such as "Firefox on Windows" for a device, not what the browser sent.
+- **Log out on all devices**, in the same menu, ends every session of yours at once. Use it when a laptop is lost. Logging out *one* other device deletes its tokens here. Only GitHub and GitLab can be told about a logout, and only by the device itself or by logging out everywhere.
 - When an account's last session ends, its stored token is deleted as well. See [How tokens are kept](token-store.md#lifecycle).
 - Each account can have 20 sessions; a new one ends the one used longest ago.
 - **Admin commands** list sessions and end them: see [Admin commands](../reference/admin-commands.md).

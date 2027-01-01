@@ -31,7 +31,7 @@ On a token host (GitHub, GitLab, Gitea/Forgejo, Azure DevOps), your draft branch
 > [!WARNING]
 > Backed-up draft branches are visible to everyone with access to the repository on the host. The editor says so in the branch panel. Don't put anything in a draft that the repository's readers may not see.
 
-When the host stops accepting your token (it expired or was revoked), you are logged out at the next check, and the login page says why. Everything you saved is kept: log in with a new token and carry on where you were. If a push is refused before that check, backups pause and a banner asks you to log in again.
+When the host stops accepting your token (it expired or was revoked), your session ends at the next check, and a window over the page says why. Everything you typed is kept: log in with a new token and carry on where you were. If a push is refused before that check, backups pause and a banner asks you to log in again.
 
 ## The branch button
 

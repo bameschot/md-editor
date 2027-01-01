@@ -4,6 +4,7 @@
    the list's number, and later only what changed, numbered too, over the event stream. After a gap
    in the numbers the whole list is asked for again. Names reach the page through textContent or the editor's esc(). */
 
+import { hue, initials } from './people.js';
 import { api, config } from './api.js';
 import { onServerEvent } from './git.js';
 
@@ -73,8 +74,6 @@ export function startPresence(d) {
 }
 
 /* ---------- Showing it ---------- */
-const hue = name => { let h = 0; for (const c of name) h = (h * 31 + c.codePointAt(0)) % 360; return h; };
-const initials = name => (name.trim().split(/\s+/).map(w => [...w][0] || '').join('').slice(0, 2) || '?').toUpperCase();
 export const whoText = names => names.length === 1 ? `${names[0]} has this page open too`
   : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} have this page open too`;
 

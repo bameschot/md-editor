@@ -1,5 +1,6 @@
 import json
 import unittest
+from urllib.parse import parse_qsl, urlsplit
 
 from app.server.hosts import Azure, BadToken, GitHub, Gitea, GitLab, HostError, NeedsReview, NotMergeable, PullRequest, http_get
 
@@ -128,6 +129,29 @@ class AzureTest(unittest.TestCase):
     def test_url_shape(self):
         with self.assertRaises(HostError):
             Azure("https://dev.azure.com", "https://dev.azure.com/org/proj/docs/x", fake({})).check("tok")
+
+    def test_a_project_with_a_space(self):
+        """Its address has %20 in it, which was quoted once more: then the host knows no such project."""
+        repo = (200, {}, {"id": "r1", "project": {"id": "p1"}})
+        g = fake({"profiles/me": self.PROFILE, "org/Our%20Docs/_apis/git/repositories/the%20docs?": repo, "_apis/permissions/": (200, {}, {"value": [True]})})
+        self.assertEqual(Azure("https://dev.azure.com", "https://dev.azure.com/org/Our%20Docs/_git/the%20docs", g).check("tok").role, "editor")
+
+
+class TokenPageTest(unittest.TestCase):
+    """Where the login page sends somebody without a token."""
+
+    def test_each_host(self):
+        gh = GitHub("https://api.github.com", "https://github.com/acme/a-handbook-with-a-long-name.git")
+        for days, said in ((0, "90"), (30, "30"), (3650, "366")):
+            u = urlsplit(gh.token_page(days))
+            q = dict(parse_qsl(u.query))
+            self.assertEqual((u.netloc, u.path), ("github.com", "/settings/personal-access-tokens/new"))
+            self.assertEqual((q["target_name"], q["expires_in"], q["contents"], q["pull_requests"]), ("acme", said, "write", "write"))
+            self.assertLessEqual(len(q["name"]), 40)
+        self.assertEqual(GitLab("https://gl.test/api/v4", "https://gl.test/a/b/c").token_page(0),
+                         "https://gl.test/-/user_settings/personal_access_tokens?name=Docs%20editor&scopes=api%2Cwrite_repository")
+        self.assertEqual(Gitea("https://codeberg.org/api/v1", "https://codeberg.org/a/b").token_page(0), "https://codeberg.org/user/settings/applications")
+        self.assertEqual(Azure("https://dev.azure.com", "https://dev.azure.com/org/Our%20Docs/_git/x").token_page(0), "https://dev.azure.com/org/_usersSettings/tokens")
 
 
 def sender(answers):

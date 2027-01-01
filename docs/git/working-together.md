@@ -29,7 +29,7 @@ The editor keeps working when the connection to the server drops:
 The page itself needs the server to load: you can't start the editor offline, only keep going.
 
 > [!CAUTION]
-> Changes that wait offline are kept in the browser unencrypted, under your account. On a shared computer, log out when you're done: logging out tries to send what waits, and asks before deleting anything that couldn't be sent.
+> Changes that wait offline, or for a login after your session ended, are kept in the browser unencrypted, under your account. On a shared computer, log out when you're done: logging out tries to send what waits, and asks before deleting anything that couldn't be sent.
 
 ## Several windows, several people, one browser
 

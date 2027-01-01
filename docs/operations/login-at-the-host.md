@@ -4,7 +4,7 @@ tags: [operations, security]
 ---
 # Log in at the git host
 
-Instead of making and pasting a token, people can press **Log in with GitHub** (or Microsoft, GitLab, Gitea / Forgejo). They sign in at the host itself, with whatever it asks for: a password, a second factor, or the company's single sign-on. The docs editor never sees any of that. It gets a token for that one login, and renews it by itself.
+Instead of making and pasting a token, people can press a button with the host's logo: **Log in with GitHub**, **Log in with GitLab**, **Sign in with Microsoft** (for Azure DevOps), or for Gitea and Forgejo **Log in with** and the host's address. They sign in at the host itself, with whatever it asks for: a password, a second factor, or the company's single sign-on. The docs editor never sees any of that. It gets a token for that one login, and renews it by itself.
 
 You set this up once: register the docs editor at the host, which gives you a client id and a client secret, and put both into the configuration. How to keep it running is [further down](#managing-it).
 
@@ -32,6 +32,7 @@ It is where the host sends people back to: the address they open, followed by `/
 
 - With several names in `public_hosts`, register each one.
 - Use the port people see in their address bar, if any. When port 443 is passed on to the server's own 8443 (Docker, a firewall, a proxy), the address has no port.
+- If the host asks for a logo, use `app/web/icon.png` from the source. People see it on the host's page that asks for their permission, and recognise where they came from.
 - Register each docs editor server by itself, with a secret of its own. Then "Log out on all devices" in one doesn't reach the others, and one leaked secret is one server's.
 
 ### The secret's file
@@ -95,7 +96,7 @@ sudo systemctl restart docs-editor
 
 The app needs no private key. It does nothing by itself: what somebody does in the editor happens as that person, and can reach only what both the person and the app can reach. That is the gain over a token, which often reaches far more.
 
-**Single sign-on (SAML) on an organisation at github.com.** GitHub hides the organisation's repositories from somebody without a current single sign-on session there. The login page then says so, with a link to the organisation's sign-in; after that, logging in works.
+**Single sign-on (SAML) on an organisation at github.com.** GitHub hides the organisation's repositories from somebody without a current single sign-on session there. The page after the login then has a link to the organisation's sign-in; after that, logging in works.
 
 **GitHub Enterprise Server** works the same, with `url` and `api` [as before](../git/hosts.md#self-hosted-hosts).
 
@@ -139,13 +140,27 @@ In the group's **Settings → Applications** (or your own, under **Preferences �
 
 In the organisation's **Settings → Applications** (or your own), create an **OAuth2 application** with the redirect address and **Confidential client** on. Forgejo, and older versions of Gitea, give such a login all of the person's rights, whatever is asked for. If that is too much, have people use [tokens with the two rights](../git/hosts.md#tokens-each-host-needs) instead, and leave `[login]` out.
 
+## Your own name on the login page
+
+People trust a login page that looks like yours. Put the docs' name, a line of text, your logo and a link to help into the configuration:
+
+```toml
+[site]
+title = "Acme Handbook"
+text = "How we work at Acme"
+logo = "logo.png"                    # beside this file; PNG, JPEG, WebP, AVIF or GIF
+help = "mailto:docs@example.com"     # or an https address
+```
+
+All four are optional; the limits are in [the configuration](../reference/configuration.md#site). They work with every way of logging in.
+
 ## Try it before you announce it
 
 These are the things only your own host can show. With Microsoft Entra ID, go through all of them: the docs editor's tests run against a simulated one.
 
 1. **Log in** as somebody who may push. They are an editor, under their own name.
 2. **The same person with a token** of theirs, if you allow both: they find the same account and the same drafts.
-3. **Somebody who may only read** becomes a viewer, and somebody without access is turned away.
+3. **Somebody who may only read** becomes a viewer, and somebody without access sees a page that says what they can do.
 4. **Save a page, commit, and wait two minutes.** Their `docs/…` branch appears on the host: `git push` works with the login.
 5. **Publish.** A pull request is opened and merged in their name, or the reason of your branch's rules is shown.
 6. **Leave the editor open until the first token has ended** (an hour and a half with Microsoft, an hour with Gitea, two hours with GitLab, eight hours with GitHub), then save and publish once more. The login was renewed by then.

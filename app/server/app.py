@@ -2,6 +2,7 @@
 
 import collections
 import hmac
+import html
 import ipaddress
 import hashlib
 import json
@@ -13,7 +14,7 @@ import threading
 import time
 from urllib.parse import quote
 
-from . import mdindex, oauth, relink, util
+from . import config, mdindex, oauth, relink, util
 from .accounts import Accounts
 from .auth import Auth, AuthError, Started
 from .dashboard import Dashboard
@@ -22,11 +23,11 @@ from .events import EventBus
 from .files import IMAGE_TYPES, MAX_IMAGE, MAX_MD, TRASH, FileError, ext_of, image_type
 from .gitcore import GitCoreError, GitService
 from .gitrun import Git, GitError, LocalGit
-from .hosts import adapter_for
+from .hosts import HostError, adapter_for
 from .httpserver import LOGIN_PATHS, HTTPError, Response, parse_cookies
 from .presence import MAX_PATH, Presence
 from .quota import ENTRY, Quota, QuotaError
-from .sessions import SessionStore
+from .sessions import DEVICE, SessionStore, device
 from .site import SiteService, blob_id
 from .tokenstore import GrantStore, TokenStore, load_server_key
 from .upkeep import Upkeep
@@ -45,6 +46,12 @@ WEB_DIR = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "web"))
 STATIC_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".png": "image/png", ".ico": "image/x-icon", ".woff2": "font/woff2"}
 _STATIC_NAME = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$")
 
+ERRORS = {  # what a person reads, in place of the message for programs
+    400: ("This address is not complete", "Part of it may be missing. Try it again from the start."),
+    404: ("There is no page here", "The address may have a typing mistake, or it is from before something moved."),
+    421: ("This server has another name", "It doesn’t answer to the name in the address. Administrators add it to public_hosts in the configuration."),
+    500: ("Something went wrong", "It is not your fault, and nothing you saved is lost. Try again in a moment; the server’s log says more."),
+}
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob: https: http:; "
        "font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; "
        "frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -206,13 +213,17 @@ class App:
         self.dashboard = Dashboard(self, RateLimit(10, 60))
         self.gitsvc.on_tick = self._tick
         self._proxy_nets = [ipaddress.ip_network(p, strict=False) for p in cfg.trusted_proxies]
+        self._logo = config.read_logo(cfg.site_logo) if cfg.site_logo else None
         self.cookie_name = "__Host-de" if cfg.https else "de"
         self.port = cfg.port
         self.routes = {
             ("GET", "/"): self.page,
             ("GET", "/launch"): self.launch,
             ("GET", "/api/config"): self.api_config,
+            ("GET", "/logo"): self.logo,
             ("GET", "/api/session"): self.api_session,
+            ("GET", "/api/sessions"): self.api_sessions,
+            ("POST", "/api/sessions/end"): self.api_sessions_end,
             ("POST", "/api/login/token"): self.api_login_token,
             ("POST", "/api/login/oauth"): self.api_login_oauth,
             ("GET", "/login/callback"): self.login_callback,
@@ -263,7 +274,7 @@ class App:
 
     def forget(self, account: str) -> None:
         """What is in memory for an account that is being removed. Its open pages stop at once."""
-        self.events.publish(account, "logout", {"reason": "you were removed from the docs editor"})
+        self.events.publish(account, "logout", {"reason": "you were removed from the docs editor", "leave": True})
         self.gitsvc.forget(account)
         self.presence.leave(account)
         self.quota.forget(account)
@@ -425,6 +436,24 @@ class App:
             return self.page(req)  # site URLs (G10: /docs/, /tags/, /search, /changes, /health): the shell, which routes on the client
         raise HTTPError(404, "not found")
 
+    def logo(self, req):
+        """The administrator's own (site.logo), on the login page and the site. Its address has its hash."""
+        if not self._logo:
+            raise HTTPError(404, "not found")
+        data, kind, _ = self._logo
+        return Response(200, data, kind)
+
+    def refusal(self, e: HTTPError, method: str, path: str, headers) -> Response:
+        """The answer to a request that failed: a page for a person who opens an address, else JSON."""
+        if method != "GET" or path.startswith(("/api/", "/static/")) or "text/html" not in headers.get("Accept", ""):
+            return Response.json({"error": e.message or "error", **e.data}, e.status)
+        title, text = ERRORS.get(e.status, ("That did not work", ""))
+        with open(os.path.join(WEB_DIR, "error.html"), encoding="utf-8") as f:
+            page = f.read()
+        for mark, said in (("{title}", title), ("{text}", text or util.sentence(e.message))):
+            page = page.replace(mark, html.escape(said))
+        return Response(e.status, page, "text/html; charset=utf-8")
+
     def page(self, req):
         """The editor for logged-in editors, the site for viewers, else the login."""
         if req.session and req.session.role == "editor":
@@ -502,13 +531,12 @@ class App:
         return {"account": s.account, "role": s.role, "login": s.info.get("login", ""), "name": s.info.get("name", ""), "email": s.info.get("email", ""), "host": s.info.get("host", "")}
 
     def _auth(self, req, what, fn, *a):
+        DEVICE.set(device(req.headers.get("User-Agent", "")))
         try:
             res = fn(*a)
         except AuthError as e:
             audit.warning("%s refused (%d) from %s", what, e.status, req.client)
-            refusal = HTTPError(e.status, str(e))
-            refusal.link = e.link
-            raise refusal from None
+            raise HTTPError(e.status, str(e), e.data) from None
         if isinstance(res, Started):
             audit.info("%s: %s (%s) from %s", what, res.session.account, res.session.role, req.client)
         else:
@@ -534,16 +562,52 @@ class App:
             "token_max_days": self.cfg.token_max_days,
             "classic_tokens": self.cfg.classic_tokens,
             "login": self.cfg.login_methods if self.cfg.token_host else [],
+            "token_page": self._token_page(),
+            # Where somebody signs out at the host who wants to be another one here; "": it asks by itself (`ask`).
+            "sign_out_at": self.auth.provider.web + "/" if self.auth.provider and not self.auth.provider.can_switch else "",
+            "title": self.cfg.site_title,
+            "text": self.cfg.site_text,
+            "logo": f"/logo?{self._logo[2]}" if self._logo else "",
+            "help": self.cfg.site_help,
             "upstream": up.split("://", 1)[-1].removesuffix(".git") if up else "",
             # The site's name in local mode, where there is no upstream to name it after: the checkout's folder.
             "name": os.path.basename(self.cfg.local_checkout.rstrip("/")) if self.cfg.mode == "local" and self.cfg.local_checkout else "",
         })
 
-    def api_session(self, req):
-        s = req.session
-        if not s:
+    def _token_page(self) -> str:
+        """Where people make a token at the host, for the login page to lead to."""
+        try:
+            return self.auth.adapter.token_page(self.cfg.token_max_days) if self.cfg.token_host else ""
+        except HostError:
+            return ""  # an address no repository can be read from: the login says so
+
+    @staticmethod
+    def _someone(req):
+        if not req.session:
             raise HTTPError(401, "not logged in")
-        return Response.json({"user": self._me(s), "csrf": s.csrf})
+        return req.session
+
+    def api_session(self, req):
+        s = self._someone(req)
+        return Response.json({"user": self._me(s), "csrf": s.csrf, "login": self.auth.login_kind(s), "left": self.sessions.left(s), "idle": self.sessions.idle_s})
+
+    def api_sessions(self, req):
+        """Where somebody is logged in, for their account menu."""
+        s = self._someone(req)
+        return Response.json({"sessions": [
+            {"id": x.id, "device": x.info.get("device", ""), "created": x.created, "seen": x.seen, "here": x.id == s.id} for x in self.sessions.of(s.account)]})
+
+    def api_sessions_end(self, req):
+        """Log one of them out."""
+        s, sid = self._someone(req), req.json().get("id")
+        other = self.sessions.get(sid) if isinstance(sid, str) else None
+        if other and other.account != s.account:
+            raise HTTPError(404, "that is not one of your logins")
+        if other:  # else it has ended already
+            self.auth.end(other)
+            self.events.publish(s.account, "logout", {"reason": "you logged this device out from another one", "leave": True})
+            audit.info("logout of another device: %s from %s", s.account, req.client)
+        return Response.json({"ok": True})
 
     def api_login_token(self, req):
         self._limit(req)
@@ -561,7 +625,8 @@ class App:
         return self.auth.provider
 
     def api_login_oauth(self, req):
-        """Log in at the host: where to go. `again`: for publishing, as `account`, with a login that is fresh."""
+        """Log in at the host: where to go. `again`: for a page that waits for it, as `account`. `ask`: what the
+        host asks somebody it knows already: "login" (before publishing) or "account" (to take another one)."""
         provider = self._provider()
         self._limit(req)
         d = req.json()
@@ -569,7 +634,7 @@ class App:
         if account is not None and not util.valid_account_key(account):
             raise HTTPError(400, "bad account")
         flow = oauth.new_flow(account=account, again=d.get("again") is True, old=req.session.id if req.session else "")
-        url = provider.authorize_url(self._callback(req), flow["state"], flow["verifier"], flow["again"])
+        url = provider.authorize_url(self._callback(req), flow["state"], flow["verifier"], d["ask"] if d.get("ask") in ("login", "account") else "")
         return Response.json({"url": url}, headers=[self.flow_cookie("start", flow)])
 
     def login_callback(self, req):
@@ -588,7 +653,7 @@ class App:
             try:
                 res = self._login(req, what, self.auth.login_oauth, req.arg("code"), flow["verifier"], self._callback(req), flow["account"])
             except HTTPError as e:
-                out = {"error": e.message[:600], "link": getattr(e, "link", "")}  # a browser keeps 4 KB
+                out = {"error": e.message[:600], **e.data}  # a browser keeps 4 KB
             else:
                 if isinstance(res, Started):
                     out = {"ok": True}
@@ -1007,7 +1072,7 @@ class App:
             everywhere = req.json().get("everywhere") is True
             gone = self.auth.logout(req.session, everywhere)
             if everywhere:  # its open pages hear it now, not at their next sign of life
-                self.events.publish(req.session.account, "logout", {"reason": "you logged out on all your devices"})
+                self.events.publish(req.session.account, "logout", {"reason": "you logged out on all your devices", "leave": True})
             audit.info("logout%s: %s from %s", " everywhere" if everywhere else "", req.session.account, req.client)
         # `token_deleted`: the page says then that the token still works on the host.
         # `at_host`: that the browser is still signed in at the host.

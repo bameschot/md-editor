@@ -12,6 +12,7 @@ import hmac
 import os
 import secrets
 import threading
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 from . import util
@@ -21,6 +22,22 @@ SID = 32
 VERSION = 1
 SEEN_EVERY = 60  # seconds between updates of "last seen"
 MAX_PER_ACCOUNT = 20  # sessions (browsers, devices) per account
+
+
+# What the browser whose request is being answered is called ("Firefox on Windows"): for the list of
+# their sessions that people see (device(), set by app._auth).
+DEVICE: ContextVar[str] = ContextVar("device", default="")
+
+_BROWSERS = (("Edg", "Edge"), ("OPR/", "Opera"), ("SamsungBrowser", "Samsung Internet"), ("Firefox/", "Firefox"), ("FxiOS", "Firefox"),
+             ("CriOS", "Chrome"), ("Chrome/", "Chrome"), ("Safari/", "Safari"))
+_SYSTEMS = (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("Windows", "Windows"), ("CrOS", "ChromeOS"), ("Mac OS", "Mac"), ("Linux", "Linux"))
+
+
+def device(agent: str) -> str:
+    """A browser's User-Agent in a few words, of ours: nothing of what it sent is kept."""
+    browser = next((name for mark, name in _BROWSERS if mark in agent), "")
+    system = next((name for mark, name in _SYSTEMS if mark in agent), "")
+    return f"{browser or 'A browser'} on {system}" if system else browser
 
 
 @dataclass
@@ -61,7 +78,7 @@ class SessionStore:
             "v": VERSION,
             "account": account,
             "role": role,
-            "info": info,
+            "info": {**info, "device": DEVICE.get()},
             "csrf": secrets.token_urlsafe(32),
             "created": t,
             "seen": t,
@@ -168,6 +185,16 @@ class SessionStore:
                 return None
             rec["seen"] = t
         return self._session(sid_hash, rec, p or None)
+
+    def left(self, s: Session) -> int:
+        """Seconds until the session is over at the latest, however much it is used."""
+        return s.created + self.max_s - util.now()
+
+    def of(self, account: str) -> list[Session]:
+        """The account's sessions, the one used last first."""
+        t = util.now()
+        mine = [s for s in self.all() if s.account == account and t - s.created <= self.max_s and t - s.seen <= self.idle_s]
+        return sorted(mine, key=lambda s: -s.seen)
 
     def delete(self, sid_hash: str) -> None:
         if util.valid_session_id(sid_hash):

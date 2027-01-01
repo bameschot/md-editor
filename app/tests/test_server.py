@@ -71,6 +71,18 @@ class HostedServerTest(unittest.TestCase):
         for p in ("/static/../server/app.py", "/static/%2e%2e/server/app.py", "/static/..%2fserver/app.py", "/static/.hidden", "/static/index.html/", "/static//etc/passwd", "/static/app.py"):
             self.assertEqual(c.get(p, raw=True)[0], 404, p)
 
+    def test_people_get_a_page_programs_get_json(self):
+        c, html = self.run_.client(), {"Accept": "text/html,application/xhtml+xml"}
+        for path, headers, status, said in (("/nowhere", html, 404, b"There is no page here"), ("/", {**html, "Host": "<b>evil</b>"}, 421, b"another name"),
+                                            ("/launch", html, 404, b"There is no page here")):
+            st, hdrs, body = c.get(path, headers=headers, raw=True)
+            self.assertEqual((st, hdrs["content-type"]), (status, "text/html; charset=utf-8"))
+            self.assertIn(said, body)
+            self.assertNotIn(b"evil", body)
+            self.assertIn("default-src 'self'", hdrs["content-security-policy"])
+        for path, headers in (("/nowhere", {}), ("/api/nowhere", html), ("/static/nowhere.js", html), ("/logo", {})):
+            self.assertIn("application/json", c.get(path, headers=headers, raw=True)[1]["content-type"], path)
+
     def test_unknown_host_is_refused(self):
         st, _, _ = self.run_.client().get("/api/config", headers={"Host": "evil.example"})
         self.assertEqual(st, 421)
@@ -354,6 +366,24 @@ class TokenServerTest(unittest.TestCase):
         ticket = body["ticket"]
         self.assertEqual(c.post("/api/register/token", {"ticket": ticket, "name": "Ann", "email": "ann@example.com"})[0], 200)
         self.assertEqual(self.run_.client().post("/api/register/token", {"ticket": ticket, "name": "X", "email": "x@example.com"})[0], 410)
+
+    def test_registration_can_be_tried_again(self):
+        """After a typing mistake, or when the host was away; it once had to begin with the login again."""
+        from unittest import mock
+
+        from app.server.gitrun import GitError
+
+        c, _, body = self.login("tok-ann-1")
+        form = {"ticket": body["ticket"], "name": "Ann", "email": "ann@example.com"}
+        self.assertEqual(c.post("/api/register/token", {**form, "email": "ann@"})[0], 400)
+        with mock.patch.object(type(self.app.auth.mirror), "change_users", side_effect=GitError("the host is away")):
+            self.assertEqual(c.post("/api/register/token", form)[0], 502)
+        self.assertEqual(c.post("/api/register/token", form)[0], 200)
+        self.assertEqual(c.post("/api/register/token", form)[0], 410)
+
+    def test_the_login_page_knows_where_tokens_are_made(self):
+        _, _, body = self.run_.client().get("/api/config")
+        self.assertIn("token_page", body)
 
     def test_a_viewer_is_checked_with_the_host_again(self):
         from unittest import mock

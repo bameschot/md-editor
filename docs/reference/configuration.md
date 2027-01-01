@@ -71,6 +71,10 @@ fetch_interval = 300
 
 [site]
 templates = "templates"
+# title = "Acme Handbook"                  # instead of the repository's name
+# text = "How we work at Acme"
+# logo = "logo.png"
+# help = "mailto:docs@example.com"
 
 [log]
 level = "info"
@@ -130,6 +134,12 @@ For [logging in at the git host](../operations/login-at-the-host.md). Without th
 | Setting | Default | |
 |---|---|---|
 | `templates` | `templates` | the repository folder holding page templates; left out of the navigation |
+| `title` | the repository's name | the docs' own name, like `"Acme Handbook"`: on the login page, the site and in exports. At most 60 characters. |
+| `text` | the repository | a line below it on the login page, at most 200 characters |
+| `logo` | the editor's | a picture file (PNG, JPEG, WebP, AVIF or GIF, 256 KB at most), shown up to 220 × 64 pixels large on the login page and small on the site. Read at the start. Choose one that can be seen on light and on dark. |
+| `help` | | where people find help with logging in: an https address, or `"mailto:docs@example.com"` |
+
+Everybody who can reach the server sees these four, also without a login.
 
 ### `[log]`
 
