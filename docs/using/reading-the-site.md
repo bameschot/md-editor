@@ -68,7 +68,7 @@ As an editor, you see your own copy of the repository: the pages you changed but
 
 ## Dark mode and small screens
 
-The site follows your system's light or dark setting; editors can also pick one with the theme button in the editor's top bar. On a narrow screen the navigation folds away behind the **Show pages** button at the top left.
+The site follows your system's light or dark setting. Pick another under **Appearance** in the account menu: your initials, at the top right. On a narrow screen the navigation folds away behind the **Show pages** button at the top left.
 
 In the [static HTML export](export-and-print.md#the-whole-site-as-static-pages) (such as this site), the moon button at the top right switches between light and dark.
 

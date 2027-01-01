@@ -34,7 +34,7 @@ Run them in `/srv/docs-editor/app-src`. With Docker: `docker compose run --rm do
 |---|---|---|
 | nothing, or a timeout | the firewall, the DNS, or the wrong port | try `curl -v https://docs.example.com/healthz` from outside, then on the server itself |
 | a certificate warning | expired, for another name, or without its chain | use `fullchain.pem`, not `cert.pem`; see [certificates](https-and-networks.md#the-server-serves-https-itself) |
-| `unknown host name` | the name isn't in `public_hosts`, or the proxy changes the `Host` header | add the name exactly as people type it, with the port if it isn't 443 |
+| "This server has another name", or `unknown host name` | the name isn't in `public_hosts`, or the proxy changes the `Host` header | add the name exactly as people type it, with the port if it isn't 443 |
 | `this server is reached through its proxy` | the request didn't come from an address in `trusted_proxies` | the log names the address: add it, if it is your proxy |
 | `the proxy must pass on HTTPS requests only` | `X-Forwarded-Proto: https` is missing | set it in [the proxy](https-and-networks.md#behind-a-reverse-proxy) |
 | 502 or 504 from the proxy | the server is down, or the proxy asks the wrong address | `systemctl status docs-editor` |
@@ -45,10 +45,10 @@ Run them in `/srv/docs-editor/app-src`. With Docker: `docker compose run --rm do
 | They see | Do |
 |---|---|
 | `the host rejected this token` | it expired, was revoked, or was copied only partly: they make a new one |
-| `this account has no access to the repository` | give the account access on the host, and check that the token is for this repository. On GitHub, an organisation may have to approve the token first |
 | `could not check the token with the host` | the server can't reach the host: see [below](#the-git-host-cant-be-reached) |
 | `The main branch is protected, so a pull request that adds you was opened` | somebody merges that pull request, then they log in again |
-| `GitHub shows your account no access to the repository` (or Azure DevOps) | they have no access, or signed in with another account than they use there; on GitHub also: the organisation wants its single sign-on first (the page has the link), or [the app](login-at-the-host.md#github) isn't installed on the repository |
+| "You can't open … yet" | the page names their account and [what they can try](../security/accounts-and-login.md#when-you-have-no-access). Otherwise give the account access on the host. On GitHub, see also whether [the app](login-at-the-host.md#github) is installed on the repository, or whether the organisation still has to approve their token |
+| no Edit button, but **Read only** | the host lets them read, not write. Give them write access there; then they choose **I have access now** |
 | `… doesn't accept this server's registration` | the client id, the client secret or the redirect address isn't what the host has; the log says which. Most often the secret has ended: put a new one into `client_secret_file` |
 | `redirect_uri` or `AADSTS50011`, on the host's own page | register the redirect address that `check-config` prints, letter for letter |
 | `let you in, but the repository's host doesn't accept the login`, `does it have the permission Code` | [the app's permissions](login-at-the-host.md#azure-devops-with-single-sign-on) in Entra ID are missing something, or nobody agreed to them yet |

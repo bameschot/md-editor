@@ -71,6 +71,18 @@ class HostedServerTest(unittest.TestCase):
         for p in ("/static/../server/app.py", "/static/%2e%2e/server/app.py", "/static/..%2fserver/app.py", "/static/.hidden", "/static/index.html/", "/static//etc/passwd", "/static/app.py"):
             self.assertEqual(c.get(p, raw=True)[0], 404, p)
 
+    def test_people_get_a_page_programs_get_json(self):
+        c, html = self.run_.client(), {"Accept": "text/html,application/xhtml+xml"}
+        for path, headers, status, said in (("/nowhere", html, 404, b"There is no page here"), ("/", {**html, "Host": "<b>evil</b>"}, 421, b"another name"),
+                                            ("/launch", html, 404, b"There is no page here")):
+            st, hdrs, body = c.get(path, headers=headers, raw=True)
+            self.assertEqual((st, hdrs["content-type"]), (status, "text/html; charset=utf-8"))
+            self.assertIn(said, body)
+            self.assertNotIn(b"evil", body)
+            self.assertIn("default-src 'self'", hdrs["content-security-policy"])
+        for path, headers in (("/nowhere", {}), ("/api/nowhere", html), ("/static/nowhere.js", html), ("/logo", {})):
+            self.assertIn("application/json", c.get(path, headers=headers, raw=True)[1]["content-type"], path)
+
     def test_unknown_host_is_refused(self):
         st, _, _ = self.run_.client().get("/api/config", headers={"Host": "evil.example"})
         self.assertEqual(st, 421)

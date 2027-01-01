@@ -6,6 +6,7 @@ export const bridge = {
   markReady: () => markReady(),
   openPath: null,     // (repo path) -> whether a document was opened
   activePath: null,   // () -> the open document's repo path, or null
+  theme: null,        // { get, set }: 'auto', 'light' or 'dark'
   flush: null,        // async () -> what is typed is saved
   showSite: null,     // (repo path | null) -> back to the site (set by the site)
 };

@@ -3,10 +3,11 @@
 
    Everything from the server reaches the page as text (textContent), never as HTML. */
 
-import { api, forgetListing, logout, ownChange, sameAgain, streamDown, streamHeard } from './backend.js';
+import { api, forgetListing, ownChange, sameAgain, streamDown, streamHeard } from './backend.js';
+import { comeBack, leavePage, session } from './api.js';
 import { openMerge } from './merge.js';
 import { openPublish, prLink } from './publish.js';
-import { withLogin } from './relogin.js';
+import { loginAgain, withLogin } from './relogin.js';
 
 const $ = s => document.querySelector(s);
 let deps = null, status = null, upstream = null, busy = '';
@@ -249,9 +250,10 @@ async function resolve() {
 // Other modules listen to the same stream (presence.js): onServerEvent('presence', data => …).
 const extra = [];
 export function onServerEvent(kind, fn) { extra.push([kind, fn]); }
-let rescanTimer = 0;
+let rescanTimer = 0, es = null;
 function connect() {
-  const es = new EventSource('/api/events');
+  if (es) es.close();
+  const mine = es = new EventSource('/api/events');
   for (const [kind, fn] of extra) es.addEventListener(kind, e => fn(JSON.parse(e.data)));
   // What the file layer trusts its listing by: the stream is there, and said something lately.
   for (const kind of ['status', 'changed', 'files', 'ping']) es.addEventListener(kind, streamHeard);
@@ -288,36 +290,43 @@ function connect() {
   });
   es.addEventListener('token', () => {
     showBar('The host no longer accepts your token. Your edits are still saved and committed here; checking for updates and backups are paused until you log in with a new token.',
-      [['Log in again', () => logout(), true]], true);
+      [['Log in again', () => renewLogin(), true]], true);
     if (status) { status.token = 'rejected'; render(); }
   });
   es.addEventListener('logout', async (ev) => {
-    es.close(); streamDown();
-    let why = '';
-    try { why = JSON.parse(ev.data || '{}').reason || ''; } catch { /* none */ }
-    // Why, for the login page to say (a login the host no longer accepts, access taken away).
-    try { if (why) sessionStorage.setItem('docs-editor:logout-reason', String(why)); } catch { /* no storage */ }
+    mine.close(); streamDown();
+    let d = {};
+    try { d = JSON.parse(ev.data || '{}'); } catch { /* none */ }
     // Still logged in, as the same person? This was about another of their sessions, or they logged
     // in again in this browser, which ends the session from before: go on.
-    if (await sameAgain().catch(() => false)) {
-      try { sessionStorage.removeItem('docs-editor:logout-reason'); } catch { /* no storage */ }
-      connect();
-      return;
-    }
-    location.reload();   // the login page, and after it this page again
+    let here = null;
+    while (here === null) here = await sameAgain().catch(() => new Promise(r => setTimeout(r, 5000, null)));
+    if (here) { connect(); return; }
+    if (!d.leave) { comeBack(d.reason); return; }   // it connects again after the login
+    // Logged out on purpose, from elsewhere: the page closes, and the login page says why.
+    try { if (d.reason) sessionStorage.setItem('docs-editor:logout-reason', String(d.reason)); } catch { /* no storage */ }
+    leavePage('/');
   });
   // Another page of this user took this page's place (at most four per user): connect again
   // when this one is looked at.
   es.addEventListener('replaced', () => {
-    es.close(); streamDown();
+    mine.close(); streamDown();
     const back = () => { if (document.visibilityState === 'visible') { removeEventListener('focus', back); document.removeEventListener('visibilitychange', back); connect(); } };
     addEventListener('focus', back);
     document.addEventListener('visibilitychange', back);
   });
 }
 
+// A token the host refuses, or a login that ends soon: a new one, in this page.
+async function renewLogin() {
+  if (!(await loginAgain('Log in again', `As ${session.user.login}, with a login that works. Nothing you typed is lost.`))) return;
+  hideBar();
+  connect();
+}
+
 export function startGit(d) {
   deps = d;
   connect();
+  addEventListener('docs-editor:back', () => { forgetListing(); connect(); deps.rescan(); });
   setInterval(() => { if (!pop.hidden) fillPop(); }, 30000);   // keep "… minutes ago" current
 }

@@ -270,7 +270,7 @@ class LoginTest(OAuthTest):
         self.auth.adapter.netloc = "github.com"
         out = Browser(self.run_.port).log_in()
         self.assertIn("single sign-on", out["error"])
-        self.assertEqual(out["link"], "https://github.com/orgs/acme/sso")
+        self.assertEqual(out["no_access"], {"login": "out", "link": "https://github.com/orgs/acme/sso"})
         self.assertEqual(self.grants(), set())
 
     def test_when_the_setup_is_wrong(self):
@@ -707,7 +707,9 @@ class AzureTest(OAuthTest):
         self.assertGreater(len(token), 2000)
         self.assertLess(len(b.jar["de"]), 600)
         b.to_host(again=True)
-        self.assertEqual(self.host.seen[1][1]["prompt"], "login", "for publishing, Microsoft asks even somebody signed in")
+        self.assertNotIn("prompt", self.host.seen[1][1], "a session that is over: Microsoft knows who is there")
+        b.to_host(again=True, ask="login")
+        self.assertEqual(self.host.seen[2][1]["prompt"], "login", "for publishing, Microsoft asks even somebody signed in")
         with self.later(self.host.LASTS + 400):
             self.assertEqual(b.get("/api/session")[0], 200)
             self.assertNotEqual(self.auth.token_for(self.session(b)), token)

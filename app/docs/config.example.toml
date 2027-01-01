@@ -86,6 +86,12 @@ classic_tokens = true
 [site]
 # The repo folder holding templates for new documents. It is left out of the site's navigation.
 templates = "templates"
+# The docs' own name, with a line of text, a logo (PNG, JPEG, WebP, AVIF or GIF, 256 KB at most) and a
+# link to help, for the login page. Everybody who can reach the server sees them, also without a login.
+# title = "Acme Handbook"
+# text = "How we work at Acme"
+# logo = "logo.png"
+# help = "mailto:docs@example.com"   # or an https address
 
 [log]
 # debug | info | warning | error

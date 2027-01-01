@@ -32,6 +32,20 @@ export const loginName = (cfg) => at(cfg).name;
 export const loginLogo = (cfg) => logo(at(cfg).logo);
 export const loginLabel = (cfg) => (cfg.kind === 'azure' ? 'Sign in with Microsoft' : `Log in with ${loginName(cfg)}`);
 
+// Somebody without the access they need has to ask whoever manages the repository: the words for it.
+// `what`: 'read', or 'edit' for somebody who can read already.
+export function askForAccess(cfg, login, what) {
+  const host = hostName(cfg), repo = cfg.upstream || '';
+  return `Hello,\n\nCould you give me access to ${repo.split('/').slice(1).join('/')}? My ${host} account is ${login}.\n\n`
+    + (what === 'edit' ? 'I can read the docs already; to edit them I need write access to the repository.'
+      : 'Read access is enough to read the docs. To edit them as well, I need write access.')
+    + `\n\nRepository: https://${repo}\nDocs: ${location.origin}/\n\nThank you!`;
+}
+// Whether it is on the clipboard now.
+export async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
+}
+
 function logo(key) {
   if (!LOGOS[key]) return null;
   const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');

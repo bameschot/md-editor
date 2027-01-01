@@ -91,6 +91,7 @@ class Provider:
     """Where a host has its two OAuth addresses, and what it is asked for."""
 
     label = ""
+    can_switch = False  # whether the host can be told to ask which account it is to be
     SCOPE = ""
     AUTHORIZE = TOKEN = ""  # paths below `web`
 
@@ -100,16 +101,17 @@ class Provider:
         self.scope = cfg.login_scope or self.SCOPE
         self._told = 0  # when the log last had that the registration is wrong
 
-    def authorize_url(self, redirect: str, state: str, verifier: str, fresh: bool) -> str:
-        """Where the browser goes. `fresh`: have the host ask for the login even from somebody signed in."""
+    def authorize_url(self, redirect: str, state: str, verifier: str, ask: str = "") -> str:
+        """Where the browser goes. `ask`, of somebody signed in there already: "login", to log in all the
+        same, or "account", which account it is to be. Not every host can."""
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
         q = {"client_id": self.cfg.client_id, "response_type": "code", "redirect_uri": redirect, "state": state,
              "code_challenge": challenge, "code_challenge_method": "S256"}
         if self.scope:
             q["scope"] = self.scope
-        return f"{self.web}{self.AUTHORIZE}?{urlencode({**q, **(self.fresh() if fresh else {})}, quote_via=quote)}"
+        return f"{self.web}{self.AUTHORIZE}?{urlencode({**q, **self.prompt(ask)}, quote_via=quote)}"
 
-    def fresh(self) -> dict:
+    def prompt(self, ask: str) -> dict:
         return {}
 
     def exchange(self, code: str, verifier: str, redirect: str) -> Grant:
@@ -168,7 +170,11 @@ class GitHubLogin(Provider):
     """A GitHub App: what its tokens reach is set at GitHub, not with a scope."""
 
     label = "GitHub"
+    can_switch = True
     AUTHORIZE, TOKEN = "/login/oauth/authorize", "/login/oauth/access_token"
+
+    def prompt(self, ask):
+        return {"prompt": "select_account"} if ask == "account" else {}
 
     def revoke(self, g, everywhere):
         basic = base64.b64encode(f"{self.cfg.client_id}:{read_secret(self.cfg.client_secret_file)}".encode()).decode()
@@ -182,6 +188,7 @@ class EntraLogin(Provider):
     permissions that are set on the app there; offline_access is what brings a refresh token."""
 
     label = "Microsoft"
+    can_switch = True
     SCOPE = f"{AZURE_DEVOPS}/.default offline_access"
 
     def __init__(self, cfg, *a, **kw):
@@ -189,8 +196,8 @@ class EntraLogin(Provider):
         self.web = f"https://login.microsoftonline.com/{quote(cfg.tenant, safe='')}"
         self.AUTHORIZE, self.TOKEN = "/oauth2/v2.0/authorize", "/oauth2/v2.0/token"
 
-    def fresh(self):
-        return {"prompt": "login"}
+    def prompt(self, ask):
+        return {"prompt": {"login": "login", "account": "select_account"}[ask]} if ask else {}
 
     def _token(self, fields, redirect):
         return super()._token({"scope": self.scope, **fields}, redirect)

@@ -1,0 +1,73 @@
+/* Who is logged in, on every page: the account menu (account.js), and logging in without leaving the
+   page (relogin.js). Uses the tokens of editor.css. */
+
+.btn.host{justify-content:center;gap:10px;background:#2f2f2f;color:#fff;border-color:transparent}
+.btn.host:hover{background:#2f2f2f;filter:brightness(1.2)}
+.host-logo{flex:none;width:17px;height:17px}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .btn.host{background:#f4f4f5;color:#1c1c1e}}
+:root[data-theme="dark"] .btn.host{background:#f4f4f5;color:#1c1c1e}
+
+.lg-dlg{width:min(410px,calc(100vw - 32px));padding:24px}
+.lg-dlg h2{margin:0 0 6px;font-size:18px;font-weight:650;letter-spacing:-.01em}
+.lg-text{margin:0;color:var(--muted);font-size:13.5px;line-height:1.5}
+.lg-as{margin:14px 0 0;color:var(--muted);font-size:13.5px}
+.lg-as b{color:var(--text);font-weight:600}
+.lg-error{margin:14px 0 0;padding:9px 12px;border:1px solid color-mix(in srgb,var(--danger) 45%,transparent);border-radius:9px;background:color-mix(in srgb,var(--danger) 8%,transparent);font-size:13.5px;line-height:1.45}
+.lg-error[hidden]{display:none}
+.lg-dlg .dlg-actions{flex-wrap:wrap;margin-top:18px}
+.lg-dlg .dlg-actions .btn{white-space:nowrap}
+.lg-way{margin-top:16px}
+.lg-hint{margin:0;color:var(--muted);font-size:13px;line-height:1.5}
+.lg-label{display:block;margin:0 0 6px;font-size:13px;font-weight:600}
+.lg-field{width:100%;height:40px;padding:0 12px;border:1px solid var(--border-strong);border-radius:9px;background:var(--bg);color:var(--text);outline:none;font:inherit;font-size:14px}
+.lg-field:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.lg-foot{margin:14px 0 0;text-align:center;font-size:13px}
+.lg-link{color:var(--accent-text);text-decoration:underline;text-underline-offset:2px}
+/* The session is over: whoever passes by doesn't read along until somebody is logged in again. */
+.lg-must::backdrop{background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+.lg-must .btn:not(.lg-link){width:100%;height:42px;margin-top:14px;justify-content:center;font-size:14px}
+@media print{.lg-must{display:none}body:has(.lg-must)>*{display:none!important}}
+
+/* ---------- the account menu (account.js) ---------- */
+.acc-btn{display:inline-grid;place-items:center;flex:none;width:36px;height:36px;border-radius:50%}
+.acc-btn[hidden],.acc-side{display:none}
+/* No room for it beside the editor's buttons: it stands above the list of pages then. */
+@media (max-width:380px){.topbar .acc-btn{display:none}.acc-side:not([hidden]){display:inline-grid;margin-right:2px}.acc-side:not([hidden]) + .brand .logo{display:none}}
+.acc-btn:hover .acc-a,.acc-btn[aria-expanded="true"] .acc-a{box-shadow:0 0 0 3px var(--accent-soft)}
+.acc-a{display:inline-grid;place-items:center;flex:none;width:28px;height:28px;border-radius:50%;font-size:11.5px;font-weight:700;line-height:1;color:#fff;background:hsl(var(--hue,240) 50% 42%)}
+.acc-a.big{width:40px;height:40px;font-size:15px}
+.acc-menu{position:fixed;z-index:60;width:min(312px,calc(100vw - 16px));max-height:calc(100dvh - 72px);overflow:auto;border:1px solid var(--border);border-radius:13px;background:var(--panel);color:var(--text);box-shadow:var(--shadow);font-size:13.5px;outline:none;animation:pop .12s ease}
+.acc-who{display:flex;align-items:center;gap:12px;padding:16px}
+.acc-who > div{min-width:0}
+.acc-who b{display:block;font-weight:650;font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acc-at{display:flex;align-items:center;gap:6px;margin-top:2px;color:var(--muted);font-size:12.5px}
+.acc-at span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acc-at .host-logo{width:13px;height:13px}
+.acc-part{padding:10px 16px;border-top:1px solid var(--border)}
+.acc-until{margin:0;color:var(--muted);font-size:12.5px;line-height:1.45}
+.acc-more{display:flex;justify-content:space-between;gap:8px;width:calc(100% + 16px);margin:8px -8px -2px;padding:7px 8px;border-radius:7px;text-align:left}
+.acc-more:hover,.acc-out button:hover{background:var(--hover)}
+.acc-n{color:var(--muted)}
+.acc-n::after{content:"";display:inline-block;width:6px;height:6px;margin-left:8px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-3px) rotate(45deg)}
+.acc-more[aria-expanded="true"] .acc-n::after{transform:rotate(225deg)}
+.acc-list{list-style:none;margin:6px 0 0;padding:0}
+.acc-list[hidden]{display:none}
+.acc-list li{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 0}
+.acc-list b{display:block;font-weight:550;font-size:13px}
+.acc-list small{color:var(--muted);font-size:12px}
+.acc-list button{flex:none;padding:4px 10px;border:1px solid var(--border-strong);border-radius:7px;font-size:12.5px}
+.acc-list button:hover{background:var(--hover)}
+.acc-label{display:block;margin-bottom:7px;color:var(--muted);font-size:12.5px}
+.acc-seg button{flex:1}
+.acc-out{padding:6px 8px}
+.acc-out button{display:block;width:100%;padding:8px;border-radius:7px;text-align:left}
+
+/* Before the session ends. */
+.acc-soon{position:fixed;z-index:55;right:16px;bottom:16px;display:flex;align-items:center;gap:14px;max-width:calc(100vw - 32px);padding:12px 10px 12px 16px;border:1px solid var(--border);border-radius:12px;background:var(--panel);color:var(--text);box-shadow:var(--shadow);font-size:13.5px;animation:pop .16s ease}
+.acc-soon b{display:block;font-weight:600}
+.acc-soon span{color:var(--muted);font-size:12.5px}
+.acc-soon .btn{flex:none}
+.acc-x{flex:none;width:28px;height:28px;border-radius:7px;color:var(--muted);font-size:18px;line-height:1}
+.acc-x:hover{background:var(--hover)}
+@media (prefers-reduced-motion:reduce){.acc-menu,.acc-soon{animation:none}}
+@media print{.acc-menu,.acc-soon{display:none!important}}

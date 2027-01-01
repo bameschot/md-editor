@@ -238,6 +238,55 @@ class TokenRulesTest(TokenCareTest):
                 load(path)
 
 
+class DevicesTest(TokenCareTest):
+    """The account menu's list of where somebody is logged in."""
+
+    def on(self, agent, token="tok-ann-1"):
+        c = self.run_.client()
+        st, _, body = c.post("/api/login/token", {"token": token}, headers={"User-Agent": agent})
+        self.assertEqual(st, 200, body)
+        c.refresh_csrf()
+        return c
+
+    def test_list_and_end(self):
+        self.login()
+        here = self.on("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 Edg/140.0")
+        phone = self.on("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605 CriOS/140.0 Mobile Safari/604")
+        vic = self.on("curl/8", "tok-vic-1")
+        mine = lambda c: {s["device"]: s for s in c.get("/api/sessions")[2]["sessions"]}
+        self.assertEqual(set(mine(here)), {"", "Edge on Windows", "Chrome on iPhone"})
+        self.assertTrue(mine(here)["Edge on Windows"]["here"] and not mine(here)["Chrome on iPhone"]["here"])
+        self.assertEqual(set(mine(vic)), {""})
+        # Not somebody else's, nor without the CSRF token.
+        other = mine(here)["Chrome on iPhone"]["id"]
+        self.assertEqual(vic.post("/api/sessions/end", {"id": other})[0], 404)
+        self.assertEqual(here.post("/api/sessions/end", {"id": other}, headers={"X-CSRF-Token": "x"})[0], 403)
+        self.assertEqual(phone.get("/api/session")[0], 200)
+        self.assertEqual(here.post("/api/sessions/end", {"id": other})[0], 200)
+        self.assertEqual(phone.get("/api/session")[0], 401)
+        self.assertEqual(here.get("/api/fs/tree")[0], 200, "the stored token is still there for the others")
+        for odd in (other, "../x", None, 7, ["a"]):  # over already, or never there
+            self.assertEqual(here.post("/api/sessions/end", {"id": odd})[0], 200)
+        self.assertEqual(len(mine(here)), 2)
+        self.assertEqual(self.run_.client().get("/api/sessions")[0], 401)
+
+    def test_when_it_ends(self):
+        c = self.login()
+        st, _, body = c.get("/api/session")
+        self.assertEqual((body["login"], body["idle"]), ("token", 86400))
+        self.assertAlmostEqual(body["left"], 7 * 86400, delta=5)
+        with self.later(86000):
+            self.assertAlmostEqual(c.get("/api/session")[2]["left"], 7 * 86400 - 86000, delta=5)
+
+    def test_names_of_devices(self):
+        from app.server.sessions import device
+
+        for agent, name in (("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18 Safari/605.1.15", "Safari on Mac"),
+                            ("Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0", "Firefox on Linux"),
+                            ("Mozilla/5.0 (Linux; Android 14) Chrome/140 Mobile Safari/537", "Chrome on Android"), ("<b>odd</b> Windows", "A browser on Windows"), ("", "")):
+            self.assertEqual(device(agent), name)
+
+
 class LoginBeforePublishingTest(TokenCareTest):
     HOURS = 72
 

@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/static/editor/editor.css">
 <link rel="stylesheet" href="/static/editor/git.css">
 <link rel="stylesheet" href="/static/editor/merge.css">
+<link rel="stylesheet" href="/static/editor/account.css">
 <link rel="stylesheet" href="/static/site/site.css">
 <script type="module" src="/static/site/site.js"></script>
 </head>
@@ -89,6 +90,7 @@
       aria-label="Resize sidebar" aria-valuemin="200" aria-valuemax="560" aria-valuenow="272"
       title="Drag to resize · double-click to reset"></div>
     <div class="sb-head">
+      <button class="acc-btn acc-side in-editor" type="button" hidden></button>
       <button type="button" class="brand" id="wsBtn" aria-haspopup="menu" disabled><span class="logo" id="wsLogo"><svg viewBox="0 0 24 24"><use href="#i-logo"/></svg></span><span class="logo ws-folder" id="wsFolderIc" hidden><svg class="ic"><use href="#i-folder"/></svg></span><span class="ws-name" id="wsName">MD Editor</span><svg class="ic ws-chev" id="wsChev" aria-hidden="true" hidden><use href="#i-chev"/></svg></button>
       <button class="icon-btn" id="selectBtn" type="button" aria-label="Select documents" aria-pressed="false"><svg class="ic"><use href="#i-select"/></svg></button>
       <button class="icon-btn" id="sortBtn" type="button" aria-label="Sort documents" aria-haspopup="menu"><svg class="ic"><use href="#i-sort"/></svg></button>
@@ -150,6 +152,7 @@
       <button class="git-btn" id="gitBtn" type="button" aria-haspopup="dialog" aria-expanded="false" hidden><svg class="ic" aria-hidden="true"><use href="#i-branch"/></svg><span class="git-label" id="gitLabel"></span><span class="git-dot" id="gitDot" aria-hidden="true"></span></button>
       <button class="btn done-btn" id="doneBtn" type="button" title="Back to reading">Done</button>
       <button class="icon-btn" id="moreBtn" type="button" aria-label="More actions" aria-haspopup="menu"><svg class="ic"><use href="#i-more"/></svg></button>
+      <button class="acc-btn in-editor" id="accBtn" type="button" hidden></button>
     </header>
     <div class="git-bar" id="gitBar" role="status" hidden><svg class="ic" aria-hidden="true"><use href="#i-branch"/></svg><span class="git-bar-msg" id="gitBarMsg"></span><span class="git-bar-actions" id="gitBarActions"></span><button type="button" class="icon-btn git-bar-x" id="gitBarClose" aria-label="Dismiss"><svg class="ic"><use href="#i-x"/></svg></button></div>
     <div class="git-pop" id="gitPop" role="dialog" aria-label="Version control" hidden></div>

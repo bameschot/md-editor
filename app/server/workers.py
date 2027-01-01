@@ -407,10 +407,10 @@ class Crew:
         try:
             resp = self.app.handle(req, session)
         except HTTPError as e:
-            resp = Response.json({"error": e.message or "error"}, e.status)
+            resp = self.app.refusal(e, req.method, req.path, req.headers)
         except Exception:
             log.error("error handling %s %s:\n%s", req.method, req.path, traceback.format_exc(limit=8))
-            resp = Response.json({"error": "internal error"}, 500)
+            resp = self.app.refusal(HTTPError(500, "internal error"), req.method, req.path, req.headers)
         stream = resp.events if not head["head"] else None
         if resp.stream is not None:
             resp.stream.close()  # the one for a connection of this worker's own

@@ -69,9 +69,6 @@
 .pub-check small{display:block;margin-top:2px;color:var(--muted);font-size:12px;line-height:1.45}
 .pub-error{margin:12px 0 0;color:var(--danger);font-size:13px}
 .pub-error[hidden]{display:none}
-.btn.host{gap:9px;background:var(--text);color:var(--bg);border-color:transparent}
-.btn.host:hover{filter:brightness(1.15)}
-.btn .host-logo{flex:none;width:16px;height:16px}
 .pub-dlg .dlg-actions{margin-top:18px}
 .git-pop li a{color:var(--accent-text)}
 

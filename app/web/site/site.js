@@ -13,6 +13,7 @@
 import { MD } from '../editor/md.js';
 import { diagrams, renderMarkdown } from '../editor/render.js';
 import { diffLines } from '../editor/diff.js';
+import { accountMenu, readOnlyNote } from '../editor/account.js';
 import { api, config, logoutNow, session } from '../editor/api.js';
 import { bridge } from '../editor/bridge.js';
 import { waitingCount } from '../editor/queuedb.js';
@@ -22,7 +23,7 @@ import { dateOf, healthPage, overdue } from './health.js';
 const root = document.getElementById('site');
 const hasEditor = !!document.getElementById('app');   // the editor's page; viewers get the site alone
 const isEditor = session.user.role === 'editor' && hasEditor;
-const repoName = (config.upstream || '').split('/').filter(Boolean).pop() || config.name || 'Documents';
+const repoName = config.title || (config.upstream || '').split('/').filter(Boolean).pop() || config.name || 'Documents';
 let nav = null, byUrl = new Map(), order = [], current = null, navOpen = new Set();
 
 /* ---------- small DOM helpers ---------- */
@@ -111,22 +112,39 @@ const synced = el('p', { class: 'site-synced', hidden: true });
 const exportState = el('p', { class: 'site-export-state', role: 'status', hidden: true });
 const exportBtn = el('button', { type: 'button', class: 'site-who site-export', title: 'Every page as HTML files with search, in a .zip', onclick: () => exportNow() },
   icon('download'), el('span', { text: 'Download as HTML' }));
-const who = el('button', { type: 'button', class: 'site-who', title: 'Log out', onclick: () => logoutNow() },
-  el('span', { text: session.user.name || session.user.login }), el('span', { class: 'site-who-act', text: 'Log out' }));
-// Editors have it in the editor's menu.
-const whoAll = isEditor ? null : el('button', { type: 'button', class: 'site-who', id: 'siteLogoutAll',
-  onclick: () => { if (confirm('Log out here and everywhere else you are logged in?')) logoutNow(true); } },
-  el('span', { text: 'Log out on all devices' }));
+const accBtn = el('button', { type: 'button', class: 'acc-btn' });
+accountMenu(accBtn, { theme: { get: () => (bridge.theme || reading).get(), set: t => (bridge.theme || reading).set(t) }, logout });
+const roBtn = session.user.role === 'viewer' ? el('button', { type: 'button', class: 'site-ro', title: 'Why there is no Edit button' }, 'Read only') : null;
+if (roBtn) readOnlyNote(roBtn);
+
+// Just registered: what there is to know before the first change. Shown until it is closed.
+function welcome() {
+  const KEY = 'docs-editor:welcome';
+  let on = false;
+  try { on = isEditor && !!sessionStorage.getItem(KEY); } catch { /* no storage */ }
+  if (!on) return null;
+  const gone = () => { card.remove(); try { sessionStorage.removeItem(KEY); } catch { /* no storage */ } };
+  const step = (title, text) => el('li', {}, el('b', { text: title }), el('span', { text }));
+  const card = el('section', { class: 'site-welcome', 'aria-labelledby': 'welcomeTitle' },
+    el('h2', { id: 'welcomeTitle', text: `Welcome, ${session.user.name || session.user.login}` }),
+    el('ol', {}, step('Press Edit', 'on any page, or the E key. You write in the finished page, or in Markdown.'),
+      step('It stays a draft', 'and is saved as you type. Readers still see the page as it was.'),
+      step('Publish', 'from the branch button, when it is ready. Then everybody sees it.')),
+    el('div', { class: 'site-welcome-act' }, el('button', { type: 'button', class: 'btn primary', text: 'Edit this page', onclick: () => { gone(); edit(); } }),
+      el('button', { type: 'button', class: 'btn', text: 'Look around first', onclick: gone })));
+  return card;
+}
 
 fill(root, 
   el('aside', { class: 'site-side', id: 'siteSide' },
-    el('a', { class: 'site-home', href: '/docs/' }, icon('logo', 'ic site-logo'), el('span', { text: repoName })),
+    el('a', { class: 'site-home', href: '/docs/' }, config.logo ? el('img', { class: 'site-own', src: config.logo, alt: '' }) : icon('logo', 'ic site-logo'), el('span', { text: repoName })),
     el('form', { role: 'search', class: 'site-searchform', onsubmit: e => { e.preventDefault(); go('/search?q=' + encodeURIComponent(search.value.trim())); } }, icon('search'), search),
     navEl,
-    el('div', { class: 'site-side-foot' }, synced, sideLinks, exportState, exportBtn, who, whoAll)),
+    el('div', { class: 'site-side-foot' }, synced, sideLinks, exportState, exportBtn)),
   el('div', { class: 'site-scrim', onclick: () => toggleNav(false) }),
   el('main', { class: 'site-main' },
-    el('header', { class: 'site-bar' }, navToggle, crumbs, el('span', { class: 'site-spacer' }), followBtn, editBtn),
+    el('header', { class: 'site-bar' }, navToggle, crumbs, el('span', { class: 'site-spacer' }), followBtn, editBtn, roBtn, accBtn),
+    welcome(),
     el('div', { class: 'site-body' },
       articleEl,
       tocEl)));
@@ -588,6 +606,32 @@ async function exportNow() {
   }
 }
 
+/* ---------- appearance, and logging out ---------- */
+// The theme holds for reading and editing alike. Once the editor is loaded it is the one to ask (bridge.theme).
+// The server keeps an editor's settings; about viewers it keeps nothing, so theirs stays in this browser.
+const SETTINGS = 'md-editor:settings', THEME = 'docs-editor:theme';
+async function settingsNow() { return JSON.parse((await api('GET', '/api/state')).items?.[SETTINGS] || '{}'); }
+const reading = {
+  now: 'auto',
+  get() { return this.now; },
+  show(t) {
+    this.now = t === 'dark' || t === 'light' ? t : 'auto';
+    if (this.now === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = this.now;
+  },
+  set(t) {
+    this.show(t);
+    if (isEditor) settingsNow().then(s => api('PUT', '/api/state', { json: { set: { [SETTINGS]: JSON.stringify({ ...s, theme: t }) } } })).catch(() => {});
+    else try { if (t === 'auto') localStorage.removeItem(THEME); else localStorage.setItem(THEME, t); } catch { /* until the page closes */ }
+  },
+};
+if (!isEditor) try { reading.show(localStorage.getItem(THEME)); } catch { /* no storage */ }
+
+// With changes that may not have reached the server yet, the editor's own way out: it sends them, or asks.
+async function logout(everywhere) {
+  if (editor || (isEditor && await waitingCount())) await (await import('../editor/backend.js')).logout(everywhere);
+  else await logoutNow(everywhere);
+}
+
 /* ---------- reading and editing ---------- */
 function setMode(mode) {
   document.body.classList.toggle('mode-edit', mode === 'edit');
@@ -649,11 +693,7 @@ addEventListener('focus', () => {   // pick up what changed while away (other pe
 });
 
 if (isEditor) {
-  // The theme picked in the editor holds for reading too (the editor sets it itself once it is loaded).
-  api('GET', '/api/state').then(s => {
-    const t = JSON.parse((s.items || {})['md-editor:settings'] || '{}').theme;
-    if (!editor && (t === 'dark' || t === 'light')) document.documentElement.dataset.theme = t;
-  }).catch(() => {});
+  settingsNow().then(s => { if (!editor) reading.show(s.theme); }).catch(() => {});
   // Changes made offline before are sent now, whether or not the editor is opened: that is its job.
   waitingCount().then(n => { if (n) loadEditor().catch(() => {}); });
 }
