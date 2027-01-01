@@ -131,9 +131,9 @@ class VisualPage:
     def shown(self):
         return self.page.evaluate("[...document.querySelectorAll('#visual > *')].map(e => e.tagName + ':' + e.textContent.replace(/\\ufeff/g, '').replace(/\\u00a0/g, ' ').trim())")
 
-    def paste(self, text, html=""):
-        self.page.evaluate("""([t, h]) => { const d = new DataTransfer(); d.setData('text/plain', t); if (h) d.setData('text/html', h);
-          clip('paste', d); }""", [text, html])
+    def paste(self, text, html="", rtf=""):
+        self.page.evaluate("""([t, h, r]) => { const d = new DataTransfer(); d.setData('text/plain', t); if (h) d.setData('text/html', h); if (r) d.setData('text/rtf', r);
+          clip('paste', d); }""", [text, html, rtf])
 
 
 @unittest.skipUnless(sync_playwright, "playwright is not installed")

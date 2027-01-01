@@ -44,7 +44,7 @@ The `upstream` section of the configuration decides where the repository is and 
 
 | `upstream.kind` | The repository | How people log in | Who may edit |
 |---|---|---|---|
-| `github`, `gitlab`, `gitea`, `azure` | on that host (`upstream.url`) | their own token for the host | whoever has write access there; read access makes a viewer |
+| `github`, `gitlab`, `gitea`, `azure` | on that host (`upstream.url`) | their own token for the host, or a button once you have [set it up](../operations/login-at-the-host.md) | whoever has write access there; read access makes a viewer |
 | `hosted` | a bare repository the server keeps itself | an invite code, then an access key or their own secret | everyone who registered |
 
 [Connect your git host](../operations/connect-your-git-host.md) has the steps for each.
@@ -81,7 +81,7 @@ For production, run it as a systemd service: [Operating it safely](../security/o
 
 ## 6. Let people in
 
-- **On a token host**, send people the address. They log in with a token for the host: the first time, an editor is asked for their display name and commit email, and is added to the repository's users file. See [Accounts and login](../security/accounts-and-login.md).
+- **On a token host**, send people the address. They log in with a token for the host, or [with a button](../operations/login-at-the-host.md) that you set up once: the first time, an editor is asked for their display name and commit email, and is added to the repository's users file. See [Accounts and login](../security/accounts-and-login.md).
 - **On a server-hosted repository**, make an invite code for each person:
 
   ```sh

@@ -307,5 +307,5 @@ class DirHandle extends Handle {
   }
 }
 
-const repoName = (config.upstream || '').split('/').filter(Boolean).pop() || 'Documents';
+const repoName = (config.upstream || '').split('/').filter(Boolean).pop() || config.name || 'Documents';
 export const root = new DirHandle('', repoName);

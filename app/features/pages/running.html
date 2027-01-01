@@ -4,7 +4,7 @@ description: What Docs editor needs, how many people it handles, how it protects
 ---
 <div class="f-top"><div class="f-wrap">
   <h1>Python and git. That is the whole stack.</h1>
-  <p class="f-lead">There are no packages to install, no database and no build step. It runs on your own machine or server, and the only service it talks to is your git host.</p>
+  <p class="f-lead">There are no packages to install, no database and no build step. It runs on your own machine or server, and the only service it talks to is your git host (for Azure DevOps, Microsoft’s login too).</p>
   <ul class="f-jump"><li><a href="#start">Starting</a></li><li><a href="#size">Size</a></li><li><a href="#security">Security</a></li><li><a href="#care">Looking after it</a></li><li><a href="#limits">What it doesn’t do</a></li></ul>
 </div></div>
 
@@ -30,7 +30,7 @@ python3 -m app local ~/path/to/your/docs</code></pre>
     <div><dt>1000 people</dt><dd>with the editor open, measured on 4 cores</dd></div>
     <div><dt>19 ms</dt><dd>within which 95 of 100 saves were done, with those 1000 people</dd></div>
   </dl>
-  <p class="f-fine">Measured with simulated people on 500 pages, about 250 of them typing at any moment. <a href="../security/operating-safely.html">How it was measured</a></p>
+  <p class="f-fine">Measured with simulated people on 500 pages, about 250 of them typing at any moment. <a href="../security/operating-safely.html#how-many-people-it-handles">How it was measured</a></p>
 </div></section>
 
 <section class="f-part" id="security"><div class="f-wrap">

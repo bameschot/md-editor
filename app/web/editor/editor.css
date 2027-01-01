@@ -4,6 +4,7 @@
   --bg:#fcfcfb; --side:#f4f4f2; --panel:#ffffff; --text:#1c1c1e; --muted:#6b6b72; --faint:#a3a3a9;
   --border:#e9e9e5; --border-strong:#dcdcd6; --hover:rgba(20,20,40,.05); --press:rgba(20,20,40,.09);
   --accent:#5b5bd6; --accent-soft:rgba(91,91,214,.11); --accent-text:#4a4ac4;
+  --co-note:#2563eb; --co-tip:#15803d; --co-important:#7c3aed; --co-warning:#b45309; --co-caution:#b91c1c;
   --code-bg:#f3f3f0; --mark:#fbeaa0; --mark-cur:#f6b54e; --cur-line:rgba(20,20,40,.035); --code-ink:#b4446c; --shadow:0 10px 30px -8px rgba(20,20,40,.18), 0 2px 6px rgba(20,20,40,.06);
   --danger:#d43c3c;
   --hl-kw:#7c3aed; --hl-str:#0f7a5f; --hl-num:#b45309; --hl-com:#9a9aa2; --hl-fn:#2563eb; --hl-lit:#c2410c;
@@ -21,6 +22,7 @@
     --bg:#161618; --side:#1b1b1e; --panel:#202024; --text:#e7e7ea; --muted:#9b9ba4; --faint:#65656d;
     --border:#28282d; --border-strong:#35353b; --hover:rgba(255,255,255,.05); --press:rgba(255,255,255,.09);
     --accent:#8f8ff7; --accent-soft:rgba(143,143,247,.15); --accent-text:#a5a5fa;
+    --co-note:#6aa5fb; --co-tip:#4ade80; --co-important:#b09afc; --co-warning:#f5a524; --co-caution:#f87171;
     --code-bg:#1f1f23; --mark:#6b5a12; --mark-cur:#a8661c; --cur-line:rgba(255,255,255,.04); --code-ink:#e38bab; --shadow:0 12px 34px -8px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.3);
     --danger:#f06b6b;
     --hl-kw:#c4a7ff; --hl-str:#7dd3b8; --hl-num:#fbbf77; --hl-com:#6c6c76; --hl-fn:#8ab4ff; --hl-lit:#fdba74;
@@ -35,6 +37,7 @@
   --bg:#161618; --side:#1b1b1e; --panel:#202024; --text:#e7e7ea; --muted:#9b9ba4; --faint:#65656d;
   --border:#28282d; --border-strong:#35353b; --hover:rgba(255,255,255,.05); --press:rgba(255,255,255,.09);
   --accent:#8f8ff7; --accent-soft:rgba(143,143,247,.15); --accent-text:#a5a5fa;
+  --co-note:#6aa5fb; --co-tip:#4ade80; --co-important:#b09afc; --co-warning:#f5a524; --co-caution:#f87171;
   --code-bg:#1f1f23; --mark:#6b5a12; --mark-cur:#a8661c; --cur-line:rgba(255,255,255,.04); --code-ink:#e38bab; --shadow:0 12px 34px -8px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.3);
   --danger:#f06b6b;
   --hl-kw:#c4a7ff; --hl-str:#7dd3b8; --hl-num:#fbbf77; --hl-com:#6c6c76; --hl-fn:#8ab4ff; --hl-lit:#fdba74;
@@ -700,7 +703,7 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 .md del{color:var(--muted)}
 .md mark{background:var(--mark);color:inherit;border-radius:3px;padding:0 .12em}
 .md .callout{margin:0 0 1.05em;padding:.65em 1em .7em;border-left:3px solid var(--c);border-radius:4px 10px 10px 4px;background:color-mix(in srgb, var(--c) 9%, transparent)}
-.md .callout-title{display:flex;align-items:center;gap:.45em;font-weight:650;color:var(--c)}
+.md .callout-title{display:flex;align-items:center;gap:.45em;font-weight:650;color:var(--ct)}
 .md .callout-title svg{width:1.05em;height:1.05em;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .md .callout-body{margin-top:.3em}
 .md .callout-body:empty{display:none}
@@ -714,8 +717,9 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 .md dt{font-weight:650}
 .md dd{margin:.1em 0 .55em 1.6em}
 .md dd + dt{margin-top:.2em}
-.md .callout-note{--c:#3b82f6} .md .callout-tip{--c:#16a34a} .md .callout-important{--c:#8b5cf6}
-.md .callout-warning{--c:#d97706} .md .callout-caution{--c:#dc2626}
+/* --c: its line and tint; --ct: its title, which has to be readable in either theme. */
+.md .callout-note{--c:#3b82f6;--ct:var(--co-note)} .md .callout-tip{--c:#16a34a;--ct:var(--co-tip)} .md .callout-important{--c:#8b5cf6;--ct:var(--co-important)}
+.md .callout-warning{--c:#d97706;--ct:var(--co-warning)} .md .callout-caution{--c:#dc2626;--ct:var(--co-caution)}
 .md .toc{margin:0 0 1.3em;padding:.75em 1.1em .8em;border:1px solid var(--border);border-radius:10px}
 .md .toc-title{margin:0 0 .35em;font-size:.75em;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--faint)}
 .md .toc ul{list-style:none;margin:0;padding:0}
@@ -1055,7 +1059,7 @@ dialog::backdrop{background:rgba(10,10,20,.32)}
 /* ===================== Print ===================== */
 @media print{
   html,body{height:auto;overflow:visible;background:#fff}
-  :root{--text:#111;--muted:#555;--faint:#888;--border:#ddd;--border-strong:#ccc;--code-bg:#f5f5f5;--accent-text:#3333aa;--bg:#fff;
+  :root{--text:#111;--muted:#555;--faint:#888;--border:#ddd;--border-strong:#ccc;--code-bg:#f5f5f5;--accent-text:#3333aa;--bg:#fff;--co-note:#2563eb;--co-tip:#15803d;--co-important:#7c3aed;--co-warning:#b45309;--co-caution:#b91c1c;
 --mm-node:#eef0ff; --mm-node-stroke:#8b8bdc; --mm-cluster:#f5f5f1; --mm-cluster-stroke:#d9d9d2; --mm-line:#5c5c68; --mm-note:#fff5c4; --mm-note-stroke:#dcc56a; --mm-act:#e2e4fb; --mm-frame:#9a9aa6;--mm-c1:#5b5bd6; --mm-c2:#0f9d8a; --mm-c3:#e8833a; --mm-c4:#d6457a; --mm-c5:#3b82f6; --mm-c6:#a855f7; --mm-c7:#7a9a2e; --mm-c8:#c2410c; --mm-c9:#0891b2; --mm-c10:#be185d;}
   .sidebar,.scrim,.topbar,.tabbar,.toolbar,.statusbar,.pane-editor,.pane-visual,.pane-changes,.splitter,.toast,.dropzone,.menu,.cb-bar,.mmd-bar,.mm-float,.empty,.find,.focus-exit,.backlinks,.wl-pop{display:none!important}
   .app,.main,.panes{display:block!important;height:auto!important}

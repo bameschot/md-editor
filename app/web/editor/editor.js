@@ -16,8 +16,9 @@ import { makeZip } from './zip.js';
 import { createVisual } from './visual.js';
 import { createPart, createDetails } from './vpanels.js';
 import { createTools } from './vtools.js';
-import { markdownOf, putBoard, boardMd } from './vcopy.js';
+import { markdownOf, putBoard, boardMd, keepBoard } from './vcopy.js';
 import { altGr } from './vstruct.js';
+import { picturesOf } from './pastepics.js';
 // Used by those above only: named here so the browser fetches them along with those, not after reading them.
 import './mdwrite.js';
 import './vstruct.js';
@@ -3492,7 +3493,7 @@ editor.addEventListener('keydown', e => {
 });
 /* ---------- Paste formatted text (web pages, Google Docs, Word) as Markdown ----------
    htmlToMd(html) converts clipboard HTML: headings, paragraphs, line breaks, bold, italic,
-   strikethrough, highlight, inline code, links, images (http/https), lists (nested, numbered,
+   strikethrough, highlight, inline code, links, images (http/https, and those saved by pastedPictures()), lists (nested, numbered,
    tasks), quotes, code blocks, tables and rules. It returns null when the HTML has none of
    those (plain text, or code copied from a code editor, which is coloured spans only), so the
    browser pastes the plain text. The HTML is parsed into an inert document: nothing runs or loads. */
@@ -3525,7 +3526,8 @@ function htmlToMd(html) {
       if (tag === 'BR') { out += '\n'; continue; }
       if (tag === 'IMG') {
         const src = el.getAttribute('src') || '';
-        if (/^https?:\/\//i.test(src)) out += `![${esc((el.getAttribute('alt') || '').replace(/\s+/g, ' ').trim())}](${src.replace(/[()\s]/g, c => URL_ESC[c] || '%20')})`;
+        const to = pastedRefs.get(src) || (/^https?:\/\//i.test(src) ? src.replace(/[()\s]/g, c => URL_ESC[c] || '%20') : '');
+        if (to) out += `![${esc((el.getAttribute('alt') || '').replace(/\s+/g, ' ').trim())}](${to})`;
         continue;
       }
       if (/^(UL|OL|TABLE|PRE|BLOCKQUOTE|H[1-6]|HR)$/.test(tag) || PASTE_BLOCK.has(tag) || tag === 'LI') { out += ' ' + inline(el, pre) + ' '; continue; }
@@ -3668,6 +3670,47 @@ function pastedMd(html, plain) {
   try { md = htmlToMd(html); } catch {}
   return md && !pastedMdSource(md, plain) ? md : null;
 }
+/* The pictures that come with pasted text are saved first, beside the page (pastepics.js); then the text is
+   pasted, with links to them. True when that is going on. Of pictures that don't come along, or stay on
+   their website, it says so. */
+const pastedRefs = new Map();                   // what stands for a saved picture in the HTML -> its link
+let pasting = false;
+function pastedPictures(html, rtf, plain) {
+  const p = pasting ? null : picturesOf(html, rtf);
+  if (!p) return false;
+  const tell = lost => {
+    const away = remoteOk(active) ? 0 : p.away, n = lost + away, some = k => (k === 1 ? '1 picture' : k + ' pictures');
+    if (!n) return;
+    const says = [lost && `${some(lost)} could not be pasted along`, away && `${lost ? away : some(away)} ${away === 1 ? 'stays' : 'stay'} on ${away === 1 ? 'its' : 'their'} website`].filter(Boolean).join(', and ');
+    toast(`${says}. To keep ${n === 1 ? 'it' : 'one'}, copy just that picture and paste it here.`);
+  };
+  if (!p.pics.length) { tell(p.lost); return false; }
+  (async () => {
+    const doc = active, slow = setTimeout(() => toast('Saving the pictures…'), 500), saved = new Map();
+    let lost = p.lost;
+    for (const { im, file } of p.pics) {
+      try {
+        const bmp = await createImageBitmap(file), dot = bmp.width * bmp.height <= 4;
+        bmp.close();
+        if (dot) { im.remove(); continue; }     // (it only keeps a place for one that loads later)
+        const ref = FS ? await fsStoreImage(file, doc) : 'img:' + await storeImage(file), key = 'pasted:' + uid();
+        saved.set(key, ref); pastedRefs.set(key, ref); im.setAttribute('src', key);
+      } catch { lost++; im.remove(); }
+    }
+    clearTimeout(slow);
+    if (active !== doc) {
+      if (FS) for (const ref of saved.values()) await fsRemove(pJoin(docDir(doc), decodeURIComponent(ref))).catch(() => {});
+      toast('You went to another page while the pictures were being saved, so nothing was pasted.');
+    } else {
+      pasting = true;
+      try { if (effView() === 'visual') vis.pasteIn(plain, p.doc.body.innerHTML, ''); else pasteHtml(p.doc.body.innerHTML, plain); } finally { pasting = false; }
+      hideToast();
+      tell(lost);
+    }
+    for (const key of saved.keys()) pastedRefs.delete(key);
+  })();
+  return true;
+}
 // Ctrl+Shift+V (⌘⇧V) pastes plain text: the keydown marks the paste that follows.
 let plainPaste = false;
 editor.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === 'KeyV') { plainPaste = true; setTimeout(() => (plainPaste = false), 0); } }, true);
@@ -3692,11 +3735,15 @@ editor.addEventListener('paste', e => {
   }
   const html = e.clipboardData && e.clipboardData.getData('text/html');
   if (!html || plainPaste || plainSpot(s)) return;
-  const all = e.clipboardData.getData('text/plain') || '', md = (boardMd(all, e.clipboardData.getData('text/markdown')) || pastedMd(html, all) || '').replace(/\n+$/, '');
-  if (!md) return;
-  e.preventDefault();
+  const all = e.clipboardData.getData('text/plain') || '', own = boardMd(all, e.clipboardData.getData('text/markdown'));
+  if (own ? pasteMd(own) : pastedPictures(html, e.clipboardData.getData('text/rtf'), all) || pasteHtml(html, all)) e.preventDefault();
+});
+const pasteHtml = (html, plain) => pasteMd(pastedMd(html, plain) || '');
+function pasteMd(md) {
+  md = md.replace(/\n+$/, '');
+  if (!md) return false;
   // Blocks go on lines of their own; one short paragraph pastes inline.
-  const v = editor.value, ls = v.lastIndexOf('\n', s - 1) + 1, le = (v.indexOf('\n', en) + 1 || v.length + 1) - 1;
+  const s = editor.selectionStart, en = editor.selectionEnd, v = editor.value, ls = v.lastIndexOf('\n', s - 1) + 1, le = (v.indexOf('\n', en) + 1 || v.length + 1) - 1;
   const multi = /\n/.test(md) || /^(#{1,6} |[-*+] |\d+\. |> |```|\|)/.test(md) || md === '---';
   let ins = md;
   if (multi) {
@@ -3705,7 +3752,8 @@ editor.addEventListener('paste', e => {
     if (post.trim()) ins += '\n\n';
   }
   edit(s, en, ins);
-});
+  return true;
+}
 
 
 
@@ -5325,16 +5373,18 @@ function copyRich() {
   if (!active) return;
   flushSave();
   const doc = active, md = mdOpts(doc), box = document.createElement('div');
-  let plain = doc.content, part = false;
+  let plain = doc.content, part = false, own = '';
   const sel = getSelection(), inPv = sel && sel.rangeCount && !sel.isCollapsed && (effView() === 'visual' ? visualEl : preview).contains(sel.anchorNode) && effView() !== 'edit';
   if (inPv) {
     const r = sel.getRangeAt(0);
     box.append(r.cloneContents());
     plain = sel.toString(); part = true;
+    try { own = effView() === 'visual' ? vis.taken(r).md : markdownOf(r, pvBlocks.map(x => x.el), active.content, mdOpts(active))?.md; } catch {}
   } else if (document.activeElement === editor && editor.selectionStart !== editor.selectionEnd) {
     plain = unfoldText(editor.value.slice(editor.selectionStart, editor.selectionEnd)); part = true;
     box.innerHTML = MD.parse(plain, md).html;
   } else box.innerHTML = MD.parse(doc.content, md).html;
+  keepBoard(plain, inPv ? own : plain);           // (pasted here it is the Markdown again, not pictures of its diagrams)
   box.className = 'md rc-light';
   box.style.cssText = 'position:fixed;left:-10000px;top:0;width:760px;pointer-events:none';
   document.body.append(box);
@@ -5964,7 +6014,7 @@ async function exportSiteZip() {
     await saveAll();
     toast('Exporting the site…');
     const { exportSite } = await import('../site/export.js');
-    const repo = config.title || (config.upstream || '').split('/').filter(Boolean).pop() || 'Documents';
+    const repo = config.title || HOME_WS.name;
     const r = await exportSite({ repoName: repo, lang: document.documentElement.lang || 'en', onProgress: t => toast(t) });
     saveBlob(r.blob, r.name);
     toast(`Exported ${r.pages} ${r.pages === 1 ? 'page' : 'pages'} as a site` + (r.missing ? ` (${r.missing} ${r.missing === 1 ? 'file' : 'files'} could not be read)` : ''));
@@ -7503,6 +7553,7 @@ const vis = createVisual({
   openPart: el => { visPart.open(el); if (focusOn) vis.mark(true); },
   askLink: linkDialog,
   // (text copied from a Markdown file is pasted as what it means)
+  pictures: pastedPictures,
   toMd: (html, plain) => (html && pastedMd(html, plain)) || (looksMd(plain) ? plain : null),
   copy: copyCode,
   bar: () => $('button', [visualText, visualImage, visualTable, visualLink].find(x => !x.hidden) || document.createElement('i')),
@@ -7991,7 +8042,7 @@ function toast(msg, action) {
   if (action) toastEl.querySelector('button').onclick = () => { hideToast(); action.fn(); };
   toastEl.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(hideToast, action ? 6500 : 2800);
+  toastTimer = setTimeout(hideToast, Math.max(action ? 6500 : 2800, String(msg).length * 60));   // (time to read it)
 }
 
 const SHORTCUTS = [

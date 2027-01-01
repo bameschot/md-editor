@@ -30,7 +30,7 @@ sequenceDiagram
     participant Editor
     participant Git as Your draft branch
     You->>Editor: type
-    Editor->>Git: commit after a pause
+    Editor->>Git: commit, within ten minutes
     Note over Editor,Git: Update guide/setup.md
 ```
 

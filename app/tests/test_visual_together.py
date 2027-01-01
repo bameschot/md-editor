@@ -6,11 +6,22 @@ In the real app with real keys. DE_BROWSER runs it in firefox or webkit.
     .venv-test/bin/python -m unittest app.tests.test_visual_together
 """
 
+import base64
 import unittest
 
 from app.tests.test_visual_tools import PNG, UNDO
 from app.tests.test_visual_view import BROWSER, VisualPage, expect, sync_playwright
 
+HEX = PNG.hex()
+# As Word writes it: each picture for programs of today and, in an old format, for those of before; and a list's bullet.
+OLD = r"{\nonshppict{\pict\picscalex100\wmetafile8\bliptag5{\blipuid 0a0b}" + "\n0100090000\n}}"
+PICT = r"{\*\shppict{\pict{\*\picprop\shplid1025{\sp{\sn shapeType}{\sv 75}}}\picscalex99\piccropl0\picw270\pich-5\%sblip\bliptag-1913{\*\blipuid 8dfe12ab}%s}}" + OLD
+BULLET = r"{\*\listtable{\*\listpicture{\*\shppict{\pict\pngblip " + "00ff" + "}}}}"
+def rtf(*pics):
+    return r"{\rtf1\ansi{\fonttbl{\f0 Cali\'62ri;}}" + BULLET + r"\pard Text \{pict\} " + r"\par ".join(pics) + r"\par After}"
+def word(*names):
+    return "<html><head><style>p{}</style></head><body><h2>Word</h2>" + "".join(f"<p><![if !vml]><img src='file:///C:/Temp/clip_{i}.png' alt='{n}'><![endif]></p>" for i, n in enumerate(names)) + "<p>After</p></body></html>"
+GOOD, LINES = PICT % ("png", "\n" + HEX), PICT % ("png", "\n" + "\r\n".join(HEX[i:i + 32] for i in range(0, len(HEX), 32)))
 BOLD = ("G b", "<b>G</b> b")
 PICTURE = ("", "<img src='http://q.r/a.png' alt='al'>")
 CELLS = "| x {} y | b |\n|---|---|\n| c | d |\n"
@@ -76,6 +87,80 @@ class VisualTogetherTest(VisualPage, unittest.TestCase):
     def test_a_picture_pasted_into_code_goes_below_it(self):
         self.assertEqual("```\naabb\n```\n\n![al](http://q.r/a.png)\n", self.pasted("```\naabb\n```\n", "aabb", 2, PICTURE)[0])
         self.assertEqual("```\naaG bbb\n```\n", self.pasted("```\naabb\n```\n", "aabb", 2, BOLD)[0])
+
+    def board(self, text, html, rtf=""):
+        """Paste where the keyboard is: in the page, or in its Markdown."""
+        self.page.evaluate("""([t, h, r]) => { const d = new DataTransfer(), e = new Event('paste', { bubbles: true, cancelable: true });
+          d.setData('text/plain', t); d.setData('text/html', h); if (r) d.setData('text/rtf', r);
+          Object.defineProperty(e, 'clipboardData', { value: d }); document.activeElement.dispatchEvent(e); }""", [text, html, rtf])
+
+    def test_pictures_that_come_with_text(self):
+        data = "<p>a <img src='data:image/png;base64," + base64.b64encode(PNG).decode() + "' alt='in it'> b</p>"
+        dot = "<p><b>x</b><img src='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'></p>"
+        pic = r"!\[%s\]\(assets/image-[\d-]+\.png\)"
+        for name, html, r, want, says in (
+            ("Word", word("one", "two"), rtf(GOOD, LINES), "## Word\n\n" + pic % "one" + "\n\n" + pic % "two" + "\n\nAfter", None),
+            ("Word without them", word("one"), "", "## Word\n\nAfter", "1 picture could not be pasted along. To keep it, copy just that picture"),
+            ("one that no page can show", word("one", "two"), rtf(PICT % ("emf", "00"), GOOD), "## Word\n\n" + pic % "two" + "\n\nAfter", "1 picture could not"),
+            ("another number of them", word("one", "two"), rtf(GOOD), "## Word\n\nAfter", "2 pictures could not be pasted along. To keep one"),
+            ("broken off", word("one"), rtf(GOOD)[:-len(OLD) - 30], "## Word\n\nAfter", "1 picture could not"),
+            ("not a picture", word("one"), rtf(PICT % ("png", "00ff")), "## Word\n\nAfter", "1 picture could not"),
+            ("in the text itself", data, "", "a " + pic % "in it" + " b", None),
+            ("one that only keeps a place", dot, "", r"\*\*x\*\*", None),
+            ("on a website", "<p>a <img src='https://x.y/a.png' alt='p'></p>", "", r"a !\[p\]\(https://x\.y/a\.png\)", "1 picture stays on its website"),
+            ("some of each", word("one") + "<p><img src='https://x.y/a.png'><img src='https://x.y/b.png'></p>", "", None, "1 picture could not be pasted along, and 2 stay on their website"),
+        ):
+            for view in ("visual", "edit"):
+                with self.subTest(name, view=view):
+                    self.write("start\n\n")
+                    self.page.evaluate("document.querySelector('#toast, .toast').classList.remove('show')")
+                    if view == "edit":
+                        self.view("edit")
+                        self.page.locator("#editor").focus()
+                        self.page.keyboard.press("Control+End")
+                    else:
+                        self.caret("start", 5)
+                        self.keys("Enter")
+                    self.board("Word After", html, r)
+                    if want:
+                        self.page.wait_for_function("([w]) => new RegExp('^start\\n\\n' + w + '\\n*$').test(document.querySelector('#editor').value)", arg=[want], timeout=4000)
+                    if says:
+                        self.said(says)
+                    else:
+                        expect(self.page.locator("#toast, .toast").first).not_to_contain_class("show")
+        self.assertEqual(self.page.evaluate("[...document.querySelectorAll('#preview img, #visual img')].filter(i => /^data|^file/.test(i.src)).length"), 0)
+
+    def test_going_to_another_page_while_pictures_are_saved(self):
+        self.write("one\n")
+        self.caret("one", 3)
+        self.page.evaluate("""() => { const make = createImageBitmap, wait = new Promise(r => { window.go = r; }); window.createImageBitmap = async f => { window.asked = true; await wait; return make(f); }; }""")
+        self.board("Word After", word("a"), rtf(GOOD))
+        self.page.wait_for_function("() => window.asked")
+        self.page.locator("#newBtn").click()
+        self.page.wait_for_function("() => document.querySelector('#editor').value === ''")
+        self.page.evaluate("window.go()")
+        self.said("nothing was pasted")
+        self.assertEqual(self.md(), "")
+
+    def test_copied_with_formatting_and_pasted_here(self):
+        if BROWSER != "chromium":
+            self.skipTest("the clipboard of this browser can't be read")
+        self.context.grant_permissions(["clipboard-read", "clipboard-write"])
+        md = "# A\n\n```mermaid\nflowchart LR\n  a --> b\n```\n"
+        for view, keys in (("visual", ["Control+a"]), ("preview", []), ("edit", [])):        # (all of it selected, or nothing)
+            with self.subTest(view):
+                self.write(md)
+                self.view(view)
+                if view == "visual":
+                    self.caret("A", 1)
+                self.keys(*keys, "Control+Shift+C")
+                self.said("copied with formatting")
+                self.page.locator("#newBtn").click()
+                self.view("edit")
+                self.page.locator("#editor").focus()
+                self.keys("Control+v")
+                self.page.wait_for_function("() => document.querySelector('#editor').value")
+                self.assertEqual(self.md().strip(), md.strip())
 
     def test_a_picture_from_a_file(self):
         for md, want in (

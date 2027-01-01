@@ -26,13 +26,13 @@ flowchart LR
     subgraph server [On a server, for a team]
         a["Ann"] & b["Bo"] --> s["Docs editor<br>HTTPS"]
         s --> wa["Ann's working copy"] & wb["Bo's working copy"]
-        wa -- "Ann's token" --> r2["GitHub, GitLab,<br>Gitea, Azure DevOps"]
-        wb -- "Bo's token" --> r2
+        wa -- "Ann's login" --> r2["GitHub, GitLab,<br>Gitea, Azure DevOps"]
+        wb -- "Bo's login" --> r2
     end
 ```
 
 - **[On your machine](getting-started/run-on-your-machine.md):** point it at a checkout you already have. Nobody else can reach it, and git runs as you.
-- **[On a server](getting-started/run-a-server.md):** a team logs in with their own token for the git host. Each editor gets a working copy of their own on the server, and nobody sees anyone else's work before it is published.
+- **[On a server](getting-started/run-a-server.md):** a team logs in with their accounts at the git host: with a button, or a token. Each editor gets a working copy of their own on the server, and nobody sees anyone else's work before it is published.
 
 The server is Python's standard library and `git`, nothing else: no packages to install, no database, no build step.
 

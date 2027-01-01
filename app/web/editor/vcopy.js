@@ -22,6 +22,7 @@ export function putBoard(data, text, md, inline, opts) {
   data.setData('text/markdown', md);
   data.setData('text/html', inline && one && one.tagName === 'P' ? one.innerHTML : t.innerHTML);
 }
+export const keepBoard = (text, md) => { last = md ? { text: plain(text), md } : null; };
 // The Markdown of what is on the clipboard, if it was copied here.
 export const boardMd = (text, own) => own || (last && last.text === plain(text) ? last.md : '');
 

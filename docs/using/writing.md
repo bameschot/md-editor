@@ -34,7 +34,14 @@ Brackets and quotes close themselves (turn this off in the ⋯ menu), and typing
 
 ## Pasting
 
-Text copied from a web page, Google Docs or Word comes in as Markdown: headings, paragraphs, emphasis, links, pictures, lists, quotes, code and tables. Markdown and code paste as they are. What you copy from the Preview or the Visual view comes back as the Markdown it was, with its links to pages, callouts, diagrams and footnotes. **Ctrl+Shift+V** (⌥⇧⌘V on a Mac) always pastes plain text.
+Text copied from a web page, Google Docs or Word comes in as Markdown: headings, paragraphs, emphasis, links, lists, quotes, code and tables. Markdown and code paste as they are. What you copy from the Preview or the Visual view comes back as the Markdown it was, with its links to pages, callouts, diagrams and footnotes. **Ctrl+Shift+V** (⌥⇧⌘V on a Mac) always pastes plain text.
+
+**Pictures in pasted text** are saved beside the page when the browser hands them over:
+
+- **Word:** they come along in browsers that pass on Word's own format (RTF). When one doesn't, or the picture is a drawing that web pages can't show, the editor says how many are missing.
+- **Web pages and Google Docs:** you get a link to the picture on that website. It is [not loaded until you allow it](links-pictures-and-tags.md#pictures), and is gone when the website removes it. The editor says so.
+
+To keep a picture that didn't come along, copy just that picture and paste it.
 
 Pasted or dropped pictures are saved into an `assets/` folder beside the page, and linked from it. See [Links, pictures and tags](links-pictures-and-tags.md#pictures).
 
@@ -69,4 +76,4 @@ Hover a heading (also one underlined with `===` or `---`), an opening code fence
 
 ## Saving
 
-Everything is saved as you type, and committed to your draft branch after a short pause. **Ctrl+S** saves right away. Only you see it until you [publish](../git/publishing.md). See also [Saving and draft branches](../git/saving-and-drafts.md).
+Everything is saved as you type, and committed to your draft branch ten minutes after the first change, or when you publish. **Ctrl+S** saves right away. Only you see it until you [publish](../git/publishing.md). See also [Saving and draft branches](../git/saving-and-drafts.md).

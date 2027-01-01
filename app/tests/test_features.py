@@ -28,6 +28,22 @@ SHOTS = ("page", "health", "history", "news", "editor", "select", "visual", "com
          "login-github", "login-azure")
 
 
+CONTRAST = """() => {
+  const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const over = list => { c.clearRect(0, 0, 1, 1); for (const x of list) { c.fillStyle = x; c.fillRect(0, 0, 1, 1); } return [...c.getImageData(0, 0, 1, 1).data]; };
+  const light = p => { const [r, g, b] = p.slice(0, 3).map(v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; };
+  const out = new Set();
+  for (const e of document.querySelectorAll('body *')) {
+    if (e.closest('svg,.f-skip,:disabled') || !e.getClientRects().length || ![...e.childNodes].some(n => n.nodeType === 3 && n.data.trim())) continue;
+    const s = getComputedStyle(e), behind = [];
+    for (let x = e; x; x = x.parentElement) behind.unshift(getComputedStyle(x).backgroundColor);
+    const a = light(over([...behind, s.color])), b = light(over(behind)), r = (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+    if (r < (parseFloat(s.fontSize) >= 24 ? 3 : 4.5)) out.add(e.tagName + '.' + e.className + ' ' + r.toFixed(2) + ' ' + e.textContent.trim().slice(0, 30));
+  }
+  return [...out];
+}"""
+
+
 def make_site(site: Path) -> Path:
     """The documentation (its headings only) and the standalone app, with the feature site beside them."""
     bs.build(site / "app")
@@ -73,6 +89,22 @@ class BuildTest(unittest.TestCase):
         code = Path(bf.feature_shots.__file__).read_text(encoding="utf-8")
         for shot in SHOTS:
             self.assertIn(f'"{shot}"', code)
+
+    def test_a_shared_link_shows_what_it_is(self):
+        for name in bf.PAGES:
+            text = (self.out / f"{name}.html").read_text(encoding="utf-8")
+            self.assertIn(f'<meta property="og:url" content="{bf.ADDRESS}{"" if name == "index" else name + ".html"}">', text)
+            self.assertIn(f'<meta property="og:image" content="{bf.ADDRESS}shots/share.jpg">', text)
+        self.assertIn('"share.jpg"', Path(bf.feature_shots.__file__).read_text(encoding="utf-8"))
+
+    def test_the_documentation_leads_here(self):
+        foot = '<div class="site-side-foot"><p>x</p></div>'
+        for name in ("index.html", "git/index.html", "app/index.html"):
+            (self.site / name).write_text(foot)
+        for _ in range(2):                       # (built again beside the same pages: one link)
+            bf.build(self.site, None, keep_shots=True)
+        for name, to in (("index.html", "features/index.html"), ("git/index.html", "../features/index.html"), ("app/index.html", None)):
+            self.assertEqual(re.findall(r'class="site-synced site-tour"><a href="([^"]+)"', (self.site / name).read_text()), [to] if to else [])
 
     def test_a_link_that_leads_nowhere_stops_the_build(self):
         (self.site / "git" / "publishing.html").unlink()
@@ -147,6 +179,52 @@ class FeatureSiteUITest(unittest.TestCase):
         expect(out.locator("a[href]")).to_have_attribute("rel", "noopener noreferrer")
         expect(out.locator("img")).to_have_count(0)
         self.assertIsNone(page.evaluate("window.pwned ?? null"))
+
+    def test_what_was_typed_is_kept_while_looking_at_another_example(self):
+        page = self.open("index")
+        text = page.get_by_label("Markdown")
+        text.fill("# Mine")
+        page.get_by_role("button", name="Table").click()
+        expect(page.locator("#tryOut h1")).to_have_text("Who does what")
+        text.fill("# Table of mine")
+        page.get_by_role("button", name="A page").click()
+        expect(text).to_have_value("# Mine")
+        expect(page.locator("#tryOut h1")).to_have_text("Mine")
+        page.get_by_role("button", name="Table").click()
+        expect(text).to_have_value("# Table of mine")
+
+    def test_nothing_to_press_that_does_nothing(self):
+        page = self.open("index")
+        page.emulate_media(reduced_motion="reduce")      # (or the page may still be gliding to the text when it is measured)
+        page.get_by_label("Markdown").fill("[TOC]\n\n# One\n\n[[Page]] [[#Last|e]] [b](b.md) #tag [c](#last) [d](mailto:a@b.c) note[^1]\n\n" + "text\n\n" * 40 + "## Last\n\n" + "text\n\n" * 40 + "[^1]: why\n")
+        out, box = page.locator("#tryOut"), page.locator(".f-try-out")
+        expect(out.locator("h2")).to_have_text("Last")
+        for what in ("Page", "b", "#tag"):
+            expect(out.get_by_text(what, exact=True)).to_have_attribute("title", re.compile("^In the editor, this"))
+        self.assertEqual(page.evaluate("document.querySelectorAll('#tryOut :is(a:not([href]), [role=button])').length"), 0)
+        box.evaluate("e => e.scrollIntoView({ block: 'center', behavior: 'instant' })")
+        at = page.evaluate("scrollY")
+        for name, there in (("c", "h2"), ("e", "h2"), ("Last", "h2"), ("Footnote 1", ".footnotes li")):
+            box.evaluate("e => { e.scrollTop = 0; }")
+            out.get_by_role("link", name=name, exact=True).first.click()
+            self.assertTrue(page.evaluate("s => { const a = document.querySelector('#tryOut ' + s).getBoundingClientRect(), b = document.querySelector('.f-try-out').getBoundingClientRect(); return a.top >= b.top && a.top < b.bottom; }", there), name)
+        self.assertEqual(page.evaluate("location.hash"), "")
+        self.assertLess(abs(page.evaluate("scrollY") - at), 20)
+
+    def test_a_picture_opens_as_it_is_shown(self):
+        page = self.open("writing")
+        for theme in ("light", "dark", "light"):
+            page.emulate_media(color_scheme=theme)
+            expect(page.locator(".f-shot").first).to_have_attribute("href", f"shots/visual-{theme}.webp")
+
+    def test_everything_can_be_read(self):
+        """The words' contrast with what is behind them, in both themes: also in a callout of each kind."""
+        page = self.open("index")
+        page.get_by_label("Markdown").fill("\n".join(f"> [!{k}]\n> text\n" for k in ("NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION")))
+        expect(page.locator("#tryOut .callout")).to_have_count(5)
+        for theme in ("light", "dark"):
+            page.emulate_media(color_scheme=theme)
+            self.assertEqual(page.evaluate(CONTRAST), [], theme)
 
 
 class PagesBuildTest(unittest.TestCase):

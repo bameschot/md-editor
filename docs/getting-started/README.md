@@ -9,9 +9,9 @@ The docs editor runs from the same code in two ways. Pick the one that fits:
 |---|---|---|
 | For | you, on a checkout you already have | a team |
 | Command | `python3 -m app local <checkout>` | `python3 -m app serve -c <config>` |
-| Login | a link that works once, printed at start | a token for your git host, or an access key |
+| Login | a link that works once, printed at start | at your git host with a button, a token for it, or an access key |
 | Where edits go | straight into your checkout | each editor's own working copy on the server |
-| git credentials | yours (SSH keys, credential helper) | each person's own host token |
+| git credentials | yours (SSH keys, credential helper) | each person's own, from their login |
 | Reached over | `http://127.0.0.1` only | HTTPS, from the host names you configure |
 
 Both need:

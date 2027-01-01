@@ -98,10 +98,12 @@ body.f{height:auto;overflow:visible;overflow-x:clip;font-size:17px;line-height:1
 .f-try-out{height:0;min-height:100%;overflow:auto}
 .f-try .md{padding:20px 26px;max-width:none;font-size:15.5px}
 .f-try .md > :first-child{margin-top:0}
+.f-try .f-inert{cursor:default;text-decoration:none}
+.f-link{color:var(--accent-text);border-bottom:1px dotted currentColor}
 
 /* the end */
 .f-end{padding:clamp(44px,6vw,76px) 0;background:var(--accent-soft);text-align:center}
-.f .f-end p{margin:0;color:var(--muted)}
+.f .f-end p{margin:0;color:var(--text)}
 .f-end .f-acts{justify-content:center}
 .f-foot{padding:26px 0 40px;font-size:15px;color:var(--muted)}
 .f-foot .f-wrap{display:flex;flex-wrap:wrap;gap:8px 32px;justify-content:space-between}
@@ -133,6 +135,7 @@ body.f{height:auto;overflow:visible;overflow-x:clip;font-size:17px;line-height:1
   .f-shot:not(.f-shot-slides,.f-shot-conflict,.f-shot-login-github,.f-shot-login-azure) img{aspect-ratio:1 / 1;object-fit:cover;object-position:var(--at,100% 0)}
   .f-shot-publish{--at:52% 0}
   .f-shot-graph,.f-shot-select{--at:60% 0}
+  .f-shot-visual{--at:46% 0}
   .f-shot-all{--at:0 0}
   .f-two{grid-template-columns:minmax(0,1fr)}
   .f-shot-commands,.f-shot-page,.f-shot-health,.f-shot-news,.f-shot-history{--at:32% 0}

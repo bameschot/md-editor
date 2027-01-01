@@ -14,7 +14,7 @@ It is the same editor as on the server: completion as you type, tables, [diagram
 | Versions | snapshots kept in this browser | git commits |
 | Sharing your work | export the files and commit them yourself | a draft branch, published through a pull request |
 | Read-mode site, site search, whole-site export | no | yes |
-| Login | none: it's yours alone | a link, a token or an access key |
+| Login | none: it's yours alone | a link; or your git host, a token or an access key |
 | Needs | a browser | Python 3.14 and git |
 
 ## Where your pages are kept
