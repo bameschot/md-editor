@@ -6,6 +6,7 @@
 
 import os
 import re
+import time
 import unittest
 from pathlib import Path
 
@@ -2062,6 +2063,31 @@ class PublishFlowUITest(TokenHostUI):
         p.reload()
         expect(p.locator("#changesBtn")).to_be_visible()
         expect(pane).to_be_hidden()
+        self.assertEqual(self.problems, [])
+
+    def test_a_choice_just_before_a_reload_holds(self):
+        p, _ = self.begin()
+        p.wait_for_timeout(600)
+        spaces, slow = self.run_.app.spaces, []
+        put = spaces.put_state
+        spaces.put_state = lambda *a: (slow.append(1), time.sleep(1.5), put(*a))  # the next page asks before this is done
+        self.addCleanup(setattr, spaces, "put_state", put)
+        p.locator(".topbar [data-view=visual]").click()
+        p.locator("#changesBtn").click()
+        p.reload()
+        expect(p.locator("#visual")).to_be_visible()
+        expect(p.locator("#changesPane .add").last).to_have_text("A word from Ann.")
+        self.assertTrue(slow)
+        self.assertIsNone(p.evaluate("sessionStorage.getItem('docs-editor:left-settings')"))
+        # What another account left, or long ago, is not taken.
+        me = p.evaluate("import('/static/editor/api.js').then(m => m.session.user.account)")
+        for who, ago in (("someone-else", 0), (me, 60_000)):
+            p.evaluate("""([who, ago]) => addEventListener('pagehide', () => {
+                const d = { account: who, at: Date.now() - ago, left: [['md-editor:settings', '{"view":"preview"}']] };
+                sessionStorage.setItem('docs-editor:left-settings', JSON.stringify(d)); })""", [who, ago])
+            p.wait_for_timeout(2200)  # all is saved
+            p.reload()
+            expect(p.locator("#visual")).to_be_visible()
         self.assertEqual(self.problems, [])
 
     def test_the_changes_over_a_slow_line(self):

@@ -44,7 +44,7 @@ Every API answer names the account it is for. If someone else logs in in the sam
 Data the editor keeps in the browser is kept per account:
 
 - the offline queue (IndexedDB `docs-editor-queue:<account>`) and pictures pasted earlier (`docs-editor:<account>`);
-- settings, pins and open tabs are kept on the server, per account, never in `localStorage`, which everyone using the browser shares (one exception: the server keeps nothing about viewers, so the list of pages a viewer [follows](../using/reading-the-site.md#whats-new-and-following-pages), and light or dark when they picked one, are in their browser's `localStorage` until they undo it. Logging out leaves them there).
+- settings, pins and open tabs are kept on the server, per account, never in `localStorage`, which everyone using the browser shares. A page that closes before the server has them leaves them in its tab's `sessionStorage`, for the next page there, within ten seconds and for the same account. (One exception: the server keeps nothing about viewers, so the list of pages a viewer [follows](../using/reading-the-site.md#whats-new-and-following-pages), and light or dark when they picked one, are in their browser's `localStorage` until they undo it. Logging out leaves them there.)
 
 > [!CAUTION]
 > Changes that wait offline are stored in the browser unencrypted. On a shared computer, log out when you're done: logging out tries to send them first, and asks before deleting anything that couldn't be sent.
