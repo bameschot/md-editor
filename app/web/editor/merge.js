@@ -34,10 +34,10 @@ const fill = (node, ...kids) => node.replaceChildren(...kids.flat().filter(k => 
 const dirOf = p => p.slice(0, Math.max(0, p.lastIndexOf('/')));
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
-function versionUrl(commit, path) {
+export function versionUrl(commit, path) {
   return `/api/site/version?path=${encodeURIComponent(path)}&commit=${encodeURIComponent(commit)}`;
 }
-async function versionText(commit, path) {
+export async function versionText(commit, path) {
   const r = await fetch(versionUrl(commit, path), { headers: { 'X-Docs-Editor': '1' }, credentials: 'same-origin', cache: 'no-store' });
   if (!r.ok) throw new Error(`Could not read ${path} (${r.status})`);
   return r.text();

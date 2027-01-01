@@ -46,7 +46,7 @@ See [Set it up](../docs/operations/setting-up.md) for the full setup. Each edito
 
 ## The documentation site
 
-Opening the app shows the repository as a documentation site; **Edit** (or `e`) opens the page in the editor and **Done** goes back to it.
+Opening the app shows the repository as a documentation site; **Edit** (or `e`) opens the page in the editor and **Back to reading** goes back to it.
 
 - Addresses follow the files: `guide/setup.md` is `/docs/guide/setup`, a folder's `README.md` (or `index.md`) is `/docs/guide/`. A folder without one gets a generated list of its pages. Links between pages are ordinary relative Markdown links (`[Setup](../guide/setup.md#install)`), so the repository reads the same on any git host; `[[wiki links]]` still work.
 - The nav follows the folders, ordered by `order:` in the front matter, then by title. A `SUMMARY.md` at the top (mdBook style) replaces that order. Hidden folders, `node_modules`, `assets/` folders and the templates folder (`[site] templates`) are left out; other files (PDFs and such) are listed as downloads.
@@ -64,15 +64,15 @@ Opening the app shows the repository as a documentation site; **Edit** (or `e`) 
 - While the editor is open, upstream is fetched every `fetch_interval` seconds (300 by default), and host access is checked again each time. When `main` moved, a banner names the changed files and their authors, with **Update now**, which merges `main` into the draft branch.
 - If a page changed both in the draft and on `main`, nothing changes yet: the merge is worked out first (`git merge-tree`), and a view opens with each such page merged by Markdown block. What changed on one side only is taken; for every block both sides changed, the two versions are shown side by side, rendered (diagrams too), with **Use yours**, **Use main's**, **Use both** and **Edit…**. Pictures, and pages one side deleted, are a choice between the two. **Finish update** makes one merge commit; until then the working copy is untouched, so typing and autocommits go on. **Not now** leaves a banner to come back.
 - Each page's history is its git log: in the site (**History** next to "Last changed") and in the editor (**Version history**), any version can be shown rendered or as changes up to now, and restored from the editor.
-- The branch button in the top bar shows where you are, what is not committed, backed up or published yet, and has **Publish…**, **Check for updates**, **Commit now** and **Update now**.
+- The button in the top bar says what there is to publish (**Publish · 2 pages**, **In review**, **Published**) from the first change on. Its window has the changed pages, with what changed in each and **Discard** (with undo), and the branch, its commits, its backup and **Check for updates** under **Details**.
 
 ## Publishing
 
-**Publish…** shows what goes to `main` (each page, added, edited, moved or deleted) and asks for a summary (suggested from the pages) and an optional description. The draft's commits become **one commit** on `main`, with that summary as its message and the user as author.
+**Publish** shows what goes to `main` (each page, added, edited, moved or deleted) and asks for a summary (suggested from the pages) and an optional description. The draft's commits become **one commit** on `main`, with that summary as its message and the user as author.
 
 1. `main` is merged into the draft first. If the same lines changed, the conflict view opens, and publishing carries on after **Finish update**.
 2. Then, by upstream:
-   - **GitHub, GitLab, Gitea/Forgejo, Azure DevOps:** the draft branch is pushed, a pull request opened (or the open one reused) and squash-merged, all with the user's own token, so the host's branch protection applies. With **Leave the pull request open for review**, or when the host asks for approvals or checks first, it stays open: later edits go into the same pull request, and once it is merged on the host the editor notices at its next check.
+   - **GitHub, GitLab, Gitea/Forgejo, Azure DevOps:** the draft branch is pushed, a pull request opened (or the open one reused) and squash-merged, all with the user's own token, so the host's branch protection applies. With **Ask for review**, or when the host asks for approvals or checks first, it stays open: later edits go into the same pull request, and once it is merged on the host the editor notices at its next check.
    - **Server-hosted repo:** the squash commit is pushed to `main`.
    - **Local mode:** the squash commit is pushed to your checkout's remote with your own git credentials, and your local `main` follows. Without a remote, your local `main` moves to it. Your other uncommitted work in the checkout is left alone.
 3. The draft branch is deleted, here and on the host, and the editor is back on `main`; the next edit starts a new draft. Anything typed while publishing stays in the draft for next time.

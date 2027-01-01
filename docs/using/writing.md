@@ -69,4 +69,4 @@ Hover a heading (also one underlined with `===` or `---`), an opening code fence
 
 ## Saving
 
-Everything is saved as you type, and committed to your draft branch after a short pause. **Ctrl+S** saves right away; **Commit now** in the branch button commits right away. See [Saving and draft branches](../git/saving-and-drafts.md).
+Everything is saved as you type, and committed to your draft branch after a short pause. **Ctrl+S** saves right away. Only you see it until you [publish](../git/publishing.md). See also [Saving and draft branches](../git/saving-and-drafts.md).

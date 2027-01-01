@@ -31,7 +31,7 @@ flowchart TD
 ```
 
 - **On `main`**, the first commit starts a draft branch, `docs/<you>/<date>`, named after your user name on the computer, and switches the checkout to it. Your own uncommitted changes come along, untouched, as git does with any branch switch.
-- **On a branch you checked out yourself**, the editor commits there. That is how you use the editor on a feature branch: the branch stays yours, and you push and merge it as you normally would. **Publish…** is only for the editor's own draft branches.
+- **On a branch you checked out yourself**, the editor commits there. That is how you use the editor on a feature branch: the branch stays yours, and you push and merge it as you normally would. The Publish button shows the branch's name, and its window has **Commit now**; publishing is only for the editor's own draft branches.
 
 ## Backups and publishing
 

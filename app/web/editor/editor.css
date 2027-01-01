@@ -974,7 +974,6 @@ dialog::backdrop{background:rgba(10,10,20,.32)}
 }
 @media (max-width: 900px){
   .seg button{padding:0 8px}
-  #gitLabel{display:none}
 }
 @media (max-width: 760px){
   .app,.app.sb-collapsed{grid-template-columns:minmax(0,1fr)}

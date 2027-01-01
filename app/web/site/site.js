@@ -89,6 +89,7 @@ async function loadNav() {
   walk(nav.tree);
   const home = Object.keys(nav.pages).find(p => /^(readme|index)\.md$/i.test(p));
   if (home && !order.includes(home)) order.unshift(home);
+  if (pubBtn) pubBtn.hidden = !nav.mine;
   news.refresh();
 }
 
@@ -104,6 +105,7 @@ const articleEl = el('article', { class: 'site-article', id: 'siteArticle', tabi
 const search = el('input', { type: 'search', class: 'site-search', placeholder: 'Search the docs', 'aria-label': 'Search the docs', enterkeyhint: 'search' });
 const navToggle = el('button', { type: 'button', class: 'site-navbtn', 'aria-label': 'Show pages', 'aria-expanded': 'false', onclick: () => toggleNav() }, icon('sidebar'));
 const editBtn = isEditor ? el('button', { type: 'button', class: 'btn primary site-edit', title: 'Edit this page (E)', onclick: () => edit() }, icon('file'), 'Edit') : null;
+const pubBtn = isEditor ? el('button', { type: 'button', class: 'btn site-pub', hidden: true, title: 'You have changes that only you see', onclick: () => publishHere() }, icon('upload'), el('span', { text: 'Publish' })) : null;
 const followBtn = el('button', { type: 'button', class: 'btn site-follow', hidden: true, onclick: () => { news.toggle(followable()); showFollow(); } }, icon('bell'), el('span'));
 const newsCount = el('span', { class: 'site-news-count', hidden: true });
 const sideLinks = [el('a', { class: 'site-who site-side-link', href: '/changes' }, icon('history'), el('span', { text: 'What’s new' }), newsCount),
@@ -129,7 +131,7 @@ function welcome() {
     el('h2', { id: 'welcomeTitle', text: `Welcome, ${session.user.name || session.user.login}` }),
     el('ol', {}, step('Press Edit', 'on any page, or the E key. You write in the finished page, or in Markdown.'),
       step('It stays a draft', 'and is saved as you type. Readers still see the page as it was.'),
-      step('Publish', 'from the branch button, when it is ready. Then everybody sees it.')),
+      step('Publish', 'with the button at the top, when it is ready. Then everybody sees it.')),
     el('div', { class: 'site-welcome-act' }, el('button', { type: 'button', class: 'btn primary', text: 'Edit this page', onclick: () => { gone(); edit(); } }),
       el('button', { type: 'button', class: 'btn', text: 'Look around first', onclick: gone })));
   return card;
@@ -143,7 +145,7 @@ fill(root,
     el('div', { class: 'site-side-foot' }, synced, sideLinks, exportState, exportBtn)),
   el('div', { class: 'site-scrim', onclick: () => toggleNav(false) }),
   el('main', { class: 'site-main' },
-    el('header', { class: 'site-bar' }, navToggle, crumbs, el('span', { class: 'site-spacer' }), followBtn, editBtn, roBtn, accBtn),
+    el('header', { class: 'site-bar' }, navToggle, crumbs, el('span', { class: 'site-spacer' }), followBtn, pubBtn, editBtn, roBtn, accBtn),
     welcome(),
     el('div', { class: 'site-body' },
       articleEl,
@@ -685,9 +687,25 @@ bridge.showSite = async path => {
   await route();
 };
 
+bridge.refresh = async () => { nav = null; await route(false); };
+// Publishing without going back to the editor first: its window, over the page.
+async function publishHere() {
+  pubBtn.disabled = true; pubBtn.setAttribute('aria-busy', 'true');
+  try {
+    await loadEditor();
+    await bridge.ready;
+    await bridge.publish();
+  } catch (e) {
+    console.warn('The editor could not be loaded:', e.message || e);
+    metaEl.hidden = false;
+    fill(metaEl, el('span', { role: 'alert', text: 'Publishing did not start. Check your connection, and reload this page.' }));
+  } finally { pubBtn.disabled = false; pubBtn.removeAttribute('aria-busy'); }
+}
+
 // Keys while reading: the hidden editor never sees them (it is on the same page).
 addEventListener('keydown', e => {
   if (!document.body.classList.contains('mode-site')) return;
+  if (e.target.closest && e.target.closest('dialog') && !e.metaKey && !e.ctrlKey) return;   // the publish window
   const inField = e.target.closest && e.target.closest('input, textarea, select, [contenteditable]');
   if (!inField && !e.metaKey && !e.ctrlKey && !e.altKey) {
     if (e.key === 'e' && isEditor) { e.preventDefault(); edit(); }

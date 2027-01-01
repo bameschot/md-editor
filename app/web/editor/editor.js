@@ -4,7 +4,7 @@ import { MD } from './md.js';
 import { MM } from './mm.js';
 import { session, store, root, logout, config, standalone, filesKnown, filesMark, forgetListing } from './backend.js';
 import { accountMenu } from './account.js';
-import { startGit } from './git.js';
+import { discardPage, isChanged, publish, startGit } from './git.js';
 import { bridge } from './bridge.js';
 import { diff3, diffLines } from './diff.js';
 import { api, sessions } from './api.js';
@@ -823,10 +823,11 @@ function docRow(d, terms, depth, showPath, pinRow) {
     // Without a search the row is just the title, plus the file name when it is not the title's
     // (renamed on disk, or a clash suffix); the date and folder move to the tooltip.
     const compact = !terms.length, file = compact && docFileShown(d);
+    const mark = isChanged(d._path) ? '<span class="draft-dot" role="img" aria-label="Not published yet" title="Changed by you, not published yet"></span>' : '';
     return `<li class="doc${compact ? ' compact' : ''}${active && d.id === active.id ? ' active' : ''}${tabSet.has(d.id) ? ' tabbed' : ''}${sel ? ' selected' : ''}" data-id="${esc(d.id)}"${pinRow ? ' data-pinrow="1"' : ''}${depth ? ` style="--depth:${depth}"` : ''} draggable="${!selecting}">
       ${selecting ? '<span class="sel-box" aria-hidden="true"></span>' : ''}<button type="button" class="doc-main" data-act="open"${selecting ? ` aria-pressed="${sel}"` : active && d.id === active.id ? ' aria-current="true"' : ''}${compact ? ` title="${esc(titleFull(d) + (file ? ' (' + file + ')' : '') + '\n' + meta)}"` : ''}>
-        ${compact ? `${svgIc('file', 'dic')}<span class="doc-text"><span class="doc-title">${d.pinned ? icon('pin-fill') : ''}${esc(title)}</span>${file ? `<span class="doc-file">${esc(file)}</span>` : ''}</span>${avatarsHtml(d._path, esc)}`
-          : `<span class="doc-title">${d.pinned ? icon('pin-fill') : ''}<span>${markTerms(title, terms)}</span>${avatarsHtml(d._path, esc)}</span>`}
+        ${compact ? `${svgIc('file', 'dic')}<span class="doc-text"><span class="doc-title">${d.pinned ? icon('pin-fill') : ''}${esc(title)}</span>${file ? `<span class="doc-file">${esc(file)}</span>` : ''}</span>${mark}${avatarsHtml(d._path, esc)}`
+          : `<span class="doc-title">${d.pinned ? icon('pin-fill') : ''}<span>${markTerms(title, terms)}</span>${mark}${avatarsHtml(d._path, esc)}</span>`}
         ${compact ? '' : `<span class="doc-snippet">${snip}</span>
         <span class="doc-meta">${esc(meta)}</span>`}
       </button>
@@ -3853,7 +3854,7 @@ const wordsOf = t => (t.match(/[\p{L}\p{N}][\p{L}\p{N}'’_-]*/gu) || []).length
 function renderHistList() {
   if (!histItems.length) {
     $('#histList').innerHTML = `<li class="hist-empty">${standalone ? 'No earlier versions yet. Versions are saved in this browser as you write.'
-      : active && active._path ? 'No versions yet. Edits become a version (a commit) automatically after a while, or at once with Commit now.' : 'Not saved yet.'}</li>`;
+      : active && active._path ? 'No versions yet. Edits become a version (a commit) automatically after a while, and when you publish.' : 'Not saved yet.'}</li>`;
     return;
   }
   const cur = active ? active.content : '';
@@ -8221,6 +8222,7 @@ docList.addEventListener('click', e => {
     { label: 'Download .md', icon: 'download', action: () => download(fileNameOf(d, '.md'), d.content, 'text/markdown') },
     { label: 'Export as HTML', icon: 'file', action: () => exportHtml(d) },
     '-',
+    isChanged(d._path) && { label: 'Discard changes', icon: 'restore', action: () => discardPage(d._path, titleOf(d)) },
     { label: 'Move to trash', icon: 'trash', danger: true, action: () => deleteDoc(id) },
   ]);
 });
@@ -8648,6 +8650,7 @@ $('#moreBtn').addEventListener('click', e => {
     mdBoot.installPrompt && { label: 'Install app', icon: 'install', action: async () => { const p = mdBoot.installPrompt; mdBoot.installPrompt = null; p.prompt(); try { await p.userChoice; } catch {} } },
     standalone && { label: 'Install status', icon: 'install', action: showInstallStatus },
     '-',
+    isChanged(active._path) && { label: 'Discard changes', icon: 'restore', action: () => discardPage(active._path, titleOf(active)) },
     { label: 'Move to trash', icon: 'trash', danger: true, action: () => deleteDoc(id) },
   ]);
 });
@@ -8896,6 +8899,7 @@ function fsRebase(from, to) {
 }
 
 /* ---------- Model -> disk ---------- */
+let fsNow = false;   // the next time also a new page that is still being typed
 let fsQueue = Promise.resolve(), fsQueued = false, fsRetry = 0, fsErrShown = false;
 function fsRun(fn) { const p = fsQueue.then(fn).catch(fsFail); fsQueue = p; return p; }
 function fsFail(e) {
@@ -8913,8 +8917,9 @@ function fsSchedule() {
   fsRun(async () => { fsQueued = false; await fsSync(); });
 }
 async function fsSync() {
-  const ws = FS;
+  const ws = FS, now = fsNow;
   if (!ws || !ws.ready) return;
+  fsNow = false;
   // Folders, parents first. A trashed folder goes to .trash/, the folders trashed with it stay inside it.
   const done = new Set();
   const placeFolder = async (f, seen) => {
@@ -8949,7 +8954,7 @@ async function fsSync() {
     }
     if (!d._path) {
       if (!d.content.trim()) continue;
-      if (d === active && Date.now() - d.updated < 3000) { wait = true; continue; }
+      if (d === active && !now && Date.now() - d.updated < 3000) { wait = true; continue; }
       if (!d.file) d.file = fsDocName(d);
     }
     const base = d.file || pBase(d._path);
@@ -9580,14 +9585,20 @@ if (bootWs) {
   })();
 }
 if (standalone) $('#doneBtn').hidden = true;   // no read-mode site to go back to
-// The read-mode site (site/site.js) opens documents here and comes back with "Done".
-const saveAll = async () => { flushSave(); histFlush(); await fsQueue; };
+// The read-mode site (site/site.js) opens documents here and comes back with "Back to reading".
+// Everything typed is saved after this, a page begun a moment ago too: it goes along with a publish.
+const saveAll = async () => {
+  flushSave(); histFlush();
+  if (FS && active && !active._path && !active.deleted && active.content.trim()) { fsNow = true; fsSchedule(); }
+  await fsQueue;
+};
 bridge.flush = saveAll;
 bridge.openPath = path => {
   const d = docs.find(x => x._path === path && !x.deleted);
   if (d) openDoc(d.id);
   return !!d;
 };
+bridge.publish = publish;
 bridge.activePath = () => (active && !active.deleted && active._path) || null;
 $('#doneBtn').addEventListener('click', async () => {
   await saveAll();
@@ -9603,4 +9614,5 @@ startGit({
   activePath: bridge.activePath,
   rescan: () => { forgetListing(); if (FS && FS.ready && !fsScanning) fsRun(() => fsScanTimed(false)); },
   toast,
+  marks: () => renderList(),   // other pages are changed now
 });

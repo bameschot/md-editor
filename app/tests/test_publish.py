@@ -121,7 +121,7 @@ class HostedPublishTest(unittest.TestCase):
         self.assertEqual(pre["strategy"], "direct")
         self.assertEqual(sorted((f["path"], f["status"], f["title"]) for f in pre["files"]), [("faq.md", "added", "FAQ"), ("guide/setup.md", "added", "Setup guide")])
         self.assertEqual(pre["title"], "Add FAQ and 1 other page")
-        self.assertEqual(pre["commits"], 2)
+        self.assertEqual((git("rev-parse", "HEAD", cwd=r.work), before), (pre["head"], pre["since"]), "where to see what changed")
         st, _, out = a.post("/api/git/publish", {"title": "Write the setup guide\nand the FAQ", "description": "For new people.\x07"})
         self.assertEqual(st, 200, out)
         self.assertTrue(out["published"])
@@ -290,7 +290,123 @@ class HostedPublishTest(unittest.TestCase):
         self.assertEqual(st, 409, body)
         self.assertEqual(body["error"], "there is no draft to publish")
         st, _, body = a.post("/api/git/publish/preview", {})
-        self.assertEqual(st, 409)
+        self.assertEqual((st, body["files"], body["title"], body["status"]["changed"]), (200, [], "", 0))
+
+    # ---- what the status says, and taking a change back ----
+
+    def text(self, c, path):
+        st, _, data = c.get("/api/fs/file?path=" + path, raw=True)
+        return data.decode() if st == 200 else None
+
+    def files(self, c):
+        st, _, pre = c.post("/api/git/publish/preview")
+        self.assertEqual(st, 200, pre)
+        return {f["path"]: f["status"] for f in pre["files"]}
+
+    def test_the_status_names_what_is_changed(self):
+        self.publish_upstream({"a.md": b"# A\n", "b.md": b"# B\n"})
+        a = self.register("ann")
+        status = lambda: {k: v for k, v in a.get("/api/git/status")[2].items() if k in ("changed", "paths", "pending")}
+        self.assertEqual(status(), {"changed": 0, "paths": [], "pending": 0})
+        put(a, "a.md", b"# A\n\nMore.\n")
+        self.assertEqual(status(), {"changed": 1, "paths": ["a.md"], "pending": 1}, "at once, not only when it is committed")
+        r = self.repo(a)
+        r.commit()
+        ev = self.run_.app.events.subscribe(a.account)
+        put(a, "c.md", b"# C\n")
+        self.assertEqual(status(), {"changed": 2, "paths": ["a.md", "c.md"], "pending": 1})
+        put(a, "a.md", b"# A\n\nAgain.\n")
+        said = [d for k, d in (ev.q.get(timeout=5) for _ in range(2)) if k == "changed"]
+        self.assertEqual(said[-1], {"paths": ["a.md"], "pending": 2, "changed": 2}, "the open pages needn't ask")
+        put(a, "a.md", b"# A\n")
+        r.commit()
+        self.assertEqual(status(), {"changed": 1, "paths": ["c.md"], "pending": 0}, "typed back to what it was")
+        # A page that moves is one page, also before it is committed; so are the pages of a folder.
+        move = lambda src, dst: self.assertEqual(a.post("/api/fs/move", {"from": src, "to": dst})[0], 200)
+        move("b.md", "d/b.md")
+        move("d", "e")
+        move("c.md", "e/c.md")
+        move("e/c.md", "e/f.md")
+        self.assertEqual((status()["changed"], status()["paths"]), (2, ["e/b.md", "e/f.md"]))
+        put(a, "b.md", b"# Another B\n")
+        self.assertEqual(status()["paths"], ["b.md", "e/b.md", "e/f.md"])
+        self.assertEqual(a.post("/api/fs/move", {"from": "b.md", "to": ".trash/b.md"})[0], 200)
+        r.commit()
+        self.assertEqual(status(), {"changed": 2, "paths": ["e/b.md", "e/f.md"], "pending": 0})
+        self.assertEqual(self.files(a), {"e/b.md": "moved", "e/f.md": "added"})
+
+    def test_discard_and_undo(self):
+        page = b"# Guide\n\n" + b"A line of some length, so that it is known again after a move.\n" * 5
+        self.publish_upstream({"guide.md": page, "old.md": b"# Old\n", "other.md": b"# Other\n\nSee [it](guide.md).\n", "pic.svg": b"<svg/>"})
+        a = self.register("ann")
+        put(a, "other.md", b"# Other\n\nSee [it](guide.md). And more.\n")
+        put(a, "new/page.md", b"# New\n")
+        self.assertEqual(a.post("/api/fs/move", {"from": "old.md", "to": ".trash/old.md"})[0], 200)
+        self.assertEqual(a.post("/api/fs/move", {"from": "pic.svg", "to": ".trash/pic.svg"})[0], 200)
+        self.assertEqual(a.post("/api/fs/move", {"from": "guide.md", "to": "docs/manual.md"})[0], 200)
+        put(a, "docs/manual.md", page + b"\nA word at the end.\n")
+        everything = {"other.md": "edited", "new/page.md": "added", "old.md": "deleted", "pic.svg": "deleted", "docs/manual.md": "moved"}
+        self.assertEqual(self.files(a), everything)
+
+        def back(path):
+            st, _, out = a.post("/api/git/discard", {"path": path})
+            self.assertEqual(st, 200, (path, out))
+            return out
+
+        # Each of them, and back again: nothing else changes.
+        for path, check in (("new/page.md", lambda: self.assertIsNone(self.text(a, "new/page.md"))), ("old.md", lambda: self.assertEqual(self.text(a, "old.md"), "# Old\n")),
+                            ("pic.svg", lambda: self.assertTrue(os.path.exists(os.path.join(self.repo(a).work, "pic.svg")))),
+                            ("other.md", lambda: self.assertEqual(self.text(a, "other.md"), "# Other\n\nSee [it](guide.md).\n"))):
+            with self.subTest(path=path):
+                out = back(path)
+                check()
+                self.assertEqual(self.files(a), {k: v for k, v in everything.items() if k != path})
+                self.assertEqual(out["status"]["changed"], 4)
+                st, _, out = a.post("/api/git/discard", {"undo": out["undo"]})
+                self.assertEqual(st, 200, out)
+                self.assertEqual(self.files(a), everything)
+        # A moved page goes back, and the links to it with it.
+        self.assertIn("(docs/manual.md). And more", self.text(a, "other.md"))
+        out = back("docs/manual.md")
+        self.assertEqual((self.text(a, "docs/manual.md"), self.text(a, "guide.md").encode()), (None, page))
+        self.assertFalse(os.path.exists(os.path.join(self.repo(a).work, "docs")), "nor the folder made for it")
+        self.assertIn("(guide.md). And more", self.text(a, "other.md"))
+        self.assertEqual(a.post("/api/git/discard", {"undo": out["undo"]})[0], 200)
+        self.assertIn("(docs/manual.md). And more", self.text(a, "other.md"))
+        self.assertTrue(self.text(a, "docs/manual.md").endswith("A word at the end.\n"))
+        self.assertEqual(self.files(a), everything)
+        # All of it: nothing is left to publish.
+        for path in ("docs/manual.md", "new/page.md", "old.md", "pic.svg", "other.md"):
+            out = back(path)
+        self.assertEqual((self.files(a), out["status"]["changed"]), ({}, 0))
+
+    def test_what_discarding_refuses(self):
+        self.publish_upstream({"a.md": b"# A\n" * 9, "b.md": b"# B\n"})
+        a = self.register("ann")
+        put(a, "a.md", b"# Mine\n")
+        discard = lambda d: a.post("/api/git/discard", d)
+        for path in ("b.md", "nowhere.md", "../x", "", None, 7):
+            self.assertEqual(discard({"path": path})[0], 404, path)
+        undo = discard({"path": "a.md"})[2]["undo"]
+        for bad, st in (({**undo, "since": "HEAD"}, 400), ({**undo, "since": "--help"}, 400), ({**undo, "since": "1" * 40}, 409), ({**undo, "paths": []}, 400), ({**undo, "paths": "a.md"}, 400),
+                        ({**undo, "paths": ["../a.md"]}, 400), ({**undo, "paths": [".git/config"]}, 400), ({}, 400)):
+            self.assertEqual(discard({"undo": bad})[0], st, bad)
+        put(a, "a.md", b"# Written since\n")
+        self.assertEqual(discard({"undo": undo})[0], 409)
+        self.assertEqual(self.text(a, "a.md"), "# Written since\n", "what was written since is never overwritten")
+        # Another page took the name a moved one had.
+        self.assertEqual(discard({"path": "a.md"})[0], 200)
+        self.assertEqual(a.post("/api/fs/move", {"from": "a.md", "to": "c.md"})[0], 200)
+        self.repo(a).commit()
+        put(a, "a.md", b"# Quite another page\n")
+        st, _, out = discard({"path": "c.md"})
+        self.assertEqual(st, 200, out)  # for git it is a new page then, and a.md an edited one
+        self.assertIsNone(self.text(a, "c.md"))
+        self.assertEqual(self.text(a, "a.md"), "# Quite another page\n")
+        # Nobody but its owner.
+        b = self.register("bo")
+        self.assertEqual(b.post("/api/git/discard", {"undo": undo})[0], 409)
+        self.assertIsNone(self.text(b, "c.md"))
 
 
 class TokenPublishTest(unittest.TestCase):
@@ -354,7 +470,7 @@ class TokenPublishTest(unittest.TestCase):
         out = r.publish("Write the guide", "", True)
         self.assertEqual((out["published"], out["review"], out["pr"]["number"], out["pr"]["branch"]), (False, True, "1", branch))
         self.assertEqual(len(self.host.sent), 1, "opened, not merged")
-        self.assertEqual(r.status()["pr"]["number"], "1")
+        self.assertEqual((r.status()["pr"]["number"], r.status()["pr"]["title"]), ("1", out["pr"]["title"]))
         self.assertTrue(r.review, "the choice is remembered")
         # More edits go to the same branch, so the pull request follows them (E5).
         put(c, "guide.md", b"# Guide\n\nHello again.\n")
@@ -378,7 +494,8 @@ class TokenPublishTest(unittest.TestCase):
         self.assertIn("approving review", out["reason"])
         self.assertEqual(r.current_branch().startswith("docs/ann-"), True)
         self.host.require_review = False
-        out = r.publish("Write the guide", "", False)
+        out = r.publish("", "", False)  # without a word: with the ones it was sent for review with
+        self.assertEqual(out["title"], "Write the guide")
         self.assertTrue(out["published"])
         self.assertEqual(len(self.host.prs), 1, "the open pull request was merged, not a second one")
 
@@ -717,6 +834,21 @@ class SoloPublishTest(unittest.TestCase):
         self.assertEqual(git("log", "-1", "--format=%s|%an", "main", cwd=self.solo), "Add A|Solo")
         self.assertEqual(r.current_branch(), "main")
         self.assertEqual(git("status", "--porcelain", cwd=self.solo), "")
+
+    def test_a_branch_of_your_own(self):
+        """The editor commits there and publishes nothing, nor takes anything back."""
+        git("switch", "-q", "-c", "feature", cwd=self.solo)
+        put(self.c, "README.md", b"# Changed\n")
+        st = self.c.get("/api/git/status")[2]
+        self.assertEqual((st["own"], st["changed"], st["pending"]), (True, 0, 1))
+        for path, d in (("publish/preview", {}), ("discard", {"path": "README.md"})):
+            self.assertEqual(self.c.post("/api/git/" + path, d)[0], 409)
+        self.assertEqual(self.c.get("/api/git/status")[2]["pending"], 1, "looking commits nothing there")
+        git("switch", "-q", "main", cwd=self.solo)
+        self.assertEqual(self.c.get("/api/git/status")[2]["own"], False)
+        st, _, out = self.c.post("/api/git/discard", {"path": "README.md"})
+        self.assertEqual((st, git("status", "--porcelain", cwd=self.solo)), (200, ""), out)
+        self.assertEqual(open(os.path.join(self.solo, "README.md")).read(), "# Solo\n")
 
     def test_main_changed_outside_the_editor(self):
         put(self.c, "a.md", b"# A\n")

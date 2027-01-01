@@ -1,16 +1,19 @@
-/* Version control: the branch button in the top bar, its panel, and the banner under the top bar.
+/* Version control: the Publish button in the top bar, its window, and the banner under the top bar.
    Uses the editor's tokens only, so every theme (and print) follows. */
 
 .git-btn{display:inline-flex;align-items:center;gap:6px;height:30px;max-width:220px;padding:0 10px 0 8px;margin-left:4px;border-radius:8px;border:1px solid var(--border);color:var(--muted);font-size:12.5px;font-weight:550;flex:none;transition:background .12s,color .12s,border-color .12s}
 .git-btn[hidden]{display:none}
-.git-btn:hover,.git-btn[aria-expanded="true"]{background:var(--hover);color:var(--text)}
+.git-btn:hover{background:var(--hover);color:var(--text)}
+.git-btn.is-publish{background:var(--accent);border-color:transparent;color:#fff}
+.git-btn.is-publish:hover{filter:brightness(1.07)}
+.git-btn.is-review{background:var(--draft-soft);border-color:transparent;color:var(--draft)}
 .git-btn .ic{width:16px;height:16px}
 .git-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
-.git-dot{width:7px;height:7px;border-radius:50%;background:var(--faint);flex:none}
-.git-btn.is-busy .git-dot{background:var(--faint);animation:git-pulse 1.2s ease-in-out infinite}
-.git-btn.is-draft .git-dot{background:var(--accent)}
-.git-btn.is-behind .git-dot{background:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
-.git-btn.is-error .git-dot{background:var(--danger)}
+.git-dot{display:none;width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.is-busy .git-dot,.is-behind .git-dot,.is-error .git-dot{display:block}
+.git-btn.is-busy .git-dot{animation:git-pulse 1.2s ease-in-out infinite}
+.git-btn.is-behind:not(.is-publish) .git-dot{background:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.git-btn.is-error .git-dot{background:var(--danger);box-shadow:0 0 0 2px var(--panel)}
 @keyframes git-pulse{50%{opacity:.35}}
 
 .git-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:7px 10px 7px 14px;background:var(--accent-soft);border-bottom:1px solid var(--border);color:var(--text);font-size:13px;flex:none}
@@ -23,54 +26,90 @@
 .git-bar .btn{height:28px;padding:0 11px;font-size:12.5px}
 .git-bar-x{width:28px;height:28px}
 
-.git-pop{position:fixed;z-index:50;width:min(340px,calc(100vw - 24px));padding:14px;background:var(--panel);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow);font-size:13px;color:var(--text);animation:pop .12s ease-out}
-.git-pop[hidden]{display:none}
-.git-pop h2{margin:0 0 2px;font-size:13.5px;font-weight:650}
-.git-pop .git-branch{display:block;margin:0 0 10px;font:12px/1.4 var(--font-mono,ui-monospace,monospace);color:var(--muted);overflow-wrap:anywhere}
-.git-pop ul{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:6px}
-.git-pop li{display:flex;gap:8px;align-items:baseline;color:var(--muted);line-height:1.4}
-.git-pop li::before{content:"";width:6px;height:6px;margin-top:5px;border-radius:50%;background:var(--faint);flex:none;align-self:flex-start}
-.git-pop li.is-on{color:var(--text)}
-.git-pop li.is-on::before{background:var(--accent)}
-.git-pop li.is-error{color:var(--danger)}
-.git-pop li.is-error::before{background:var(--danger)}
-.git-pop .git-note{margin:0 0 12px;color:var(--faint);font-size:12px;line-height:1.45}
-.git-pop .git-actions{display:flex;gap:6px;flex-wrap:wrap}
-.git-pop .btn{height:30px;padding:0 12px;font-size:12.5px}
-.git-pop .btn[disabled]{opacity:.5;pointer-events:none}
+@media (max-width:900px){.git-n,.git-btn .ic{display:none}.git-btn{flex:0 1 auto;min-width:0;padding:0 9px;margin-left:0}}
+@media print{.git-btn,.git-bar{display:none!important}}
 
-@media (max-width:760px){.git-label{display:none}.git-btn{padding:0 8px}}
-@media print{.git-btn,.git-bar,.git-pop{display:none!important}}
-
-/* Publishing: the dialog that says what goes to main. */
-.pub-dlg{width:min(540px,calc(100vw - 32px))}
-.pub-dlg .dlg-body{display:flex;flex-direction:column}
-.pub-sub{margin:0 0 10px;color:var(--muted);font-size:13px;line-height:1.5}
-.pub-note{margin:0 0 10px;padding:8px 11px;border-radius:9px;background:var(--accent-soft);font-size:12.5px;line-height:1.45}
-.pub-note a{color:var(--accent-text);font-weight:550}
-.pub-h{margin:6px 0 6px;font-size:12.5px;font-weight:600;color:var(--muted)}
-.pub-files{list-style:none;margin:0;padding:4px 0;border:1px solid var(--border);border-radius:10px;max-height:min(220px,30vh);overflow:auto}
-.pub-files li{display:flex;gap:10px;align-items:baseline;padding:6px 12px;font-size:13px}
+/* The publish window. */
+.pub-dlg{width:min(600px,calc(100vw - 32px));overflow:hidden}
+.pub-dlg[open]{display:flex;flex-direction:column}
+.pub-dlg .dlg-head{flex:none}
+.pub-dlg .dlg-body{display:flex;flex-direction:column;flex:1;min-height:0;overflow:auto;padding-bottom:16px}
+.pub-dlg > .dlg-actions{flex:none;flex-wrap:wrap;padding:12px 20px;border-top:1px solid var(--border)}
+.pub-dlg .btn[disabled]{opacity:.5;pointer-events:none}
+.pub-sub{margin:0 0 10px;color:var(--muted);font-size:13.5px;line-height:1.5}
+.pub-note,.pub-said{margin:12px 0 0;padding:8px 11px;border-radius:9px;background:var(--accent-soft);font-size:12.5px;line-height:1.45}
+.pub-sub + .pub-note{margin:0 0 10px}
+.pub-said{display:flex;justify-content:space-between;gap:12px}
+.pub-said[hidden]{display:none}
+.pub-said button{color:var(--accent-text);font-weight:600}
+.pub-h{margin:4px 0 8px;font-size:12.5px;font-weight:600;color:var(--muted)}
+.pub-files{list-style:none;margin:0;padding:0;border:1px solid var(--border);border-radius:10px;overflow:hidden;flex:none}
 .pub-files li + li{border-top:1px solid var(--border)}
-.pub-st{flex:none;min-width:58px;font-size:11.5px;font-weight:600;color:var(--muted)}
+.pub-file{display:flex;align-items:center;gap:8px;padding-right:8px}
+.pub-row{display:flex;flex:1;gap:10px;align-items:center;min-width:0;padding:8px 4px 8px 10px;text-align:left;font-size:13px}
+.pub-row:hover{background:var(--hover)}
+.pub-row .ic{flex:none;width:14px;height:14px;color:var(--faint);transition:transform .12s}
+.pub-row[aria-expanded="true"] .ic{transform:rotate(90deg)}
+.pub-discard{flex:none;height:28px;padding:0 10px;font-size:12px;color:var(--muted);background:transparent}
+.pub-st{flex:none;min-width:50px;font-size:11.5px;font-weight:600;color:var(--muted)}
 .pub-st.is-added{color:var(--accent-text)}
 .pub-st.is-deleted{color:var(--danger)}
 .pub-name{display:flex;flex-direction:column;min-width:0}
 .pub-name b{font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pub-name code{font:11.5px/1.4 var(--font-mono,ui-monospace,monospace);color:var(--faint);overflow-wrap:anywhere}
-.pub-more{color:var(--faint)}
+.pub-rest{padding:8px 12px;font-size:12.5px;color:var(--faint)}
+.pub-rest button{color:var(--accent-text);font-weight:550}
+.pub-diff{max-height:min(320px,42vh);overflow:auto;border-top:1px solid var(--border);background:var(--bg)}
+.pub-diff .diff{padding:8px 0 10px;font-size:12px}
+.pub-diff .diff .del{text-decoration:none}
+.pub-diff mark{background:none;color:inherit;font-weight:700;border-radius:3px}
+.pub-diff .add mark{background:color-mix(in srgb,var(--hl-ins) 30%,transparent)}
+.pub-diff .del mark{background:color-mix(in srgb,var(--hl-del) 28%,transparent);text-decoration:line-through}
+.pub-none{margin:0;padding:12px;color:var(--muted);font-size:12.5px}
+.pub-pics{display:flex;flex-wrap:wrap;gap:12px;padding:12px}
+.pub-pics figure{flex:1;min-width:140px;margin:0;font-size:12px;color:var(--muted)}
+.pub-pics img{display:block;max-width:100%;max-height:200px;margin-bottom:4px;border:1px solid var(--border);border-radius:6px}
 .pub-label{display:block;margin:16px 0 6px;font-size:12.5px;font-weight:600}
 .pub-opt{font-weight:400;color:var(--faint)}
-.pub-field{width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:9px;background:var(--bg);color:var(--text);outline:none;font:inherit;font-size:14px}
+.pub-field{width:100%;flex:none;padding:8px 10px;border:1px solid var(--border);border-radius:9px;background:var(--bg);color:var(--text);outline:none;font:inherit;font-size:14px}
 .pub-field:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
-.pub-desc{resize:vertical;min-height:64px;line-height:1.45}
-.pub-check{display:flex;gap:10px;align-items:flex-start;margin:16px 0 0;font-size:13px;cursor:pointer}
-.pub-check input{margin:3px 0 0;accent-color:var(--accent)}
-.pub-check small{display:block;margin-top:2px;color:var(--muted);font-size:12px;line-height:1.45}
+.pub-desc{resize:vertical;min-height:58px;line-height:1.45}
+.pub-hint{margin:12px 0 0;color:var(--muted);font-size:12.5px;line-height:1.5}
 .pub-error{margin:12px 0 0;color:var(--danger);font-size:13px}
 .pub-error[hidden]{display:none}
-.pub-dlg .dlg-actions{margin-top:18px}
-.git-pop li a{color:var(--accent-text)}
+.pub-more{margin-top:16px;font-size:12.5px;color:var(--muted)}
+.pub-more summary{width:max-content;cursor:pointer;font-weight:550}
+.pub-more ul{list-style:none;margin:8px 0;padding:0;display:grid;gap:5px}
+.pub-more li{display:flex;gap:8px;line-height:1.4}
+.pub-more li::before{content:"";width:6px;height:6px;margin-top:6px;border-radius:50%;background:var(--faint);flex:none}
+.pub-more li.is-on{color:var(--text)}
+.pub-more li.is-on::before{background:var(--accent)}
+.pub-more li.is-error{color:var(--danger)}
+.pub-more li.is-error::before{background:var(--danger)}
+.pub-branch{margin:10px 0 0}
+.pub-branch code{font:12px/1.4 var(--font-mono,ui-monospace,monospace);overflow-wrap:anywhere}
+.pub-visible{margin:0 0 10px;color:var(--faint);line-height:1.45}
+.pub-details-act{display:flex;gap:6px;flex-wrap:wrap}
+.pub-details-act .btn{height:30px;padding:0 12px;font-size:12.5px;color:var(--text)}
+.pub-done{padding:16px 12px 8px;text-align:center}
+.pub-tick{display:inline-grid;place-items:center;width:48px;height:48px;border-radius:50%;background:var(--accent-soft);color:var(--accent-text)}
+.pub-tick.is-wait{background:var(--draft-soft);color:var(--draft)}
+.pub-tick .ic{width:26px;height:26px}
+.pub-done h3{margin:12px 0 4px;font-size:17px;font-weight:650}
+.pub-done p{margin:0 auto;max-width:420px;color:var(--muted);font-size:13.5px;line-height:1.5}
+.pub-done .pub-why{margin-top:10px;font-size:12.5px}
+.pub-links{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 14px;list-style:none;margin:8px 0 0;padding:0;font-size:13px}
+.pub-links button{color:var(--accent-text)}
+.pub-links button:hover{text-decoration:underline}
+.doc .draft-dot{align-self:center;margin-left:auto}
+.doc .draft-dot + .pres{margin-left:6px}
+@media (max-width:480px){
+  .site-pub .ic{display:none}
+  .site-crumbs li:not(:last-child){display:none}
+  .site-crumbs li + li::before{display:none}
+  .pub-dlg{width:100vw;max-width:100vw;max-height:calc(100dvh - 24px);margin-bottom:0;border-radius:14px 14px 0 0}
+  .pub-dlg .dlg-actions .btn{flex:1;justify-content:center;padding:0 8px}
+}
 
 /* Presence: who else has a page open (tabs, sidebar rows). */
 .pres{display:inline-flex;align-items:center;flex:none;margin-left:6px;vertical-align:middle}

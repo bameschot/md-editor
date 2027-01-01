@@ -13,12 +13,12 @@ ES modules that the server serves as they are, with no build step:
 | `editor.js` | the rest of the app script |
 | `queuedb.js` | where the offline queue is kept (its IndexedDB), apart so that the site can look without the editor |
 | `backend.js` | new: the connection to the server |
-| `git.js`, `git.css` | new: the branch button and panel, the upstream banner, the event stream |
+| `git.js`, `git.css` | new: the Publish button and what its window does, the upstream banner, the event stream, discarding changes |
 | `api.js` | new: the session and API calls, shared with the site (`backend.js` adds the working copy). An answer for another account (`X-Account`) reloads the page; a stale CSRF token of the same account is renewed once |
-| `bridge.js` | new: how the site (`../site/site.js`) and the editor hand over (Edit, Done) on the same page |
+| `bridge.js` | new: how the site (`../site/site.js`) and the editor hand over (Edit, Publish, Back to reading) on the same page |
 | `diff.js` | new: Myers diff, diff3, and Markdown blocks (replaces md-editor's LCS line diff) |
 | `merge.js`, `merge.css` | new: resolving an update's conflicts |
-| `publish.js` | new: the Publish dialog (styles in `git.css`) |
+| `publish.js` | new: the Publish window: changed pages and what changed in them, the summary, reviews, what was published, and Details (styles in `git.css`) |
 | `relogin.js` | new: logging in without leaving the page: when the session is over, before publishing, or when asked for |
 | `account.js`, `account.css` | new: the account menu, for the site too, and the word before a session ends |
 | `people.js` | new: initials and colours for people |
@@ -74,12 +74,12 @@ Run from the repo root, it would overwrite these files, so it is a record now: c
   a page that doesn't exist yet stays a `[[link]]`. Relative links to other pages open them in the
   editor. Pasted pictures go to `assets/` beside the page, and name clashes get `-2`, `-3`.
 - **Read mode.** The editor's page also holds the site (`#site`); the body's `mode-site` or
-  `mode-edit` class shows one of the two. The site switches with Edit or `e`; **Done** in the top
+  `mode-edit` class shows one of the two. The site switches with Edit or `e`; **Back to reading** in the top
   bar saves and goes back to the page.
 - **File names** are made from the title in kebab-case (`Setup guide` → `setup-guide.md`).
 - **The trash** (`.trash/` to the editor) lives in the repository's git directory, never in the
   tracked files.
-- **Version control.** `editor.js` starts `git.js` at boot with four hooks: `flush` (write what is typed before a commit or merge), `rescan` (read the files again after a merge, or after another page of the same user changed them), `activePath` (to say when the open page changed upstream) and `toast`. An update with conflicts opens `merge.js`; **Publish…** in the branch panel opens `publish.js`.
+- **Version control.** `editor.js` starts `git.js` at boot with five hooks: `flush` (write what is typed before a commit or merge), `rescan` (read the files again after a merge, or after another page of the same user changed them), `activePath` (to say when the open page changed upstream), `marks` (the list shows which pages are changed) and `toast`. `flush` also writes a new page that is still being typed, which otherwise waits three seconds: publishing takes it along. An update with conflicts opens `merge.js`; **Publish…** in the branch panel opens `publish.js`.
 - **No workspace switching, service worker or install prompt** with the server: the workspace button's menu logs out.
   The standalone app ([`../../standalone/`](../../standalone/README.md)) has them back: `backend.js`'s `standalone`
   flag turns on md-editor's switching between browser storage (`HOME_WS`, a folder in IndexedDB) and folders on

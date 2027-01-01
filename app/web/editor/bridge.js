@@ -8,5 +8,7 @@ export const bridge = {
   activePath: null,   // () -> the open document's repo path, or null
   theme: null,        // { get, set }: 'auto', 'light' or 'dark'
   flush: null,        // async () -> what is typed is saved
+  publish: null,      // () -> the publish window, over whichever of the two is shown
   showSite: null,     // (repo path | null) -> back to the site (set by the site)
+  refresh: null,      // () -> the site shows what is there now (set by the site)
 };

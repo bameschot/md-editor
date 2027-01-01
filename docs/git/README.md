@@ -14,7 +14,7 @@ flowchart LR
     commit --> draft["Your draft branch<br>docs/ann-…/2026-12-23"]
     draft -- "backup push,<br>once a minute" --> host[("Git host")]
     main[("main")] -- "Update now" --> draft
-    draft -- "Publish…:<br>one squash commit" --> main
+    draft -- "Publish:<br>one squash commit" --> main
 ```
 
 1. **Save.** What you type is written to your working copy a second after you pause (every 5 seconds while you keep typing), and committed ten minutes after the first change. See [Saving and draft branches](saving-and-drafts.md).
@@ -45,9 +45,9 @@ The docs editor makes some choices for you, so that a documentation team doesn't
 
 | Page | What it covers |
 |---|---|
-| [Saving and draft branches](saving-and-drafts.md) | autocommits, branch names, backups, the branch button |
+| [Saving and draft branches](saving-and-drafts.md) | autocommits, branch names, backups |
 | [Updates and conflicts](updates-and-conflicts.md) | fetching, the upstream banner, the conflict view |
-| [Publishing](publishing.md) | what publishing does on each kind of host, and reviews |
+| [Publishing](publishing.md) | the Publish button and its window, discarding changes, reviews, and what happens on each kind of host |
 | [Page history](history.md) | versions, changes, restoring, deleted pages |
 | [Local checkouts](local-checkouts.md) | how local mode shares a checkout with you and your terminal |
 | [Git hosts and tokens](hosts.md) | GitHub, GitLab, Gitea/Forgejo, Azure DevOps, a server-hosted repository; token scopes and roles |

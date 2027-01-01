@@ -88,7 +88,7 @@ It prints the repository and **where logins are checked**. That address gets eve
 
 1. **Squash merging:** in the repository, **Settings → General → Pull Requests → Allow squash merging**.
 2. **People:** **Settings → Collaborators and teams**. *Write* makes an editor, *Read* a viewer.
-3. **Protecting `main`:** **Settings → Rules → Rulesets** (or **Branches**), for `main` only. If you require reviews, people leave their pull request open when they publish, and it is merged on GitHub.
+3. **Protecting `main`:** **Settings → Rules → Rulesets** (or **Branches**), for `main` only. If you require reviews, people press **Ask for review** when they publish, and the pull request is merged on GitHub.
 4. **If people use tokens** in an organisation: **Settings → Personal access tokens** of the *organisation* decides whether fine-grained tokens may be used, and whether an owner has to approve each. Until then a token is taken for somebody without access. Classic tokens have to be [authorised for single sign-on](https://docs.github.com/en/authentication/authenticating-with-single-sign-on/authorizing-a-personal-access-token-for-use-with-single-sign-on) where the organisation uses it.
 
 To take only tokens made for this repository, with an end:

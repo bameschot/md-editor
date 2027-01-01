@@ -12,7 +12,7 @@ description: A draft for everyone, automatic commits, a conflict view that shows
   <div class="f-intro"><h2>The life of a change</h2></div>
   <ol class="f-steps">
     <li>{{icon:file}}<h3>You type</h3><p>It is saved a second after you pause. There is no save button to forget.</p></li>
-    <li>{{icon:auto}}<h3>It becomes a commit</h3><p>Ten minutes after the first change, or right away if you ask, with you as its author.</p></li>
+    <li>{{icon:auto}}<h3>It becomes a commit</h3><p>Ten minutes after the first change, or as soon as you publish, with you as its author.</p></li>
     <li>{{icon:branch}}<h3>It waits in your draft</h3><p>Your own branch collects your changes to any number of pages. On a git host it is backed up there.</p></li>
     <li>{{icon:check}}<h3>You publish</h3><p>The draft becomes one commit on <code>main</code>, with a summary you wrote. Everyone reads it.</p></li>
   </ol>
@@ -22,15 +22,15 @@ description: A draft for everyone, automatic commits, a conflict view that shows
 <section class="f-part side" id="publishing"><div class="f-wrap f-row">
   <div class="f-say">
     <h2>Publish when it is ready</h2>
-    <p>You see which pages go out and write one line about why. The history of <code>main</code> reads as a list of real changes, not of saves.</p>
+    <p>You see which pages go out and what changed in them, and write one line about why. The history of <code>main</code> reads as a list of real changes, not of saves.</p>
     <ul class="f-points">
       <li>{{icon:branch}}<span>On a git host it goes through a pull request, opened and merged with your own account</span></li>
       <li>{{icon:check}}<span>Protected branches, required reviews and checks still decide</span></li>
-      <li>{{icon:target}}<span>Want a second pair of eyes? Leave the pull request open. What you change meanwhile goes into it.</span></li>
+      <li>{{icon:target}}<span>Want a second pair of eyes? Ask for review. What you change meanwhile goes along.</span></li>
     </ul>
     <a class="f-more" href="../git/publishing.html">Publishing, in the documentation</a>
   </div>
-  {{shot:publish|The Publish dialog: two edited pages, a summary and an optional description}}
+  {{shot:publish|The Publish window: the edited page with what changed in it, a summary, and the choice to publish now or ask for review}}
 </div></section>
 
 <section class="f-part" id="conflicts"><div class="f-wrap f-row flip">

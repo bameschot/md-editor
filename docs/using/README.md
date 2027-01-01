@@ -6,7 +6,7 @@ order: 2
 The docs editor has two faces on one page:
 
 - **The site**, where you read. It is what everyone sees first, and all that viewers see.
-- **The editor**, where you write. **Edit** (or `e`) on a page opens it there, at the same address; **Done** saves and brings you back to the page.
+- **The editor**, where you write. **Edit** (or `e`) on a page opens it there, at the same address; **Back to reading** saves and brings you back to the page.
 
 ```mermaid
 stateDiagram-v2
