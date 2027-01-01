@@ -158,8 +158,9 @@ class FakeHost:
         uid, login, role = self.people[token]
         path, ok = unquote(urlsplit(url).path), lambda d: (200, {}, json.dumps(d).encode())
         if self.kind == "azure":
-            if "/profiles/me" in path:
-                return ok({"id": f"00000000-0000-0000-0000-{uid:012d}", "displayName": login.title(), "emailAddress": f"{login}@contoso.example"})
+            if path.endswith("/_apis/connectionData"):
+                return ok({"authenticatedUser": {"id": f"00000000-0000-0000-0000-{uid:012d}", "descriptor": f"Microsoft.IdentityModel.Claims.ClaimsIdentity;{login}",
+                                                 "providerDisplayName": login.title(), "properties": {"Account": {"$type": "System.String", "$value": f"{login}@contoso.example"}}}})
             if "/_apis/git/repositories/" in path:
                 return ok({"id": "r1", "project": {"id": "p1"}}) if role else (404, {}, b"{}")
             if "/_apis/permissions/" in path:

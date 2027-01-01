@@ -15,6 +15,7 @@ import time
 import unittest
 from urllib.parse import quote
 
+from app.server import gitcore
 from app.server.gitcore import branch_slug
 from app.tests.support import Running, make_config, tempdir
 from app.tests.test_gitcore import ENV, EventReader, git, put
@@ -83,7 +84,7 @@ class IsolationTest(unittest.TestCase):
         self.assertEqual(put(self.bo, "plans/bo-secret.md", b"# Bo's secret plan\n\nBO-ONLY-TEXT\n")[0], 200)
         rb = self.repo(self.bo)
         rb.commit()
-        self.assertTrue(rb.backup_push())
+        self.assertTrue(rb.backup_push() or rb.backup_push())  # with workers, Bo's own may push the same at this moment
         self.bo_commit = rb.head()
         self.app.mirror.refresh(force=True)
         self.assertEqual(read(self.ann, "README.md")[0], 200)  # Ann's copy exists
@@ -145,15 +146,15 @@ class IsolationTest(unittest.TestCase):
         return out
 
     def settled(self):
-        """The snapshot once Bo's own commit and backup are done: on a busy machine they come late."""
-        was = None
-        for _ in range(30):
+        """The snapshot once Bo's own commit, backup and first fetch are done. The server looks for such
+        work every TICK, so only when nothing has changed for two of them is there none left."""
+        was, since, end = self.snapshot(), time.monotonic(), time.monotonic() + 60
+        while time.monotonic() - since < 2 * gitcore.TICK + 0.5 and time.monotonic() < end:
+            time.sleep(0.5)
             now = self.snapshot()
-            if now == was:
-                break
-            was = now
-            time.sleep(1.5)
-        return now
+            if now != was:
+                was, since = now, time.monotonic()
+        return was
 
     def assertBoUntouched(self):
         with open(os.path.join(self.work(self.bo), "plans", "bo-secret.md"), "rb") as f:

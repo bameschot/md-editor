@@ -9,9 +9,12 @@ Everything needed to put the docs editor to work and keep it working, in every w
 | Page | For |
 |---|---|
 | [Set it up](setting-up.md) | a recipe for each situation, from one laptop to Kubernetes |
+| [Connect your git host](connect-your-git-host.md) | step by step: GitHub, GitLab, Gitea, Forgejo, Azure DevOps |
+| [Log in at the git host](login-at-the-host.md) | a login button and single sign-on, instead of tokens |
 | [HTTPS, proxies and networks](https-and-networks.md) | certificates, nginx, Caddy, Apache, load balancers, company proxies, private certificate authorities |
 | [Day to day](day-to-day.md) | a calendar of what to do when, people, updates, moving, changing git hosts, emergencies |
 | [When something is wrong](troubleshooting.md) | what a message means, and what to do |
+| [Operating it safely](../security/operating-safely.md) | the machine, limits, the security log, and a checklist before going live |
 | [Set up backups, logs and alerts](../security/backups-and-alerts.md) | the nightly backup, putting one back, being told when something is wrong |
 
 ## Which situation is yours?
@@ -44,11 +47,23 @@ flowchart TD
 | Several documentation repositories | [One server for each](setting-up.md#several-repositories) |
 | People only need to read | [Read-only pages](setting-up.md#only-for-reading) |
 
+## In which order
+
+For a team, from nothing to a server people rely on. Plan half a day.
+
+1. Decide [where the repository lives](#decide-first-where-does-the-repository-live).
+2. [Set up the server](setting-up.md), with your recipe from the table above.
+3. [Connect your git host](connect-your-git-host.md), unless the server keeps the repository.
+4. Choose how people log in: [with a button](login-at-the-host.md), or with [tokens](../git/hosts.md#tokens-each-host-needs).
+5. Set up [backups, logs and alerts](../security/backups-and-alerts.md), and try to put a backup back.
+6. Go through the checklist [before going live](../security/operating-safely.md#before-going-live).
+7. Tell people, and keep to [the calendar](day-to-day.md#the-calendar).
+
 ## Decide first: where does the repository live?
 
 This decides how people log in, and it is the one choice that takes work to change later.
 
-| | On a git host (GitHub, GitLab, Gitea, Forgejo, Azure DevOps) | On the docs editor's server (`hosted`) |
+| | On a git host (GitHub, GitLab, Gitea, Forgejo, Azure DevOps Services) | On the docs editor's server (`hosted`) |
 |---|---|---|
 | Choose it when | the team already has accounts there | people have no accounts on a git host, or there is no internet |
 | Login | [at the host, with a button](login-at-the-host.md), or each person's own token for it | an invite code from you, then an access key or a secret |
@@ -56,7 +71,7 @@ This decides how people log in, and it is the one choice that takes work to chan
 | Publishing | a pull request, squash-merged with the person's own token | a commit to `main` |
 | If the server is lost | published pages and pushed drafts are on the host | everything is gone without a backup |
 
-[Git hosts and tokens](../git/hosts.md) lists the rights a token needs on each host.
+[Connect your git host](connect-your-git-host.md) has the steps for each of them. Other hosts, Azure DevOps *Server* and Bitbucket among them, aren't supported.
 
 ## What a server needs
 
@@ -72,6 +87,6 @@ This decides how people log in, and it is the one choice that takes work to chan
 So that you know what you can rely on:
 
 - **By the project's tests, on every change:** the server itself, on its own and with several workers, the Docker image, backup and restore, the editor on your machine and in the browser.
-- **Tried by hand for this guide (December 2026):** the Linux recipe on Ubuntu 24.04, port 443 without root, nginx 1.24, Caddy 2.6 and Apache 2.4 in front, a company proxy with a private certificate authority, a repository brought along, a volume laid out as Kubernetes does it, and the browser editor on nginx.
+- **Tried by hand for this guide (December 2026):** the Linux recipe on Ubuntu 24.04, port 443 without root, nginx 1.24, Caddy 2.6 and Apache 2.4 in front, a company proxy with a private certificate authority, a repository brought along, a volume laid out as Kubernetes does it, and the browser editor on nginx. In January 2027 the Linux recipe again, with the server key, the update tried beside the running version, and the copies that another machine fetches over SSH.
 - **Only checked for mistakes, never run:** the systemd unit, the Compose file with Caddy, and the Kubernetes manifest. Try these before you count on them.
 - **Not tried:** cloud load balancers, tunnels, and the login on each brand of git host with a real account.

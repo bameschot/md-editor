@@ -79,7 +79,7 @@ def preflight(cfg) -> list[str]:
     if cfg.mode != "server":
         return warnings
     if hasattr(os, "geteuid") and os.geteuid() == 0:
-        raise SystemExit("don't run the server as root: give it its own user account (see app/docs/running.md)")
+        raise SystemExit("don't run the server as root: give it its own user account (see docs/operations/setting-up.md)")
     for what, path in (("the TLS key", cfg.tls_key), ("the server key", cfg.key_file), ("the client secret", cfg.client_secret_file), ("the data folder", cfg.data_dir)):
         if not path:  # behind a proxy, without TLS of its own; or the server key is in the data folder
             continue

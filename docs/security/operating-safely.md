@@ -12,6 +12,23 @@ What an administrator does to keep a server safe: how to run it, what it limits,
 - Everything it writes goes into its data folder (`data_dir`), private to that user: files `0600`, folders `0700`, umask `077`. A data folder open to others is closed at start-up, with a warning.
 - The TLS key must be readable by that user only; a readable key gets a warning at start-up.
 
+## The machine itself
+
+Whoever controls the machine controls the docs editor. So:
+
+- **Nothing but what it needs.** Only ports 443 and your way in are open: [the firewall](../operations/setting-up.md#6-close-everything-else). Best, nothing else runs on it.
+- **Updates by themselves.** On Ubuntu and Debian:
+
+  ```sh
+  sudo apt install unattended-upgrades
+  sudo dpkg-reconfigure -plow unattended-upgrades       # answer Yes
+  ```
+
+  They don't include a Python from uv, the docs editor itself, or what is in a Docker image: those are part of [the monthly update](../operations/day-to-day.md#updating). When `/var/run/reboot-required` is there, restart the machine at a quiet moment.
+- **An encrypted disk**, for the data, the backups and the copies of them: LUKS, chosen when the system is installed, or the encryption of volumes that cloud providers offer. Drafts, names and email addresses are on the disk readably; only tokens, keys and secrets are not. It protects a disk that is stolen, sold or thrown away, not a machine that runs.
+- **A safe way in for you.** Log in over SSH with a key, not a password (`PasswordAuthentication no` in `/etc/ssh/sshd_config.d/`; try the key in a second terminal before you close the first). Everybody who may use `sudo`, or is in the `docker` group, can read everybody's drafts: keep that list short.
+- **The right time.** Logins at the git host, sessions and certificates depend on it: `timedatectl` should say that the clock is synchronised.
+
 ## TLS
 
 The server speaks HTTPS itself, TLS 1.2 or newer. It listens on 8443 by default so it never needs root; for the plain address, forward 443 to it, or set `port = 443` and give the service that one right ([the unit](#a-systemd-service) has the lines). A renewed certificate is picked up within a minute, or at once on `systemctl reload` (SIGHUP), without a restart; a pair that doesn't load is logged and the old one stays.
@@ -233,6 +250,27 @@ Logs never contain tokens, access keys, secrets, invite codes, cookies, CSRF tok
 journalctl -u docs-editor -f | grep docs-editor.audit
 ```
 
+### Reading the security log
+
+Once a week, and whenever something seems odd. This leaves out what goes on every day, people who log in, log out and publish:
+
+```sh
+journalctl -u docs-editor --since "7 days ago" | grep docs-editor.audit | grep -Ev "INFO|a login at the host is over"
+```
+
+With Docker: `docker compose logs --since 168h | grep docs-editor.audit`, with the same `grep` after it.
+
+| A line with | Means | Look closer when |
+|---|---|---|
+| `refused (401)`, `refused (403)` | somebody's token or secret was wrong, or they have no access | there are many, for many names, or from addresses you don't know |
+| `too many …` | an address reached the limit of logins | it isn't your office, or it goes on for hours |
+| `wrong CSRF token` | a page that was open for long; or another website tried something | it is always the same person: have them log out on all devices |
+| `not a trusted proxy` | somebody asks the server directly, around the proxy | always: [close that way](../operations/setting-up.md#6-close-everything-else) |
+| `dashboard: wrong password` | somebody tried the dashboard | always, if it wasn't you: switch it off, or make a new password |
+| `user removed` | an administrator, or the users file on the host | nobody of yours did it |
+
+To see everything about one person or address, search for the account (`github-1234567`) or the address in all of the log. What to do when it is serious is in [In an emergency](../operations/day-to-day.md#in-an-emergency).
+
 For a look at how the server, its workers and the editors are doing right now, there is [the dashboard](../reference/dashboard.md).
 
 The logs need a limit, or they fill the disk in time: `compose.yaml` sets one for Docker, and the journal has one of its own. See [Logs that can't fill the disk](backups-and-alerts.md#5-logs-that-cant-fill-the-disk).
@@ -254,20 +292,17 @@ With a tool of your own, copy `data_dir` while the service is stopped, or from a
 
 ## Upgrading
 
-Stop the service (it commits what was waiting), update the code, start it again. Sessions, drafts and settings carry over. [Updating](../operations/day-to-day.md#updating) has the commands, and the way back. Run the test suite of the new version, isolation tests included, before you do:
-
-```sh
-python3.14 -m unittest discover -s app/tests -t .
-```
+Stop the service (it commits what was waiting), update the code, start it again. Sessions, drafts and settings carry over. [Updating](../operations/day-to-day.md#updating) has the steps: trying the new version and running its tests beside the old one first, and the way back.
 
 ## Before going live
 
 - [ ] It runs as its own user, not root; `data_dir` and the TLS key are readable by that user only.
+- [ ] [The machine](#the-machine-itself) updates itself, its disk is encrypted, and only those who have to can log in to it.
 - [ ] On a git host: [the server key](token-store.md#the-server-key) is outside the data folder (`key_file`).
 - [ ] If people [log in at the host](../operations/login-at-the-host.md): the client secret is readable by the server's user only, `client_secret_expires` is set, and the app at the host reaches the one repository and nothing more.
 - [ ] `public_hosts` lists exactly the names people use.
 - [ ] `open_registration` is off, unless everyone who can reach the server may edit.
-- [ ] Only the HTTPS port is reachable from outside (behind a proxy: only the proxy reaches the server).
+- [ ] Only the HTTPS port is reachable from outside (behind a proxy: only the proxy reaches the server). You have [tried it from another machine](../operations/setting-up.md#6-close-everything-else); on Kubernetes, [from another pod](../operations/setting-up.md#5-look-whether-it-is-right).
 - [ ] If anyone on the internet can reach it, [something in front](#reachable-from-the-whole-internet) limits connections per address.
 - [ ] [The dashboard](../reference/dashboard.md) is off, or its password is known only to those who run the server.
 - [ ] [A backup is made every night](backups-and-alerts.md), a copy goes to another machine, and you have tried one with `restore --test`.

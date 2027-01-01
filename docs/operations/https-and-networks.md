@@ -1,5 +1,5 @@
 ---
-order: 2
+order: 4
 tags: [operations, security]
 ---
 # HTTPS, proxies and networks
@@ -31,7 +31,7 @@ A pair that is copied over the old one is used within a minute, without a restar
 
 ### Let's Encrypt, renewed by itself
 
-The machine must be reachable from the internet on port 80 while certbot asks. Save this as `/etc/letsencrypt/renewal-hooks/deploy/docs-editor`, and make it executable:
+The machine must be reachable from the internet on port 80 while certbot asks. (Close it again with your firewall, if nothing else needs it.) Save this as `/etc/letsencrypt/renewal-hooks/deploy/docs-editor`, and make it executable:
 
 ```sh
 #!/bin/sh
@@ -170,7 +170,7 @@ A bare address works too: `public_hosts = ["192.168.1.20"]`, with a certificate 
 | the server | your registry or package source, port 443 | updates |
 | your monitoring | `https://docs.example.com/healthz` | [alerts](../security/backups-and-alerts.md#7-someone-who-watches-the-server-from-outside) |
 
-Nothing else. For GitHub, the API is on `api.github.com`; for Azure DevOps, `app.vssps.visualstudio.com` says who somebody is, and [logging in with Microsoft](login-at-the-host.md#azure-devops-with-single-sign-on) needs `login.microsoftonline.com`; for the others it is all on the host itself.
+Nothing else. For GitHub, the API is on `api.github.com`; [logging in with Microsoft](login-at-the-host.md#azure-devops-with-single-sign-on) needs `login.microsoftonline.com`; otherwise it is all on the host itself. [The whole list](connect-your-git-host.md#addresses-the-server-connects-to).
 
 ## Out through a company proxy
 

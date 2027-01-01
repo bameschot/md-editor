@@ -108,9 +108,9 @@ format = "text"
 
 | Setting | Default | |
 |---|---|---|
-| `kind` | `hosted` | `github`, `gitlab`, `gitea` (also Forgejo), `azure`, or `hosted` (a bare repository in `data/repos/docs.git`). See [Git hosts and tokens](../git/hosts.md). |
-| `url` | | the repository's https address (token hosts) |
-| `api` | from `url` | the host's API address, where every login's token is sent. Left out, it is on the repository's own host: `api.github.com` for github.com, `https://<host>/api/v3` for GitHub Enterprise Server, `/api/v4` for GitLab, `/api/v1` for Gitea, `dev.azure.com` for Azure DevOps. Set it when your host's API lives elsewhere. It comes from this file only, never from a request. |
+| `kind` | `hosted` | `github`, `gitlab`, `gitea` (also Forgejo), `azure`, or `hosted` (a bare repository in `data/repos/docs.git`). [Connect your git host](../operations/connect-your-git-host.md) has the steps for each. |
+| `url` | | the repository's https address (token hosts), without a name or password in it. One that can't work with this `kind` is refused, with what to write instead. |
+| `api` | from `url` | the host's API address, where every login's token is sent. Left out, it is on the repository's own host: `api.github.com` for github.com, `https://<host>/api/v3` for GitHub Enterprise Server, `/api/v4` for GitLab, `/api/v1` for Gitea, `dev.azure.com` for Azure DevOps. Set it when your host's API lives elsewhere, or when a GitLab or Gitea is under a path, like `https://example.com/git/api/v1`. It comes from this file only, never from a request. |
 | `branch` | `main` | the published branch |
 | `fetch_interval` | `300` | seconds between fetches while someone has the editor open (30 to 86400). Host access is checked again at each; a viewer's at most once per interval, when they read. |
 | `token_max_days` | `0` | take only tokens that expire within this many days (GitHub and GitLab, which say so; 0 to 3650). `0`: any, also one without an expiry date, with a warning. It counts at login: to apply it to everybody now, end the sessions there are (`admin end-sessions`). |

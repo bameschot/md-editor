@@ -1,5 +1,5 @@
 ---
-order: 4
+order: 6
 tags: [operations]
 ---
 # When something is wrong
@@ -21,6 +21,8 @@ Run them in `/srv/docs-editor/app-src`. With Docker: `docker compose run --rm do
 | `docs-editor needs Python 3.14 or newer` | another Python was used: write `python3.14`, and its full path in the unit file |
 | `don't run the server as root` | start it as its own user: `sudo -u docs-editor …`, or `User=` in the unit |
 | `config: …` | the configuration has a mistake; the message names the setting |
+| `config: upstream.url …`, after an update | newer versions refuse addresses with which nobody could log in. The message mostly has the right one: see [Connect your git host](connect-your-git-host.md) |
+| `server.key_file: no file at …` | the server key isn't where the configuration says: [make one](setting-up.md#2-a-user-its-folders-and-the-server-key). Everybody logs in again |
 | `no file at …`, `can't be read by this user` | the certificate isn't there, or doesn't belong to the server's user (Docker: 10001) |
 | `another server is running on the data folder` | it runs already, perhaps by hand in a terminal, or in a container that is still stopping |
 | `Permission denied`, with a port below 1024 | see [port 443](setting-up.md#5-start-it) |

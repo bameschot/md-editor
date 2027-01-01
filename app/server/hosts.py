@@ -144,6 +144,15 @@ def _path_parts(url: str, n_min: int) -> list[str]:
     return parts
 
 
+def web_root(api_url: str, upstream_url: str) -> str:
+    """The host's front page, without the last slash. That a GitLab or a Gitea lives under a path
+    (https://example.com/gitlab) can only be seen from its API's address."""
+    up, api = urlsplit(upstream_url), urlsplit(api_url)
+    m = re.fullmatch(r"(/.+)/api/v\d+/?", api.path)
+    under = m[1] if m and api.netloc == up.netloc and up.path.startswith(m[1] + "/") else ""
+    return f"https://{up.netloc}{under}"
+
+
 def _message(body: bytes) -> str:
     """The reason in a host's error answer, as plain short text."""
     try:
@@ -220,6 +229,14 @@ class Adapter:
                 raise HostError(f"the host doesn't let {'this app' if isinstance(token, Bearer) else 'your token'} open or merge pull requests: a permission is missing")
         return status, body
 
+    @property
+    def web(self) -> str:
+        return web_root(self.api, self.upstream)
+
+    def _path(self, n_min: int) -> list[str]:
+        """The repository's path on the host: ["acme", "handbook"]."""
+        return _path_parts(self.upstream.removeprefix(self.web), n_min)
+
     def _web(self, url) -> str:
         """A page link from the host, kept only if it is https on the upstream's own host."""
         u = _text(url, "")
@@ -275,13 +292,13 @@ class GitHub(Adapter):
         return "x-access-token"
 
     def token_page(self, days):
-        owner, repo = _path_parts(self.upstream, 2)[:2]
+        owner, repo = self._path(2)[:2]
         name = f"Docs editor {time.strftime('%Y-%m-%d')} {repo}"[:40]  # GitHub wants another name for each, of at most 40
         return f"https://{self.netloc}/settings/personal-access-tokens/new?" + urlencode(
             {"name": name.strip(), "target_name": owner, "expires_in": min(days or 90, 366), "contents": "write", "pull_requests": "write"}, quote_via=quote)
 
     def check(self, token):
-        owner, repo = _path_parts(self.upstream, 2)[:2]
+        owner, repo = self._path(2)[:2]
         status, hdrs, body = self._call(f"{self.api}/user", token)
         if status != 200:
             raise HostError(f"GitHub /user answered {status}")
@@ -317,14 +334,14 @@ class GitHub(Adapter):
         return Check(ident, role, warnings, **about)
 
     def no_access(self):
-        owner = _path_parts(self.upstream, 2)[0]
+        owner = self._path(2)[0]
         msg = ("GitHub shows your account no access to the repository. Does your organisation use single sign-on? "
                "Then sign in there first, and log in here again. Otherwise ask the administrator for access, and whether the app is installed on the repository")
         cloud = self.netloc == "github.com" or self.netloc.endswith(".ghe.com")  # a server of your own has one sign-on for all of it
         return msg, f"https://{self.netloc}/orgs/{quote(owner)}/sso" if cloud else ""
 
     def _repo(self):
-        owner, repo = _path_parts(self.upstream, 2)[:2]
+        owner, repo = self._path(2)[:2]
         return owner, f"{self.api}/repos/{quote(owner)}/{quote(repo)}"
 
     def _pr(self, d) -> PullRequest:
@@ -371,13 +388,13 @@ class GitLab(Adapter):
     MAY_NOT_MERGE_IS_401 = True
 
     def token_page(self, days):
-        return f"https://{self.netloc}/-/user_settings/personal_access_tokens?" + urlencode({"name": "Docs editor", "scopes": "api,write_repository"}, quote_via=quote)
+        return f"{self.web}/-/user_settings/personal_access_tokens?" + urlencode({"name": "Docs editor", "scopes": "api,write_repository"}, quote_via=quote)
 
     def check(self, token):
-        path = "/".join(_path_parts(self.upstream, 2))
+        path = "/".join(self._path(2))
         status, _, body = self._call(f"{self.api}/user", token)
         if status != 200:
-            raise HostError(f"GitLab /user answered {status}")
+            raise HostError(f"GitLab /user answered {status}" + (": is upstream.api its API's address?" if status == 404 else ""))
         u = _json(body)
         uid, login = str(u.get("id", "")), _text(u.get("username"))
         if not uid.isdigit() or not login:
@@ -412,7 +429,7 @@ class GitLab(Adapter):
     BUSY = {"checking", "unchecked", "preparing", "approvals_syncing", "cannot_be_merged_recheck"}
 
     def _project(self):
-        return f"{self.api}/projects/{quote('/'.join(_path_parts(self.upstream, 2)), safe='')}"
+        return f"{self.api}/projects/{quote('/'.join(self._path(2)), safe='')}"
 
     def _pr(self, d) -> PullRequest:
         if not isinstance(d, dict) or not str(d.get("iid", "")).isdigit():
@@ -471,13 +488,13 @@ class Gitea(Adapter):
         return identity.login
 
     def token_page(self, days):
-        return f"https://{self.netloc}/user/settings/applications"
+        return f"{self.web}/user/settings/applications"
 
     def check(self, token):
-        owner, repo = _path_parts(self.upstream, 2)[:2]
+        owner, repo = self._path(2)[:2]
         status, _, body = self._call(f"{self.api}/user", token)
         if status != 200:
-            raise HostError(f"Gitea /user answered {status}")
+            raise HostError(f"Gitea /user answered {status}" + (": is upstream.api its API's address?" if status == 404 else ""))
         u = _json(body)
         uid, login = str(u.get("id", "")), _text(u.get("login"))
         if not uid.isdigit() or not login:
@@ -493,7 +510,7 @@ class Gitea(Adapter):
         return Check(ident, role, [])
 
     def _repo(self):
-        owner, repo = _path_parts(self.upstream, 2)[:2]
+        owner, repo = self._path(2)[:2]
         return f"{self.api}/repos/{quote(owner)}/{quote(repo)}"
 
     def _pr(self, d) -> PullRequest:
@@ -539,11 +556,13 @@ class Gitea(Adapter):
 
 
 class Azure(Adapter):
-    """Azure DevOps: https://dev.azure.com/{org}/{project}/_git/{repo}. Personal access tokens, and
-    tokens of Microsoft Entra ID (which git sends as a password too, as Git Credential Manager does)."""
+    """Azure DevOps Services: https://dev.azure.com/{org}/{project}/_git/{repo}. Personal access
+    tokens, and tokens of Microsoft Entra ID (which git sends as a password too, as Git Credential
+    Manager does). Who somebody is comes from the organisation itself: the profile service on another
+    host refuses tokens made for one organisation, and those with the right Code only."""
 
     kind = "azure"
-    PROFILE = "https://app.vssps.visualstudio.com/_apis/profile/profiles/me?api-version=7.1"
+    ANONYMOUS = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"  # everybody who isn't logged in, where projects are public
     GIT_NAMESPACE = "2e9eb7ed-3c0a-47d4-87c1-0ffdcd5b4d33"  # Git Repositories security namespace
     CONTRIBUTE = 4  # GenericContribute: push
 
@@ -556,25 +575,27 @@ class Azure(Adapter):
         return "pat"
 
     def token_page(self, days):
-        return f"https://{self.netloc}/{quote(_path_parts(self.upstream, 4)[0])}/_usersSettings/tokens"
+        return f"https://{self.netloc}/{quote(self._path(4)[0])}/_usersSettings/tokens"
 
     def check(self, token):
-        parts = _path_parts(self.upstream, 4)
-        if parts[2] != "_git":
-            raise HostError("Azure DevOps URLs look like https://dev.azure.com/org/project/_git/repo")
-        org, project, repo = parts[0], parts[1], parts[3]
-        status, _, body = self._call(self.PROFILE, token)
+        org, project, repo = self._parts()
+        status, _, body = self._call(f"{self.api}/{quote(org)}/_apis/connectionData?api-version=7.1-preview.1", token)
         if status in (203, 302):  # Azure answers an invalid PAT with a sign-in page
             raise BadToken("the host rejected the token")
         if status != 200:
-            raise HostError(f"Azure DevOps profile answered {status}")
-        u = _json(body)
+            raise HostError(f"Azure DevOps answered {status} when asked who this is")
+        u = _json(body).get("authenticatedUser")
+        u = u if isinstance(u, dict) else {}
         uid = _text(u.get("id"))
+        if uid.lower() == self.ANONYMOUS or _text(u.get("descriptor")).startswith("System:"):
+            raise BadToken("the host rejected the token")
         if not re.fullmatch(r"[0-9a-fA-F-]{36}", uid):
             raise HostError("Azure DevOps returned no account id")
-        email = _text(u.get("emailAddress"))
-        login = _text(u.get("publicAlias")) or uid
-        ident = Identity("azure", uid.lower(), email or login, _text(u.get("displayName"), login) or login, email or f"{uid}@users.noreply.dev.azure.com")
+        account = u.get("properties")
+        account = account.get("Account") if isinstance(account, dict) else None
+        account = _text(account.get("$value")) if isinstance(account, dict) else ""  # the address they log in with
+        name = _text(u.get("customDisplayName")) or _text(u.get("providerDisplayName")) or account or uid
+        ident = Identity("azure", uid.lower(), account or uid, name, account if "@" in account else f"{uid}@users.noreply.dev.azure.com")
         status, _, body = self._call(f"{self.api}/{quote(org)}/{quote(project)}/_apis/git/repositories/{quote(repo)}?api-version=7.1", token)
         if status in (203, 403, 404):
             return Check(ident, None, [])
@@ -588,10 +609,8 @@ class Azure(Adapter):
         try:
             status, _, body = self._call(f"{self.api}/{quote(org)}/_apis/permissions/{self.GIT_NAMESPACE}/{self.CONTRIBUTE}?tokens={tok}&alwaysAllowAdministrators=true&api-version=7.1", token)
         except BadToken:
-            if not isinstance(token, Bearer):
-                raise
             # It was good for the two questions before, so it isn't the login that is refused.
-            raise HostError("Azure DevOps doesn't let this app ask whether you may push: does it have the permission Code (read and write)?") from None
+            raise HostError(f"Azure DevOps doesn't let this {'app' if isinstance(token, Bearer) else 'token'} ask whether you may push: does it have the permission Code (read and write)?") from None
         if status not in (200, 203, 403, 404):  # an outage is no answer, and not the answer "may not push"
             raise HostError(f"Azure DevOps permission check answered {status}")
         can_push = status == 200 and (_json(body).get("value") or [False])[0] is True
@@ -602,7 +621,9 @@ class Azure(Adapter):
                 "Otherwise ask the administrator for access"), ""
 
     def _parts(self):
-        parts = _path_parts(self.upstream, 4)
+        parts = self._path(4)
+        if parts[2] != "_git":
+            raise HostError("Azure DevOps URLs look like https://dev.azure.com/org/project/_git/repo")
         return parts[0], parts[1], parts[3]
 
     def _prs(self):

@@ -221,7 +221,7 @@ class HostAnswersTest(unittest.TestCase):
     def test_an_azure_outage_makes_no_viewer(self):
         def check(status):
             return Azure("https://dev.azure.com", "https://dev.azure.com/o/p/_git/r", fake({
-                "profile": (200, {}, {"id": "0" * 8 + "-0000-0000-0000-" + "0" * 12, "emailAddress": "a@b.c"}),
+                "connectionData": (200, {}, {"authenticatedUser": {"id": "0" * 8 + "-0000-0000-0000-" + "0" * 12}}),
                 "permissions": (status, {}, {}), "repositories": (200, {}, {"id": "r", "project": {"id": "p"}})})).check("tok")
 
         self.assertRaises(HostError, check, 503)

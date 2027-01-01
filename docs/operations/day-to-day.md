@@ -1,5 +1,5 @@
 ---
-order: 3
+order: 5
 tags: [operations]
 ---
 # Day to day
@@ -22,6 +22,7 @@ In this page, `admin` stands for:
 | Every hour, by itself | `admin check`, which sends a message if something needs attention |
 | Before [the client secret](login-at-the-host.md#before-the-client-secret-ends) ends, if people log in at the host | make a new one: you are told 30 days ahead |
 | When a message comes | [When something is wrong](troubleshooting.md) |
+| Every week | read [the security log](../security/operating-safely.md#reading-the-security-log): a minute |
 | Every month | [update](#updating) the editor, Python, git and the system; look at [the dashboard](../reference/dashboard.md) and `admin usage` |
 | Every month, the writers | go through [Documentation health](../using/reading-the-site.md#documentation-health) for pages due for a review and broken links |
 | Every three months | try a backup with `restore --test`; send yourself a test message; go through `admin users` for people who left |
@@ -73,7 +74,9 @@ Check a changed configuration before the restart: `python3.14 -m app check-confi
 
 Update every month, also when the editor itself hasn't changed: Python, git and the system get security fixes too.
 
-**1. Read** what changed, and note the version you have, in case you want it back:
+There are no numbered versions: a version is a commit on `main`, such as `7804778`. Note the one you run, so that you can always say which it is, and go back to it.
+
+**1. Read** what changed, and note the version you have:
 
 ```sh
 sudo -u docs-editor git -C /srv/docs-editor/app-src rev-parse --short HEAD
@@ -81,17 +84,31 @@ sudo -u docs-editor git -C /srv/docs-editor/app-src fetch
 sudo -u docs-editor git -C /srv/docs-editor/app-src log --oneline HEAD..origin/main
 ```
 
-**2. Make a backup** with `admin backup`.
+On GitHub, the newest commit should have a green tick: its tests, those that keep people apart included, have passed there. If it has none, take the newest one that has. Don't be the first to run a change that is an hour old, unless it mends something that is urgent.
 
-**3. Update.**
+**2. Try it beside the one that runs**, with your own Python and your own configuration. This takes about ten minutes, and the server goes on meanwhile:
+
+```sh
+sudo -u docs-editor git -C /srv/docs-editor/app-src worktree add --detach /srv/docs-editor/next origin/main
+cd /srv/docs-editor/next
+sudo -u docs-editor python3.14 -m unittest discover -s app/tests -t .        # ends with OK
+sudo -u docs-editor python3.14 -m app check-config -c /srv/docs-editor/docs-editor.toml
+cd .. && sudo -u docs-editor git -C /srv/docs-editor/app-src worktree remove --force /srv/docs-editor/next
+```
+
+With Docker, `IMAGE=docs-editor-next python3 deploy/docker/try.py` in a second clone does the same: it builds an image of that name and tries it, without touching your own.
+
+**3. Make a backup** with `admin backup`.
+
+**4. Update.**
 
 Linux:
 
 ```sh
 sudo apt update && sudo apt upgrade
-sudo env UV_PYTHON_INSTALL_DIR=/opt/python uv python upgrade 3.14    # if Python came from uv
+sudo env UV_PYTHON_INSTALL_DIR=/opt/python "$(command -v uv)" python upgrade 3.14    # if Python came from uv
 sudo systemctl stop docs-editor
-sudo -u docs-editor git -C /srv/docs-editor/app-src pull
+sudo -u docs-editor git -C /srv/docs-editor/app-src merge --ff-only origin/main    # what you fetched and tried in steps 1 and 2
 cd /srv/docs-editor/app-src
 sudo -u docs-editor python3.14 -m app check-config -c /srv/docs-editor/docs-editor.toml
 sudo systemctl start docs-editor
@@ -100,18 +117,18 @@ sudo systemctl start docs-editor
 Docker:
 
 ```sh
-git pull
+git pull               # if it stops at your docs-editor.toml: git stash, git pull, git stash pop
 docker compose build --pull --no-cache
 docker compose up -d
 ```
 
 Kubernetes: build the image the same way, push it with a new tag, and change the tag in the manifest.
 
-**4. Look** whether it is well: `admin check`, then log in and open a page. Browsers get the new version when people load the page again.
+**5. Look** whether it is well: `admin check`, then log in and open a page. Browsers get the new version when people load the page again.
 
 ### Going back to the version before
 
-Stop the server, `git checkout <the version you noted>` in `app-src` (with Docker, build again), and start it. If the older version doesn't get along with the data, put back the backup from step 2. On a server-hosted repository that also takes back what was published since.
+Stop the server, `git checkout <the version you noted>` in `app-src` (with Docker, build again), and start it. If the older version doesn't get along with the data, put back the backup from step 3. On a server-hosted repository that also takes back what was published since.
 
 To return to the newest version later: `git checkout main && git pull`.
 
@@ -132,7 +149,7 @@ A bigger machine is the way to grow. A second server on the same data isn't poss
 1. Set up the new machine up to and including the configuration and the certificate, but don't start it.
 2. In the DNS, lower the lifetime of the name's record to 5 minutes, a day ahead.
 3. Stop the old server, and make a backup with `admin backup`. With Docker: `docker compose down`, then `docker compose run --rm docs-editor admin -c /config/docs-editor.toml backup /backups`.
-4. Copy the backup over, and put it back with `admin restore <file>`: see [Put a backup back](../security/backups-and-alerts.md#put-a-backup-back). The paths may be different on the new machine. Files outside the data folder aren't in it: bring [the client secret](login-at-the-host.md#the-secrets-file) yourself, if you have one.
+4. Copy the backup over, and put it back with `admin restore <file>`: see [Put a backup back](../security/backups-and-alerts.md#put-a-backup-back). The paths may be different on the new machine. Files outside the data folder aren't in it: make [a new server key](setting-up.md#2-a-user-its-folders-and-the-server-key) there, and bring [the client secret](login-at-the-host.md#the-secrets-file) yourself, if you have one.
 5. Start the new server, and point the name to it.
 6. Everyone logs in again. What they typed during the move is still in their browser and is sent then.
 7. Set up the nightly backup and the check on the new machine. Keep the old one switched off for some weeks, then erase its disk: it holds sessions and stored tokens.
@@ -168,10 +185,10 @@ sudo -u docs-editor sh -c 'cd /srv/docs-editor/data/users && for w in */work; do
    sudo install -d -o docs-editor -g docs-editor -m 700 /srv/docs-editor/data
    ```
 
-5. Set `kind` and `url` in the configuration, and start. People log in with a token.
+5. [Connect the host](connect-your-git-host.md): its settings, `kind` and `url` in the configuration, and how people log in. Then start the server.
 6. When all is well, clear the old records out of `.docs-editor/users.json` and delete `data-before`.
 
-**From a git host to the server**, or **from one git host to another:** the same with a new data folder. For the server, bring `main` along as in [Set it up](setting-up.md#6-the-repository) and make invite codes; for another host, push the repository there.
+**From a git host to the server**, or **from one git host to another:** the same with a new data folder. For the server, bring `main` along as in [Set it up](setting-up.md#7-the-repository) and make invite codes; for another host, push the repository there, and go through [Connect your git host](connect-your-git-host.md) again. People's accounts are new there, so they choose their name and email once more.
 
 ## In an emergency
 

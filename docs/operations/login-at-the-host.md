@@ -1,5 +1,5 @@
 ---
-order: 5
+order: 3
 tags: [operations, security]
 ---
 # Log in at the git host
@@ -15,7 +15,7 @@ You set this up once: register the docs editor at the host, which gives you a cl
 | [GitLab](#gitlab) | an application | anyone, for a group: its owner |
 | [Gitea, Forgejo](#gitea-and-forgejo) | an OAuth2 application | anyone, for an organisation: its owner |
 
-Azure DevOps **Server** (on your own machines) has no Entra ID. People log in with [tokens](../git/hosts.md#tokens-each-host-needs) there.
+[Connect the repository](connect-your-git-host.md) first. This page is only about the button.
 
 ## The steps
 
@@ -98,7 +98,7 @@ The app needs no private key. It does nothing by itself: what somebody does in t
 
 **Single sign-on (SAML) on an organisation at github.com.** GitHub hides the organisation's repositories from somebody without a current single sign-on session there. The page after the login then has a link to the organisation's sign-in; after that, logging in works.
 
-**GitHub Enterprise Server** works the same, with `url` and `api` [as before](../git/hosts.md#self-hosted-hosts).
+**GitHub Enterprise Server** works the same, with its own address in `url`.
 
 If you use an older app that was set not to expire its tokens, add `scope = "offline_access"` under `[login]`: on github.com the logins here then get tokens that end and are renewed.
 
@@ -130,7 +130,7 @@ client_secret_expires = "2028-12-31"
 
 Do set `client_secret_expires`: [this is why](#before-the-client-secret-ends).
 
-The server must be able to reach `login.microsoftonline.com`, besides `dev.azure.com` and `app.vssps.visualstudio.com`.
+The server must be able to reach `login.microsoftonline.com`, besides `dev.azure.com`.
 
 ## GitLab
 

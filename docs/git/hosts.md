@@ -11,8 +11,10 @@ On a server, the repository lives on a git host, or in a bare repository the ser
 | `github` | GitHub and GitHub Enterprise | at GitHub, or a GitHub token | a pull request, squash-merged |
 | `gitlab` | GitLab | at GitLab, or a GitLab token | a merge request, squash-merged |
 | `gitea` | Gitea and Forgejo | there, or a Gitea or Forgejo token | a pull request, squash-merged |
-| `azure` | Azure DevOps | with your work account at Microsoft, or a personal access token | a pull request, squash-merged |
+| `azure` | Azure DevOps Services | with your work account at Microsoft, or a personal access token | a pull request, squash-merged |
 | `hosted` | a bare repository in the server's data folder | an invite code, then an access key or your own secret | a squash commit, pushed to `main` |
+
+Administrators find the steps for each host in [Connect your git host](../operations/connect-your-git-host.md). Azure DevOps *Server*, Bitbucket and other hosts aren't supported.
 
 Logging in at the host itself, with a button, works once an administrator has [set it up](../operations/login-at-the-host.md). The rest of this page says "token" for both: a login at the host gives the server a token too, one that it renews by itself.
 
@@ -60,7 +62,7 @@ A token for a different account never opens your work: the server asks the host 
 
 ## Self-hosted hosts
 
-For GitHub Enterprise, a self-hosted GitLab, Gitea or Forgejo, set `upstream.api` to the host's API address, for example `https://github.example.com/api/v3`. The API address comes from the configuration file only, never from a request, so nobody can point the server at another machine.
+GitHub Enterprise Server, and a GitLab, Gitea or Forgejo of your own, work like the public ones. The address of the host's API follows from `upstream.url`, such as `https://github.example.com/api/v3`. Set `upstream.api` only when it is elsewhere, or when the host is [under a path](../operations/connect-your-git-host.md#a-gitlab-or-gitea-under-a-path). The API address comes from the configuration file only, never from a request, so nobody can point the server at another machine.
 
 ## A server-hosted repository
 

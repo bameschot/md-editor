@@ -85,10 +85,16 @@ Somebody who [logs in at the host](accounts-and-login.md#logging-in-at-the-host)
 
 ## The server key
 
-By default the server key is in the data folder, `data/secrets/server.key`, so that a new server works at once. Anyone who copies the whole folder (a disk image, a snapshot, a backup tool of your own) then has the key as well. Keep it somewhere else, and such a copy is worth nothing, not even together with a cookie:
+The [setup recipes](../operations/setting-up.md) make the server key in a place of its own. Without `key_file`, it is in the data folder, `data/secrets/server.key`. Anyone who copies the whole folder (a disk image, a snapshot, a backup tool of your own) then has the key as well. Kept somewhere else, such a copy is worth nothing, not even together with a cookie. To move it there on a server that runs already:
 
 1. Stop the server.
-2. Move the key out of the data folder, to a file only the server's user can read: `sudo mv /srv/docs-editor/data/secrets/server.key /etc/docs-editor/server.key`.
+2. Move the key out of the data folder, to a file only the server's user can read:
+
+   ```sh
+   sudo install -d -m 755 /etc/docs-editor
+   sudo mv /srv/docs-editor/data/secrets/server.key /etc/docs-editor/server.key
+   ```
+
 3. Set `key_file = "/etc/docs-editor/server.key"` under `[server]`, and start the server. Nobody is logged out.
 
 The file holds 32 random bytes, or the same as 64 hexadecimal digits (`openssl rand -hex 32`), so a secret manager can put it there too. The server never makes this file itself: when it is missing, it refuses to start, rather than log everybody out. Don't put it into the same backup as the data. It needs no backup at all: with a new key, everyone just logs in again.

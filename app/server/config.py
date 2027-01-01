@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from . import util
 from .files import image_type
+from .hosts import web_root
 
 # Upstream kinds. Token hosts identify users through their API; "hosted" is a bare repo the
 # server keeps itself, where there are no tokens and everyone is an editor.
@@ -108,7 +109,13 @@ class Config:
 
 
 def _check_https(url: str, what: str) -> None:
+    if ssh := re.fullmatch(r"(?:ssh://)?[\w.-]+@([^/:]+)(?::\d+/|[:/])(.+)", url):
+        host, path = ssh.groups()
+        raise ConfigError(f"{what} must be an https URL, not one for SSH: people's own logins are used, over https"
+                          + ("" if "azure.com" in host or "visualstudio.com" in host else f', as in "https://{host}/{path.lstrip("/")}"'))
     parts = urlsplit(url)
+    if parts.scheme == "https" and parts.hostname and parts.username and not parts.password:
+        raise ConfigError(f'{what}: leave out "{parts.username}@", as in "https://{parts.netloc.rpartition("@")[2]}{parts.path}"')
     if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
         raise ConfigError(f"{what} must be an https URL without credentials: {url!r}")
 
@@ -316,6 +323,35 @@ def _check_site(cfg: Config) -> None:
         raise ConfigError(f'site.help must be an https address or "mailto:help@example.com", not {cfg.site_help!r}')
 
 
+def _check_repository(cfg: Config) -> None:
+    """upstream.url is a repository of this kind of host: a mistake here shows at the first login only."""
+    url, parts = cfg.upstream_url, urlsplit(cfg.upstream_url)
+    path = [p for p in parts.path.split("/") if p]
+    if parts.query or parts.fragment:
+        raise ConfigError(f"upstream.url must be the repository's address alone, without what follows ? or #: {url!r}")
+    if cfg.kind == "azure":
+        host = (parts.hostname or "").lower()
+        if host.endswith(".visualstudio.com"):  # from before 2018; the same repository has both addresses
+            org, path = host.removesuffix(".visualstudio.com"), [p for p in path if p != "DefaultCollection"]
+            path = path if len(path) != 2 else [path[1], *path]
+            raise ConfigError(f'upstream.url: write the newer address of this repository, "https://dev.azure.com/{org}/{"/".join(path)}"')
+        if host != "dev.azure.com":
+            raise ConfigError(f"upstream.url: kind = \"azure\" is Azure DevOps Services, at dev.azure.com. Azure DevOps Server, on machines of your own ({host}), isn't supported")
+        if len(path) == 3 and path[1] == "_git":  # Azure shortens it when the project has the same name
+            raise ConfigError(f'upstream.url: write the project too, "https://dev.azure.com/{path[0]}/{path[2]}/_git/{path[2]}"')
+        if len(path) != 4 or path[2] != "_git":
+            raise ConfigError(f'upstream.url: a repository on Azure DevOps looks like "https://dev.azure.com/organisation/project/_git/repository", not {url!r}')
+        return
+    root = web_root(cfg.api_url, url)
+    path = [p for p in url[len(root):].split("/") if p]
+    if cfg.kind == "gitlab":
+        if len(path) < 2 or "-" in path:
+            raise ConfigError(f'upstream.url: a repository on GitLab looks like "{root}/group/repository.git", not {url!r}')
+    elif len(path) != 2:
+        under = f". If the host itself is under a path, set upstream.api too, like \"https://{parts.netloc}/{path[0]}/api/v1\"" if cfg.kind == "gitea" and len(path) == 3 else ""
+        raise ConfigError(f'upstream.url: the repository\'s address looks like "{root}/owner/repository.git", not {url!r}{under}')
+
+
 def _check_login(cfg: Config, login_set: bool) -> None:
     """[login]: how people log in on a git host."""
     if not cfg.token_host:
@@ -339,9 +375,6 @@ def _check_login(cfg: Config, login_set: bool) -> None:
         except ValueError:
             raise ConfigError(f'login.client_secret_expires must be a day like "2027-12-31", not {cfg.client_secret_expires!r}') from None
     if cfg.kind == "azure":
-        host = urlsplit(cfg.upstream_url).hostname or ""
-        if host != "dev.azure.com" and not host.endswith(".visualstudio.com"):
-            raise ConfigError("login.methods: Microsoft Entra ID works with Azure DevOps Services (dev.azure.com) only. On Azure DevOps Server people log in with tokens: methods = [\"token\"]")
         if cfg.tenant.lower() in ("", "common", "organizations", "consumers") or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", cfg.tenant):
             raise ConfigError("set login.tenant: your own tenant's id in Microsoft Entra ID (Overview, Tenant ID), or its domain")
     elif cfg.tenant:
@@ -402,6 +435,7 @@ def validate(cfg: Config, login_set: bool = False) -> None:
             if not cfg.api_url:
                 cfg.api_url = _default_api(cfg)
             _check_https(cfg.api_url, "upstream.api")
+            _check_repository(cfg)
         elif cfg.upstream_url or cfg.api_url:
             raise ConfigError("upstream.url and upstream.api are not used with kind = \"hosted\" (the repository is data/repos/docs.git): remove them, or set kind")
         _check_login(cfg, login_set)

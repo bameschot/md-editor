@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from urllib.parse import quote, urlencode, urlsplit
 
 from . import util
-from .hosts import Bearer, HostError, _json, _text, http_form, http_send
+from .hosts import Bearer, HostError, _json, _text, http_form, http_send, web_root
 from .tokenstore import MAX_TOKEN, mac
 
 log = logging.getLogger("docs-editor")
@@ -97,7 +97,7 @@ class Provider:
 
     def __init__(self, cfg, form=http_form, send=http_send):
         self.cfg, self.form, self.send = cfg, form, send
-        self.web = f"https://{urlsplit(cfg.upstream_url).netloc}"
+        self.web = web_root(cfg.api_url, cfg.upstream_url)
         self.scope = cfg.login_scope or self.SCOPE
         self._told = 0  # when the log last had that the registration is wrong
 

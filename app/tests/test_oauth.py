@@ -796,6 +796,8 @@ class SettingsTest(unittest.TestCase):
         cfg = load(self.conf("github", ""))
         self.assertEqual(cfg.login_methods, ["token"], "as before")
         self.assertIsNone(oauth.provider_for(cfg))
+        under = self.conf("gitlab", self.APP, 'https://example.com/gitlab/acme/docs.git"\napi = "https://example.com/gitlab/api/v4')
+        self.assertTrue(oauth.provider_for(load(under)).authorize_url("r", "s", "v").startswith("https://example.com/gitlab/oauth/authorize?"))
         for kind, where in (("github", "https://github.com/login/oauth/authorize?"), ("azure", "https://login.microsoftonline.com/contoso.example/oauth2/v2.0/authorize?"),
                             ("gitlab", "https://gitlab.com/oauth/authorize?"), ("gitea", "https://git.test/login/oauth/authorize?")):
             cfg = load(self.conf(kind, self.APP + ('tenant = "contoso.example"' if kind == "azure" else "")))

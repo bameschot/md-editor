@@ -4,7 +4,7 @@ A web editor for documentation kept as Markdown files in a git repo. It is serve
 
 Status: **all eight phases of the plan are done**: the server, login, self-registration, the token store, sessions, the admin commands, the editor (md-editor's features, ported and checked) working on each editor's own copy of the repo, git (autocommits onto a draft branch, backup pushes, background fetches with notices, updating from main), the documentation site, resolving conflicts, page history, publishing, presence, saving while offline, and hardening (the isolation suite, quotas, the audit log, the running guide). Packaging an installer is left for later.
 
-**[Running it](docs/running.md)**, locally or on a server: configuration, a systemd unit, limits, logs, backups and a checklist before going live.
+**[Setup and operations guide](../docs/operations/README.md)**: running it locally or on a server, connecting a git host, backups, and a checklist before going live. [How the server runs](docs/running.md) has technical notes for people who work on it.
 
 **[The documentation site](../docs/README.md)** (`docs/` at the repository's top) describes using the editor, its git workflow and its security for people who use and run it. It is built with the editor's own static HTML export (`tools/build_pages.py`) and published to GitHub Pages by `.github/workflows/pages.yml`.
 
@@ -37,12 +37,12 @@ python3 -m app serve -c docs-editor.toml
 
 Or in a container: the `Dockerfile` and `deploy/docker/compose.yaml`, described in [Run it with Docker](../docs/getting-started/run-with-docker.md).
 
-`GET /healthz` is there for monitors and load balancers; SIGTERM stops the server after committing what was waiting, and SIGHUP (or a changed file) picks up a renewed certificate. It can also run behind a reverse proxy that serves HTTPS (`proxy = true`); see `app/docs/running.md`.
+`GET /healthz` is there for monitors and load balancers; SIGTERM stops the server after committing what was waiting, and SIGHUP (or a changed file) picks up a renewed certificate. It can also run behind a reverse proxy that serves HTTPS (`proxy = true`); see [HTTPS, proxies and networks](../docs/operations/https-and-networks.md).
 
 - **GitHub, GitLab, Gitea/Forgejo, Azure DevOps:** users log in with their own token for that host, or [at the host itself](../docs/operations/login-at-the-host.md) (OAuth; for Azure DevOps with Microsoft Entra ID, so with single sign-on). The host decides their role: push access makes them an editor, read access a viewer. An editor's first login adds them to `.docs-editor/users.json` on `main`, committed with their own token; when `main` is protected, through a pull request their token opens and merges (if it needs a review, they can log in once it is merged). Viewers get no record.
 - **Server-hosted repo (`kind = "hosted"`):** everyone is an editor. Registration needs an invite code (`python3 -m app admin -c … invite`), unless `open_registration` is on. Users choose between a server-issued access key and a secret of their own (at least 16 characters).
 
-See [Running it](docs/running.md) for the full setup. Each editor works in their own working copy on the server (`data/users/<account>/work`, cloned from the shared mirror on first use), so nobody's edits reach anyone else before they are published.
+See [Set it up](../docs/operations/setting-up.md) for the full setup. Each editor works in their own working copy on the server (`data/users/<account>/work`, cloned from the shared mirror on first use), so nobody's edits reach anyone else before they are published.
 
 ## The documentation site
 
@@ -111,7 +111,7 @@ python3 -m app admin -c docs-editor.toml dashboard-password [--off]   # the stat
 - Old versions are served only from commits reachable from the reader's own branch or `main` (viewers: `main`), although working copies share the mirror's object store, which also holds other people's backed-up draft branches.
 - Every request is checked against the configured host names. Requests that change state need our own Origin, a request marker header and, once logged in, the session's CSRF token.
 - API answers name the account they are for (`X-Account`): a page left open while someone else logs in, in the same browser, starts over as them instead of showing one account's pages with the other's changes. Its unsent offline changes stay queued under their own account.
-- Limits: disk room per editor (`quota_mb`), 20 sessions and 4 live connections per account, 10 logins a minute per address, request sizes, connections. See [Limits](docs/running.md#limits).
+- Limits: disk room per editor (`quota_mb`), 20 sessions and 4 live connections per account, 10 logins a minute per address, request sizes, connections. See [Limits](../docs/security/operating-safely.md#limits).
 - Logs: one line per request (address, method, path without query, status, account) and an audit log of security events (`docs-editor.audit`). Tokens, keys, secrets, invite codes, cookies and page text never appear; a test checks it.
 - The server refuses to run as root, closes a data folder open to others, and warns about a readable TLS key.
 - [The isolation suite](tests/test_isolation.py) runs two editors on one server and tries every way one could reach the other's work: traversal and look-alike paths, committed and planted symlinks, other people's commit ids and refs, option-like arguments, look-alike logins, event streams, presence, concurrent saves and commits, removal. Its browser half switches accounts in one browser with changes waiting offline.
@@ -154,4 +154,4 @@ DE_SCALE=huge python3 -m unittest -v app.tests.test_scale # 60 editors, 20,000 p
 - `features/`: the feature site's pages, template and styles, and the handbook on its pictures (`demo/`).
 - `tools/port_editor.py`: the record of how md-editor was ported; `tools/build_pages.py`: builds the documentation site (`docs/`) with the editor's own export, for GitHub Pages (needs Playwright, like the browser tests), and the standalone editor beside it; `tools/build_standalone.py`: builds the standalone editor alone (standard library only)
 - `tests/`: unit, integration and browser tests
-- `docs/`: [running it](docs/running.md), the configuration example and security notes
+- `docs/`: [how the server runs](docs/running.md), the configuration example and security notes
