@@ -42,7 +42,8 @@ function reader(p) {
 
 /* h: pane, root, mac; vis(): the Visual view; drawDiagram(el, src, whole, first): draw it, keeping the last good one
    while there is a mistake (whole: with its buttons, the box is closed; first: it was just opened); pages(typed): names to offer;
-   openPage(name); guide(): the Mermaid guide; toast(text). */
+   openPage(name); guide(): the Mermaid guide; toast(text); typing: suggestions and closing pairs in a diagram's source:
+   start(area, box), input(e), key(e): whether it took the key, moved(): the box did, stop(). */
 export function createPart(h) {
   const box = make(`<div class="v-part" role="group" hidden>
     <div class="v-part-bar"><span class="v-part-name"></span><span class="v-part-msg" role="status"></span>
@@ -73,6 +74,7 @@ export function createPart(h) {
     box.style.width = w + 'px';
     box.style.left = Math.max(8, Math.min(b.left - v.left, h.pane.clientWidth - w - 8)) + 'px';
     box.style.top = b.bottom - v.top + h.pane.scrollTop + 13 + 'px';
+    h.typing.moved();
   }
   function drawn(first) {
     const el = h.vis().partEl(p);
@@ -108,6 +110,7 @@ export function createPart(h) {
     q('[data-part="guide"]').hidden = p.kind !== 'diagram'; q('[data-part="open"]').hidden = p.kind !== 'embed';
     field.value = text.show(); grow(); offer();
     box.hidden = false;
+    if (p.kind === 'diagram') h.typing.start(area, box);
     drawn(true);
     field.focus({ preventScroll: true });
     const n = p.kind === 'embed' || p.kind === 'note' ? field.value.length : 0;
@@ -119,9 +122,13 @@ export function createPart(h) {
     const b = box.getBoundingClientRect(), v = h.pane.getBoundingClientRect(), low = Math.min(v.bottom, window.visualViewport ? visualViewport.offsetTop + visualViewport.height : v.bottom);
     if (b.bottom > low - 12) h.pane.scrollTop += Math.min(b.bottom - low + 12, b.top - v.top - 12); else if (b.top < v.top + 12) h.pane.scrollTop -= v.top + 12 - b.top;
   }
+  // The block above the box grew while typing in it, or the window got lower (a phone's keyboard came up).
+  function follow() { if (p && box.contains(document.activeElement) && box.offsetHeight < h.pane.clientHeight - 24) reveal(); }
+  addEventListener('resize', follow);
   // `focus`: back into the page, to the block.
   function close(focus) {
     if (!p) return;
+    h.typing.stop();
     if (timer) put();
     if (!waits && /^(?:note|block|dl)$/.test(p.kind) && /\S\s*\n\s*$/.test(field.value)) { field.value = field.value.trimEnd(); put(); }
     const was = p, src = text.show(), lost = waits, gone = was.kind === 'block' && !field.value.trim(), el = h.vis().partEl(was);
@@ -140,22 +147,25 @@ export function createPart(h) {
     if (!p) return;
     const now = h.vis().same(p);
     if (now) { Object.assign(p, now); drawn(); return; }
-    p = null; letGo(); box.hidden = true;
+    p = null; letGo(); box.hidden = true; h.typing.stop();
     h.toast('This was changed elsewhere meanwhile, so its box was closed.');
   }
   function offer() { if (field === line) q('datalist').replaceChildren(...h.pages(line.value).map(t => { const o = document.createElement('option'); o.value = t; return o; })); }
 
   box.addEventListener('input', e => {
-    if (!p || e.isComposing) return;
+    if (!p) return;
+    if (e.isComposing) { if (p.kind === 'diagram') h.typing.input(e); return; }
     grow(); offer(); clearTimeout(timer);
-    if (h.vis().text().length < 30000) put(); else timer = setTimeout(put, 200);
-    if (box.offsetHeight < h.pane.clientHeight - 24) reveal();                // (the block above it grew)
+    if (h.vis().text().length < 30000) put(); else { place(); timer = setTimeout(() => { put(); follow(); }, 200); }
+    follow();
+    if (p.kind === 'diagram') h.typing.input(e);
   });
   box.addEventListener('compositionend', () => { if (p) put(); });
   box.addEventListener('keydown', e => {
     if (e.isComposing || !p) return;
     const mod = h.mac ? e.metaKey : e.ctrlKey, run = fn => { e.preventDefault(); e.stopPropagation(); fn(); };
-    if (e.key === 'Escape' || (e.key === 'Enter' && (mod || e.target === line))) run(() => close(true));
+    if (p.kind === 'diagram' && e.target === area && h.typing.key(e)) { e.preventDefault(); e.stopPropagation(); }
+    else if (e.key === 'Escape' || (e.key === 'Enter' && (mod || e.target === line))) run(() => close(true));
     else if (e.key === 'Enter' && e.target === area && !e.shiftKey && p.kind !== 'note') {          // a new line begins like the one before
       const s = area.value.slice(0, area.selectionStart), ind = /^[ \t]*/.exec(s.slice(s.lastIndexOf('\n') + 1))[0];
       if (ind) run(() => { if (!document.execCommand('insertText', false, '\n' + ind)) { area.setRangeText('\n' + ind, area.selectionStart, area.selectionEnd, 'end'); grow(); put(); } });
@@ -173,9 +183,11 @@ export function createPart(h) {
   let pressed = false;
   document.addEventListener('pointerdown', () => { pressed = true; }, true);
   document.addEventListener('pointerup', () => { setTimeout(() => { pressed = false; }, 0); }, true);
-  document.addEventListener('click', e => { if (p && e.timeStamp > since && !box.contains(e.target) && !e.target.closest('dialog')) close(); });
+  document.addEventListener('click', e => { if (p && e.timeStamp > since && !e.composedPath().includes(box) && !e.target.closest('dialog')) close(); });
   box.addEventListener('focusout', e => { if (p && !pressed && e.relatedTarget && !box.contains(e.relatedTarget) && !e.relatedTarget.closest('dialog')) close(); });
-  const sizes = new ResizeObserver(() => place());
+  // (a frame later: room made for the box gives the page another size, which is watched too)
+  let sized = 0;
+  const sizes = new ResizeObserver(() => { sized ||= requestAnimationFrame(() => { sized = 0; place(); }); });
   sizes.observe(box); sizes.observe(h.root);
   return { open, close, again, line: () => (p ? p.at : null), flush: () => { if (timer) put(); }, isOpen: () => !!p };
 }

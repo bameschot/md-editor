@@ -39,7 +39,7 @@ sequenceDiagram
 - **A floating preview** follows the caret while it is inside a diagram, so you see the drawing change as you type.
 - **Colours** set keywords, names, labels and arrows apart.
 - **Errors**: shortly after you stop typing, the line a diagram fails on gets a wavy red underline.
-- **Suggestions** offer the keywords that fit the spot, the names already in the diagram, node shapes, arrow types and ready-made styles, which suit both the light and the dark theme. Blocks such as `subgraph`, `loop` and `alt` get their closing `end` too.
+- **Suggestions** offer the keywords that fit the spot, the names already in the diagram, node shapes, arrow types and ready-made styles, which suit both the light and the dark theme. Blocks such as `subgraph`, `loop` and `alt` get their closing `end` too. They also open in the [Visual view](visual-view.md), in the box with a diagram's source.
 - **Format document** (Shift+Alt+F) indents and spaces diagrams consistently, but only when the diagram draws exactly the same afterwards.
 
 ## Looking at a diagram
