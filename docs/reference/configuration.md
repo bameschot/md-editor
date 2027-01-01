@@ -65,6 +65,10 @@ url = "https://github.com/acme/docs.git"
 branch = "main"
 fetch_interval = 300
 
+# [login]
+# client_id = "Iv23liExample"
+# client_secret_file = "/etc/docs-editor/client-secret"
+
 [site]
 templates = "templates"
 
@@ -107,6 +111,19 @@ format = "text"
 | `fetch_interval` | `300` | seconds between fetches while someone has the editor open (30 to 86400). Host access is checked again at each; a viewer's at most once per interval, when they read. |
 | `token_max_days` | `0` | take only tokens that expire within this many days (GitHub and GitLab, which say so; 0 to 3650). `0`: any, also one without an expiry date, with a warning. It counts at login: to apply it to everybody now, end the sessions there are (`admin end-sessions`). |
 | `classic_tokens` | `true` | `false`: refuse GitHub's classic tokens, which reach every repository of their owner; fine-grained ones only |
+
+### `[login]`
+
+For [logging in at the git host](../operations/login-at-the-host.md). Without this section, people log in with tokens.
+
+| Setting | Default | |
+|---|---|---|
+| `methods` | `["oauth", "token"]` | how people may log in: `"oauth"` at the host, with a button; `"token"` by pasting a token. Leave `"token"` out to take none. |
+| `client_id` | (required) | the client id of the docs editor's registration at the host |
+| `client_secret_file` | (required) | a file with the client secret, on one line. Read each time it is used. |
+| `client_secret_expires` | | the day on which the secret ends, like `"2028-12-31"`: the log has a warning from 30 days before, at the start and daily |
+| `tenant` | (required for `azure`) | the id or domain of your tenant in Microsoft Entra ID. `common` and the like, which let in anybody with a Microsoft account, are refused. |
+| `scope` | what the editor needs | what to ask the host for instead |
 
 ### `[site]`
 

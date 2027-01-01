@@ -70,6 +70,19 @@ fetch_interval = 300
 token_max_days = 0
 classic_tokens = true
 
+# Logging in at the git host with a button, instead of pasting a token (not for "hosted"):
+# docs/operations/login-at-the-host.md says how to register the server there.
+# [login]
+# client_id = "Iv23liExample"
+# A file with the client secret, for the server's user only. Read each time it is used.
+# client_secret_file = "/etc/docs-editor/client-secret"
+# When it ends: the log warns from 30 days before.
+# client_secret_expires = "2028-12-31"
+# Azure DevOps: your own tenant in Microsoft Entra ID.
+# tenant = "contoso.onmicrosoft.com"
+# Leave "token" out to take no pasted tokens any more.
+# methods = ["oauth", "token"]
+
 [site]
 # The repo folder holding templates for new documents. It is left out of the site's navigation.
 templates = "templates"

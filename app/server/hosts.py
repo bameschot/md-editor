@@ -206,12 +206,18 @@ class Adapter:
             raise HostError(BUSY)
         return status, {k.lower(): v for k, v in hdrs.items()}, body
 
+    MAY_NOT_MERGE_IS_401 = False  # GitLab, to somebody whose token is good
+
     def _write(self, method: str, url: str, token: str, data: dict) -> tuple[int, bytes]:
         if not self.send:
             raise HostError("this server cannot send requests to the host")
         status, hdrs, body = self.send(method, url, self.auth(token), data)
         if _wait_asked(status, hdrs, body):
             raise HostError(BUSY)
+        if status == 401:  # the token is over, or hasn't the right to do this (Azure DevOps says 401 to both)
+            self.check(token)  # BadToken: it is over
+            if not self.MAY_NOT_MERGE_IS_401:
+                raise HostError(f"the host doesn't let {'this app' if isinstance(token, Bearer) else 'your token'} open or merge pull requests: a permission is missing")
         return status, body
 
     def _web(self, url) -> str:
@@ -352,6 +358,7 @@ class GitHub(Adapter):
 
 class GitLab(Adapter):
     kind = "gitlab"
+    MAY_NOT_MERGE_IS_401 = True
 
     def check(self, token):
         path = "/".join(_path_parts(self.upstream, 2))

@@ -39,7 +39,7 @@ Or in a container: the `Dockerfile` and `deploy/docker/compose.yaml`, described 
 
 `GET /healthz` is there for monitors and load balancers; SIGTERM stops the server after committing what was waiting, and SIGHUP (or a changed file) picks up a renewed certificate. It can also run behind a reverse proxy that serves HTTPS (`proxy = true`); see `app/docs/running.md`.
 
-- **GitHub, GitLab, Gitea/Forgejo, Azure DevOps:** users log in with their own token for that host. The host decides their role: push access makes them an editor, read access a viewer. An editor's first login adds them to `.docs-editor/users.json` on `main`, committed with their own token; when `main` is protected, through a pull request their token opens and merges (if it needs a review, they can log in once it is merged). Viewers get no record.
+- **GitHub, GitLab, Gitea/Forgejo, Azure DevOps:** users log in with their own token for that host, or [at the host itself](../docs/operations/login-at-the-host.md) (OAuth; for Azure DevOps with Microsoft Entra ID, so with single sign-on). The host decides their role: push access makes them an editor, read access a viewer. An editor's first login adds them to `.docs-editor/users.json` on `main`, committed with their own token; when `main` is protected, through a pull request their token opens and merges (if it needs a review, they can log in once it is merged). Viewers get no record.
 - **Server-hosted repo (`kind = "hosted"`):** everyone is an editor. Registration needs an invite code (`python3 -m app admin -c … invite`), unless `open_registration` is on. Users choose between a server-issued access key and a secret of their own (at least 16 characters).
 
 See [Running it](docs/running.md) for the full setup. Each editor works in their own working copy on the server (`data/users/<account>/work`, cloned from the shared mirror on first use), so nobody's edits reach anyone else before they are published.
@@ -145,7 +145,7 @@ DE_SCALE=huge python3 -m unittest -v app.tests.test_scale # 60 editors, 20,000 p
 
 ## Layout
 
-- `server/`: the Python server: `app.py` (routes and request rules), `httpserver.py` (the hardened HTTP/TLS layer), `auth.py` (login and registration), `hosts.py` (host adapters: identity, role, pull requests), `tokenstore.py`, `sessions.py`, `accounts.py` (invites, keys, secrets), `users.py` (mirror and users file), `gitrun.py` (safe git calls), `cli.py`
+- `server/`: the Python server: `app.py` (routes and request rules), `httpserver.py` (the hardened HTTP/TLS layer), `auth.py` (login and registration), `oauth.py` (logging in at the host), `hosts.py` (host adapters: identity, role, pull requests), `tokenstore.py`, `sessions.py`, `accounts.py` (invites, keys, secrets), `users.py` (mirror and users file), `gitrun.py` (safe git calls), `cli.py`
 - `server/files.py` (the guarded file layer), `server/workspace.py` (working copies and per-user editor state), `server/gitcore.py` (autocommits, branches, backup pushes, fetches, updates, conflicts, publishing) and `server/events.py` (each user's event stream)
 - `server/presence.py` (who has which page open), `server/quota.py` (disk room per editor)
 - `server/site.py` (the site's nav, pages, search, backlinks and the data for the HTML export: one index of main, shared, with each editor's drafts laid over it), `server/mdindex.py` (what the index reads from a page), `server/upkeep.py` (documentation health, what changed on main, and where moved pages went, from the front matter and git's history) and `server/relink.py` (link rewriting on moves)

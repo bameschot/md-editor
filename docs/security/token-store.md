@@ -66,6 +66,16 @@ flowchart LR
 | A memory dump of the running server | Yes, for people active in the last 15 minutes | The token is in memory while it is used (see below). |
 | The disk, and a good guess of the token | Only if all of it is guessable | The tag lets someone with the server key test a guess of the whole token. Host tokens hold 128 random bits or more, so guessing is not feasible. Knowing a part, such as the beginning of a JWT, gives nothing of the rest. |
 
+## Logins at the host
+
+Somebody who [logs in at the host](accounts-and-login.md#logging-in-at-the-host) brings no token that outlives the session, so each of these sessions has a record to itself, `data/secrets/grants/<sha256(session id)>.json`. It is made exactly as above, with the session's id in the place of the account's, and holds two tokens: the access token, and the refresh token that gets the next pair.
+
+- **Renewal** writes the record again under the same `UK` with a new salt, so a new mask. It happens when the access token has less than five minutes left, or when the host refuses it. One request does it; the others go on with the old token meanwhile. So the background work of an open editor goes on for as long as the session does, and no longer.
+- **The record goes with its session**, however that ends, and no other session can open it.
+- **The client secret** is in a file you name, and is never copied, logged or sent anywhere but to the host.
+- A copy of the data folder gives what it gives with pasted tokens: nothing, without a cookie. And what an old copy and an old cookie could give has usually ended: refresh tokens work once (GitHub, GitLab), and the editor has used them since.
+- Should the server stop at the moment between the host's new tokens and writing them down, that login is over, and the person logs in again.
+
 ## Why it is made this way
 
 - **Shares, not key halves.** Cutting a key into halves gives whoever holds one half a head start on the other. With XOR shares, either share alone is uniformly random and tells nothing about the key.
@@ -98,8 +108,8 @@ Fetches and backup pushes run on a timer, outside any request, so they can't reb
 - **Logout** deletes that session's `S` and clears the cookie.
 - **The account's last session** takes the stored token along: when you log out everywhere you were logged in, or the last session runs out or is ended by an administrator, `C` is deleted too (within five minutes of a session running out). The next login brings the token again, under a new `UK`, so old copies of a cookie and its `S` don't open it. The login page then reminds you that **the token itself still works on the host**: the editor can't revoke it, so delete it there if you no longer need it.
 - **Logging in again in the same browser** ends the session it had.
-- **A new token for the same account** gets a new `C` and `UK`; the account's other sessions end. Your working copy, draft and settings are kept.
-- **A token the host refuses** (revoked or expired), or access taken away on the host, deletes `C` and every `S` at the next check. The working copy, draft and settings are kept for a login with a new token.
+- **A new token for the same account** gets a new `C` and `UK`; the sessions with the old one end. Your working copy, draft and settings are kept.
+- **A token the host refuses** (revoked or expired), or access taken away on the host, deletes `C` and the sessions' `S` at the next check. The working copy, draft and settings are kept for a login with a new token.
 - **Removing a user** deletes `C` and every `S`, along with logins, working copy and settings.
 - **A server restart** changes nothing: the cookie's `P` and the stored `S` and `C` rebuild the token.
 - **Records of older versions**, for tokens up to 254 characters, go on working: nobody is logged out by the update, and the next login with the token writes a new one. An older version of the editor can't read the new ones: after going back to it, everyone logs in again.

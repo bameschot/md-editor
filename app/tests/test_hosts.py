@@ -185,11 +185,15 @@ class PullRequestTest(unittest.TestCase):
         self.assertIn("/projects/team%2Fdocs/merge_requests?state=opened&source_branch=docs%2Fann%2Fx", g.calls[0][0])
         a.merge_pr("tok", found, "T", "M", "abc")
         self.assertEqual(a.send.sent[0][3], {"squash": True, "squash_commit_message": "T\n\nM", "should_remove_source_branch": True, "sha": "abc"})
-        a.get = lambda url, h: (200, {}, b'{"detailed_merge_status": "mergeable"}')
+        a.get = lambda url, h: (200, {}, b'{"detailed_merge_status": "mergeable", "id": 7, "username": "ann", "permissions": {}}')
         for status, exc in ((405, NeedsReview), (406, NotMergeable), (401, NeedsReview)):
             a.send = sender({("PUT", "/merge"): (status, {"message": "x"})})
             with self.assertRaises(exc, msg=status):
                 a.merge_pr("tok", found, "T", "M", "abc")
+        # The same answer, once the token is over.
+        a.get = lambda url, h: (200, {}, b'{"detailed_merge_status": "mergeable"}') if "/merge_requests/" in url else (401, {}, b"")
+        with self.assertRaises(BadToken):
+            a.merge_pr("tok", found, "T", "M", "abc")
 
     def test_gitea(self):
         mine = {"number": 3, "html_url": "https://git.example.com/team/docs/pulls/3", "state": "open", "head": {"ref": "docs/ann/x", "sha": "abc"}, "base": {"ref": "main"}}

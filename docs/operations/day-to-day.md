@@ -46,7 +46,7 @@ Check a changed configuration before the restart: `python3.14 -m app check-confi
 
 ### Someone joins
 
-- **Git host:** give them access to the repository there, and send them the address. They make a token and log in.
+- **Git host:** give them access to the repository there, and send them the address. They [log in there](login-at-the-host.md), or make a token and log in with it.
 - **Kept by the server:** `admin invite`, and send them the code over a channel you trust. Whoever has it becomes an editor.
 
 ### Someone leaves

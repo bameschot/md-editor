@@ -48,6 +48,10 @@ The server key goes into `M` and `W` for `server.key_file`: with it outside the 
 
 Neither could hold more than 254 bytes. `UK` stays the same throughout, so no session ends. An older server reads no version 3: after going back to one, everyone logs in again.
 
+### Logins at the host
+
+`GrantStore` (`tokenstore.py`) is the same store with another folder, `data/secrets/grants/`, and the session's `SHA-256(sid)` where the account is above. What it holds as the "token" is `oauth.Grant` as JSON: access token, refresh token, end, redirect address. `Auth._access` reads and renews it, under a lock per session; `write` is always with the session's own `UK` and a fresh salt. A session of this kind has `"grant": true` in its record, covered by the record's HMAC.
+
 ## Worked example (checked by `test_vector` in `app/tests/test_tokenstore.py`)
 
 - `UK = 00 01 02 … ff` (bytes 0–255), server key `00 … 1f`, record salt `00 … 0f`, account `github-1`, token `"tok"`. Then `encode("tok") = 00 03 74 6f 6b 00 00 …`.

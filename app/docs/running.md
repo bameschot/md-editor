@@ -163,6 +163,7 @@ It says what the file means (where the server listens, which repository, where a
 | `upstream.branch` | `main` | the published branch |
 | `upstream.fetch_interval` | `300` | seconds between fetches while someone has the editor open (30 at least) |
 | `upstream.token_max_days`, `upstream.classic_tokens` | `0`, `true` | which tokens are taken at login: only ones that expire within this many days (GitHub, GitLab; `0`: any), and whether GitHub's classic ones are |
+| `login.methods`, `login.client_id`, `login.client_secret_file`, `login.client_secret_expires`, `login.tenant`, `login.scope` | | logging in at the git host instead of pasting a token: see [Log in at the git host](../../docs/operations/login-at-the-host.md) |
 | `site.templates` | `templates` | the repo folder holding page templates |
 | `log.level`, `log.format` | `info`, `text` | `debug`, `info`, `warning` or `error`; `text`, or `json` (one object per line, for log collectors) |
 
@@ -187,6 +188,7 @@ With `ProtectHome=true`, keep the code and data outside `/home`, as above. Then 
   - GitLab: `api` (it opens and merges merge requests); `read_api` and `read_repository` for viewers.
   - Gitea and Forgejo: `write:repository` and `read:user` (`read:repository` for viewers).
   - Azure DevOps: *Code (read and write)*; *Code (read)* for viewers.
+  Or they log in at the host itself, with the company's single sign-on: [set that up](../../docs/operations/login-at-the-host.md) once.
 - **Server-hosted repo.** Make an invite code for each person: `python3 -m app admin -c … invite`. They register with it and choose between an access key the server makes for them and a secret of their own.
 
 ### Admin commands

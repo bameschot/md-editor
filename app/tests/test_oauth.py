@@ -1,25 +1,30 @@
 """Logging in at the git host instead of with a token (app/server/oauth.py), against a host that is as
 strict as the real ones (fakehost.py)."""
 
+import base64
 import contextlib
 import http.client
 import io
 import json
 import os
+import ssl
 import subprocess
 import threading
 import time
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 from app.server import backup, cli, oauth, util
 from app.server.config import ConfigError, load
+from app.server.gitrun import Git
 from app.server.hosts import Bearer, HostError
 from app.server.tokenstore import MAX_TOKEN, xor
 from app.tests.fakehost import SECRET, FakeHost, secret_file
 from app.tests.support import Client, Running, bare_repo_with_users, make_config, tempdir
-from app.tests.test_gitcore import put
+from app.tests.test_gitcore import git, put
+from app.tests.test_publish import FakeGitHub
 from app.tests.test_server import fake_github
 
 ANN, VIC = "github-1", "github-2"
@@ -509,6 +514,75 @@ class AgainTest(OAuthTest):
         self.host.user = (1, "ann")
         self.assertEqual(b.log_in(account=ANN, again=True), {"ok": True, "again": True})
         self.assertEqual(b.post("/api/git/publish/preview", {})[0], 200)
+
+
+class PublishTest(OAuthTest):
+    def test_all_the_way(self):
+        gh = FakeGitHub(self.people, self.cfg.upstream_url)
+        self.auth.adapter.get, self.auth.adapter.send = gh.get, gh.send
+        b = self.browser()
+        put(b, "a.md", b"# A\n")
+        self.assertEqual(b.post("/api/git/commit", {})[0], 200)
+        # The host ends the token just as the pull request is to be merged: nothing is lost, and the
+        # next try goes on with a new one.
+        send = gh.send
+
+        def ended(method, url, headers, data):
+            if method == "PUT" and not self.host.forms[-1].get("refresh_token"):
+                self.people.pop(headers["Authorization"].split()[1])
+            return send(method, url, headers, data)
+
+        self.auth.adapter.send = lambda *a: (401, {}, b"")  # an app without the right: not something to log in again for
+        st, _, body = b.post("/api/git/publish", {"title": "Add A", "description": ""})
+        self.assertEqual(st, 502)
+        self.assertIn("a permission is missing", body["error"])
+        self.auth.adapter.send = ended
+        st, _, body = b.post("/api/git/publish", {"title": "Add A", "description": ""})
+        self.assertEqual((st, body["error"]), (503, "your login was just renewed: try again"))
+        st, _, body = b.post("/api/git/publish", {"title": "Add A", "description": ""})
+        self.assertEqual(st, 200, body)
+        self.assertEqual([p["merged"] for p in gh.prs.values()], [True])
+        self.assertIn("a.md", git("--git-dir", self.cfg.upstream_url, "ls-tree", "--name-only", "main"))
+
+
+class GitItselfTest(unittest.TestCase):
+    def test_git_sends_a_token_as_long_as_microsoft_s(self):
+        """Over HTTPS, as the password: what Git Credential Manager does with one from Entra ID."""
+        seen = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                seen.append(self.headers.get("Authorization"))
+                self.send_response(200 if seen[-1] else 401)
+                body = b""
+                if seen[-1]:
+                    line = b"1" * 40 + b" refs/heads/main\0agent=x\n"
+                    body = b"001e# service=git-upload-pack\n0000%04x" % (len(line) + 4) + line + b"0000"
+                self.send_header("WWW-Authenticate", "Basic realm=x") if not seen[-1] else None
+                self.send_header("Content-Type", "application/x-git-upload-pack-advertisement")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        with tempdir() as tmp:
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
+                            "-keyout", f"{tmp}/k.pem", "-out", f"{tmp}/c.pem"], check=True, capture_output=True)
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(f"{tmp}/c.pem", f"{tmp}/k.pem")
+            srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            self.addCleanup(srv.server_close)
+            self.addCleanup(srv.shutdown)
+            g = Git(tmp + "/data")
+            util.atomic_write(g.global_config, f"[http]\n\tsslCAInfo = {tmp}/c.pem\n\tproxy =\n".encode())
+            token, host = "eyJ" + "x" * 4000 + ".sig", f"localhost:{srv.server_address[1]}"
+            out = g.run(["ls-remote", f"https://{host}/acme/docs"], token=token, username="pat", host=host)
+            self.assertIn("refs/heads/main", str(out.stdout))
+            self.assertEqual(base64.b64decode(seen[-1].split()[1]).decode(), f"pat:{token}")
 
 
 class AzureTest(OAuthTest):

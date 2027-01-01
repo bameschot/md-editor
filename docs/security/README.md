@@ -36,6 +36,7 @@ flowchart TB
 | A session cookie is stolen | sessions end after 24 hours unused or 7 days, publishing asks for a login of the last 72 hours, and you can log out on all devices. [Accounts and login](accounts-and-login.md#sessions) |
 | Someone loses access on the host, or their token is revoked | checked again at every background fetch for editors and at most once per fetch interval for viewers; their sessions end and the stored token is deleted |
 | A person is removed | deleting their record from the users file removes their sessions, token, logins and working copy. [Accounts and login](accounts-and-login.md) |
+| Somebody is tricked into a login that isn't theirs, or a login's code is stolen on the way | the way back from the host counts only in the browser that started it (signed state), with a proof only the server and that browser have (PKCE), and once. [Logging in at the host](accounts-and-login.md#logging-in-at-the-host) |
 | Guessing logins | 10 wrong attempts a minute per address (IPv6: per /64 network), also when more logins are allowed; secrets stored with scrypt; access keys of 256 bits |
 | Someone who isn't logged in uses up the server | large bodies are kept in memory for editors only; limits on headers and on the time a request takes; a cap on connections. [Operating it safely](operating-safely.md#limits) |
 | A request hidden inside another, past the proxy | one plain `Content-Length` or none, no chunked bodies, no body on a GET; anything else is refused and the connection closed |

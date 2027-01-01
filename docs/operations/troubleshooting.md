@@ -48,6 +48,11 @@ Run them in `/srv/docs-editor/app-src`. With Docker: `docker compose run --rm do
 | `this account has no access to the repository` | give the account access on the host, and check that the token is for this repository. On GitHub, an organisation may have to approve the token first |
 | `could not check the token with the host` | the server can't reach the host: see [below](#the-git-host-cant-be-reached) |
 | `The main branch is protected, so a pull request that adds you was opened` | somebody merges that pull request, then they log in again |
+| `GitHub shows your account no access to the repository` (or Azure DevOps) | they have no access, or signed in with another account than they use there; on GitHub also: the organisation wants its single sign-on first (the page has the link), or [the app](login-at-the-host.md#github) isn't installed on the repository |
+| `… doesn't accept this server's registration` | the client id, the client secret or the redirect address isn't what the host has; the log says which. Most often the secret has ended: put a new one into `client_secret_file` |
+| `redirect_uri` or `AADSTS50011`, on the host's own page | register the redirect address that `check-config` prints, letter for letter |
+| `let you in, but the repository's host doesn't accept the login`, `does it have the permission Code` | [the app's permissions](login-at-the-host.md#azure-devops-with-single-sign-on) in Entra ID are missing something, or nobody agreed to them yet |
+| `that login was not started in this browser` | it took longer than ten minutes, or was started in another window since: press the button again |
 | `the invite code is unknown, used or expired` | make a new one with `admin invite` |
 | `too many attempts; wait a minute` | wait. If many people share one address, such as an office, raise [`login_limit`](../reference/configuration.md#server). If it happens to everyone at once behind a proxy, the server sees all people as one address: check `X-Forwarded-For` in the proxy |
 | the login page again and again | cookies are blocked, or two editors share one host name on different ports: give each [its own name](setting-up.md#several-repositories) |

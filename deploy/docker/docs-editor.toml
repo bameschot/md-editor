@@ -23,3 +23,9 @@ workers = 1
 #   kind = "github"      # or gitlab, gitea, azure
 #   url = "https://github.com/example/handbook.git"
 kind = "hosted"
+
+# On a git host, people can log in there instead of with a token: docs/operations/login-at-the-host.md.
+# The secret's file, readable by user 10001, is mounted in compose.yaml.
+#[login]
+#client_id = "Iv23liExample"
+#client_secret_file = "/config/client-secret"

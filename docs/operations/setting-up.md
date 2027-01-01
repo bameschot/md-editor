@@ -269,7 +269,7 @@ sudo -u docs-editor sh -c 'umask 077; mkdir -p data/repos; git clone --bare --br
 
 ### 7. Let people in, and finish
 
-- **On a git host**, send people the address, and [the rights their token needs](../git/hosts.md#tokens-each-host-needs).
+- **On a git host**, send people the address, and [the rights their token needs](../git/hosts.md#tokens-each-host-needs). Or spare them the tokens: let them [log in at the host](login-at-the-host.md), with the company's single sign-on.
 - **Kept by the server**, make an invite code for each person. It works once, for 72 hours:
 
   ```sh

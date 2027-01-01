@@ -170,7 +170,7 @@ A bare address works too: `public_hosts = ["192.168.1.20"]`, with a certificate 
 | the server | your registry or package source, port 443 | updates |
 | your monitoring | `https://docs.example.com/healthz` | [alerts](../security/backups-and-alerts.md#7-someone-who-watches-the-server-from-outside) |
 
-Nothing else. For GitHub, the API is on `api.github.com`; for the others it is on the host itself.
+Nothing else. For GitHub, the API is on `api.github.com`; for Azure DevOps, `app.vssps.visualstudio.com` says who somebody is, and [logging in with Microsoft](login-at-the-host.md#azure-devops-with-single-sign-on) needs `login.microsoftonline.com`; for the others it is all on the host itself.
 
 ## Out through a company proxy
 
