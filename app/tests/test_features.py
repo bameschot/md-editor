@@ -195,6 +195,7 @@ class FeatureSiteUITest(unittest.TestCase):
 
     def test_nothing_to_press_that_does_nothing(self):
         page = self.open("index")
+        page.emulate_media(reduced_motion="reduce")      # (or the page may still be gliding to the text when it is measured)
         page.get_by_label("Markdown").fill("[TOC]\n\n# One\n\n[[Page]] [[#Last|e]] [b](b.md) #tag [c](#last) [d](mailto:a@b.c) note[^1]\n\n" + "text\n\n" * 40 + "## Last\n\n" + "text\n\n" * 40 + "[^1]: why\n")
         out, box = page.locator("#tryOut"), page.locator(".f-try-out")
         expect(out.locator("h2")).to_have_text("Last")
