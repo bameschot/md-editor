@@ -11,6 +11,8 @@ What you type is written to your working copy as you go. Then it is committed:
 - **ten minutes** after the first change that isn't committed yet, together with everything you changed since (`commit_interval` in [the configuration](../reference/configuration.md#server)),
 - or at once when you press **Publish**, which also takes along what you typed last.
 
+Only what you change is changed in the file: a page with Windows line endings keeps them.
+
 Each commit gets a generated message, such as *Update guide/setup.md* or *Rename guide/old.md → guide/new.md*, and you as its author. Moves, renames and deletions are commits too, with the links they rewrote in the same commit.
 
 ## Your draft branch

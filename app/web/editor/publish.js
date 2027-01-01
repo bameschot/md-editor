@@ -63,6 +63,8 @@ export const publishOpen = () => !!dlg;
 export function publishError(msg) { win.fail(msg); }
 export function refreshDetails() { if (dlg) win.details(); }   // the status changed
 export function closePublish() { dlg?.close(); }
+/* The draft is at another commit now, `head`, and not by this window. */
+export function publishStale(head) { if (dlg && !win.isDone()) win.stale(head); }
 /* Something was published or closed elsewhere: look again, unless it just said so itself. */
 export function publishAgain() { if (dlg && !win.isDone()) win.again(); }
 
@@ -264,6 +266,6 @@ function build(h) {
   mine = dlg;
   const clock = setInterval(() => { if (!working) details(); }, 30000);   // keeps "… minutes ago" current
   dlg.addEventListener('close', () => { clearInterval(clock); mine.remove(); dlg = null; win = null; if (!leaving) h.closed(); });
-  win = { show, done, fail, again: () => work(foot, '', again), details: () => { if (!working) details(); }, isDone: () => finished };
+  win = { show, done, fail, again: () => work(foot, '', again), stale: now => { if (!working && p && p.head !== now) work(foot, '', again); }, details: () => { if (!working) details(); }, isDone: () => finished };
   dlg.showModal();
 }

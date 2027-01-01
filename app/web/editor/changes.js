@@ -10,11 +10,12 @@
      all(path)         every changed page, in the large view; not there on a branch of your own
      close() */
 
-import { comparison, el, icon, plural } from './compare.js';
+import { comparison, el, icon, plural, unseen } from './compare.js';
 import { published } from './git.js';
 
 export function createChanges(pane, h) {
-  let on = false, base = null, cmp = null, at = -1, timer = 0, took = 0, asked = 0, drawn = null;
+  let on = false, base = null, cmp = null, at = -1, timer = 0, took = 0, asked = 0, drawn = null, alone = false;
+  let loading = null, failed = null, retry = 0;   // the page being asked for, and the one that could not be, which is asked for again later
   const count = el('span', { class: 'ch-n' });
   const step = (by, name, text) => el('button', { type: 'button', class: 'icon-btn', 'aria-label': text, title: text, onclick: () => walk(by) }, icon(name));
   const prev = step(-1, 'up', 'Previous change'), next = step(1, 'down', 'Next change');
@@ -30,7 +31,7 @@ export function createChanges(pane, h) {
       el('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Close changes', title: 'Close', onclick: () => h.close() }, icon('x'))),
     body);
 
-  const note = text => { cmp = null; at = -1; drawn = null; count.textContent = ''; prev.disabled = next.disabled = true; body.replaceChildren(el('p', { class: 'ch-none', text })); };
+  const note = text => { cmp = null; at = -1; drawn = null; count.textContent = count.title = ''; prev.disabled = next.disabled = true; body.replaceChildren(el('p', { class: 'ch-none', text })); };
   function mark(n) {
     at = n;
     for (const x of body.querySelectorAll('.is-at')) x.classList.remove('is-at');
@@ -50,6 +51,8 @@ export function createChanges(pane, h) {
     h.go(+row.dataset.line, false);
   }
 
+  const unknown = () => (alone ? 'it is only on this branch' : 'nobody else sees it until you publish');
+
   function draw() {
     timer = 0;
     const path = h.path();
@@ -62,27 +65,28 @@ export function createChanges(pane, h) {
     prev.disabled = next.disabled = !cmp.changes;
     at = -1;
     if (!cmp.changes) {
-      count.textContent = '';
-      body.replaceChildren(el('p', { class: 'ch-none', text: base.from && base.from !== path ? `Only its place changed: it was ${base.from}.` : 'Nothing changed in this page yet. Type, and it shows here.' }));
+      count.textContent = count.title = '';
+      body.replaceChildren(el('p', { class: 'ch-none', text: base.text === null ? `A new page, still empty: ${unknown()}.`
+        : unseen(base.text, text) || (base.from !== path ? `Only its place changed: it was ${base.from}.` : 'Nothing changed in this page yet. Type, and it shows here.') }));
       took = performance.now() - t0;
       return;
     }
     count.textContent = plural(cmp.changes, 'change');
     count.title = `${plural(cmp.added, 'line')} added, ${cmp.removed} removed`;
-    body.replaceChildren(...[base.text === null ? el('p', { class: 'ch-new', text: 'A new page: nobody else sees it until you publish.' }) : null, cmp.box].filter(Boolean));
+    body.replaceChildren(...[base.text === null ? el('p', { class: 'ch-new', text: `A new page: ${unknown()}.` }) : null, cmp.box].filter(Boolean));
     body.scrollTop = again ? top : 0;
     const line = h.caret();
     if (line !== null) {   // what is being written, in view
-      const n = cmp.near(line), row = cmp.at(n);
-      mark(n);
-      reveal(body.querySelector(`.add[data-line="${line}"]`) || row);
+      const n = cmp.near(line);
+      if (n !== null) { mark(n); reveal(body.querySelector(`.add[data-line="${line}"]`) || cmp.at(n)); }
     }
     took = performance.now() - t0;
   }
   async function load() {
     const path = h.path(), mine = ++asked;
-    if (path === null) { base = null; note('There is no page open.'); return; }
-    if (!path) { base = { path, from: null, since: null, text: null }; draw(); return; }
+    clearTimeout(retry); retry = 0; failed = null; loading = path;
+    if (path === null) { loading = base = null; note('There is no page open.'); return; }
+    if (!path) { loading = null; base = { path, from: null, since: null, text: null }; draw(); return; }
     if (!base || base.path !== path) { base = null; note('Comparing…'); }
     try {
       const b = await published(path, base);
@@ -92,21 +96,24 @@ export function createChanges(pane, h) {
     } catch (e) {
       if (mine !== asked) return;
       if (!base) note(e.message || String(e));   // else the comparison there is stays
-    }
+      failed = path;
+      retry = setTimeout(() => { if (on) load(); }, 5000);
+    } finally { if (mine === asked) loading = null; }
   }
 
   return {
     /* Shown or not, for the page that is open now. */
     set(yes, own) {
-      all.hidden = own;
+      all.hidden = alone = own;
       if (on === yes) return;
       on = yes;
-      if (on) load(); else { clearTimeout(timer); timer = 0; asked++; base = null; drawn = null; cmp = null; body.replaceChildren(); }
+      if (on) load(); else { clearTimeout(timer); clearTimeout(retry); timer = retry = 0; loading = failed = null; asked++; base = null; drawn = null; cmp = null; body.replaceChildren(); }
     },
     /* The text changed, or another page is open, or the open one has another name. Long texts that take long are compared less often. */
     update() {
       if (!on) return;
-      if (!base || base.path !== h.path()) { load(); return; }
+      const path = h.path();
+      if (!base || base.path !== path) { if (loading !== path && failed !== path || path === null) load(); return; }   // once per page, not per letter
       if (!timer) timer = setTimeout(draw, Math.min(2000, Math.max(60, took * 4)));
     },
     /* What it is compared with may be another version: published, updated or discarded. */

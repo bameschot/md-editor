@@ -7,10 +7,10 @@ import { api, forgetListing, ownChange, sameAgain, streamDown, streamHeard } fro
 import { comeBack, leavePage, loggedOut, session } from './api.js';
 import { openMerge } from './merge.js';
 import { bridge } from './bridge.js';
-import { countOf, openAll } from './allchanges.js';
+import { allStale, countOf, openAll } from './allchanges.js';
 import { el, plural } from './compare.js';
 import { versionText } from './merge.js';
-import { closePublish, openDone, openPublish, publishAgain, publishError, publishOpen, refreshDetails } from './publish.js';
+import { closePublish, openDone, openPublish, publishAgain, publishError, publishOpen, publishStale, refreshDetails } from './publish.js';
 import { loginAgain, withLogin } from './relogin.js';
 
 const $ = s => document.querySelector(s);
@@ -28,6 +28,7 @@ export async function published(path, had) {
   if (had && had.path === path && had.since === since && had.from === from) return had;
   return { path, from, since, text: from ? (await versionText(since, from)).replace(/\r\n?/g, '\n') : null };
 }
+let staleTimer = 0;
 let compared = '';   // what the draft is compared with: another one after an update, a publish or a discard
 function setStatus(s) {
   status = s;
@@ -36,7 +37,11 @@ function setStatus(s) {
   marked = now;
   if (!same) deps.marks();
   const key = `${s.branch} ${s.head} ${s.ahead} ${s.behind}`;
-  if (key !== compared) { compared = key; deps.based(!!s.own); }
+  if (key !== compared) {
+    compared = key; deps.based(!!s.own);
+    // A window with the changes in it that did not do this itself: it has asked again by then if it did.
+    clearTimeout(staleTimer); staleTimer = setTimeout(() => { if (!running && !allStale(status.head)) publishStale(status.head); }, 500);
+  }
   render();
 }
 
@@ -162,7 +167,11 @@ const handlers = {
   act: { check, update, commit: commitNow },
   status: () => status, upstream: () => upstream,
   view: path => bridge.showSite && bridge.showSite(path),
-  edit: async path => { if (reading()) await bridge.edit(path); else bridge.openPath(path); deps.changes(); },
+  edit: path => run('One moment…', async () => {
+    if (reading()) await bridge.edit(path); else bridge.openPath(path);
+    if (deps.activePath() !== path) { await deps.look(); bridge.openPath(path); }   // not seen by the editor yet
+    if (deps.activePath() === path) deps.changes(); else deps.toast(`${path} could not be opened`);
+  }),
   active: () => deps.activePath(),
   reading, toast: text => deps.toast(text),
   closed: () => { if (reading() && bridge.refresh) bridge.refresh(); },   // the page behind it may be no draft any more
