@@ -7590,7 +7590,8 @@ const partField = { el: null, host: null, diagram: true, pairs: [], edit: (...a)
     return !!ind;
   },
   // Under that character, or above it (and over the diagram) where there is hardly room, in the part of the page that is in sight.
-  place(start) {
+  // moved: something moved since it was put there, so it goes along, or closes where its line is out of sight.
+  place(start, moved) {
     const { el, host } = this, cs = getComputedStyle(el), lh = parseFloat(cs.lineHeight), v = el.value, ls = v.lastIndexOf('\n', start - 1) + 1;
     const ruler = document.createElement('span');
     ruler.style.cssText = 'position:absolute;visibility:hidden;white-space:pre';
@@ -7599,10 +7600,15 @@ const partField = { el: null, host: null, diagram: true, pairs: [], edit: (...a)
     host.append(ruler);
     const left = el.offsetLeft + el.clientLeft, x = left + Math.max(0, Math.min(parseFloat(cs.paddingLeft) + ruler.getBoundingClientRect().width - el.scrollLeft, el.clientWidth));
     ruler.remove();
-    const line = parseFloat(cs.paddingTop) + (v.slice(0, ls).split('\n').length - 1) * lh - el.scrollTop;
-    if (line < -lh / 2 || line > el.clientHeight - lh / 2) { mcClose(); return; }               // (scrolled out of the box)
+    let line = parseFloat(cs.paddingTop) + (v.slice(0, ls).split('\n').length - 1) * lh - el.scrollTop;
+    const off = line < 0 ? line : Math.max(0, line + lh - el.clientHeight);
+    if (Math.abs(off) > lh / 2) {
+      if (moved) { mcClose(); return; }
+      el.scrollTop += off; line -= off;         // (Safari scrolls to what is typed only after this)
+    }
     const y = el.offsetTop + el.clientTop + line, b = host.getBoundingClientRect(), pane = visualPane.getBoundingClientRect(), vv = window.visualViewport;
     const above = b.top + y - Math.max(pane.top, vv ? vv.offsetTop : 0) - 12, below = Math.min(pane.bottom, vv ? vv.offsetTop + vv.height : pane.bottom) - b.top - y - lh - 12;
+    if (moved && (above < -lh || below < -lh)) { mcClose(); return; }
     mcPop.style.maxHeight = '';
     let h = mcPop.offsetHeight;
     const up = h > below && below < 180 && above > below, room = Math.max(72, up ? above : below);
@@ -7616,7 +7622,7 @@ const partTyping = {
       partField.el = area; partField.host = box;
       area.addEventListener('blur', () => setTimeout(() => { if (mcF === partField && document.activeElement !== area) mcClose(); }, 0));
       area.addEventListener('pointerdown', () => { partField.pairs = []; if (mcF === partField) mcClose(); });
-      area.addEventListener('scroll', () => { if (mc && mcF === partField) partField.place(mc.start); }, { passive: true });
+      for (const [on, what] of [[area, 'scroll'], [visualPane, 'scroll'], [window, 'resize'], [window.visualViewport, 'resize']]) on?.addEventListener(what, partTyping.moved, { passive: true });
     }
     partField.pairs = [];
     mcUse(partField); mcClose();
@@ -7625,10 +7631,15 @@ const partTyping = {
   // Whether the key is dealt with.
   key(e) {
     mcUse(partField);
-    if (mcKey(e)) return true;
+    if (mcKey(e) || (e.altKey && e.key === 'Escape')) return true;      // (Alt+Esc asks for suggestions, also where there are none)
     if (/^(Enter|ArrowUp|ArrowDown|Home|End|PageUp|PageDown)$/.test(e.key)) partField.pairs = [];
     if (e.ctrlKey || e.metaKey || e.altKey) return false;
     return e.key === 'Backspace' ? !e.shiftKey && autoPairBackspace(partField) : e.key.length === 1 && handleWrapKey(e.key, partField);
+  },
+  // The box, its text or the window moved or got another size.
+  moved() {
+    if (!mc || mcF !== partField || partTyping.soon) return;
+    partTyping.soon = requestAnimationFrame(() => { partTyping.soon = 0; if (mc && mcF === partField) partField.place(mc.start, true); });
   },
   stop() { if (mcF === partField) mcClose(); },
 };

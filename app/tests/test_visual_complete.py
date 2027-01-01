@@ -79,11 +79,16 @@ class DiagramBoxTest(VisualPage, unittest.TestCase):
                     self.page.locator("#editor").fill(BEFORE + src + AFTER)
                     self.to_mark("#editor")
                     self.do(steps)
+                    self.page.wait_for_timeout(40)                        # (an arrow key closes the list a moment later)
                     text, a, b, want = self.page.evaluate(SEEN, "#editor")
                     self.box(src)
                     self.do(steps)
-                    got = self.page.evaluate(SEEN, ".v-part textarea")
-                    self.assertEqual(got, [text[len(BEFORE):-len(AFTER)], a - len(BEFORE), b - len(BEFORE), want])
+                    want = [text[len(BEFORE):-len(AFTER)], a - len(BEFORE), b - len(BEFORE), want]
+                    for _ in range(20):
+                        if (got := self.page.evaluate(SEEN, ".v-part textarea")) == want:
+                            break
+                        self.page.wait_for_timeout(25)
+                    self.assertEqual(got, want)
                     self.same(text)                                       # (and the page has it)
                     self.view("edit")
 
@@ -184,6 +189,42 @@ class DiagramBoxTest(VisualPage, unittest.TestCase):
                     self.assertTrue(0 <= top - w["bottom"] < 9 or 0 <= w["top"] - bottom < 9, w)      # right under or above its line
                     self.assertGreater(bottom - top, 30)
                     self.view("edit")
+
+    def in_place(self):
+        """The list is beside its line, and in sight."""
+        self.page.wait_for_timeout(100)
+        w = self.page.evaluate(WHERE)
+        _, top, _, bottom = w["list"]
+        self.assertTrue(top >= w["sight"][1] - 1 and bottom <= w["sight"][3] + 1, w)
+        self.assertTrue(0 <= top - w["bottom"] < 9 or 0 <= w["top"] - bottom < 9, w)
+
+    def test_the_list_goes_along(self):
+        self.box(FLOW, "para " * 20 + "\n\n" + ("word " * 30 + "\n\n") * 220 + BEFORE)      # so long that the page follows a moment later
+        self.type("x[y]")
+        self.keys("Enter")
+        self.type("s")
+        self.in_place()
+        self.page.wait_for_timeout(500)                                   # the diagram above it grew
+        self.in_place()
+        self.box(FLOW)
+        self.type("s")
+        for height in (480, 700):                                         # as when a phone's keyboard comes and goes
+            self.page.set_viewport_size({"width": 1200, "height": height})
+            self.in_place()
+        self.box(FLOW, "text\n\n" * 30 + BEFORE, AFTER + "text\n\n" * 30)
+        self.type("s")
+        self.in_place()
+        self.page.evaluate("() => { const p = document.querySelector('#visualPane'); p.scrollTop += 60; }")
+        self.in_place()
+        self.page.evaluate("() => { const p = document.querySelector('#visualPane'); p.scrollTop = 0; }")      # out of sight
+        expect(self.pop).to_be_hidden()
+
+    def test_asking_where_there_is_nothing(self):
+        self.box(FLOW)
+        for key in ("Alt+Escape", SPACE):
+            self.keys("Shift+Home", key)                                  # (with text selected)
+            expect(self.pop).to_be_hidden()
+            expect(self.area).to_be_focused()
 
     def test_scrolling_the_source(self):
         self.box("flowchart TD\n" + "".join(f"  n{i} --> n{i + 1}\n" for i in range(40)) + "  §\n")

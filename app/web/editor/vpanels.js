@@ -43,7 +43,7 @@ function reader(p) {
 /* h: pane, root, mac; vis(): the Visual view; drawDiagram(el, src, whole, first): draw it, keeping the last good one
    while there is a mistake (whole: with its buttons, the box is closed; first: it was just opened); pages(typed): names to offer;
    openPage(name); guide(): the Mermaid guide; toast(text); typing: suggestions and closing pairs in a diagram's source:
-   start(area, box), input(e), key(e): whether it took the key, stop(). */
+   start(area, box), input(e), key(e): whether it took the key, moved(): the box did, stop(). */
 export function createPart(h) {
   const box = make(`<div class="v-part" role="group" hidden>
     <div class="v-part-bar"><span class="v-part-name"></span><span class="v-part-msg" role="status"></span>
@@ -74,6 +74,7 @@ export function createPart(h) {
     box.style.width = w + 'px';
     box.style.left = Math.max(8, Math.min(b.left - v.left, h.pane.clientWidth - w - 8)) + 'px';
     box.style.top = b.bottom - v.top + h.pane.scrollTop + 13 + 'px';
+    h.typing.moved();
   }
   function drawn(first) {
     const el = h.vis().partEl(p);
@@ -121,6 +122,9 @@ export function createPart(h) {
     const b = box.getBoundingClientRect(), v = h.pane.getBoundingClientRect(), low = Math.min(v.bottom, window.visualViewport ? visualViewport.offsetTop + visualViewport.height : v.bottom);
     if (b.bottom > low - 12) h.pane.scrollTop += Math.min(b.bottom - low + 12, b.top - v.top - 12); else if (b.top < v.top + 12) h.pane.scrollTop -= v.top + 12 - b.top;
   }
+  // The block above the box grew while typing in it, or the window got lower (a phone's keyboard came up).
+  function follow() { if (p && box.contains(document.activeElement) && box.offsetHeight < h.pane.clientHeight - 24) reveal(); }
+  addEventListener('resize', follow);
   // `focus`: back into the page, to the block.
   function close(focus) {
     if (!p) return;
@@ -152,8 +156,8 @@ export function createPart(h) {
     if (!p) return;
     if (e.isComposing) { if (p.kind === 'diagram') h.typing.input(e); return; }
     grow(); offer(); clearTimeout(timer);
-    if (h.vis().text().length < 30000) put(); else timer = setTimeout(put, 200);
-    if (box.offsetHeight < h.pane.clientHeight - 24) reveal();                // (the block above it grew)
+    if (h.vis().text().length < 30000) put(); else timer = setTimeout(() => { put(); follow(); }, 200);
+    follow();
     if (p.kind === 'diagram') h.typing.input(e);
   });
   box.addEventListener('compositionend', () => { if (p) put(); });
