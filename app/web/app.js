@@ -1,7 +1,7 @@
 // The login page: logging in at the git host, with a token, a key or a secret, and registering.
 // All text from the server reaches the page through textContent only.
 
-import { askForAccess, copyText, hostLogo, hostName, loginLabel, loginLogo, loginName } from './hosts.js';
+import { askForAccess, copyText, hostLogo, hostName, loginLabel, loginLogo, loginName, repository, repoPath } from './hosts.js';
 
 const TOKEN_HELP = {
   github: (repo) => `Choose this repository (${repo}) under “Only select repositories”, and give Contents and Pull requests read and write access.`,
@@ -13,6 +13,7 @@ const TOKEN_HELP = {
 const root = document.getElementById('root');
 let csrf = '';
 let cfg = {};   // what the server says about itself (/api/config)
+const SESSION = 'docs-editor:session';   // the channel the pages talk on (editor/api.js)
 let waiting = false;   // the login page is showing, and nobody has begun to type
 
 async function api(method, path, body) {
@@ -130,10 +131,26 @@ function form(fields, submitLabel, doing, fn, err = errorLine()) {
   return f;
 }
 
+// Somebody wants to log in as another account than before: kept until they are logged in.
+const SWITCH = 'docs-editor:switch';
+const switching = () => { try { return !!sessionStorage.getItem(SWITCH); } catch { return false; } };
+
 const leaving = () => new Promise((r) => setTimeout(r, 10000));   // the button stays as it is while the browser leaves
 
 // Logged in: the same address again, which now answers with the page that was asked for.
-function enter() { location.reload(); return leaving(); }
+function enter() {
+  waiting = false;
+  take(SWITCH);
+  tell();
+  location.reload();
+  return leaving();
+}
+// This browser's other tabs: somebody is logged in.
+function tell() {
+  const ch = new BroadcastChannel(SESSION);
+  ch.postMessage('in');
+  ch.close();
+}
 
 /* ---------- Where somebody wanted to go ---------- */
 
@@ -147,6 +164,11 @@ function placeBefore() {
     if (at.startsWith('/') && u.origin === location.origin && !/^\/(login|api|static|launch|admin)\b/.test(u.pathname)) return u.pathname + u.search + u.hash;
   } catch { /* not an address */ }
   return '/';
+}
+
+// From a page that was open when somebody lost their access (editor/relogin.js): {login, link, token}.
+function noAccessBefore() {
+  try { const d = JSON.parse(take('docs-editor:no-access')); return d && typeof d.login === 'string' ? d : null; } catch { return null; }
 }
 
 /* ---------- Start ---------- */
@@ -163,7 +185,11 @@ async function boot() {
       if (back.register) { register(cfg, back.register); return; }
     }
     const s = await api('GET', '/api/session').catch((e) => { if (e.status === 401) return null; throw e; });
-    if (!s) { login(cfg, back); return; }
+    if (!s) {
+      const none = noAccessBefore();
+      login(cfg, back || (none && { no_access: none }));
+      return;
+    }
     csrf = s.csrf;
     home(s.user, cfg);
   } catch (e) {
@@ -177,28 +203,27 @@ window.addEventListener('pageshow', (ev) => { if (ev.persisted) location.reload(
 
 // Logged in meanwhile, in another tab: this one goes on too.
 document.addEventListener('input', () => { waiting = false; });
-document.addEventListener('visibilitychange', async () => {
-  if (!waiting || document.visibilityState !== 'visible') return;
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') goOn(); });
+new BroadcastChannel(SESSION).addEventListener('message', (ev) => { if (ev.data === 'in') goOn(); });
+async function goOn() {
+  if (!waiting) return;
   const r = await fetch('/api/session', { headers: { 'X-Docs-Editor': '1' }, credentials: 'same-origin', cache: 'no-store' }).catch(() => null);
   if (r && r.ok && waiting) location.reload();
-});
+}
 
 // This window was opened by a page that waits for a new login (editor/relogin.js).
 function again(back) {
   const ok = !!back.ok;
   const ch = new BroadcastChannel('docs-editor:login');
-  ch.postMessage({ ok, register: !!back.register, error: back.error || '' });
+  ch.postMessage({ ok, register: !!back.register, error: back.error || '', other: back.other || '', no_access: back.no_access || null });
   ch.close();
-  show({ title: ok ? 'You are logged in' : 'That did not work', card: [h('p', { class: 'center', text: 'You can close this window and go on in the editor.' })] });
+  if (ok) tell();
+  show({ title: ok ? 'You are logged in' : 'That did not work', card: [h('p', { class: 'center', text: ok ? 'You can close this window and go on where you were.' : 'Close this window: the page you came from says what to do.' })] });
   window.close();
 }
 
 /* ---------- Logging in ---------- */
 
-function repository(cfg) {
-  const at = (cfg.upstream || '').replace('/_git/', '/');
-  try { return decodeURIComponent(at); } catch { return at; }
-}
 const repoName = (cfg) => repository(cfg).split('/').filter(Boolean).pop() || '';
 const heading = (cfg) => ({ title: cfg.title || (cfg.upstream ? `Log in to ${repoName(cfg)}` : 'Log in'),
   sub: cfg.text ? [h('span', { text: cfg.text })] : cfg.upstream ? [hostLogo(cfg), h('span', { text: repository(cfg) })] : null });
@@ -214,7 +239,7 @@ function words(cfg, back) {
 }
 
 // To the host and back.
-async function toHost(ask) {
+async function toHost(ask = switching() ? 'account' : '') {
   const { url } = await api('POST', '/api/login/oauth', ask ? { ask } : {});
   keep(PLACE, location.pathname + location.search + location.hash);
   location.assign(url);
@@ -235,8 +260,8 @@ function noAccess(cfg, who, token) {
   else step('Do you have another account?', cfg.kind === 'azure' ? 'For example your work account, rather than a private one.' : 'For example the one you use at work.', again);
   if (/^https:\/\//.test(who.link || '')) {
     const org = (cfg.upstream || '').split('/')[1];
-    step('Does your organisation use single sign-on?', `Then ${host} shows its repositories only after you have signed in there.`, out(who.link, `Sign in to ${org}`),
-      ...(token ? [] : [h('button', { type: 'button', text: 'Try again', onclick: (ev) => busy(ev.currentTarget, err, 'Trying…', () => toHost()) })]));
+    step('Does your organisation use single sign-on?', `Then ${host} shows its repositories only after you have signed in there.${token ? ` A classic token also has to be allowed for the organisation: “Configure SSO”, beside the token at ${host}.` : ''}`, out(who.link, `Sign in to ${org}`),
+      h('button', { type: 'button', text: 'Try again', onclick: (ev) => (token ? tokenLogin(cfg, (cfg.login || []).includes('oauth')) : busy(ev.currentTarget, err, 'Trying…', () => toHost())) }));
   }
   const text = askForAccess(cfg, who.login, 'read'), words = h('textarea', { readonly: true, rows: 7, 'aria-label': 'Request', hidden: true });
   words.value = text;
@@ -245,13 +270,13 @@ function noAccess(cfg, who, token) {
     words.hidden = false;   // no clipboard here: to copy by hand
     words.select();
   } });
-  step('Ask for access', `Whoever manages ${repository(cfg).split('/').slice(1).join('/')} at ${host} can give it. The request says all they need to know.${cfg.kind === 'github' && !token ? ' When nobody can open it, the login app may not be installed on the repository yet.' : ''}`, copy, words);
+  step('Ask for access', `Whoever manages ${repoPath(cfg)} at ${host} can give it. The request says all they need to know.${cfg.kind === 'github' && !token ? ' When nobody can open it, the login app may not be installed on the repository yet.' : ''}`, copy, words);
   show({ title: `You can’t open ${docs} yet`, sub: [h('span', { class: 'pill' }, hostLogo(cfg), h('span', {}, token ? 'A token of ' : `Logged in at ${loginName(cfg)} as `, h('b', { text: who.login })))],
     card: [err, h('ol', { class: 'steps' }, steps)], below: [link('Back to the login', () => login(cfg))] });
 }
 
 function login(cfg, back) {
-  if (back && back.no_access) { noAccess(cfg, back.no_access, false); return; }
+  if (back && back.no_access) { noAccess(cfg, back.no_access, !!back.no_access.token); return; }
   waiting = true;
   if (cfg.mode === 'local') {
     show({ title: 'Docs editor', card: [h('p', { text: 'Open the link printed in the terminal where the editor was started. It works once, for one minute; restart the editor for a new one.' })] });
@@ -260,6 +285,8 @@ function login(cfg, back) {
   if (cfg.kind === 'hosted') { keyLogin(cfg, 'key'); return; }
   const ways = cfg.login || [], said = words(cfg, back);
   if (!ways.includes('oauth')) { tokenLogin(cfg, false, said); return; }
+  if (switching() && cfg.sign_out_at) said.out.push(h('div', { class: 'notice', role: 'status' }, `To log in as someone else, sign out at ${hostName(cfg)} first. `,
+    h('a', { href: cfg.sign_out_at, target: '_blank', rel: 'noreferrer', text: `Open ${hostName(cfg)}` })));
   const btn = h('button', { type: 'button', class: 'host wide' }, loginLogo(cfg), loginLabel(cfg));
   btn.addEventListener('click', () => busy(btn, said.err, `Taking you to ${loginName(cfg)}…`, () => toHost()));
   show({ ...heading(cfg), card: [...said.out, said.err, btn,
@@ -293,7 +320,7 @@ function register(cfg, r) {
     form([field('Display name', { name: 'name', type: 'text', value: r.name, required: true, autocomplete: 'name' }),
       field('Commit email', { name: 'email', type: 'email', value: r.email, required: true, autocomplete: 'email' })],
     'Register', 'Registering…', async (v) => done(await api('POST', '/api/register/token', { ticket: r.ticket, name: v.name, email: v.email }), cfg, true))],
-  below: [`Not ${r.login}? `, link('Log in with another account', () => login(cfg))] });
+  below: [`Not ${r.login}? `, link('Log in with another account', () => { keep(SWITCH, '1'); login(cfg); })] });
 }
 
 // A repository the server keeps itself: an access key, or a name and a secret.
@@ -335,7 +362,7 @@ async function done(r, cfg, first) {
   if (first) keep('docs-editor:welcome', '1');
   const s = await api('GET', '/api/session');
   csrf = s.csrf;
-  if (!r.access_key) { await home(s.user, cfg, r.warnings); return; }
+  if (!r.access_key) { await home(s.user, cfg, first ? [] : r.warnings); return; }   // registering has shown them
   const key = h('div', { class: 'key', text: r.access_key });
   const copy = h('button', { type: 'button', text: 'Copy', onclick: async () => {
     try { await navigator.clipboard.writeText(r.access_key); copy.textContent = 'Copied'; } catch {
@@ -351,13 +378,14 @@ async function done(r, cfg, first) {
 function home(user, cfg, warn) {
   if (!(warn && warn.length)) return enter();   // the server serves editors the editor, viewers the site
   waiting = false;
-  const logout = async () => {
+  const err = errorLine();
+  const logout = (ev) => busy(ev.currentTarget, err, 'Logging out…', async () => {
     const r = await api('POST', '/api/logout', {});
     if (r.at_host || r.token_deleted) keep('docs-editor:token-deleted', r.at_host ? 'host' : '1');
     csrf = '';
     login(cfg);
-  };
-  show({ title: 'You are logged in', sub: `${user.name || user.login} · ${user.role}`, card: [...warnings(warn),
+  });
+  show({ title: 'You are logged in', sub: `${user.name || user.login} · ${user.role === 'editor' ? 'can edit' : 'read only'}`, card: [err, ...warnings(warn),
     h('div', { class: 'row' }, h('button', { type: 'button', text: 'Log out', onclick: logout }), h('button', { class: 'primary', type: 'button', text: 'Continue', onclick: enter }))] });
   return undefined;
 }

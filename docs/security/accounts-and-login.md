@@ -32,9 +32,9 @@ An administrator can allow only this: `methods = ["oauth"]`.
 
 ### Where you come out
 
-After the login you are on the page whose address you opened. Other tabs that wait for a login go on by themselves once you are logged in. Logging out yourself closes your pages in every tab, and leads to the login page.
+After the login you are on the page whose address you opened. Other tabs that wait for a login go on by themselves once you are logged in. Logging out yourself first saves what is open in any tab, asks before it deletes a change the server doesn't have, and then closes your pages in every tab. If the server can't be reached, it says that you are **still logged in**: on a shared computer, don't leave before it worked.
 
-**When your session ends while a page is open**, the page stays. A window over it asks you to log in, and blurs what is behind it. What you typed is kept, in this browser if the server didn't get it yet, and sent as soon as you are back. Only you can go on with that page: the server refuses anybody else's login there. They choose *Log in as someone else*.
+**When your session ends while a page is open**, the page stays. A window over it asks you to log in, and blurs what is behind it. What you typed is kept, in this browser if the server didn't get it yet, and sent as soon as you are back. Only you can go on with that page: the server refuses anybody else's login there. They choose *Log in as someone else*; GitHub and Microsoft then ask which account it is to be. The window also comes up, within a minute, when the login was ended on another device or by an administrator.
 
 **Ten minutes before it ends**, a small message says so, with a button to go on without a break.
 

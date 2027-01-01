@@ -278,6 +278,15 @@ class DevicesTest(TokenCareTest):
         with self.later(86000):
             self.assertAlmostEqual(c.get("/api/session")[2]["left"], 7 * 86400 - 86000, delta=5)
 
+    def test_asking_is_not_using(self):
+        """An open page asks now and then whether its session goes on. That alone doesn't keep it."""
+        c = self.login()
+        with self.later(80000):
+            self.assertEqual(c.get("/api/session/check")[0], 200)
+        with self.later(90000):
+            self.assertEqual(c.get("/api/session/check")[0], 401)
+        self.assertEqual(self.run_.client().get("/api/session/check")[0], 401)
+
     def test_names_of_devices(self):
         from app.server.sessions import device
 

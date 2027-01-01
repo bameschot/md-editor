@@ -7,9 +7,9 @@ import { accountMenu } from './account.js';
 import { startGit } from './git.js';
 import { bridge } from './bridge.js';
 import { diff3, diffLines } from './diff.js';
-import { api } from './api.js';
+import { api, sessions } from './api.js';
 import { avatarsHtml, othersOn, setActive as presenceActive, startPresence, whoText } from './presence.js';
-import { startOffline } from './offline.js';
+import { settle, startOffline } from './offline.js';
 import { exportPage as exportPageOf, navList } from './htmlexport.js';
 import { makeZip } from './zip.js';
 import { createVisual } from './visual.js';
@@ -917,7 +917,7 @@ function renderHeader() {
   const path = FS ? (active._path || 'New file') + ' · ' : folderOf(active) ? folderPath(active.folder) + ' · ' : '';
   const others = othersOn(active._path);
   $('#docSub').textContent = path + 'Edited ' + relTime(active.updated).replace(/^Just now$/, 'just now') + (others.length ? ' · ' + whoText(others) : '');
-  document.title = `${t} · Docs Editor`;
+  document.title = `${t} · ${config.title || 'Docs Editor'}`;
 }
 const countWords = text => (text.match(/[\p{L}\p{N}][\p{L}\p{N}'’_-]*/gu) || []).length;
 let goalSeen = { id: null, done: false };      // to celebrate reaching a goal once, while writing
@@ -5956,7 +5956,7 @@ async function exportSiteZip() {
     await saveAll();
     toast('Exporting the site…');
     const { exportSite } = await import('../site/export.js');
-    const repo = (config.upstream || '').split('/').filter(Boolean).pop() || 'Documents';
+    const repo = config.title || (config.upstream || '').split('/').filter(Boolean).pop() || 'Documents';
     const r = await exportSite({ repoName: repo, lang: document.documentElement.lang || 'en', onProgress: t => toast(t) });
     saveBlob(r.blob, r.name);
     toast(`Exported ${r.pages} ${r.pages === 1 ? 'page' : 'pages'} as a site` + (r.missing ? ` (${r.missing} ${r.missing === 1 ? 'file' : 'files'} could not be read)` : ''));
@@ -9470,12 +9470,17 @@ function showGate(kind) {
 }
 function renderWsBtn() {
   const b = $('#wsBtn'), home = standalone && (!FS || FS.id === HOME_WS.id), menu = standalone && FS_OK;
-  $('#wsName').textContent = FS && !home ? FS.name : 'Docs Editor';
-  b.title = !standalone ? (FS ? FS.name : '')
+  $('#wsName').textContent = config.title || (FS && !home ? FS.name : 'Docs Editor');
+  b.title = !standalone ? config.title || (FS ? FS.name : '')
     : !FS_OK ? 'Browser storage' : home ? 'Browser storage · switch storage' : `Folder “${FS.name}” · switch storage`;
   b.disabled = !menu;
   $('#wsChev').toggleAttribute('hidden', !menu);   // an SVG element has no .hidden property
-  $('#wsLogo').hidden = !home; $('#wsFolderIc').hidden = home;
+  $('#wsLogo').hidden = !home; $('#wsFolderIc').hidden = home || !!config.logo;
+  if (config.logo && !b.querySelector('.site-own')) {
+    const own = Object.assign(new Image(), { src: config.logo, alt: '', className: 'site-own', hidden: true });
+    own.onload = () => { own.hidden = own.naturalWidth > own.naturalHeight * 1.5; };   // a wide one leaves no room for the name
+    b.prepend(own);
+  }
 }
 $('#wsBtn').addEventListener('click', e => {
   if (!FS_OK) return;
@@ -9488,11 +9493,12 @@ $('#wsBtn').addEventListener('click', e => {
     cur !== HOME_WS.id && { label: `Remove “${FS.name}” from this list`, icon: 'x', action: () => forgetFolder(FS.id) },
   ]);
 });
+if (!standalone) sessions.save = async () => { flushSave(); histFlush(); await fsQueue; await settle(); };
 bridge.theme = { get: () => settings.theme, set: setTheme };
 if (!standalone) {
   for (const b of $$('.acc-btn.in-editor')) {
     b.hidden = false;
-    accountMenu(b, { theme: bridge.theme, logout: async everywhere => { flushSave(); histFlush(); await fsQueue; await logout(everywhere); } });
+    accountMenu(b, { theme: bridge.theme, logout });
   }
 }
 $('#emptyAllow').addEventListener('click', fsReconnect);

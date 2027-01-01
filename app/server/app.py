@@ -167,6 +167,9 @@ class EventStream:
         return sse.encode("ping", {}), True  # an event, not a comment: the page counts on hearing it
 
 
+CHECK = "/api/session/check"  # whether the session goes on, without that counting as use of it
+
+
 class App:
     event_ping, event_check = EVENT_PING, EVENT_CHECK
 
@@ -403,13 +406,16 @@ class App:
         return req.method == "GET" and req.path.startswith("/static/")
 
     def session_of(self, req):
-        return self.sessions.lookup(req.cookies.get(self.cookie_name))
+        return self.sessions.lookup(req.cookies.get(self.cookie_name), use=req.path != CHECK)
 
     def handle(self, req, session=None):
         """`session`: the request's, when it was looked up from its cookie just now."""
         if self.nobodys(req):
             return self.static(req.path[len("/static/"):], known=req.headers.get("If-None-Match") or "")
         req.session = session or self.session_of(req)
+        if req.path == CHECK and req.method == "GET":  # an open page asks now and then: nobody did anything
+            self._someone(req)
+            return Response.json({"ok": True})
         if req.session and not self.mine(req.session.account):
             if not req.path.startswith(LOGIN_PATHS):
                 audit.critical("refused a request of %s: the account belongs to another worker", req.session.account)
@@ -443,6 +449,9 @@ class App:
         data, kind, _ = self._logo
         return Response(200, data, kind)
 
+    def _logo_address(self) -> str:
+        return f"/logo?{self._logo[2]}" if self._logo else ""
+
     def refusal(self, e: HTTPError, method: str, path: str, headers) -> Response:
         """The answer to a request that failed: a page for a person who opens an address, else JSON."""
         if method != "GET" or path.startswith(("/api/", "/static/")) or "text/html" not in headers.get("Accept", ""):
@@ -450,8 +459,10 @@ class App:
         title, text = ERRORS.get(e.status, ("That did not work", ""))
         with open(os.path.join(WEB_DIR, "error.html"), encoding="utf-8") as f:
             page = f.read()
-        for mark, said in (("{title}", title), ("{text}", text or util.sentence(e.message))):
-            page = page.replace(mark, html.escape(said))
+        logo = self._logo_address()
+        said = {"title": title, "text": text or util.sentence(e.message), "site": self.cfg.site_title or "Docs editor",
+                "logo": logo or "/static/icon.png", "mark": "mark own" if logo else "mark"}
+        page = re.sub(r"\{(\w+)\}", lambda m: html.escape(said[m[1]]), page)
         return Response(e.status, page, "text/html; charset=utf-8")
 
     def page(self, req):
@@ -567,7 +578,7 @@ class App:
             "sign_out_at": self.auth.provider.web + "/" if self.auth.provider and not self.auth.provider.can_switch else "",
             "title": self.cfg.site_title,
             "text": self.cfg.site_text,
-            "logo": f"/logo?{self._logo[2]}" if self._logo else "",
+            "logo": self._logo_address(),
             "help": self.cfg.site_help,
             "upstream": up.split("://", 1)[-1].removesuffix(".git") if up else "",
             # The site's name in local mode, where there is no upstream to name it after: the checkout's folder.

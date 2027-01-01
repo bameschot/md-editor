@@ -8,7 +8,7 @@
    anybody else's. */
 
 import { config, leavePage, sameAgain, session, sessions, startOver } from './api.js';
-import { hostName, loginLabel, loginLogo, loginName } from '../hosts.js';
+import { hostName, loginLabel, loginLogo, loginName, repoPath } from '../hosts.js';
 
 function el(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
@@ -41,14 +41,33 @@ export const askToGoOn = why => open({ kind: session.login, must: true, title: '
 // Somebody wants to log in anew. Whether they did.
 export const loginAgain = (title, text) => open({ kind: session.login, title, text });
 
+// A word for the login page.
+function keep(key, value) { try { sessionStorage.setItem(key, value); } catch { /* no storage */ } }
+
 let n = 0;
+const waiting = new Set();   // the windows of this page that wait for a login: what each does to look for one
 function open({ kind, title, text, must = false, fresh = false }) {
   const id = 'relogin' + ++n;
   const err = el('p', { class: 'lg-error', role: 'alert', hidden: true });
-  const fail = x => { err.textContent = sentence(x.message || x); err.hidden = false; };
+  const fail = (x, ...more) => { err.replaceChildren(sentence(x.message || x), ...more.filter(Boolean).flatMap(m => [' ', m])); err.hidden = false; };
+  // The host let somebody in, and it doesn't do here: another account than this page's, or no access any more.
+  function refused(d) {
+    const none = d.no_access, me = session.user.login, other = d.other || (none && none.login !== me ? none.login : '');
+    if (other && kind === 'oauth') {
+      if (!fresh || config.kind !== 'azure') ask = 'account';   // (Microsoft's "login" asks which one as well)
+      const out = config.sign_out_at;
+      fail(`You came back from ${loginName(config)} as ${other}, and this page is for ${me}. ${out ? 'Sign out there first, and try again' : `Try again, and choose ${me} there`}`,
+        out ? el('a', { href: out, target: '_blank', rel: 'noreferrer', text: `Open ${hostName(config)}` }) : null);
+    } else if (none) {
+      fail(`${hostName(config)} shows ${other || me} no access to ${repoPath(config)}${other ? '' : ' any more'}`, must ? el('button', { type: 'button', class: 'lg-link', text: 'What you can do', onclick: () => {
+        keep('docs-editor:no-access', JSON.stringify({ ...none, token: kind === 'token' }));   // for the login page (app.js)
+        leavePage();
+      } }) : null);
+    } else fail(d.error);
+  }
   const body = el('div', { class: 'lg-way' });
-  let done = false, closed = false;
-  const dlg = el('dialog', { class: 'lg-dlg' + (must ? ' lg-must' : ''), id: 'reloginDlg', 'aria-labelledby': id },
+  let done = false, closed = false, ask = fresh ? 'login' : '';
+  const dlg = el('dialog', { class: 'lg-dlg' + (must ? ' lg-must' : ''), id: 'reloginDlg', 'aria-labelledby': id, tabindex: must ? '-1' : null },
     el('h2', { id, text: title }), el('p', { class: 'lg-text', text }),
     must && kind !== 'local' ? el('p', { class: 'lg-as' }, 'Logging in as ', el('b', { text: session.user.name || session.user.login })) : null, err, body);
 
@@ -59,8 +78,9 @@ function open({ kind, title, text, must = false, fresh = false }) {
       if (await sameAgain()) { done = true; dlg.close(); } else if (said) throw new Error('That did not log you in: try again');
     } catch (x) { if (said) fail(x); }
   }
+  waiting.add(look);
   const host = new BroadcastChannel('docs-editor:login');   // the host's window tells how it went (app.js, again())
-  host.onmessage = ({ data }) => (data.ok ? look(true) : data.register ? startOver() : fail(data.error));
+  host.onmessage = ({ data }) => (data.ok ? look(true) : data.register ? startOver().catch(fail) : refused(data));
   // A new session, in place of one that is still good, is no news here.
   const other = () => { if (must && document.visibilityState === 'visible') look(false); };
   const stop = must ? sessions.onLogin(() => look(false)) : () => {};
@@ -69,7 +89,7 @@ function open({ kind, title, text, must = false, fresh = false }) {
   const timer = kind === 'local' ? setInterval(other, 3000) : 0;
 
   const quit = must
-    ? el('button', { type: 'button', class: 'lg-link', text: 'Log in as someone else', onclick: () => leavePage('/') })
+    ? el('button', { type: 'button', class: 'lg-link', text: 'Log in as someone else', onclick: () => { keep('docs-editor:switch', '1'); leavePage('/'); } })
     : el('button', { type: 'button', class: 'btn', text: 'Cancel', onclick: () => dlg.close() });
   const row = go => (must ? [go, el('p', { class: 'lg-foot' }, kind === 'local' ? null : quit)] : el('div', { class: 'dlg-actions' }, quit, go));
 
@@ -79,7 +99,7 @@ function open({ kind, title, text, must = false, fresh = false }) {
       err.hidden = true;
       const win = window.open('about:blank', 'docs-editor-login', 'popup,width=560,height=720');   // now, in the click: later it would be blocked
       if (!win) { fail('The browser blocked the window: allow pop-ups for this page, and try again'); return; }
-      try { win.location.replace((await login('oauth', { account: session.user.account, again: true, ask: fresh ? 'login' : '' })).url); } catch (x) { win.close(); fail(x); }
+      try { win.location.replace((await login('oauth', { account: session.user.account, again: true, ask })).url); } catch (x) { win.close(); fail(x); }
     });
     body.replaceChildren(el('p', { class: 'lg-hint', text: `${loginName(config)} opens in a window of its own.` }), ...[row(go)].flat());
     return go;
@@ -99,8 +119,8 @@ function open({ kind, title, text, must = false, fresh = false }) {
         const r = await login(kind, { ...sent, account: session.user.account });
         if (r.register) { await startOver(); return; }   // not registered (any more, or yet: a reader who may edit now)
         sessions.tell('in');
-        await look(true);
-      } catch (x) { fail(x); input.select(); } finally { go.disabled = false; }
+        for (const l of waiting) await l(l === look);
+      } catch (x) { if (x.data && x.data.no_access) refused(x.data); else fail(x); input.select(); } finally { go.disabled = false; }
     });
     body.replaceChildren(form);
     return input;
@@ -111,10 +131,18 @@ function open({ kind, title, text, must = false, fresh = false }) {
   if (must) dlg.addEventListener('cancel', ev => ev.preventDefault());   // Escape
   document.body.append(dlg);
   dlg.showModal();
-  if (first) first.focus();
+  // It can come up while somebody is typing: what they type goes nowhere, until they have stopped.
+  if (must) {
+    dlg.focus();
+    let quiet = 0;
+    const settle = () => { clearTimeout(quiet); quiet = setTimeout(() => { if (first && !closed && document.activeElement === dlg) first.focus(); }, 800); };
+    dlg.addEventListener('keydown', settle);
+    settle();
+  } else if (first) first.focus();
   return new Promise(resolve => dlg.addEventListener('close', () => {
     if (must && !done) { dlg.showModal(); return; }   // some browsers close it at a second Escape all the same
     closed = true;
+    waiting.delete(look);
     host.close(); stop(); clearInterval(timer);
     document.removeEventListener('visibilitychange', other);
     removeEventListener('focus', other);
@@ -129,6 +157,6 @@ async function login(kind, body) {
   const r = await fetch(`/api/login/${kind}`, { method: 'POST', credentials: 'same-origin', cache: 'no-store',
     headers: { 'X-Docs-Editor': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => { throw new Error('The server can’t be reached: check your connection, and try again'); });
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(d.error || `The server refused (${r.status})`);
+  if (!r.ok) throw Object.assign(new Error(d.error || `The server refused (${r.status})`), { data: d });
   return d;
 }

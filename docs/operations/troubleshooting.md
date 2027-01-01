@@ -48,6 +48,7 @@ Run them in `/srv/docs-editor/app-src`. With Docker: `docker compose run --rm do
 | `could not check the token with the host` | the server can't reach the host: see [below](#the-git-host-cant-be-reached) |
 | `The main branch is protected, so a pull request that adds you was opened` | somebody merges that pull request, then they log in again |
 | "You can't open … yet" | the page names their account and [what they can try](../security/accounts-and-login.md#when-you-have-no-access). Otherwise give the account access on the host. On GitHub, see also whether [the app](login-at-the-host.md#github) is installed on the repository, or whether the organisation still has to approve their token |
+| "You came back from GitHub as …" | their browser is signed in at the host as somebody else. They try again and choose the right account there, or at GitLab, Gitea and Forgejo sign out first |
 | no Edit button, but **Read only** | the host lets them read, not write. Give them write access there; then they choose **I have access now** |
 | `… doesn't accept this server's registration` | the client id, the client secret or the redirect address isn't what the host has; the log says which. Most often the secret has ended: put a new one into `client_secret_file` |
 | `redirect_uri` or `AADSTS50011`, on the host's own page | register the redirect address that `check-config` prints, letter for letter |

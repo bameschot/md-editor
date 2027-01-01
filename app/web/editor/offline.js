@@ -218,12 +218,24 @@ export function startOffline(d) {
   addEventListener('docs-editor:back', () => sync());   // logged in again: what was kept meanwhile goes now
 }
 
+// Somebody is about to log out, here or in another window: send what waits, and have the rest where
+// that window finds it (another one that had the same change may have deleted the entry).
+export async function settle() {
+  await sync().catch(() => {});
+  for (const it of [...queue.values()]) await save(it).catch(() => {});
+}
 // Before logging out: try once more; anything still waiting is lost with the session's browser
-// data, so ask. Returns false to stay.
+// data, so ask. Other windows keep theirs in the same place, which has the latest of each.
+// Returns false to stay.
 export async function beforeLogout() {
+  try {
+    for (const it of (await tx('readonly', s => s.getAll())) || []) if (it && typeof it.path === 'string' && it.data instanceof Blob) queue.set(it.path, it);
+  } catch { /* no queue: see above */ }
   if (queue.size) await sync().catch(() => {});
-  if (queue.size && !confirm(`${queue.size === 1 ? '1 change has' : `${queue.size} changes have`} not reached the server yet. Logging out deletes ${queue.size === 1 ? 'it' : 'them'} from this browser. Log out anyway?`)) return false;
+  return !queue.size || confirm(`${queue.size === 1 ? '1 change has' : `${queue.size} changes have`} not reached the server yet. Logging out deletes ${queue.size === 1 ? 'it' : 'them'} from this browser. Log out anyway?`);
+}
+// Logged out: nothing of this account's stays.
+export async function forgetAll() {
   queue.clear();
   await tx('readwrite', s => s.clear()).catch(() => {});
-  return true;
 }

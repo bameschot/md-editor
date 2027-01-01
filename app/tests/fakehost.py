@@ -29,6 +29,7 @@ class FakeHost:
         self.people = {}  # access token -> (id, login, role), as the fake APIs read it
         self.codes, self.refreshes = {}, {}
         self.redirects = set()  # registered
+        self.chosen = None  # who they pick when they are asked which account (prompt=select_account)
         self.ask = False  # show a page with a button, as on a first login
         self.down = False  # the token address answers 503
         self.refuse = ""  # the error it answers to a refresh
@@ -97,6 +98,8 @@ class FakeHost:
         assert q.get("redirect_uri") in self.redirects, f"redirect_uri_mismatch {q.get('redirect_uri')}"
         assert q.get("response_type") == "code" and q.get("code_challenge_method") == "S256" and len(q.get("code_challenge", "")) == 43, "bad request"
         assert q.get("scope") == self.scope(), f"scope {q.get('scope')}"
+        if q.get("prompt") == "select_account" and self.chosen:
+            self.user = self.chosen
         code = "code-" + secrets.token_urlsafe(900 if self.kind == "azure" else 15)
         self.codes[code] = (q["code_challenge"], q["redirect_uri"], self.user)
         back = lambda d: q["redirect_uri"] + "?" + urlencode({**d, "state": q["state"]})

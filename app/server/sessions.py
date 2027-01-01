@@ -150,7 +150,8 @@ class SessionStore:
         """Every session there is a record of, without reading any."""
         return {n[:-5] for n in os.listdir(self.dir) if n.endswith(".json")}
 
-    def lookup(self, cookie: str | None) -> Session | None:
+    def lookup(self, cookie: str | None, use: bool = True) -> Session | None:
+        """The session of a cookie. `use`: this is somebody using it, which keeps it from ending."""
         if not cookie or len(cookie) > 600:
             return None
         try:
@@ -176,7 +177,7 @@ class SessionStore:
         if t - rec["created"] > self.max_s or t - rec["seen"] > self.idle_s:
             util.remove(path)
             return None
-        if t - rec["seen"] > SEEN_EVERY:
+        if use and t - rec["seen"] > SEEN_EVERY:
             # On the file that is there, never by writing it anew: a logout may just have removed it,
             # and the session would be back.
             try:

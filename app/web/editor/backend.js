@@ -24,7 +24,7 @@ if (session.user.role !== 'editor') { location.replace('/'); await new Promise((
 export async function logout(everywhere = false) {
   if (!(await offline.beforeLogout())) return;
   await flushStore();
-  await logoutNow(everywhere);
+  await logoutNow(everywhere, offline.forgetAll);
 }
 
 /* ---------- Per-user state (instead of localStorage) ---------- */

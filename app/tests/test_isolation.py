@@ -11,6 +11,7 @@ import os
 import socket
 import subprocess
 import sys
+import time
 import unittest
 from urllib.parse import quote
 
@@ -143,6 +144,17 @@ class IsolationTest(unittest.TestCase):
                         out[p] = fh.read()
         return out
 
+    def settled(self):
+        """The snapshot once Bo's own commit and backup are done: on a busy machine they come late."""
+        was = None
+        for _ in range(30):
+            now = self.snapshot()
+            if now == was:
+                break
+            was = now
+            time.sleep(1.5)
+        return now
+
     def assertBoUntouched(self):
         with open(os.path.join(self.work(self.bo), "plans", "bo-secret.md"), "rb") as f:
             self.assertEqual(f.read(), b"# Bo's secret plan\n\nBO-ONLY-TEXT\n")
@@ -175,7 +187,7 @@ class IsolationTest(unittest.TestCase):
             ".git /config", "a/.git/config", ".git", "-rf.md", "a/--output=x.md", ".docs-editor/users.json",
             "//etc/passwd", "a//b.md",
         ]
-        before = self.snapshot()
+        before = self.settled()
         for p in bad:
             with self.subTest(path=p):
                 self.assertIn(read(self.ann, p)[0], (400, 403, 404))

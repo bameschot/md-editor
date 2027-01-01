@@ -141,10 +141,10 @@ class Auth:
             raise AuthError(f"this server only takes tokens that expire within {days} days, and this one {has}: make a new one", 403)
 
     @staticmethod
-    def _same(account: str | None, expected: str | None) -> None:
+    def _same(account: str | None, expected: str | None, login: str = "") -> None:
         """Logging in again in an open page is for the person whose page it is."""
         if expected is not None and account is not None and account != expected:
-            raise AuthError("that is someone else's login; to change accounts, log out first", 403)
+            raise AuthError("that is someone else's login, and the page is for the account it was opened with", 403, {"other": login} if login else None)
 
     def login_is_old(self, session) -> bool:
         """Whether publishing needs a new login first (server.publish_login_hours)."""
@@ -193,7 +193,7 @@ class Auth:
         token = login.access if isinstance(login, Grant) else login
         ident = check.identity
         account = util.account_key(ident.host, ident.id)
-        self._same(account, expected)
+        self._same(account, expected, ident.login)
         if check.role == "editor":
             self._refresh(token, self._git_user(check))
             user = self._find(ident.host, ident.id)

@@ -609,6 +609,7 @@ class AgainTest(OAuthTest):
         self.host.user = (4, "dan")
         out = b.back(b.to_host(account=ANN, again=True))
         self.assertIn("someone else's login", out["error"])
+        self.assertEqual(out["other"], "dan", "for the page to say who it was")
         self.assertTrue(out["again"])
         self.assertEqual(b.post("/api/git/publish/preview", {})[0], 403)
         self.host.user = (1, "ann")
