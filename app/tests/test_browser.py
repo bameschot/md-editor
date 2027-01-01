@@ -2155,7 +2155,7 @@ class PublishFlowUITest(TokenHostUI):
         at, name = dlg.locator(".all-at"), dlg.locator(".all-name h3")
         # N pressed faster than the pages come.
         expect(at).to_have_text("1 change")
-        p.evaluate("(() => { const f = window.fetch; window.fetch = async (u, ...a) => { if (String(u.url || u).includes('/api/site/version')) await new Promise(r => setTimeout(r, 200)); return f(u, ...a); }; })()")
+        p.evaluate("(() => { const f = window.fetch; window.fetch = async (u, ...a) => { if (String(u.url || u).includes('/api/site/version')) await new Promise(r => setTimeout(r, window.slow ?? 200)); return f(u, ...a); }; })()")
         for _ in range(4):  # past Deploying, the last page, to the first and its three changes, and on
             p.keyboard.press("n")
         expect(name).to_have_text("B0")
@@ -2168,6 +2168,7 @@ class PublishFlowUITest(TokenHostUI):
         dlg.get_by_role("button", name="Discard the changes in B3").click()
         expect(dlg.locator("h2")).to_have_text("9 pages changed")
         expect(dlg.locator(".mg-file")).to_have_count(9)
+        p.evaluate("window.slow = 0")
         # Others publish; then a page the editor has not seen; then everything is published from another window.
         self.others(theirs=b"# Theirs\n")
         dlg.locator("#allClose").click()
@@ -2175,13 +2176,16 @@ class PublishFlowUITest(TokenHostUI):
         p.locator("#moreBtn").click()
         p.get_by_role("menuitem", name="All changed pages").click()
         expect(dlg.locator(".mg-sub")).to_contain_text("Others published 1 change since")
+        expect(at).to_have_text("1 change")
         dlg.locator("[data-path='unseen.md']").click()
+        expect(dlg.locator(".add")).to_have_text("# Unseen")
         dlg.get_by_role("button", name="Edit this page").click()
         expect(p.locator("#docName")).to_have_text("Unseen")
         expect(p.locator("#changesPane .add")).to_have_text("# Unseen")
         p.locator("#moreBtn").click()
         p.get_by_role("menuitem", name="All changed pages").click()
         expect(dlg.locator(".mg-file")).to_have_count(10)
+        expect(at).to_have_text("1 change")  # a page asked for while it is published is not there any more: a 404
         next(iter(self.run_.app.gitsvc.repos.values())).publish("All of it", "", False)
         expect(dlg.locator("h2")).to_have_text("Everything is published")
         self.assertEqual(self.problems, [])
