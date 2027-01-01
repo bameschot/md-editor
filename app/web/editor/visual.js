@@ -1827,7 +1827,9 @@ export function createVisual(h) {
     if (e.key === 'Tab' && !mod && !e.altKey && !leaving && line && kind(line) === 'cell') { run(() => nextCell(e.shiftKey)); return; }
     if (e.key === 'Tab' && !mod && !e.altKey && !leaving && line && (kind(line) === 'code' || itemOf(line))) { run(() => act(() => move(e.shiftKey, true))); return; }
     // To the page's start or end: browsers don't get there from a block selected whole.
-    const far = el && mod && !e.shiftKey && !e.altKey && { [h.mac ? 'ArrowUp' : 'Home']: 1, [h.mac ? 'ArrowDown' : 'End']: -1 }[e.key];
+    // And with footnotes under the page, its end is not in them: Firefox goes to where their links are.
+    const to = mod && !e.altKey && { [h.mac ? 'ArrowUp' : 'Home']: 1, [h.mac ? 'ArrowDown' : 'End']: -1 }[e.key], far = (el || (tail && to < 0)) && !e.shiftKey && to;
+    if (tail && to < 0 && e.shiftKey && !el) { run(() => { const s = D.getSelection(), us = kids().flatMap(unitsIn); if (s.anchorNode) select([s.anchorNode, s.anchorOffset], endOf(us[us.length - 1])); reveal(); }); return; }
     if (far) { run(() => { const us = kids().flatMap(unitsIn), u = far > 0 ? us[0] : us[us.length - 1]; caretAt(u, far > 0 ? 0 : Infinity); reveal(); }); return; }
     if (mod) return;
     // Something to type in above a list, a quote or code that begins the page.

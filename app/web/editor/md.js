@@ -902,15 +902,20 @@ export const MD = (() => {
   // from a line `<!-- comments` to a line `-->`, outside of code blocks. [{a, b}], first and last line.
   function commentBlocks(lines) {
     const out = [];
-    let fence = null;
+    let fence = null, b = -1;                     // b: the next line that closes one
     if (!lines.some(l => l.startsWith('<!-- comments'))) return out;
+    const last = new Map();                       // by kind of fence the last line that closes one
+    const closed = () => {
+      let k = last.get(fence);
+      if (k === undefined) { const re = new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`); for (k = lines.length - 1; k >= 0 && !re.test(lines[k]);) k--; last.set(fence, k); }
+      return k;
+    };
     for (let i = frontMatter(lines) + 1; i < lines.length; i++) {
       const l = lines[i], m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(l), ends = k => { const c = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(lines[k]); return c && c[1][0] === fence[0] && c[1].length >= fence.length; };
       if (/^<!-- comments[ \t]*$/.test(l)) {
-        let b = i + 1, k = i + 1;
-        while (b < lines.length && !/^-->[ \t]*$/.test(lines[b])) b++;
-        if (fence) while (k < lines.length && !ends(k)) k++;       // (one that was only just begun above them doesn't make them code)
-        if (b < lines.length && (!fence || k >= lines.length)) { out.push({ a: i, b }); i = b; fence = null; continue; }
+        if (b <= i) for (b = i + 1; b < lines.length && !/^-->[ \t]*$/.test(lines[b]);) b++;
+        // (a code block only just begun above them, and not closed below, doesn't make them code)
+        if (b < lines.length && !(fence && closed() > i)) { out.push({ a: i, b }); i = b; fence = null; continue; }
       }
       if (fence) { if (ends(i)) fence = null; }
       else if (m && !(m[1][0] === '`' && m[2].includes('`'))) fence = m[1];

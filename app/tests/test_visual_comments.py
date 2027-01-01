@@ -312,12 +312,25 @@ class CommentsTest(VisualPage, unittest.TestCase):
         self.assertEqual(self.md(), PAGE)
         self.cards.locator("textarea").focus()
         self.keys("Control+Enter")
+        self.page.locator("#promptInput").wait_for()
+        # At once again: the first one is only just called off.
+        self.page.evaluate("""() => { document.querySelector('#promptDialog').close(); const b = [...document.querySelectorAll('#commentsPane .cm .btn.primary')].pop(); b.click(); b.click(); }""")
         self.page.locator("#promptInput").fill("Cy, of [docs]")
         self.keys("Enter")
         expect(self.cards.locator("b")).to_have_text("Cy, of [docs]")
         self.caret("two items", 1)
         self.comment("again")
         self.assertEqual(self.md().count("\nCy, of [docs], "), 2)
+        # Another one from now on.
+        expect(self.page.locator("#commentsPane .cm-you")).to_contain_text("You comment as Cy, of [docs]")
+        self.page.get_by_role("button", name="Change your name").click()
+        expect(self.page.locator("#promptInput")).to_have_value("Cy, of [docs]")
+        self.page.locator("#promptInput").fill("Di")
+        self.keys("Enter")
+        expect(self.page.locator("#commentsPane .cm-you")).to_contain_text("You comment as Di")
+        self.caret("The last line", 1)
+        self.comment("mine")
+        self.assertEqual((self.md().count("\nCy, of [docs], "), self.md().count("\nDi, ")), (2, 1))
 
     # ---- a page that changes ------------------------------------------------------------------------
 
@@ -355,6 +368,155 @@ class CommentsTest(VisualPage, unittest.TestCase):
         self.assertEqual(sorted(self.cards.locator("small").all_inner_texts()), ["In another place on the page now", "These words are gone from the page", "These words changed since"])
         # (Friday is still there, under the other heading; nobody typed that here, so the file says what it said)
         self.assertIn('"We ship on Friday", in Release\n', self.md())
+
+    def test_under_headings_with_the_same_title(self):
+        self.write("# Setup\n\n## Windows\n\n### Steps\n\nRun it once.\n\n## Linux\n\n### Steps\n\nRun it once.\n\n### Steps\n\nRun it once.\n")
+        self.page.evaluate("window.runs = () => [...document.querySelectorAll('#visual p')].filter(p => p.textContent.startsWith('Run'))")
+        for k, name in enumerate(("Windows › Steps", "Linux › Steps", "Linux › Steps (2)")):
+            self.page.evaluate("k => { const p = runs()[k]; document.querySelector('#visual').focus(); getSelection().setBaseAndExtent(p.firstChild, 0, p.firstChild, 6); }", k)
+            self.comment(f"c{k}")
+            self.assertEqual(self.heads()[-1], f'"Run it", in {name}')
+        self.page.wait_for_timeout(1500)                          # (saved)
+        where = "() => { const all = [...document.querySelectorAll('#visual p')].filter(p => p.textContent.startsWith('Run')), r = [...CSS.highlights.get('c-now')][0]; return all.findIndex(p => p.contains(r.startContainer)); }"
+        self.page.reload()
+        self.page.wait_for_selector("html[data-ready]", state="attached")
+        self.pane()
+        expect(self.cards.locator("small")).to_have_count(0)
+        for k in range(3):
+            self.cards.nth(k).locator(".cm-on").click()
+            self.assertEqual(self.page.evaluate(where), k)
+        # The others go, and it is the only one with that title.
+        self.view("edit")
+        self.page.locator("#editor").fill(self.md().replace("## Linux\n\n### Steps\n\nRun it once.\n\n### Steps\n\nRun it once.\n", "## Linux\n"))
+        self.page.wait_for_timeout(700)
+        self.pane()
+        self.cards.filter(has_text="c0").locator(".cm-on").click()
+        expect(self.cards.filter(has_text="c0").locator("small")).to_have_count(0)
+        self.cards.filter(has_text="c0").locator("textarea").fill("the only one")
+        self.keys("Control+Enter")
+        self.assertIn('"Run it", in Steps\n', self.md())
+
+    def test_kept_when_the_window_is_left(self):
+        """What is commented gets other words, and the page is loaded again before anything else is done."""
+        self.write(noted(PAGE, thread("a", '"one item", in Release', ("Bo", "x"))))
+        expect(self.page.locator("#commentsBtn")).to_have_attribute("aria-label", "Comments, 1 open")
+        self.page.wait_for_timeout(200)
+        self.caret("one item", 0, "one")
+        self.type("first")
+        self.page.wait_for_timeout(1500)                          # (the text is saved; nothing was done that is a step for Undo)
+        self.assertIn('"one item", in Release', self.md())
+        self.page.reload()
+        self.page.wait_for_selector("html[data-ready]", state="attached")
+        self.pane()
+        self.marked("first item")
+        expect(self.cards.locator("small")).to_have_count(0)
+        self.cards.locator("textarea").fill("still there")
+        self.keys("Control+Enter")
+        expect(self.cards.locator(".cm-on")).to_have_text("first item")
+        self.assertIn('"first item", in Release', self.md())
+
+    def test_over_the_next_heading(self):
+        self.write("# Plan\n\n## One\n\nThe last words here.\n\n## Two\n\nThe first words there.\n")
+        self.page.evaluate("""() => { const [a, b] = document.querySelectorAll('#visual p'); document.querySelector('#visual').focus(); getSelection().setBaseAndExtent(a.firstChild, 4, b.firstChild, 9); }""")
+        self.comment("both")
+        self.assertEqual(self.heads(), ['"last words here. Two The first", in One'])
+        expect(self.cards.locator("small")).to_have_count(0)
+
+    # ---- not sent yet -------------------------------------------------------------------------------
+
+    def test_what_is_not_sent_stays(self):
+        self.write(noted(PAGE, thread("a", '"two items", in Release', ("Bo", "x"))))
+        self.caret("one item", 0, "item")
+        self.keys("Control+Alt+m")
+        self.type("half a")
+        self.cards.filter(has_text="two items").locator("textarea").fill("a reply")
+        box, other = self.cards.filter(has_text="one item").locator("textarea"), self.cards.filter(has_text="two items").locator("textarea")
+        self.page.get_by_role("button", name="Close comments").click()
+        self.marked("two items")                                  # (what isn't sent is not shown in the page)
+        self.page.locator("#toast").get_by_role("button", name="Open").click()
+        expect(box).to_have_value("half a")
+        expect(other).to_have_value("a reply")
+        self.view("split")
+        self.view("visual")
+        self.pane()
+        expect(box).to_have_value("half a")
+        # On another page, and back.
+        self.keys("Control+Alt+n")
+        expect(self.cards).to_have_count(0)
+        self.page.locator("#tabList [role=tab]").first.click()
+        expect(box).to_have_value("half a")
+        expect(other).to_have_value("a reply")
+        # The browser asks before it goes, until it is sent.
+        asks = "() => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; }"
+        self.assertTrue(self.page.evaluate(asks))
+        box.focus()
+        self.keys("Control+Enter")
+        expect(self.cards.locator("li p")).to_have_text(["half a", "x"])
+        other.focus()
+        self.keys("Control+Enter")
+        expect(self.cards.locator("li p")).to_have_text(["half a", "x", "a reply"])
+        self.assertEqual(self.heads(), ['"two items", in Release', '"one item", in Release'])
+        self.assertFalse(self.page.evaluate(asks))
+
+    def test_a_reply_survives_undo_in_the_text(self):
+        self.write(noted(PAGE, thread("a", '"two items", in Release', ("Bo", "x"))))
+        self.pane()
+        self.view("edit")
+        self.select("one")
+        self.type("X")
+        self.cards.locator("textarea").focus()
+        self.type("half")
+        self.page.locator("#editor").focus()
+        self.keys("Control+z")
+        self.assertIn("- one item", self.md())
+        expect(self.cards.locator("textarea")).to_have_value("half")
+        self.keys("Control+Shift+z")
+        self.assertIn("- X item", self.md())
+
+    # ---- the rest of the editor ---------------------------------------------------------------------
+
+    def test_two_threads_with_one_id(self):
+        self.write(noted(PAGE, thread("a", '"one item", in Release', ("Bo", "first")), thread("a", '"two items", in Release', ("Bo", "second"))))
+        self.pane()
+        expect(self.cards.locator("li p")).to_have_text(["first", "second"])
+        self.cards.nth(1).locator("textarea").fill("to the second")
+        self.keys("Control+Enter")
+        expect(self.cards.locator("li p")).to_have_text(["first", "second", "to the second"])
+        self.cards.nth(0).get_by_role("button", name="Resolve").click()
+        expect(self.cards.locator("li p")).to_have_text(["second", "to the second"])
+        self.assertEqual(self.md().count("Resolved by"), 1)
+
+    def test_an_older_version_keeps_the_comments_of_now(self):
+        first = self.md()
+        self.write(PAGE)
+        self.caret("one item", 0, "item")
+        self.comment("keep me")
+        self.caret("two items", 9)
+        self.type(" and more")
+        self.page.locator("#moreBtn").click()
+        self.page.get_by_role("menuitem", name="Version history").click()
+        items = self.page.locator("#histList .hist-item")
+        expect(items.first).to_be_visible()
+        expect(self.page.locator("#histContent")).not_to_contain_text("keep me")
+        self.page.locator("#histRestore").click()
+        expect(self.page.locator("#histDialog")).to_be_hidden()
+        self.assertTrue(self.md().startswith(first.rstrip() + "\n\n<!-- comments\n["), self.md())
+        self.assertIn("keep me", self.md())
+
+    def test_found_and_replaced_only_in_the_text(self):
+        self.write(noted(PAGE, thread("a", '"one item", in Release', ("Friday", "not Friday"))))
+        self.view("edit")
+        self.keys("Control+f")
+        self.page.locator("#findInput").fill("Friday")
+        expect(self.page.locator("#findCount")).to_have_text("1 of 2")
+        self.page.evaluate("document.querySelector('#replInput').value = 'Monday'; document.querySelector('#replAll').click()")
+        self.same(noted(PAGE.replace("Friday", "Monday"), thread("a", '"one item", in Release', ("Friday", "not Friday"))))
+
+    def test_a_copy_of_the_page_has_none(self):
+        self.write(noted(PAGE, thread("a", '"one item", in Release', ("Bo", "x"))))
+        self.page.locator("#moreBtn").click()
+        self.page.get_by_role("menuitem", name="Duplicate").click()
+        self.same(PAGE.replace("# Plan", "# Plan (copy)"))
 
     def test_the_end_of_the_page_is_typed_in(self):
         own = noted("", thread("a", "the page", ("Bo", "x")), thread("b", "the page", ("Bo", "--\\>\n    y")))
@@ -442,6 +604,9 @@ class CommentsTest(VisualPage, unittest.TestCase):
         self.page.locator("#editor").fill(PAGE)
         self.page.locator('.seg button[data-view="visual"]').click()
         self.caret("We ship on Friday, if", 0, "Friday")
+        # (Waited for, as anybody does who taps it: a click on what isn't there yet makes Playwright scroll the page
+        # about to find it, and with the words out of sight their bar goes.)
+        expect(self.page.locator("#visualText")).to_be_visible()
         self.page.locator("#visualText [data-pick=comment]").click()
         expect(self.cards.locator("textarea")).to_be_focused()
         expect(self.page.locator("#visualPane")).to_be_hidden()
@@ -454,9 +619,13 @@ class CommentsTest(VisualPage, unittest.TestCase):
         expect(self.page.locator("#visualPane")).to_be_visible()
         expect(self.page.locator("#commentsPane")).to_be_hidden()
         self.marked("We ship on Friday")
-        self.page.locator("#moreBtn").click()
-        self.page.get_by_role("menuitem", name="Comments", exact=True).click()
+        more = self.page.get_by_role("button", name="More actions 1 open comment", exact=True)
+        expect(more.locator("b")).to_be_visible()
+        more.click()
+        self.page.get_by_role("menuitem", name="Comments (1 open)", exact=True).click()
         expect(self.cards).to_have_count(1)
+        self.cards.get_by_role("button", name="Resolve").click()
+        expect(self.page.locator("#moreBtn b")).to_be_hidden()
 
     def test_one_page_after_the_other(self):
         self.write(noted(PAGE, thread("a", '"one item", in Release', ("Bo", "first page"))))

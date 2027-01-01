@@ -21,7 +21,7 @@ import time
 from collections import OrderedDict
 from urllib.parse import quote
 
-from . import mdindex
+from . import comments, mdindex
 from .files import IMAGE_TYPES, FileError, blob_id, check_path, ext_of, image_type
 from .gitrun import NO_SUBMODULES
 
@@ -45,6 +45,9 @@ def doc_url(path: str) -> str:
 
 def folder_url(folder: str) -> str:
     return "/docs/" + (quote(folder) + "/" if folder else "")
+
+
+RE_RAW = re.compile(r":\d+ \d+ ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) [A-Z]")  # a file's blobs before and after, in git log --raw
 
 
 class View:
@@ -155,6 +158,20 @@ class SiteService:
             blobs.append(out[nl + 1:nl + 1 + size])
             i = nl + 1 + size + 1
         return blobs
+
+    def only_comments(self, g, loc: dict, pairs: list) -> set:
+        """Of these (blob before, blob after) of pages, those where only the comments on the page are others."""
+        out, pairs = set(), [x for x in dict.fromkeys(pairs) if x[0].strip("0") and x[1].strip("0")]
+        for i in range(0, len(pairs), 500):
+            part = pairs[i:i + 500]
+            blobs = self._cat_blobs(g, [b for x in part for b in x], loc.get("git_dir"), loc.get("cwd"))
+            for k, x in enumerate(part):
+                two = blobs[2 * k:2 * k + 2]
+                if any(b"<!-- comments" in b for b in two):
+                    was, now = (comments.without(b.decode("utf-8", "replace")).rstrip() for b in two)
+                    if was == now:
+                        out.add(x)
+        return out
 
     def public(self, path: str) -> bool:
         parts = path.split("/")
@@ -436,7 +453,8 @@ class SiteService:
         return base.lower() in ("readme.md", "index.md") and (folder in d.links or (folder + "/") in d.links)
 
     def updated(self, v: View, path: str) -> dict | None:
-        """Who changed the page last on main (or the user's own branch for a draft)."""
+        """Who changed the page last on main (or the user's own branch for a draft); comments on it are
+        no change of it."""
         if v.base is None:
             return None
         key = (v.base, path)  # a commit's history never changes
@@ -448,11 +466,19 @@ class SiteService:
         kind, src = v.source
         g = self.local_git if self.cfg.mode == "local" else self.git
         loc = {"git_dir": src} if kind == "mirror" else ({"cwd": src.root})
-        p = g.run(["log", "-1", "--format=%an%x00%at%x00%H", v.base, "--", path], check=False, **loc)
-        parts = p.stdout.decode("utf-8", "replace").strip().split("\0")
-        if p.returncode != 0 or len(parts) != 3:
-            return None
-        info = {"name": parts[0], "at": int(parts[1]), "commit": parts[2]}
+        info = None
+        for n in ("-1", "-20"):  # (to look for more than one is a longer walk, and hardly ever needed)
+            p = g.run(["log", n, "--format=%x1e%an%x00%at%x00%H%x00", "--raw", "--no-abbrev", "--no-renames", "-z", v.base, "--", path], check=False, **loc)
+            found = [r.split("\0") for r in p.stdout.decode("utf-8", "replace").split("\x1e")[1:]]
+            if p.returncode != 0 or not found or len(found[0]) < 3:
+                return None
+            blobs = [RE_RAW.search(" ".join(r[3:])) for r in found]
+            said = self.only_comments(g, loc, [m.groups() for m in blobs if m])
+            hit = next((r for r, m in zip(found, blobs, strict=True) if not (m and m.groups() in said)), None)
+            info = dict(zip(("name", "at", "commit"), hit or found[0], strict=False))
+            info["at"] = int(info["at"])
+            if hit:
+                break
         with self._lock:
             self._updated[key] = info
             while len(self._updated) > UPDATED_CACHE:

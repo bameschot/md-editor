@@ -50,10 +50,20 @@ function threadsIn(lines, a, b) {
   }
   return out;
 }
+// Those of each of these blocks. Two threads with one id, as a copy and a merge can leave them, get their own.
+function threadsOf(lines, blocks) {
+  const had = new Set(), all = blocks.map(c => threadsIn(lines, c.a + 1, c.b));
+  for (const t of all.flat()) {
+    const id = t.id.slice(0, 14);
+    for (let n = 2; had.has(t.id); n++) t.id = `${id}-${n}`;
+    had.add(t.id);
+  }
+  return all;
+}
 export function readComments(text) {
   if (!text.includes('<!-- comments')) return [];
   const lines = split(text);
-  return MD.commentBlocks(lines).flatMap(c => threadsIn(lines, c.a + 1, c.b));
+  return threadsOf(lines, MD.commentBlocks(lines)).flat();
 }
 
 export function headOf(t) {
@@ -71,10 +81,10 @@ function linesOf(t) {
 /* The page's text with `change(thread)` for each thread: another one in its place, the same one (left as it is written) or
    null (taken out). The comment goes when no thread is left in it. */
 export function mapComments(text, change) {
-  const lines = split(text), blocks = MD.commentBlocks(lines);
+  const lines = split(text), blocks = MD.commentBlocks(lines), threads = threadsOf(lines, blocks);
   let changed = false;
-  for (const c of blocks.reverse()) {
-    const all = threadsIn(lines, c.a + 1, c.b);
+  for (const [k, c] of [...blocks.entries()].reverse()) {
+    const all = threads[k];
     let z = c.b;
     for (const t of all.slice().reverse()) {
       const now = change(t);
@@ -116,6 +126,13 @@ export function withoutComments(text) {
   if (!blocks.length) return text;
   for (const c of blocks.reverse()) lines.splice(c.a, c.b - c.a + 1);
   return lines.join(eolOf(text)).replace(/\s+$/, '') + eolOf(text);
+}
+/* `text` with the comments that `from` has, and none of its own: an older version of the page, with what was said since. */
+export function withCommentsOf(text, from) {
+  const lines = split(from), blocks = from.includes('<!-- comments') ? MD.commentBlocks(lines) : [], eol = eolOf(text), body = withoutComments(text);
+  if (!blocks.length) return body;
+  const kept = body.replace(/\s+$/, '');
+  return [...(kept ? [kept, ''] : []), ...blocks.flatMap((c, k) => [...(k ? [''] : []), ...lines.slice(c.a, c.b + 1)]), ''].join(eol);
 }
 
 /* As a part of a page that is printed or exported. */

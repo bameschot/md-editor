@@ -491,7 +491,7 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 .cm-said p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .cm-said .cm-end{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
 .cm-end .ic{width:14px;height:14px}
-.cm-field{display:block;width:100%;margin-top:10px;padding:6px 9px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font:inherit;resize:none;overflow-y:auto}
+.cm-field{display:block;width:100%;margin-top:10px;padding:6px 9px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font:inherit;resize:none;overflow-y:auto;field-sizing:content;max-height:260px}
 .cm-field:focus{border-color:var(--accent);outline:none}
 .cm-acts{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
 .cm-acts[hidden]{display:none}
@@ -499,6 +499,11 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 .cm-done{align-self:flex-start;padding:6px 8px;border-radius:7px;color:var(--accent-text);font-size:12.5px;font-weight:550}
 .cm-done:hover{background:var(--hover)}
 .cm-done[hidden]{display:none}
+.cm-you{display:flex;gap:8px;margin:0;padding:2px 8px;color:var(--muted);font-size:12px}
+.cm-you[hidden]{display:none}
+.cm-you button{flex:none;color:var(--accent-text);font-weight:550}
+.cm-you button:hover{text-decoration:underline}
+.cm-you span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (pointer:coarse){.cm-own{opacity:1}.cm .icon-btn{width:34px;height:34px}.cm-field{font-size:16px}}
 /* withEditor(): the editor pane shown invisibly for one programmatic edit in Preview view, so execCommand can
    focus it and the change lands in the textarea's native undo history. */
@@ -1055,7 +1060,8 @@ dialog::backdrop{background:rgba(10,10,20,.32)}
   .app[data-view="visual"] .md,.app[data-view="preview"] .md{max-width:calc(1400px + 96px);padding-left:48px;padding-right:48px}
 }
 @media (max-width:1280px){.seg :is(#changesBtn,#commentsBtn) span{display:none}.seg :is(#changesBtn,#commentsBtn) .ic{display:inline-block}}
-@media (max-width:800px){.seg :is(#changesBtn,#commentsBtn){display:none}}      /* (they are in the ⋯ menu too) */
+#moreBtn b{display:none}
+@media (max-width:800px){.seg :is(#changesBtn,#commentsBtn){display:none}#moreBtn{position:relative}#moreBtn b:not([hidden]){display:block;position:absolute;top:1px;right:0;min-width:15px;padding:0 3px;border-radius:8px;background:var(--accent);color:#fff;font-size:10px;font-weight:650;line-height:15px;text-align:center}}      /* (they are in the ⋯ menu too) */
 @media (max-width: 1100px){
   .seg button{padding:0 8px}
 }

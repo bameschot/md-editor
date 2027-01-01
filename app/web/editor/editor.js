@@ -7,8 +7,8 @@ import { accountMenu } from './account.js';
 import { allChanges, discardPage, isChanged, publish, startGit } from './git.js';
 import { createChanges } from './changes.js';
 import { createComments } from './commentpane.js';
-import { locate as locatePlace, nameOf, placeOf, readPage, sourceOf, trimmed } from './anchors.js';
-import { commentsHtml, readComments, withoutComments } from './comments.js';
+import { locate as locatePlace, nameOf, placeOf, readPage, rowOf, sourceOf, startsOf, trimmed } from './anchors.js';
+import { commentsHtml, readComments, withCommentsOf, withoutComments } from './comments.js';
 import { bridge } from './bridge.js';
 import { diff3, diffLines } from './diff.js';
 import { api, sessions } from './api.js';
@@ -2546,7 +2546,7 @@ $('#confirmDialog').addEventListener('click', e => { if (e.target === e.currentT
 function duplicateDoc(id) {
   const src = docs.find(d => d.id === id);
   if (!src) return;
-  const lines = src.content.split('\n');
+  const lines = withoutComments(src.content).split('\n');    // (they are about the other page)
   const k = lines.findIndex(l => l.trim());
   if (k >= 0 && /^\s*#{1,6}\s+\S/.test(lines[k])) lines[k] = lines[k].replace(/\s*#*\s*$/, '') + ' (copy)';
   const d = makeDoc(lines.join('\n'), folderOf(src));
@@ -3909,7 +3909,8 @@ function renderDiff(oldText, newText) {
 const histDlg = $('#histDialog');
 let histItems = [], histSel = 0, histMode = 'diff', histDocId = null;
 // Versions come from git (Q13): every commit that changed the page, following renames. A version's
-// text is fetched when it is shown.
+// text is fetched when it is shown. The page's comments are no part of its versions: an older one is shown without
+// them, and when it is restored those of now stay.
 async function openHistory() {
   if (!active) return;
   flushSave(); histFlush();
@@ -3918,7 +3919,7 @@ async function openHistory() {
   if (standalone) {
     // No git: the snapshots this browser kept as you wrote (md-editor's history).
     await snapshot(active.id, active.content, 'auto');     // make sure "now" is in the list
-    histItems = (await histList(active.id)).filter(r => r.content !== active.content);   // identical versions add nothing
+    histItems = (await histList(active.id)).map(r => ({ ...r, content: withoutComments(r.content) })).filter((r, k, all) => r.content !== histNow(r.content) && !(k && all[k - 1].content === r.content));   // identical versions add nothing
   } else if (active._path) {
     try {
       const { versions } = await api('GET', '/api/site/history?path=' + encodeURIComponent(active._path));
@@ -3931,6 +3932,11 @@ async function openHistory() {
   if (!histDlg.open) histDlg.showModal();
   const first = $('#histList .hist-item'); if (first) first.focus();
 }
+// The page as it is now, to compare a version with. (Comments leave one line end before them, whatever there was.)
+function histNow(was) {
+  const t = active ? withoutComments(active.content) : '';
+  return active && t !== active.content && t.trimEnd() === was.trimEnd() ? was : t;
+}
 const KIND_LABEL = { open: 'Opened', big: 'Before a large change', restore: 'Before restore', disk: 'Changed on disk' };
 const wordsOf = t => (t.match(/[\p{L}\p{N}][\p{L}\p{N}'’_-]*/gu) || []).length;
 function renderHistList() {
@@ -3939,12 +3945,11 @@ function renderHistList() {
       : active && active._path ? 'No versions yet. Edits become a version (a commit) automatically after a while, and when you publish.' : 'Not saved yet.'}</li>`;
     return;
   }
-  const cur = active ? active.content : '';
   $('#histList').innerHTML = histItems.map((r, i) => {
     const d = new Date(r.ts);
     const when = relTime(r.ts) + (Date.now() - r.ts >= 3600e3 && d.toDateString() !== new Date().toDateString() ? ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
     if (!r.commit) {   // a snapshot kept in this browser (standalone)
-      const delta = r.content.length - cur.length;
+      const cur = histNow(r.content), delta = r.content.length - cur.length;
       const meta = r.content === cur ? 'Same as current' : `${wordsOf(r.content).toLocaleString()} words · ${delta === 0 ? 'same length' : (delta > 0 ? '+' : '−') + Math.abs(delta).toLocaleString() + ' chars vs now'}`;
       return `<li><button type="button" class="hist-item" role="option" data-i="${i}" aria-selected="${i === histSel}" title="${esc(d.toLocaleString())}">` +
         `<span class="hist-when">${esc(when)}${KIND_LABEL[r.kind] ? `<span class="hist-tag">${esc(KIND_LABEL[r.kind])}</span>` : ''}</span>` +
@@ -3965,13 +3970,14 @@ function renderHistView() {
     if (!r.loading) {
       r.loading = fetch(`/api/site/version?path=${encodeURIComponent(r.path)}&commit=${r.commit}`, { headers: { 'X-Docs-Editor': '1' }, credentials: 'same-origin' })
         .then(res => (res.ok ? res.text() : Promise.reject(new Error(`The server refused (${res.status})`))))
-        .then(t => { r.content = t; }, e => { r.content = ''; toast('Could not read that version: ' + e.message); })
+        .then(t => { r.content = withoutComments(t); }, e => { r.content = ''; toast('Could not read that version: ' + e.message); })
         .then(() => { if (histItems[histSel] === r) renderHistView(); });
     }
     return;
   }
-  $('#histRestore').disabled = r.content === active.content;
-  if (histMode === 'diff') box.innerHTML = renderDiff(r.content, active.content);
+  const cur = histNow(r.content);
+  $('#histRestore').disabled = r.content === cur;
+  if (histMode === 'diff') box.innerHTML = renderDiff(r.content, cur);
   else if (histMode === 'preview') { box.innerHTML = `<article class="md">${r.content.trim() ? MD.parse(r.content, { relImg: !!FS }).html : '<p class="empty-doc">This version is empty.</p>'}</article>`; resolveImages(box, docs.find(d => d.id === histDocId)); renderDiagrams(box, null); }
   else box.innerHTML = `<pre class="hist-src">${esc(r.content)}</pre>`;
   box.scrollTop = 0;
@@ -4009,7 +4015,7 @@ $('#histRestore').addEventListener('click', async () => {
   await snapshot(active.id, active.content, 'restore');   // the current text stays recoverable
   histDlg.close();
   if (effView() === 'preview') setView(narrowMQ.matches ? 'edit' : 'split');
-  edit(0, editor.value.length, r.content, 0, 0);           // one undo step in the editor too
+  edit(0, editor.value.length, hasComments(active) ? withCommentsOf(r.content, active.content) : r.content, 0, 0);           // one undo step in the editor too
   edScroll.scrollTop = 0;
   toast('Version restored. Undo or open history to go back.');
 });
@@ -5777,6 +5783,7 @@ const COMMANDS = () => [
   active && { label: 'Print / save as PDF', icon: 'print', run: () => printDoc() },
   active && hasComments(active) && { label: 'Export as HTML, with the comments', icon: 'comment', run: () => exportHtml(active, true) },
   active && hasComments(active) && { label: 'Print with the comments', icon: 'comment', run: () => printDoc(true) },
+  standalone && { label: settings.commentName ? `Change your name for comments (${settings.commentName})` : 'Your name for comments', icon: 'comment', run: () => comments.rename() },
   active && { label: 'Copy as rich text', icon: 'copy', hint: combo('mod', 'shift', 'C'), run: copyRich },
   active && { label: 'Present as slides', icon: 'present', run: () => setTimeout(present) },
   active && { label: 'Present from this slide', icon: 'present-here', hint: combo('shift', 'F5'), run: (l => () => setTimeout(() => presentHere(l)))(presentLine()) },
@@ -6390,6 +6397,12 @@ function buildFindRe(q) {
   for (const [p, f] of tries) { try { return { re: new RegExp(p, f), err: '' }; } catch {} }
   return { re: null, err: 'Invalid pattern' };
 }
+// The page's comments are not its text, in this view neither: replacing a word must not change who said what.
+// A function of a match, from s to e: where to go on behind the comments it is in, or 0.
+function findSkip(text) {
+  const lines = text.includes('<!-- comments') ? srcLines(text) : null, all = lines ? MD.commentBlocks(lines).map(c => [startsOf(text)[c.a], startsOf(text)[c.b] + lines[c.b].length]) : [];
+  return (s, e) => { const c = all.find(([a, b]) => s < b && e > a); return c ? c[1] : 0; };
+}
 // Recompute matches when the text or the query changed; keep the current match pinned to `pos`.
 function findSync(text) {
   if (!find.open || effView() === 'visual') return;      // (there it is the page that is searched: visFind())
@@ -6400,10 +6413,12 @@ function findSync(text) {
   const ms = [];
   find.capped = false;
   if (find.re) {
-    const re = find.re; re.lastIndex = 0;
+    const re = find.re, skip = findSkip(text); re.lastIndex = 0;
     let m;
     while ((m = re.exec(text))) {
       if (!m[0]) { re.lastIndex++; continue; }        // zero-length matches are not results
+      const over = skip(m.index, m.index + m[0].length);
+      if (over) { re.lastIndex = Math.max(over, m.index + 1); continue; }
       if (ms.length >= FIND_MAX) { find.capped = true; break; }
       ms.push({ s: m.index, e: m.index + m[0].length, m: settings.findRegex ? m : null });
     }
@@ -6549,9 +6564,9 @@ function replaceAll() {
   const back = document.activeElement, text = editor.value;
   // Re-run without the result cap so "All" really means all.
   const all = [];
-  const re = find.re; re.lastIndex = 0;
+  const re = find.re, skip = findSkip(text); re.lastIndex = 0;
   let m;
-  while ((m = re.exec(text))) { if (!m[0]) { re.lastIndex++; continue; } all.push({ s: m.index, e: m.index + m[0].length, m: settings.findRegex ? m : null }); }
+  while ((m = re.exec(text))) { const over = m[0] ? skip(m.index, m.index + m[0].length) : 0; if (!m[0] || over) { re.lastIndex = Math.max(over, m.index + 1); continue; } all.push({ s: m.index, e: m.index + m[0].length, m: settings.findRegex ? m : null }); }
   let out = '', k = all[0].s;
   for (const x of all) { out += text.slice(k, x.s) + replacementFor(x, text); k = x.e; }
   find.pos = all[0].s;
@@ -7468,12 +7483,12 @@ function setChanges(on) {
 $('#changesBtn').addEventListener('click', () => setChanges(!changesOn));
 /* ---------- Comments (commentpane.js, and comments.js: how they are kept in the page) ---------- */
 const C_MARKS = ['c-open', 'c-now'];
-let cmLive = null, cmSaid = 0;                   // the page as it is shown in this view, read: {root, doc, text, p}
+let cmLive = null, cmSaid = 0, cmOpen = 0;                   // the page as it is shown in this view, read: {root, doc, text, p}
 // The page the reader sees: read once for each text. Null where it is only Markdown.
 function cmPage() {
   const v = effView(), root = v === 'visual' ? visualEl : v === 'preview' || (v === 'split' && !sideOn()) ? preview : null;
   if (!root || !active) return null;
-  if (!cmLive || cmLive.root !== root || cmLive.doc !== active.id || cmLive.text !== active.content || !cmLive.first?.isConnected) cmLive = { root, doc: active.id, text: active.content, p: readPage(root), first: root.firstElementChild };
+  if (!cmLive || cmLive.root !== root || cmLive.doc !== active.id || cmLive.text !== active.content || !cmLive.p.shown()) cmLive = { root, doc: active.id, text: active.content, p: readPage(root) };
   return cmLive.p;
 }
 // A place of one reading of the page in another one of it, which hardly ever differs.
@@ -7495,7 +7510,7 @@ function cmPaint(list, p) {
 function cmLines({ a, b }) {
   const text = active.content, out = [];
   if (!hlEls.length) return out;
-  let L = text.slice(0, a).split('\n').length - 1, p = lineStart(text, L);
+  let L = rowOf(text, a), p = startsOf(text)[L];
   for (; p < b; L++) {
     const z = text.indexOf('\n', p), end = z < 0 ? text.length : z, k = toView(L), row = viewStarts().starts[k] === L ? hlEls[k] : null;
     if (row && !isFoldTok(srcLines(editor.value)[k] || '')) { const s = hlPoint(row, Math.max(a, p) - p), e = hlPoint(row, Math.min(b, end) - p); if (s && e) out.push(new StaticRange({ startContainer: s[0], startOffset: s[1], endContainer: e[0], endOffset: e[1] })); }
@@ -7510,21 +7525,29 @@ function hlPoint(row, k) {
   while (w.nextNode()) { const n = w.currentNode; last = n; if (k <= n.data.length) return [n, k]; k -= n.data.length; }
   return last && [last, last.data.length];
 }
+// Who writes here, where nobody logs in.
+async function askName() {
+  const v = await promptDialog('Your name, as it stands with your comments', 'Name', settings.commentName ? 'Change' : 'Continue', [], settings.commentName || '');
+  if (!v || !v.trim()) return null;
+  settings.commentName = v.trim().slice(0, 80); saveSettings();
+  return settings.commentName;
+}
+const K_WORDS = 'md-editor:comment-words';     // of the page typed in last: {page, x}
+const pageOf = id => { const d = docs.find(x => x.id === id); return (d && d._path) || id; };
 const comments = createComments($('#commentsPane'), {
   path: () => (active && !active.deleted ? active.id : null),
+  there: id => docs.some(d => d.id === id && !d.deleted),
   text: () => active.content,
-  parsed() { const root = document.implementation.createHTMLDocument('').createElement('article'); root.innerHTML = MD.parse(active.content, mdOpts(active)).html; return root; },
-  write: cmWrite,
-  async me() {
-    const u = session.user;
-    if (!standalone) return u.name || u.login;
-    if (!settings.commentName) {
-      const v = await promptDialog('Your name, as it stands with your comments', 'Name', 'Continue');
-      if (!v || !v.trim()) return null;
-      settings.commentName = v.trim().slice(0, 80); saveSettings();
-    }
-    return settings.commentName;
+  note(id, x) {
+    const some = Object.keys(x).length > 0;
+    if (some || readJSON(K_WORDS, {}).page === pageOf(id)) writeJSON(K_WORDS, some ? { page: pageOf(id), x } : {});
   },
+  noted(id) { const had = readJSON(K_WORDS, {}); return (had.page === pageOf(id) && had.x) || {}; },
+  parsed() { const root = document.implementation.createHTMLDocument('').createElement('article'); root.innerHTML = MD.parse(active.content, mdOpts(active)).html; return root; },
+  ready: () => { if (active && effView() === 'visual') { visPart.flush(); vis.flush(); } },
+  write: cmWrite,
+  async me() { return standalone ? settings.commentName || askName() : session.user.name || session.user.login; },
+  rename: standalone ? askName : null,
   known: () => (standalone ? settings.commentName : session.user && (session.user.name || session.user.login)) || null,
   paint: cmPaint,
   show: cmShow,
@@ -7532,10 +7555,13 @@ const comments = createComments($('#commentsPane'), {
   start: commentHere,
   menu: openMenu, toast,
   counted(n) {
-    const b = $('#commentsBtn'), c = $('b', b);
-    c.textContent = n || ''; c.hidden = !n;
-    b.setAttribute('aria-label', n ? `Comments, ${n} open` : 'Comments');
+    // (in a narrow window the button is in the ⋯ menu, and that says so)
+    cmOpen = n;
+    for (const c of [$('#commentsBtn b'), $('#moreBtn b')]) { c.textContent = n || ''; c.hidden = !n; }
+    if (n) $('#moreBtn b').insertAdjacentHTML('beforeend', `<span class="only-said"> open ${n === 1 ? 'comment' : 'comments'}</span>`);
+    $('#commentsBtn').setAttribute('aria-label', n ? `Comments, ${n} open` : 'Comments');
   },
+  open: () => setComments(true),
   close: () => { setComments(false); if (!narrowMQ.matches) focusDoc(); },
 });
 function setComments(on) {
@@ -7578,14 +7604,14 @@ function cmShow(at, p) {
   if (v === 'visual' || v === 'preview') {
     const live = cmPage(), q = cmIn(live, p, at), pane = v === 'visual' ? visualPane : previewPane, first = q.thing ? q.thing.el : q.e ? live.range(q.s, q.e) : null;
     const el = first && (first.startContainer ? first.startContainer.parentElement : first);
-    if (!el) { if (v === 'visual') visShowLine(active.content.slice(0, src.a).split('\n').length - 1); return; }
+    if (!el) { if (v === 'visual') visShowLine(rowOf(active.content, src.a)); return; }
     if (v === 'visual') vis.show(el);
     for (let d = el; d && d !== pane; d = d.parentElement) if (d.tagName === 'DETAILS') d.open = true;
     const r = first.getBoundingClientRect(), b = pane.getBoundingClientRect();
     if (r.top < b.top + 8 || r.bottom > b.bottom - 24) pane.scrollTop += r.top - b.top - b.height / 3;
     return;
   }
-  toView(active.content.slice(0, src.a).split('\n').length - 1, true);
+  toView(rowOf(active.content, src.a), true);
   const a = edPos(src.a), held = document.activeElement;
   editor.setSelectionRange(a, a);
   updateCurLine(); revealCaret();
@@ -7632,6 +7658,17 @@ function cmCaret() {
     if (hit) comments.caret(hit.s);
   }, 120);
 }
+// Safari and Chromium have one history for all fields of a page: Undo in the text first takes back, one by one, what was
+// typed in the comments since. So it goes on until the text is another one, and what is written there stays.
+editor.addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (!(isMac ? e.metaKey : e.ctrlKey) || e.altKey || e.isComposing || (k !== 'z' && !(k === 'y' && !isMac && !e.shiftKey))) return;
+  e.preventDefault();
+  const was = editor.value, boxes = $$('#commentsPane textarea, #find input').map(b => [b, b.value]);
+  for (let n = 0; n < 5000 && editor.value === was && document.execCommand(k === 'y' || e.shiftKey ? 'redo' : 'undo');) n++;
+  for (const [b, v] of boxes) if (b.value !== v) b.value = v;
+  if (document.activeElement !== editor) editor.focus({ preventScroll: true });
+});
 editor.addEventListener('keyup', cmCaret); editor.addEventListener('mouseup', cmCaret);
 function applyTheme() {
   const t = settings.theme;
@@ -9086,7 +9123,7 @@ $('#moreBtn').addEventListener('click', e => {
     { label: 'Focus mode', icon: 'focus', hint: combo('mod', 'shift', 'F'), action: () => setFocus(true) },
     { label: 'Version history', icon: 'history', action: openHistory },
     hasGit && { label: changesOn ? 'Hide changes' : 'Changes in this page', icon: 'diff', action: () => setChanges(!changesOn) },
-    { label: commentsOn ? 'Hide comments' : 'Comments', icon: 'comment', action: () => setComments(!commentsOn) },
+    { label: commentsOn ? 'Hide comments' : cmOpen ? `Comments (${cmOpen} open)` : 'Comments', icon: 'comment', action: () => setComments(!commentsOn) },
     hasGit && !ownBranch && { label: 'All changed pages', icon: 'diff', action: () => allChanges(active._path) },
     { label: 'Link graph', icon: 'graph', hint: combo('mod', 'alt', 'G'), action: openGraph },
     hasRemote(active) && { label: remoteOk(active) ? 'Block remote images' : 'Load remote images', icon: 'image', action: () => setRemote(active, !remoteOk(active)) },
@@ -9164,7 +9201,7 @@ document.addEventListener('keydown', e => {
     e.preventDefault(); closeMenu(); stepTab(e.key === 'ArrowLeft' ? -1 : 1); return;
   }
   const mod = (e.metaKey || e.ctrlKey) && !altGr(e, isMac);
-  if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); if (active) { saveDocsNow(); toast('Saved'); } return; }
+  if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); if (active) { leave(); saveDocsNow(); toast('Saved'); } return; }
   // Quick switcher replaces the browser's Print (still in the ⋯ menu); with Shift it opens on commands.
   if (mod && !e.altKey && e.code === 'KeyP') { e.preventDefault(); if (qsDlg.open) qsDlg.close(); else openSwitcher(e.shiftKey ? '>' : ''); return; }
   if (mod && e.altKey && !e.shiftKey && keyOf(e) === 'n') { e.preventDefault(); newDoc(); return; }
@@ -9224,10 +9261,11 @@ window.addEventListener('drop', e => {
 });
 
 // Keep data safe when leaving, and pick up edits made in another tab.
-window.addEventListener('beforeunload', flushSave);   // the earlier it is on its way, the better
-window.addEventListener('pagehide', () => { flushSave(); histFlush(); });
+const leave = () => { flushSave(); comments.keep(); flushSave(); };      // (comments say which words they are about by now)
+window.addEventListener('beforeunload', e => { leave(); if (comments.unsent()) e.preventDefault(); });   // the earlier it is on its way, the better
+window.addEventListener('pagehide', () => { leave(); histFlush(); });
 window.addEventListener('docs-editor:over', () => { flushSave(); histFlush(); });   // logged out: kept in this browser at once
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { flushSave(); histFlush(); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { leave(); histFlush(); } });
 window.addEventListener('beforeprint', () => { if (active) renderPreview(); });
 window.addEventListener('storage', e => {
   if (FS) return;                     // a folder workspace follows the disk instead
@@ -9972,7 +10010,7 @@ $('#wsBtn').addEventListener('click', e => {
     cur !== HOME_WS.id && { label: `Remove “${FS.name}” from this list`, icon: 'x', action: () => forgetFolder(FS.id) },
   ]);
 });
-if (!standalone) sessions.save = async () => { flushSave(); histFlush(); await fsQueue; await settle(); };
+if (!standalone) sessions.save = async () => { leave(); histFlush(); await fsQueue; await settle(); };
 bridge.theme = { get: () => settings.theme, set: setTheme };
 if (!standalone) {
   for (const b of $$('.acc-btn.in-editor')) {
@@ -10061,7 +10099,7 @@ if (standalone) $('#doneBtn').hidden = true;   // no read-mode site to go back t
 // The read-mode site (site/site.js) opens documents here and comes back with "Back to reading".
 // Everything typed is saved after this, a page begun a moment ago too: it goes along with a publish.
 const saveAll = async () => {
-  flushSave(); histFlush();
+  leave(); histFlush();
   if (FS && active && !active._path && !active.deleted && active.content.trim()) { fsNow = true; fsSchedule(); }
   await fsQueue;
 };
@@ -10083,7 +10121,7 @@ $('#doneBtn').addEventListener('click', async () => {
 startPresence({ onChange: () => { renderList(); renderHeader(); } });
 startOffline({ toast, rescan: () => { forgetListing(); if (FS && FS.ready && !fsScanning) fsRun(() => fsScanTimed(false)); } });
 startGit({
-  flush: async () => { comments.keep(); await saveAll(); },
+  flush: saveAll,
   openComments: paths => docs.reduce((n, d) => n + (!d.deleted && paths.includes(d._path) ? readComments(d.content).filter(t => !t.done).length : 0), 0),
   activePath: bridge.activePath,
   rescan: () => { forgetListing(); if (FS && FS.ready && !fsScanning) fsRun(() => fsScanTimed(false)); },

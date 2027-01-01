@@ -16,9 +16,13 @@ With nothing selected, the comment is on the line you are in. To comment on a di
 
 What you wrote can be changed or deleted with the ⋯ beside your name.
 
+What you haven't sent yet waits for you: close the pane, or open another page, and it is still there when you come back. It is kept until the browser tab is closed, and the browser asks before it does that.
+
+In the version without a server, nobody logs in, so the first comment asks for your name. **Change** at the bottom of the pane gives you another one; comments you already wrote keep the old name.
+
 ## Reading and replying
 
-**Comments** at the top right, next to **Preview**, shows them beside the text, in the order of the page. The number there says how many are open. In a small window **Comments** is in the ⋯ menu, and takes the place of the text until you click what a comment is about, or close it.
+**Comments** at the top right, next to **Preview**, shows them beside the text, in the order of the page. The number there says how many are open. In a small window **Comments** is in the ⋯ menu, with the number of open ones on its button, and takes the place of the text until you click what a comment is about, or close it.
 
 - The words with a comment are marked in the text. Put the caret in them, and their comment comes forward; click the quoted words in a comment to go to them in the text.
 - The arrows at the top go from comment to comment.
@@ -31,6 +35,8 @@ A comment stays with its words when you change the text around them, or the word
 ## Publishing and comments
 
 Comments are part of your draft: others see them, as they see your other changes, once you [publish](../git/publishing.md).
+
+They are no change to the page itself. A publish with only comments is not in [What's new](reading-the-site.md) for readers, and for editors it says **Comments** there. The date of the last change under a page doesn't move, and when you restore an older version of a page, the comments of now stay. A duplicate of a page starts without any, and find and replace leaves them alone.
 
 - **Open comments** stay in the page when it is published, for everyone who writes. The window says how many there are.
 - **Resolved comments** are taken out of the page. Git still has them, in the commits before.
@@ -50,7 +56,7 @@ Bo, 2027-01-04 11:30 UTC: Moved to Monday.
 -->
 ```
 
-The text itself has no marks in it. You can read and change this in any editor: a line `[id] on …` begins a comment, and a second line of what somebody says begins with four spaces.
+The text itself has no marks in it. You can read and change this in any editor: a line `[id] on …` begins a comment, `in` is the heading the words are under, and a second line of what somebody says begins with four spaces. When more headings have the same title, the one above goes before it: `in Linux › Steps`.
 
 > [!WARNING]
 > Comments are as private as the repository. The site leaves them out for readers, but anyone who can read the files themselves, in a public repository everybody, can read the comments too, and git's history keeps the resolved ones.

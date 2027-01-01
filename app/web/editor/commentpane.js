@@ -4,20 +4,24 @@
 
    `h` is the editor's side:
      path()             something that is another one for another page; null when there is none
+     there(path)        whether that page is still there
      text()             the page's text now
+     note(path, x), noted(path)   what this browser keeps of a page's comments, {} for nothing
      parsed()           an element with the page as it is shown, drawn for this only
+     ready()            what is typed on the page is in text()
      write(next)        the text with other comments, as one step for Undo; the keyboard stays where it is
      start()            a comment on what is selected
      me()               a promise of who writes here, or of null when they don't say
+     rename()           asks for another name, a promise of the same; null where the name is the account's
      known()            who that is, if it is known without asking
      paint(list)        show in the page what is commented: [{id, at, now: this one}], at: {s, e} or {thing}
      show(at, page)     that place in sight
      back()             the keyboard to the text
      menu(anchor, items), toast(text, action)
      counted(n)         so many comments are open
-     close() */
+     open(), close() */
 
-import { createAnchors, nameOf, readPage, trimmed } from './anchors.js';
+import { createAnchors, nameOf, noteOf, readPage, trimmed } from './anchors.js';
 import { addComment, mapComments, newId, readComments, stamp } from './comments.js';
 import { el, icon, plural } from './compare.js';
 import { hue, initials } from './people.js';
@@ -37,15 +41,19 @@ const face = who => { const a = el('span', { class: 'cm-face', 'aria-hidden': 't
 export function createComments(pane, h) {
   let on = false, text = null, path = null, threads = [], page = null, at = new Map(), now = null, all = false;
   let draft = null;                               // what is being written about: a thread without an id
-  let timer = 0, since = 0, took = 0, typed = false, name = null, writing = false, painted = '';
-  const anchors = createAnchors(), cards = new Map();   // id -> {el, ...}: kept while their thread is there, and with them what is typed in them
+  let timer = 0, since = 0, took = 0, typed = false, leaving = false, name = null, turn = Promise.resolve();
+  const anchors = createAnchors();
+  let cards = new Map();                          // id -> {el, ...}: kept while their thread is there, and with them what is typed in them
+  const left = new Map();                         // path -> {draft, cards} of pages left with words that weren't sent
+  const unsent = (list = cards) => [...list].some(([, c]) => c.box.value.trim() || c.el.querySelector('.cm-edit'));
   const open = () => threads.filter(t => !t.done);
 
   const count = el('span', { class: 'ch-n' }), say = el('span', { class: 'only-said', role: 'status' });
   const step = (by, ic, label) => el('button', { type: 'button', class: 'icon-btn', 'aria-label': label, title: label, onclick: () => walk(by) }, icon(ic));
   const prev = step(-1, 'up', 'Previous comment'), next = step(1, 'down', 'Next comment');
   const add = el('button', { type: 'button', class: 'ch-all', text: 'Comment', title: 'Comment on what is selected, or on the line you are in', onclick: () => h.start() });
-  const body = el('div', { class: 'ch-body cm-body', tabindex: -1 }), done = el('button', { type: 'button', class: 'cm-done', onclick: () => { all = !all; draw(); } });
+  const body = el('div', { class: 'ch-body cm-body', tabindex: -1 }), who = el('span'), done = el('button', { type: 'button', class: 'cm-done', onclick: () => { all = !all; draw(); } });
+  const you = el('p', { class: 'cm-you', hidden: true }, who, el('button', { type: 'button', text: 'Change', 'aria-label': 'Change your name', onclick: () => api.rename() }));
   const none = el('div', { class: 'cm-none' },
     el('p', { text: 'No comments on this page.' }),
     el('p', { text: `Select some words and choose Comment, or press ${mac ? '⌥⌘M' : 'Ctrl+Alt+M'}.` }),
@@ -60,14 +68,22 @@ export function createComments(pane, h) {
   function read() {
     clearTimeout(timer); timer = 0;
     const p = h.path(), t = p === null ? '' : h.text();
-    name ??= h.known();
-    if (p !== path) { path = p; text = null; draft = null; now = null; all = false; typed = false; cards.clear(); anchors.forget(); }
+    name = h.known() || name;
+    if (p !== path) {
+      if (path !== null && unsent()) left.set(path, { draft, cards });
+      ({ draft, cards } = left.get(p) || { draft: null, cards: new Map() }); left.delete(p);
+      for (const c of cards.values()) c.sig = null;
+      path = p; text = null; now = draft ? '' : null; all = false; typed = false; anchors.forget();
+    }
     if (t !== text) {
       const t0 = performance.now();
       text = t; threads = p === null ? [] : readComments(t);
       if (threads.length || draft || on) {
         page = readPage(h.parsed());
-        at = anchors.update(page, [...threads, ...(draft ? [draft] : [])]);
+        at = anchors.update(page, [...threads, ...(draft ? [draft] : [])], h.noted(p));
+        if (!leaving && (typed || [...at.values()].some(f => f.held))) h.note(p, notes());
+        const f = draft && at.get('');
+        if (f && f.held) { Object.assign(draft, nameOf(page, f)); anchors.renamed('', draft); f.changed = f.moved = false; }     // (so that it finds its place again after another page)
       } else { page = null; at = new Map(); anchors.forget(); }
       if (now !== null && now !== '' && !threads.some(x => x.id === now)) now = null;
       took = performance.now() - t0;
@@ -76,55 +92,59 @@ export function createComments(pane, h) {
     paint();
     if (on) draw();
   }
-  function paint() { h.paint([...open(), ...(draft ? [draft] : [])].map(t => ({ id: t.id, at: at.get(t.id), now: t.id === now })).filter(x => x.at && (x.at.thing || x.at.e)), page); }
+  function paint() { h.paint([...open(), ...(draft && on ? [draft] : [])].map(t => ({ id: t.id, at: at.get(t.id), now: t.id === now })).filter(x => x.at && (x.at.thing || x.at.e)), page); }
   // In the order of the page: the page itself first, then what has no place any more after its heading.
   const spot = t => { const f = at.get(t.id) || {}; return f.page ? -1 : f.thing ? f.thing.s : f.s ?? f.near ?? Infinity; };
   const shown = () => [...(draft ? [draft] : []), ...threads.filter(t => all || !t.done || t.id === now)].map((t, k) => [t, spot(t), k]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(x => x[0]);
 
   /* ---------- Writing ---------- */
-  async function change(fn, told, silent) {
-    if (writing) return false;
-    const where = path;
-    writing = true;
-    try {
-      name ??= silent ? null : await h.me();
-      if (!silent && !name) return false;
-      if (h.path() !== where) return false;
-      read();
+  /* One after the other: the next one waits while the first asks for a name. `fn` gives the text with the change, or null
+     when there is nothing to do (any more); `then` is done when it has been written. A promise of whether it was. */
+  function change(fn, told, then) {
+    const where = path, mine = turn.then(async () => {
+      name = h.known() || name || await h.me();
+      if (!name || h.path() !== where) return false;
+      h.ready(); read();
       const was = h.text(), to = fn(was);
       if (to === null) return false;
       h.write(renamed(to));
+      if (h.text() === was) return false;
+      if (then) then();
       read();
       if (told) say.textContent = told;
       return true;
-    } finally { writing = false; }
+    });
+    turn = mine.catch(() => {});
+    return mine;
   }
   // What a comment is about has other words by now, and it has been followed there: it says so the next time something is written.
-  function renamed(t) {
-    return mapComments(t, c => {
-      const f = at.get(c.id);
-      if (!f || !f.held) return c;
-      const n = nameOf(page, f);
-      if (n.quote === c.quote && n.n === c.n && (n.in || null) === (c.in || null)) return c;
-      anchors.renamed(c.id, n);
-      return { ...c, ...n };
-    });
+  // (Until then the browser keeps them: a step for Undo with every pause in the typing would be in the way.)
+  function newName(c) {
+    const f = at.get(c.id), n = f && f.held && nameOf(page, f);
+    return n && (n.quote !== c.quote || n.n !== c.n || (n.in || null) !== (c.in || null)) ? n : null;
   }
+  function notes() {
+    const out = {};
+    for (const c of threads) { const n = newName(c); if (n) out[c.id] = noteOf(c, n); }
+    return out;
+  }
+  const renamed = t => mapComments(t, c => { const n = newName(c); if (!n) return c; anchors.renamed(c.id, n); return { ...c, ...n }; });
   const put = (id, fn) => t => { let hit = false; const to = mapComments(t, c => { if (c.id !== id) return c; hit = true; return fn(c); }); return hit ? to : null; };
   async function post(box) {
-    const words = box.value.trim();
-    if (!words) { box.focus(); return; }
+    if (!box.value.trim()) { box.focus(); return; }
     let id = null;
     const ok = await change(t => {
-      const place = at.get('');
+      const words = box.value.trim(), place = at.get('');
+      if (!draft || !words) return null;                 // (it has been sent)
       id = newId(readComments(t));
-      const c = { ...draft, id, ...(place && !place.gone ? nameOf(page, place) : {}), said: [{ who: name, when: stamp(), text: words }] };
-      draft = null; cards.delete(''); now = id;
-      return addComment(t, c);
-    }, 'Comment added');
+      return addComment(t, { ...draft, id, ...(place && !place.gone ? nameOf(page, place) : {}), said: [{ who: name, when: stamp(), text: words }] });
+    }, 'Comment added', () => { draft = null; cards.delete(''); now = id; });
     if (ok) focus(id);
   }
-  const reply = (t, box) => box.value.trim() && change(put(t.id, c => ({ ...c, said: [...c.said, { who: name, when: stamp(), text: box.value.trim() }], done: null })), t.done ? 'Reply added, and the comment is open again' : 'Reply added').then(ok => { if (ok) { box.value = ''; settle(t.id); focus(t.id); } });
+  const reply = (t, box) => box.value.trim() && change(x => {
+    const words = box.value.trim();
+    return words ? put(t.id, c => ({ ...c, said: [...c.said, { who: name, when: stamp(), text: words }], done: null }))(x) : null;
+  }, t.done ? 'Reply added, and the comment is open again' : 'Reply added', () => { box.value = ''; }).then(ok => { if (ok) { settle(t.id); focus(t.id); } });
   const resolve = (t, yes) => {
     const list = shown().filter(x => x.id !== t.id && !x.done), k = shown().findIndex(x => x.id === t.id), after = list[Math.min(Math.max(k, 0), list.length - 1)];
     change(put(t.id, c => ({ ...c, done: yes ? { who: name, when: stamp() } : null })), yes ? 'Comment resolved' : 'Comment open again').then(ok => {
@@ -146,7 +166,8 @@ export function createComments(pane, h) {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); send(); }
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); off(); }
   });
-  const grow = box => { if (!box.isConnected) return; box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight + 2, 260) + 'px'; };
+  // (an empty one is a line high, and where the browser makes a field as high as its text there is nothing to measure)
+  const grow = CSS.supports('field-sizing', 'content') ? () => {} : box => { if (!box.value) box.style.height = ''; else if (box.isConnected) { box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight + 2, 260) + 'px'; } };
   const field = (label, text = '') => { const b = el('textarea', { class: 'cm-field', rows: 1, 'aria-label': label, placeholder: label, oninput: () => grow(b) }); b.value = text; return b; };
   function about(t) {
     const f = at.get(t.id) || {};
@@ -205,9 +226,10 @@ export function createComments(pane, h) {
     for (const id of cards.keys()) if (id ? !threads.some(t => t.id === id) : !draft) cards.delete(id);
     const els = list.map(t => { let c = cards.get(t.id); if (!c) cards.set(t.id, c = card(t)); fill(c, t); c.el.classList.toggle('is-at', t.id === now); settle(t.id); return c.el; });
     done.textContent = all ? 'Hide resolved' : `Show ${plural(closed, 'resolved comment')}`; done.hidden = !closed;
-    const kids = [...(path === null ? [el('p', { class: 'ch-none', text: 'There is no page open.' })] : els.length ? els : [none]), done];
+    who.textContent = `You comment as ${name}`;
+    you.hidden = !(h.rename && name && path !== null);
+    const kids = [...(path === null ? [el('p', { class: 'ch-none', text: 'There is no page open.' })] : els.length ? els : [none]), done, you];
     if (kids.length !== body.children.length || kids.some((k, i) => k !== body.children[i])) { body.replaceChildren(...kids); body.scrollTop = top; if (mine && held !== document.activeElement && body.contains(held)) held.focus({ preventScroll: true }); }
-    for (const c of cards.values()) grow(c.box);
     const n = open().length;
     count.textContent = n ? `${n} open` : '';
     prev.disabled = next.disabled = list.length < (now === null ? 1 : 2);
@@ -235,7 +257,12 @@ export function createComments(pane, h) {
     set(yes) {
       if (on === yes) return;
       on = yes;
-      if (on) { text = null; read(); } else { if (draft) { draft = null; cards.delete(''); } now = null; body.replaceChildren(); text = null; read(); }
+      if (!on) {                                  // (what isn't sent stays until the pane is open again)
+        if (draft && !unsent([...cards].filter(([id]) => !id))) { draft = null; cards.delete(''); }
+        if (unsent()) h.toast('What you wrote is not sent yet. It waits in the Comments pane.', { label: 'Open', fn: h.open });
+        body.replaceChildren();
+      }
+      now = on && draft ? '' : null; text = null; read();
     },
     /* The text changed, or another page is open. */
     update() {
@@ -270,12 +297,13 @@ export function createComments(pane, h) {
     typed() { typed = true; },
     /* The page is left, or published: where a comment's words were changed in this window, it has the new ones. */
     keep() {
-      if (!typed || !threads.length || path === null || h.path() !== path) return;
+      if (path === null || h.path() !== path || (!typed && ![...at.values()].some(f => f.held)) || (!threads.length && !draft)) return;
       read(); typed = false;
       const to = renamed(text);
-      if (to !== text) { h.write(to); read(); }
+      if (to !== text) { leaving = true; h.write(to); read(); leaving = false; }      // (the page may close before that is saved: what is noted stays)
     },
-    isOpen: () => on, busy: () => !!draft && !!cards.get('')?.box.value.trim(),
+    unsent: () => unsent() || [...left.keys()].some(h.there),
+    rename: () => h.rename().then(n => { if (!n) return; name = n; if (on) draw(); }),
     /* Of the open comments, the place of the first one for which fn(page, place) is so. */
     near: fn => (timer || !page ? null : open().map(t => at.get(t.id)).find(f => f && f.e && fn(page, f)) || null),
   };

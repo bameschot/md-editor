@@ -21,17 +21,24 @@ def blocks(lines: list[str]) -> list[tuple[int, int]]:
     out, fence, i = [], None, 0
     if not any(line.startswith("<!-- comments") for line in lines):
         return out
+    b, last = -1, {}  # the next line that closes one; by kind of fence the last line that closes one
 
     def ends(line: str) -> bool:
         m = RE_FENCE.match(line)
         return bool(m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip())
 
+    def closed() -> int:
+        if fence not in last:
+            last[fence] = next((k for k in range(len(lines) - 1, -1, -1) if ends(lines[k])), -1)
+        return last[fence]
+
     while i < len(lines):
         m = RE_FENCE.match(lines[i])
         if lines[i].rstrip(" \t") == "<!-- comments":
-            b = next((k for k in range(i + 1, len(lines)) if lines[k].rstrip(" \t") == "-->"), None)
+            if b <= i:
+                b = next((k for k in range(i + 1, len(lines)) if lines[k].rstrip(" \t") == "-->"), len(lines))
             # (a code block only just begun above it, and not closed below, doesn't make it code)
-            if b is not None and not (fence and any(ends(line) for line in lines[i + 1:])):
+            if b < len(lines) and not (fence and closed() > i):
                 out.append((i, b))
                 i, fence = b + 1, None
                 continue
@@ -56,7 +63,9 @@ def blanked(lines: list[str]) -> list[str]:
 
 def split(text: str) -> tuple[str, dict]:
     """(the text without its comments, {thread's id: its parts}). A part is a list of lines: the
-    thread's first line, then each thing said, `Resolved by`, and whatever isn't understood."""
+    thread's first line, then each thing said, `Resolved by`, and whatever isn't understood. What
+    stands before the first thread is under "", its first part empty. Two threads with one id, as a
+    copy can leave them, are both kept, the second as `id-2`."""
     if "<!-- comments" not in text:
         return text, {}
     lines = re.split(r"\r\n?|\n", text)
@@ -68,9 +77,14 @@ def split(text: str) -> tuple[str, dict]:
         for line in lines[a + 1:b]:
             head = RE_HEAD.match(line)
             if head:
-                threads[head[1]] = parts = [[line]]
+                key, n = head[1], 2
+                while key in threads:
+                    key, n = f"{head[1][:14]}-{n}", n + 1
+                threads[key] = parts = [[line]]
             elif parts is None:
-                continue
+                if line.strip():
+                    parts = threads.setdefault("", [[]])
+                    parts.append([line])
             elif line.startswith("    ") or not line.strip():
                 parts[-1].append(line)
             else:
@@ -90,7 +104,7 @@ def joined(text: str, threads: dict) -> str:
     if not threads:
         return text
     eol = "\r\n" if "\r\n" in text else "\n"
-    body = "\n\n".join("\n".join(line for p in parts for line in p) for parts in threads.values())
+    body = "\n\n".join("\n".join(line for p in threads[k] for line in p) for k in sorted(threads, key=bool))
     kept = text.rstrip()
     return eol.join([*([kept, ""] if kept else []), "<!-- comments", *body.split("\n"), "-->", ""])
 
@@ -109,7 +123,7 @@ def resolved(parts: list) -> bool:
 def drop_resolved(text: str) -> str:
     """Without the threads that were resolved; the same text when there are none."""
     body, threads = split(text)
-    left = {k: t for k, t in threads.items() if not resolved(t)}
+    left = {k: t for k, t in threads.items() if not k or not resolved(t)}
     return text if len(left) == len(threads) else joined(body, left)
 
 

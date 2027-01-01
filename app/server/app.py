@@ -891,7 +891,7 @@ class App:
         return self._upkeep(self.upkeep.health, self._view(req))
 
     def api_site_changes(self, req):
-        return self._upkeep(self.upkeep.changes, self._view(req), req.arg("before"))
+        return self._upkeep(self.upkeep.changes, self._view(req), req.arg("before"), req.session.role == "editor")
 
     def api_site_moved(self, req):
         return self._upkeep(self.upkeep.moved, self._view(req), req.arg("address"))

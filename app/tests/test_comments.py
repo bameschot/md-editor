@@ -2,6 +2,7 @@
 is published, and none for who only reads. How they are written and shown: test_visual_comments.py."""
 
 import os
+import time
 import unittest
 
 from app.server import comments, mdindex
@@ -39,6 +40,26 @@ class BlockTest(unittest.TestCase):
         self.assertEqual(comments.drop_resolved(page("x\n", a)), "x\n")
         again = a + f"\nBo, {AT % 59}: not yet"
         self.assertEqual(comments.drop_resolved(page("x\n", again)), page("x\n", again), "answered after it was resolved")
+
+    def test_what_is_not_understood_stays(self):
+        a = thread("a", "hi")
+        odd = "x\n\n<!-- comments\nby hand\n    and more\n" + a + "\n-->\n"
+        body, threads = comments.split(odd)
+        self.assertEqual((body, list(threads)), ("x\n", ["", "a"]))
+        self.assertEqual(comments.joined(body, comments.merge(threads, threads, threads)), "x\n\n<!-- comments\nby hand\n    and more\n\n" + a + "\n-->\n")
+        self.assertEqual(comments.drop_resolved(odd.replace(a, thread("a", "hi", done=True))), "x\n\n<!-- comments\nby hand\n    and more\n-->\n")
+
+    def test_two_with_one_id(self):
+        one, two = thread("a", "first"), thread("a", "second")
+        self.assertEqual(list(comments.split(page("x\n", one, two))[1]), ["a", "a-2"])
+        self.assertEqual(self.put_together([one, two], [one, two], [one, two]), page("x\n", one, two))
+        self.assertEqual(comments.drop_resolved(page("x\n", thread("a", "first", done=True), two)), page("x\n", two))
+
+    def test_many_at_once_take_no_time(self):
+        for lines in (["```", *["<!-- comments", "-->"] * 20000, "```"], ["<!-- comments"] * 40000, ["~~~", "<!-- comments", "~~~"] * 12000 + ["x"] * 20000 + ["-->"]):
+            t = time.perf_counter()
+            comments.blocks(lines)
+            self.assertLess(time.perf_counter() - t, 2)
 
     def put_together(self, base, ours, theirs):
         text = [comments.split(page("x\n", *t))[1] for t in (base, ours, theirs)]
@@ -146,6 +167,26 @@ class ReaderTest(unittest.TestCase):
                     self.assertEqual(b"remark" in text, sees, k)
                 self.assertEqual(c.get("/api/site/export")[2]["pages"]["p.md"]["text"], "# P\n\na line\n")
                 self.assertEqual(c.get("/api/site/search?q=remark")[2]["results"], [])
+
+    def test_a_comment_is_no_news_for_readers(self):
+        w = os.path.join(self.tmp.name, "w")
+        git("clone", "-q", "-b", "main", self.bare, w)
+        for name, text in (("The page", "# P\n\na line\n"), ("Only a comment", page("# P\n\na line\n", thread("a", "hm"))), ("Both", page("# P\n\nanother line\n", thread("a", "hm", "yes"))), ("Answered", page("# P\n\nanother line\n", thread("a", "hm", "yes", "no")))):
+            with open(os.path.join(w, "p.md"), "w", encoding="utf-8") as f:
+                f.write(text)
+            git("add", "-A", cwd=w)
+            git("-c", f"user.name={name}", "commit", "-q", "-m", name, cwd=w)
+        git("push", "-q", "origin", "main", cwd=w)
+        both = git("rev-parse", "HEAD~1", cwd=w).strip()
+        ann = self.register_ann()
+        c, st, body = self.login("tok-vic-1")
+        self.assertEqual(st, 200, body)
+        c.refresh_csrf()
+        def news(who):
+            return [(x["message"], x["pages"][0]["change"]) for x in who.get("/api/site/changes")[2]["changes"] if x["pages"][0]["path"] == "p.md"]
+        self.assertEqual(news(c), [("Both", "changed"), ("The page", "new")])
+        self.assertEqual(news(ann), [("Answered", "comments"), ("Both", "changed"), ("Only a comment", "comments"), ("The page", "new")])
+        self.assertEqual(c.get("/api/site/page?path=p.md")[2]["updated"]["commit"], both)
 
 
 if __name__ == "__main__":
