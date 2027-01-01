@@ -247,6 +247,7 @@ class App:
 
     def _tick(self) -> None:
         self.presence.prune()
+        self.auth.sweep()
         self.dashboard.meter.sample()
 
     def set_mine(self, mine) -> None:
@@ -465,12 +466,19 @@ class App:
         finally:
             self.wrong_logins.leave(req.client, place, wrong)
 
-    def _started(self, st: Started, extra=None):
+    def _started(self, req, st: Started, extra=None):
         body = {"ok": True, "user": self._me(st.session), "warnings": st.warnings}
         if st.access_key:
             body["access_key"] = st.access_key  # shown once, never stored in plain form
         body.update(extra or {})
+        self._replace(req, st.session)
         return Response.json(body, headers=[self.cookie(st.cookie)])
+
+    def _replace(self, req, new) -> None:
+        """Logged in with a session in this browser already: its cookie is replaced, so it ends."""
+        old = self.session_of(req)
+        if old and old.id != new.id:
+            self.auth.replaced(old, new)
 
     @staticmethod
     def _me(s) -> dict:
@@ -494,6 +502,7 @@ class App:
         if self.cfg.mode != "local":
             raise HTTPError(404, "not found")
         st = self._auth(req, "launch", self.auth.claim_launch, req.arg("t"))
+        self._replace(req, st.session)
         return Response.redirect("/", headers=[self.cookie(st.cookie)])
 
     def api_config(self, req):
@@ -517,26 +526,26 @@ class App:
     def api_login_token(self, req):
         self._limit(req)
         res = self._login(req, "login with a host token", self.auth.login_token, req.json().get("token"))
-        return Response.json(res) if isinstance(res, dict) else self._started(res)
+        return Response.json(res) if isinstance(res, dict) else self._started(req, res)
 
     def api_register_token(self, req):
         self._limit(req)
         d = req.json()
-        return self._started(self._login(req, "registration with a host token", self.auth.register_token, d.get("ticket"), d.get("name"), d.get("email")))
+        return self._started(req, self._login(req, "registration with a host token", self.auth.register_token, d.get("ticket"), d.get("name"), d.get("email")))
 
     def api_login_key(self, req):
         self._limit(req)
-        return self._started(self._login(req, "login with an access key", self.auth.login_key, req.json().get("key")))
+        return self._started(req, self._login(req, "login with an access key", self.auth.login_key, req.json().get("key")))
 
     def api_login_secret(self, req):
         self._limit(req)
         d = req.json()
-        return self._started(self._login(req, "login with a secret", self.auth.login_secret, d.get("login"), d.get("secret")))
+        return self._started(req, self._login(req, "login with a secret", self.auth.login_secret, d.get("login"), d.get("secret")))
 
     def api_register(self, req):
         self._limit(req)
         d = req.json()
-        return self._started(self._login(req, "registration", self.auth.register_local_account, d.get("invite"), d.get("login"), d.get("name"), d.get("email"), d.get("method"), d.get("secret")))
+        return self._started(req, self._login(req, "registration", self.auth.register_local_account, d.get("invite"), d.get("login"), d.get("name"), d.get("email"), d.get("method"), d.get("secret")))
 
     # ---- the editor's files and state --------------------------------------------------------
 
@@ -902,10 +911,15 @@ class App:
         return Response.json({"ok": True})
 
     def api_logout(self, req):
+        gone = False
         if req.session:
-            self.auth.logout(req.session)
-            audit.info("logout: %s from %s", req.session.account, req.client)
-        return Response.json({"ok": True}, headers=[self.cookie(None)])
+            everywhere = req.json().get("everywhere") is True
+            gone = self.auth.logout(req.session, everywhere)
+            if everywhere:  # its open pages hear it now, not at their next sign of life
+                self.events.publish(req.session.account, "logout", {"reason": "you logged out on all your devices"})
+            audit.info("logout%s: %s from %s", " everywhere" if everywhere else "", req.session.account, req.client)
+        # `token_deleted`: the page says then that the token still works on the host.
+        return Response.json({"ok": True, "token_deleted": gone}, headers=[self.cookie(None)])
 
 
 def util_compare(a: str, b: str) -> bool:

@@ -68,11 +68,13 @@ Every record carries an HMAC-SHA256 under the server key over its contents, its 
 
 ## Background work
 
-Fetches and backup pushes run on a timer, outside any request, so they can't rebuild the token from a cookie. Instead, each request of an editor keeps the rebuilt token in memory for 15 minutes, renewed by every further request and by the open editor's keep-alive. Background work uses only that copy; when it is older than 15 minutes it is dropped, and the work waits until you are back. The copy is also dropped at once at logout, on a new token, when you are removed, and when the host rejects the token.
+Fetches and backup pushes run on a timer, outside any request, so they can't rebuild the token from a cookie. Instead, each request of an editor keeps the rebuilt token in memory for 15 minutes, renewed by every further request and by the open editor's keep-alive. Background work uses only that copy; when it is older than 15 minutes it is dropped within seconds, whether anything asked for it or not, and the work waits until you are back. The token of someone who doesn't finish registering goes after 10 minutes in the same way. The copy is also dropped at once at logout, on a new token, when you are removed, and when the host rejects the token.
 
 ## Lifecycle
 
 - **Logout** deletes that session's `S` and clears the cookie.
+- **The account's last session** takes the stored token along: when you log out everywhere you were logged in, or the last session runs out or is ended by an administrator, `C` is deleted too (within five minutes of a session running out). The next login brings the token again, under a new `UK`, so old copies of a cookie and its `S` don't open it. The login page then reminds you that **the token itself still works on the host**: the editor can't revoke it, so delete it there if you no longer need it.
+- **Logging in again in the same browser** ends the session it had.
 - **A new token for the same account** gets a new `C` and `UK`; the account's other sessions end. Your working copy, draft and settings are kept.
 - **A token the host refuses** (revoked or expired), or access taken away on the host, deletes `C` and every `S` at the next check. The working copy, draft and settings are kept for a login with a new token.
 - **Removing a user** deletes `C` and every `S`, along with logins, working copy and settings.

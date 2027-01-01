@@ -9479,6 +9479,10 @@ $('#wsBtn').addEventListener('click', e => {
   if (!standalone) {
     openMenu(e.currentTarget, [
       { label: `Log out ${session.user.login}`, icon: 'x', action: async () => { flushSave(); histFlush(); await fsQueue; await logout(); } },
+      { label: 'Log out on all devices', icon: 'x', action: async () => {
+        if (!confirm('Log out here and everywhere else you are logged in?')) return;
+        flushSave(); histFlush(); await fsQueue; await logout(true);
+      } },
     ]);
     return;
   }

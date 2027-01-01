@@ -20,14 +20,22 @@ export async function call(method, path, opts = {}, again = false) {
   if (r.status === 403 && method !== 'GET' && session && !again) {
     const d = await r.clone().json().catch(() => ({}));
     if (/CSRF/.test(d.error || '')) {
-      const s = await fetch('/api/session', { headers: BASE_HEADERS, credentials: 'same-origin', cache: 'no-store' });
-      if (s.status === 401) { location.replace('/'); throw domError('NotAllowedError', 'You were logged out'); }
-      const now = s.ok ? await s.json() : null;
-      if (now && now.user.account === session.user.account) { session.csrf = now.csrf; return call(method, path, opts, true); }
-      if (now) { location.reload(); throw domError('NotAllowedError', 'Another account logged in in this browser'); }
+      if (await sameAgain()) return call(method, path, opts, true);
     }
   }
   return r;
+}
+
+// Whether this browser is (still, or again) logged in as the person this page is for; if so, the page
+// goes on with that session. Otherwise it leaves.
+export async function sameAgain() {
+  const s = await fetch('/api/session', { headers: BASE_HEADERS, credentials: 'same-origin', cache: 'no-store' });
+  if (s.status === 401) { location.replace('/'); throw domError('NotAllowedError', 'You were logged out'); }
+  const now = s.ok ? await s.json() : null;
+  if (!now) return false;
+  if (now.user.account !== session.user.account) { location.reload(); throw domError('NotAllowedError', 'Another account logged in in this browser'); }
+  session.csrf = now.csrf;
+  return true;
 }
 
 async function callJSON(method, path, opts) {
@@ -61,7 +69,12 @@ export let session = null;
 }
 export const config = await (await fetch('/api/config', { headers: BASE_HEADERS, credentials: 'same-origin' })).json();
 
-export async function logoutNow() {
-  try { await callJSON('POST', '/api/logout', { json: {} }); } catch { /* gone already */ }
+// `everywhere`: on all devices. When the server deleted its copy of the token, the login page says
+// that the token itself still works on the host.
+export async function logoutNow(everywhere = false) {
+  try {
+    const r = await callJSON('POST', '/api/logout', { json: { everywhere } });
+    if (r.token_deleted) sessionStorage.setItem('docs-editor:token-deleted', '1');
+  } catch { /* gone already */ }
   location.replace('/');
 }

@@ -118,6 +118,10 @@ class TokenStore:
     def has(self, account: str) -> bool:
         return self._load(account) is not None
 
+    def stored(self, account: str) -> bool:
+        """Whether there is a record, without reading it. (Local and server-hosted accounts have none.)"""
+        return os.path.exists(self._path(account))
+
     def put(self, account: str, token: str) -> tuple[bytearray, bool]:
         """Store the account's token. Returns (UK, changed). When the stored copy was made from
         the same token, UK is the existing one and changed is False, so other sessions stay

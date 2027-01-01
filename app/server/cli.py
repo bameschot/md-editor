@@ -13,7 +13,7 @@ import sys
 import threading
 import webbrowser
 
-from . import backup, check, workers
+from . import backup, check, util, workers
 from . import config as config_mod
 from .app import WRONG_LOGINS, App
 from .gitrun import GitError, keep_files_private
@@ -54,10 +54,10 @@ MIN_PYTHON = (3, 14)
 
 
 def _housekeeping(app, stop: threading.Event):
-    """Drop expired sessions now and then."""
+    """Drop expired sessions now and then, and stored tokens without a session."""
     while not stop.wait(300):
         try:
-            app.sessions.prune()
+            app.auth.tidy()
         except Exception as e:
             log.error("housekeeping failed: %s", e.__class__.__name__)
 
@@ -272,9 +272,14 @@ def admin(cfg, args) -> int:
             print("give at least 8 characters of exactly one session id", file=sys.stderr)
             return 1
         app.sessions.delete(matches[0].id)
-        print("session ended")
+        left = app.auth.forget_unused(matches[0].account)
+        print("session ended" + ("" if left or not cfg.token_host else "; it was the account's last one, so its stored token was deleted"))
     elif args.cmd == "end-sessions":
-        print(f"{app.sessions.delete_account(args.account)} sessions ended")
+        if not util.valid_account_key(args.account):
+            print("give an account as `sessions` lists it, like github-1234567", file=sys.stderr)
+            return 1
+        print(f"{app.sessions.delete_account(args.account)} sessions ended" + ("; the stored token was deleted" if cfg.token_host and app.tokens.stored(args.account) else ""))
+        app.auth.forget_unused(args.account)
     elif args.cmd == "remove-user":
         token = os.environ.get("DE_ADMIN_TOKEN")
         username = ""

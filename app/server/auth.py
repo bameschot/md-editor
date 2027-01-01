@@ -21,6 +21,7 @@ from . import util
 from .accounts import AccountError
 from .gitrun import GitError
 from .hosts import BadToken, HostError, Identity
+from .locks import lock_at
 from .users import LOGIN, USERS_PATH, ProtectedBranch, ReviewPending, User, UsersError, UsersUnreadable, add_user, clean_text, remove_user, valid_email
 
 log = logging.getLogger("docs-editor")
@@ -29,6 +30,7 @@ audit = logging.getLogger("docs-editor.audit")
 PENDING_TTL = 600
 LIVE_FOR = 900  # seconds a token stays in memory after the account's last request or event-stream ping
 LAUNCH_TTL = 60
+SWEEP_EVERY = 60  # seconds between looks for tokens in memory whose sessions have all ended
 
 
 class AuthError(Exception):
@@ -65,6 +67,10 @@ class Auth:
         self.copy_lock = None  # set by the app: account -> the lock of its working copy
         mirror.has_editors = lambda: bool(self.registered_accounts())
         self._launch = None  # local mode: (token, expires)
+        self._swept = 0
+        # Storing a token with its session, and deleting one because no session is left, are each one
+        # step: for every process (the workers, an admin command).
+        self._records = lock_at(cfg.lock_path("tokens"))
 
     # ---- token hosts -------------------------------------------------------------------
 
@@ -134,12 +140,14 @@ class Auth:
     def _start(self, account, role, info, token, warnings) -> Started:
         with self._lock:
             self._checked[account] = util.now()  # the host was just asked
-        uk, changed = self.tokens.put(account, token)
+        with self._records:
+            uk, changed = self.tokens.put(account, token)
+            if changed:
+                self.sessions.delete_account(account)  # a new token ends the account's other sessions
+            cookie, session = self.sessions.create(account, role, info, self.tokens.share(uk))
         if changed:
-            self.sessions.delete_account(account)  # a new token ends the account's other sessions
             self.drop_token(account)
             self.on_drop(account)
-        cookie, session = self.sessions.create(account, role, info, self.tokens.share(uk))
         return Started(cookie, session, warnings)
 
     def _prune_pending(self):
@@ -175,6 +183,22 @@ class Auth:
                 del self._live[account]
                 entry = None
         return (entry[0], entry[1]) if entry else None
+
+    def sweep(self) -> None:
+        """Called every few seconds: tokens whose time in memory is over go then, not when something
+        next asks for them. Once a minute also those whose sessions were all ended meanwhile (by an
+        admin command, which is another process)."""
+        with self._lock:
+            t = util.now()
+            self._prune_pending()
+            for a in [a for a, entry in self._live.items() if entry[2] < t]:
+                del self._live[a]
+            if t - self._swept < SWEEP_EVERY:
+                return
+            self._swept, live = t, list(self._live)
+        for a in live:
+            if not self.tokens.stored(a):
+                self.drop_token(a)
 
     def drop_token(self, account: str) -> None:
         with self._lock:
@@ -358,9 +382,42 @@ class Auth:
     def registered_accounts(self) -> list[str]:
         return sorted(n for n in os.listdir(self.marks) if util.valid_account_key(n))
 
-    def logout(self, session) -> None:
-        self.sessions.delete(session.id)
+    def logout(self, session, everywhere: bool = False) -> bool:
+        """End this session, or all of the account's. Whether its stored token went too: with the last one."""
+        had = self.tokens.stored(session.account)
+        if everywhere:
+            self.sessions.delete_account(session.account)
+        else:
+            self.sessions.delete(session.id)
+        left = self.forget_unused(session.account)
         self.drop_token(session.account)  # another open session brings it back with its next request
+        self.on_drop(session.account)
+        return had and not left
+
+    def replaced(self, old, new) -> None:
+        """Somebody logged in (`new`) in a browser that still had a session (`old`): that one is over."""
+        if old.account == new.account:
+            self.sessions.delete(old.id)
+        else:
+            self.logout(old)
+
+    def forget_unused(self, account: str) -> bool:
+        """Delete an account's stored token when it has no session left: nobody can unlock it any more,
+        and the next login brings it again. Returns whether it has a session."""
+        with self._records:
+            if any(s.account == account for s in self.sessions.all()):
+                return True
+            self.tokens.delete(account)
+            return False
+
+    def tidy(self) -> None:
+        """Now and then: sessions whose time is over, and the stored tokens nobody has a session for."""
+        self.sessions.prune()
+        stored = self.tokens.accounts()  # before the sessions: one stored later isn't looked at
+        used = {s.account for s in self.sessions.all()} if stored else set()
+        for a in stored:
+            if a not in used:
+                self.forget_unused(a)
 
     def purge(self, account: str) -> None:
         """Remove everything the server keeps for an account: sessions, token, logins, working copy."""

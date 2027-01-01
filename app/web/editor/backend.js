@@ -12,18 +12,18 @@
 
    Nothing here builds HTML: names from the server only reach the page through the editor's esc(). */
 
-import { api, call, config, domError, httpError, logoutNow, session } from './api.js';
+import { api, call, config, domError, httpError, logoutNow, sameAgain, session } from './api.js';
 import * as offline from './offline.js';
 
-export { api, config, session };
+export { api, config, sameAgain, session };
 export const standalone = false;   // the app without a server (app/standalone/) says true
 const callJSON = api;
 if (session.user.role !== 'editor') { location.replace('/'); await new Promise(() => {}); }   // the editor is for editors
 
-export async function logout() {
+export async function logout(everywhere = false) {
   if (!(await offline.beforeLogout())) return;
   await flushStore();
-  await logoutNow();
+  await logoutNow(everywhere);
 }
 
 /* ---------- Per-user state (instead of localStorage) ---------- */

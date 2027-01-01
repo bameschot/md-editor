@@ -3,7 +3,7 @@
 
    Everything from the server reaches the page as text (textContent), never as HTML. */
 
-import { api, forgetListing, logout, ownChange, streamDown, streamHeard } from './backend.js';
+import { api, forgetListing, logout, ownChange, sameAgain, streamDown, streamHeard } from './backend.js';
 import { openMerge } from './merge.js';
 import { openPublish, prLink } from './publish.js';
 
@@ -290,10 +290,16 @@ function connect() {
       [['Log in again', () => logout(), true]], true);
     if (status) { status.token = 'rejected'; render(); }
   });
-  es.addEventListener('logout', (ev) => {
+  es.addEventListener('logout', async (ev) => {
+    es.close(); streamDown();
+    let why = '';
+    try { why = JSON.parse(ev.data || '{}').reason || ''; } catch { /* none */ }
+    // No reason: this stream's session is over. Logged in again in this browser as the same person
+    // (which ends the session from before): go on with the new one.
+    if (!why && await sameAgain().catch(() => false)) { connect(); return; }
     // Why, for the login page to say (a token the host no longer accepts, access taken away).
-    try { const why = JSON.parse(ev.data || '{}').reason; if (why) sessionStorage.setItem('docs-editor:logout-reason', String(why)); } catch { /* none */ }
-    es.close(); location.replace('/');
+    try { if (why) sessionStorage.setItem('docs-editor:logout-reason', String(why)); } catch { /* no storage */ }
+    location.replace('/');
   });
   // Another page of this user took this page's place (at most four per user): connect again
   // when this one is looked at.

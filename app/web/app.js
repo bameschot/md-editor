@@ -107,6 +107,11 @@ function login(cfg) {
   const name = HOST_NAMES[cfg.kind] || cfg.kind;
   let why = '';
   try { why = sessionStorage.getItem('docs-editor:logout-reason') || ''; sessionStorage.removeItem('docs-editor:logout-reason'); } catch { /* no storage */ }
+  let note = '';
+  try {
+    if (sessionStorage.getItem('docs-editor:token-deleted')) note = `You are logged out, and this server no longer has your token. The token itself still works on ${name}: delete it there if you no longer need it.`;
+    sessionStorage.removeItem('docs-editor:token-deleted');
+  } catch { /* no storage */ }
   const card = form('Log in', `Log in with your ${name} token for ${cfg.upstream}. Your access on ${name} decides what you can do here.`,
     [...field(`${name} token`, { name: 'token', type: 'password', autocomplete: 'off', required: true, spellcheck: 'false' }),
       h('p', { class: 'muted small', text: TOKEN_HELP[cfg.kind] || '' })],
@@ -116,6 +121,7 @@ function login(cfg) {
       else done(r, cfg);
     });
   if (why) card.querySelector('.error').textContent = `You were logged out: ${why}.`;
+  if (note) card.insertBefore(h('p', { class: 'muted small', role: 'status', id: 'tokenNote', text: note }), card.children[1]);
   show(card);
 }
 
@@ -173,7 +179,8 @@ async function done(r, cfg) {
 function home(user, cfg, warn) {
   if (!(warn && warn.length)) { location.replace('/'); return; }   // the server serves editors the editor, viewers the site
   const logout = async () => {
-    await api('POST', '/api/logout', {});
+    const r = await api('POST', '/api/logout', {});
+    try { if (r.token_deleted) sessionStorage.setItem('docs-editor:token-deleted', '1'); } catch { /* no storage */ }
     csrf = '';
     login(cfg);
   };

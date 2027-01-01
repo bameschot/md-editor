@@ -14,8 +14,8 @@ sudo -u docs-editor python3.14 -m app admin -c docs-editor.toml <command>
 | `users` | lists the registered editors, from the users file as last fetched (set `DE_ADMIN_TOKEN` to an editor's token to fetch first) |
 | `usage` | disk use per account, against `quota_mb` |
 | `sessions` | lists sessions: id prefix, account, role, login, created, last seen |
-| `end-session <id>` | ends one session; give at least 8 characters of its id |
-| `end-sessions <account>` | ends all of an account's sessions |
+| `end-session <id>` | ends one session; give at least 8 characters of its id. The account's last one takes its stored token along |
+| `end-sessions <account>` | ends all of an account's sessions, and deletes its stored token |
 | `remove-user <account>` | removes the account's sessions, stored token, logins and working copy on this server |
 | `invite [--hours 72]` | prints an invite code for a server-hosted repository, valid for 72 hours unless set otherwise |
 | `dashboard-password` | turns [the dashboard](dashboard.md) on, with a new password that it prints once |

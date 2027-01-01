@@ -68,7 +68,9 @@ So there is always exactly one token record per account, and one account id can 
 
 ## Lifecycle
 
-- **Logout:** deletes that session's `S`, clears the cookie and drops the in-memory copy (another open session of the account brings it back with its next request).
+- **Logout:** deletes that session's `S`, clears the cookie and drops the in-memory copy (another open session of the account brings it back with its next request). "Log out on all devices" does so for every session.
+- **The last session of an account** takes `C` along, however it ended: logout, expiry (`Auth.tidy`, every 5 minutes) or an admin command. Storing a token with its session, and deleting one because no session is left, each happen under the lock `data/locks/tokens`, so a login meanwhile keeps its token.
+- **A login in a browser that has a session** ends that session (ASVS 7.2.4).
 - **New token for the same account:** a new `C` and `UK`; the account's other sessions end and those devices log in again. The working copy, branch and settings are untouched, because they belong to the account, not the token.
 - **Removing a user** (users file or `python3 -m app admin remove-user`): deletes `C` and every `S`, along with logins, the working copy and settings.
 - **Server restart:** sessions continue, because the cookie's `P` with the stored `S` and `C` rebuild the token.
@@ -79,7 +81,7 @@ So there is always exactly one token record per account, and one account id can 
 Fetching upstream and pushing backups run on a timer, outside any request, so they can't rebuild the token from a cookie. Instead:
 
 - Every request of an editor session rebuilds the token as usual and keeps that copy in memory (`Auth.keep()`) for 15 minutes (`LIVE_FOR`). Each further request, and each keep-alive ping of an open event stream (every 20 s, which also re-checks that the session still exists), renews the 15 minutes.
-- Background work asks for it with `Auth.live_token(account)`. When the copy is older than 15 minutes it is dropped there and then, and the work waits: no fetch, no push, and never another credential.
+- Background work asks for it with `Auth.live_token(account)`. When the copy is older than 15 minutes it is dropped (`Auth.sweep`, every 2 seconds, which also drops unfinished registrations after 10 minutes and, once a minute, copies whose stored token is gone), and the work waits: no fetch, no push, and never another credential.
 - The copy is dropped at once on logout, when the account gets a new token, when the user is removed, and when the host rejects the token (a fetch or push fails authentication). In that last case the session goes on, so editing and local commits continue, and the page shows a "log in again" banner.
 - It lives only in the process's memory: never on disk, in a log, in a URL, in git's config or in argv. git gets it through `GIT_ASKPASS` from the environment of the one git process that needs it.
 - On every background fetch the host is asked again what the token may do (S4). If the account lost write access, all its sessions end.

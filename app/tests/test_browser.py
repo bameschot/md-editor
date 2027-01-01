@@ -63,7 +63,7 @@ class BrowserTest(unittest.TestCase):
         self.run_.__exit__()
         self.tmp.cleanup()
 
-    def open_editor(self):
+    def open_editor(self, name="Documents"):
         """Editors land on the site; Edit opens the editor. Wait until it has read the working copy."""
         for _ in range(100):  # the site, or the editor already (an address with ?edit)
             if self.page.locator(".site-home").is_visible() or self.page.locator("#wsName").is_visible():
@@ -71,12 +71,12 @@ class BrowserTest(unittest.TestCase):
             self.page.wait_for_timeout(100)
         if self.page.locator(".site-home").is_visible():
             self.page.locator(".site-edit").click()
-        expect(self.page.locator("#wsName")).to_have_text("Documents")
+        expect(self.page.locator("#wsName")).to_have_text(name)
         self.page.wait_for_selector("html[data-ready]", state="attached")
 
     def log_out(self):
         self.page.locator("#wsBtn").click()
-        self.page.get_by_role("menuitem", name=re.compile("^Log out")).click()
+        self.page.get_by_role("menuitem", name=re.compile(r"^Log out \S+$")).click()
         expect(self.page.get_by_label("Access key")).to_be_visible()
 
 
@@ -1088,6 +1088,68 @@ class ViewerUITest(BrowserTest):
         expect(p.locator(".site-doc h1")).to_be_visible()
         expect(p.locator("#app")).to_have_count(0)
         self.assertEqual(self.problems, [])
+
+    def log_in(self, token, page):
+        page.goto(self.base + "/")
+        page.fill("input[name=token]", token)
+        page.click("button[type=submit]")
+        expect(page.locator(".site-home, input[name=email]")).to_be_visible()
+        if page.locator("input[name=email]").is_visible():  # an editor's first time
+            page.click("button[type=submit]")
+            expect(page.locator(".site-home")).to_be_visible()
+
+    def test_logging_out_says_what_becomes_of_the_token(self):
+        p = self.page
+        self.log_in("tok-vic-1", p)
+        p.get_by_title("Log out").click()
+        expect(p.locator("#tokenNote")).to_contain_text("The token itself still works on GitHub")
+        self.assertFalse(self.run_.app.tokens.accounts())
+        p.reload()  # said once
+        expect(p.locator("input[name=token]")).to_be_visible()
+        expect(p.locator("#tokenNote")).to_have_count(0)
+
+    def test_logging_out_on_all_devices(self):
+        p, other = self.page, self.browser.new_context()
+        q = other.new_page()
+        for token, start in (("tok-vic-1", lambda: p.locator("#siteLogoutAll").click()),
+                             ("tok-ann-1", lambda: (p.locator("#wsBtn").click(), p.get_by_role("menuitem", name="Log out on all devices").click()))):
+            self.log_in(token, p)
+            self.log_in(token, q)
+            if token == "tok-ann-1":
+                self.open_editor("docs")
+                q.locator(".site-edit").click()
+                q.wait_for_selector("html[data-ready]", state="attached")
+            p.once("dialog", lambda d: d.accept())
+            start()
+            expect(p.locator("input[name=token]")).to_be_visible()
+            if token == "tok-ann-1":  # the editor open elsewhere hears it at once
+                expect(q.locator("input[name=token]")).to_be_visible()
+                expect(q.locator(".error")).to_contain_text("you logged out on all your devices")
+            q.goto(self.base + "/")
+            expect(q.locator("input[name=token]")).to_be_visible()
+            self.assertFalse(self.run_.app.tokens.accounts())
+        other.close()
+
+    def test_logged_in_again_in_this_browser_the_open_page_goes_on(self):
+        p = self.page
+        self.log_in("tok-ann-1", p)
+        self.open_editor("docs")
+        old = p.context.cookies()[0]["value"]
+        p.evaluate("window.__same = true")
+        p.evaluate("""fetch('/api/login/token', {method: 'POST', headers: {'X-Docs-Editor': '1', 'Content-Type': 'application/json'},
+                      body: JSON.stringify({token: 'tok-ann-1'})}).then(r => r.status)""")
+        self.assertNotEqual(p.context.cookies()[0]["value"], old)
+        self.run_.app.events.publish("github-1", "logout", {})  # what the old session's stream says at its next beat
+        p.wait_for_timeout(300)
+        p.locator("#wsBtn").click()
+        expect(p.get_by_role("menuitem", name=re.compile(r"^Log out \S+$"))).to_be_visible()
+        p.keyboard.press("Escape")
+        self.assertTrue(p.evaluate("window.__same"), "the page was not loaded again")
+        for _ in range(50):  # and its stream is there again, with the new session
+            if self.run_.app.events.listening("github-1"):
+                break
+            p.wait_for_timeout(100)
+        self.assertTrue(self.run_.app.events.listening("github-1"))
 
 
 EXPORT_SITE = {

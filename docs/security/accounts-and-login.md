@@ -60,7 +60,9 @@ On a token host, the host is asked again: for editors at every background fetch 
 
 - A login starts a session with a 256-bit random id, in a cookie that page scripts can't read (`HttpOnly`), that other sites can't send (`SameSite=Strict`) and, over HTTPS, that only this exact host gets (`Secure`, `__Host-` prefix).
 - The disk holds only the SHA-256 of a session id, so a copy of the sessions folder can't be used to log in.
-- A session ends after 72 hours unused or 30 days in total (`session_idle_hours`, `session_max_days`), at logout, when the account gets a new token, when the host no longer accepts the token or the access, and when the person is removed.
+- A session ends after 72 hours unused or 30 days in total (`session_idle_hours`, `session_max_days`), at logout, when you log in again in the same browser, when the account gets a new token, when the host no longer accepts the token or the access, and when the person is removed.
+- **Log out on all devices** ends every session of yours at once: in the editor's menu at the top left, and below your name on the site for people who only read. Use it when a laptop is lost.
+- When an account's last session ends, its stored token is deleted as well. See [How tokens are kept](token-store.md#lifecycle).
 - Each account can have 20 sessions; a new one ends the one used longest ago.
 - **Admin commands** list sessions and end them: see [Admin commands](../reference/admin-commands.md).
 
