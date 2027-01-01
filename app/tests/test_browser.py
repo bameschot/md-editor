@@ -1192,7 +1192,8 @@ class TokenHostUI(BrowserTest):
         expect(page.locator(".site-home, input[name=email]")).to_be_visible()
         if page.locator("input[name=email]").is_visible():  # an editor's first time
             page.click("button[type=submit]")
-            expect(page.locator(".site-home")).to_be_visible()
+            # A commit and a push: on a machine that has just started, git itself has to load first.
+            expect(page.locator(".site-home")).to_be_visible(timeout=20_000)
 
 
 @unittest.skipUnless(sync_playwright, "playwright is not installed")
