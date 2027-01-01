@@ -913,14 +913,15 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 /* Presentation mode (present()) */
 .present{position:fixed;inset:0;z-index:1000;background:var(--bg);color:var(--text);overflow:hidden;outline:none;cursor:none}
 .present.pr-ui{cursor:default}
-.pr-stage{position:absolute;inset:0;display:grid;place-items:center}
-.md.pr-slide{width:1280px;height:720px;max-width:none;flex:none;margin:0;padding:56px 96px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;overflow:hidden;line-height:1.45;transform-origin:center}
+.pr-stage{position:absolute;inset:0;overflow:hidden}
+.md.pr-slide{position:absolute;left:50%;top:50%;width:var(--pr-w);height:var(--pr-h);max-width:none;flex:none;margin:0;padding:56px 96px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;overflow:hidden;line-height:1.45;transform-origin:center}
+.pr-tall .md.pr-slide{padding:96px 40px}
 .pr-slide > *{flex:none}
 .pr-slide > :first-child{margin-top:0}
 .pr-slide > :last-child{margin-bottom:0}
 .pr-slide.pr-title{text-align:center}
 .pr-slide.pr-title h1{font-size:2.4em}
-.pr-slide img{max-height:520px;object-fit:contain}
+.pr-slide img{max-height:calc(var(--pr-h) - 200px);object-fit:contain}
 .pr-slide .mmd{border:0;background:none}
 .pr-slide .mmd-canvas{overflow:hidden}
 .pr-slide .mmd-canvas{padding:8px 0}
@@ -928,8 +929,9 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 .pr-slide .codeblock pre{font-size:.7em}
 .pr-count{position:absolute;right:22px;bottom:14px;font-size:13px;color:var(--faint);font-variant-numeric:tabular-nums}
 .pr-progress{position:absolute;left:0;bottom:0;height:3px;background:var(--accent);opacity:.7;transition:width .2s}
-.pr-btns{position:absolute;top:12px;right:14px;display:flex;gap:4px;opacity:0;transition:opacity .2s}
+.pr-btns{position:absolute;top:max(12px,env(safe-area-inset-top));right:14px;display:flex;gap:4px;opacity:0;transition:opacity .2s}
 .present.pr-ui .pr-btns{opacity:1}
+@media (hover:none){.pr-btns{opacity:1}}              /* (no mouse to bring them with, and no Esc) */
 .pr-btns [data-pr="prev"] .ic{transform:rotate(180deg)}
 /* "Flip image backgrounds": transparent images get the opposite of the theme's background (screen only). */
 @media screen{
