@@ -131,6 +131,8 @@ def take(url: str, demo: Demo, browser, out: Path) -> dict:
         p.wait_for_function("n => document.querySelector('#docName')?.textContent === n", arg=name)
         p.wait_for_selector("html[data-ready]", state="attached")
         p.locator(f"button[data-view={view}]").click()
+        # The view puts the caret back in the next frame, which can be late: not over one set here.
+        p.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
     def caret(after, more=""):
         """The caret behind some text of the page, then type `more`."""
@@ -168,7 +170,6 @@ def take(url: str, demo: Demo, browser, out: Path) -> dict:
     edit("/docs/ops/releasing", "Releasing", "visual")
     p.locator("#visual svg.mm-svg").first.wait_for()
     p.locator("#visual p").first.click()
-    p.wait_for_timeout(400)  # the view has its place by then
     p.evaluate("""words => {
         const text = document.querySelector('#visual p').firstChild, i = text.data.indexOf(words), s = getSelection();
         s.setBaseAndExtent(text, i, text, i + words.length);
