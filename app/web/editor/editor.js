@@ -4260,13 +4260,44 @@ function checkRename() {
   });
 }
 
+/* ---------- What a screen reader is told of a list of suggestions ----------
+   The keyboard stays in the field `el`, so the field says which entry is chosen, and a line that is only read out
+   (#listSaid) how many there are, once typing pauses. */
+const listSaid = $('#listSaid');
+let listTold = '', listAt = '', listNo = 0, listSoon = 0, listKeys = false;
+function listSay(text, wait = 700) {
+  clearTimeout(listSoon);
+  listSaid.textContent = '';                     // (so that the same words are read out again)
+  listSoon = setTimeout(() => { listSaid.textContent = text; }, wait);
+}
+// The list `pop` is shown for `el`, or another entry of it is chosen.
+function listShown(el, pop) {
+  const all = $$('[role="option"]', pop), at = all.find(b => b.getAttribute('aria-selected') === 'true');
+  const name = at ? at.getAttribute('aria-label') || at.textContent : '';
+  if (name !== listAt) { listAt = name; listNo++; }      // (another entry has another id, or it isn't read out)
+  all.forEach((b, i) => { b.id = pop.id + listNo + '-' + i; });
+  el.setAttribute('aria-controls', pop.id);
+  if (at) el.setAttribute('aria-activedescendant', at.id);
+  const now = pop.id + all.length;
+  if (now === listTold) return;
+  listTold = now;
+  listSay((all.length === 1 ? '1 suggestion' : all.length + ' suggestions') + (listKeys ? '' : '. Up and Down to choose, Tab or Enter to take one, Escape to close.'));
+  listKeys = true;
+}
+function listGone(el, pop) {
+  if (el.getAttribute('aria-controls') !== pop.id) return;
+  el.removeAttribute('aria-controls'); el.removeAttribute('aria-activedescendant');
+  listTold = listAt = ''; clearTimeout(listSoon); listSaid.textContent = '';
+}
+const listName = (t, hint) => esc(hint ? t + ', ' + hint : t);      // (an entry's two parts, read one after the other)
+
 /* ---------- Autocomplete after typing [[ ---------- */
 const wlPop = document.createElement('div');
-wlPop.className = 'wl-pop'; wlPop.setAttribute('role', 'listbox'); wlPop.hidden = true;
+wlPop.className = 'wl-pop'; wlPop.id = 'linkPop'; wlPop.setAttribute('role', 'listbox'); wlPop.setAttribute('aria-label', 'Pages and headings'); wlPop.hidden = true;
 editorPane.append(wlPop);
 let wlState = null;
 function caretXY(pos) { return posXY(editor.value, pos, true); }
-function wlClose() { if (wlState) { wlState = null; wlPop.hidden = true; } }
+function wlClose() { if (wlState) { wlState = null; wlPop.hidden = true; listGone(editor, wlPop); } }
 function wlUpdate() {
   if (!active || document.activeElement !== editor || editor.selectionStart !== editor.selectionEnd) return wlClose();
   const v = editor.value, s = editor.selectionStart, ls = v.lastIndexOf('\n', s - 1) + 1;
@@ -4302,7 +4333,7 @@ function wlFind(typed) {
 }
 function wlHtml(items, sel, q) {
   const hi = t => { const i = q ? t.toLowerCase().indexOf(q) : -1; return i < 0 ? esc(t) : esc(t.slice(0, i)) + `<mark>${esc(t.slice(i, i + q.length))}</mark>` + esc(t.slice(i + q.length)); };
-  return items.map((x, i) => `<button type="button" class="wl-item${x.isNew ? ' wl-new' : ''}" role="option" data-i="${i}" aria-selected="${i === sel}" tabindex="-1">` +
+  return items.map((x, i) => `<button type="button" class="wl-item${x.isNew ? ' wl-new' : ''}" role="option" data-i="${i}" aria-selected="${i === sel}" aria-label="${x.isNew ? listName(`Link to new “${x.t}”`, 'creates it when you follow the link') : listName(x.t, x.head ? 'heading level ' + x.level : folderOf(x.d) ? folderPath(x.d.folder) : '')}" tabindex="-1">` +
     (x.isNew ? `Link to new “${esc(x.t)}”<small>Creates it when you follow the link</small>` : x.head ? '<span class="wl-h">' + '#'.repeat(x.level) + '</span> ' + hi(x.t) : hi(x.t) + (folderOf(x.d) ? `<small>${esc(folderPath(x.d.folder))}</small>` : '')) + '</button>').join('');
 }
 function wlShow(st, q) {
@@ -4313,6 +4344,7 @@ function wlShow(st, q) {
   const top = y - edScroll.scrollTop + lh + 4, h = wlPop.offsetHeight, w = wlPop.offsetWidth;
   wlPop.style.left = Math.max(8, Math.min(x, editorPane.clientWidth - w - 8)) + 'px';
   wlPop.style.top = (top + h > editorPane.clientHeight - 8 ? Math.max(8, top - h - lh - 8) : top) + 'px';
+  listShown(editor, wlPop);
 }
 // A picked document or heading becomes a standard relative link, [Title](../guide/setup.md#install),
 // which any Markdown viewer and git host follows. A page that doesn't exist yet stays a [[link]].
@@ -4337,6 +4369,7 @@ function wlKey(e) {
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     wlState.sel = (wlState.sel + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
     $$('.wl-item', wlPop).forEach((b, i) => b.setAttribute('aria-selected', String(i === wlState.sel)));
+    listShown(editor, wlPop);
     return true;
   }
   if (e.key === 'Enter' || e.key === 'Tab') { wlAccept(wlState.sel); return true; }
@@ -4361,7 +4394,7 @@ editor.addEventListener('keyup', e => { if (wlState && /^(ArrowLeft|ArrowRight|H
    diagram's front matter, label markup, and the names already used in the diagram (tokens the
    highlighter calls 'fn') and its classDef names. Tab or Enter accepts (Shift+Enter: a plain new line). */
 const mcPop = document.createElement('div');
-mcPop.className = 'wl-pop mc-pop'; mcPop.setAttribute('role', 'listbox'); mcPop.hidden = true;
+mcPop.className = 'wl-pop mc-pop'; mcPop.id = 'mcPop'; mcPop.setAttribute('role', 'listbox'); mcPop.setAttribute('aria-label', 'Suggestions'); mcPop.hidden = true;
 editorPane.append(mcPop);
 let mc = null, mcBusy = false;      // {start, caret, items, sel, nav}; mcBusy while inserting a choice
 let mcF = mainField;                // the field they are for
@@ -4888,7 +4921,7 @@ function mcMember(c, rest, out) {
   if (!c.word && /[\w)~]$/.test(rest)) out.push({ t: '$', hint: 'static' }, { t: '*', hint: 'abstract' });
   return out;
 }
-function mcClose() { if (mc) { mc = null; mcPop.hidden = true; } }
+function mcClose() { if (mc) { mc = null; mcPop.hidden = true; listGone(mcF.el, mcPop); } }
 // Whether accepting an item does more than leave the word as typed.
 const mcDoes = x => (x.sp ?? (x.ins == null && MC_ARGS.has(x.t))) || x.chain || x.ins != null || x.blk || x.sel;
 // Show the suggestions for the caret (force: Ctrl+Space, also without a typed word); outside a diagram,
@@ -4933,13 +4966,14 @@ function mcShow(start, q, items) {
   mc = { start, caret: mcF.el.selectionStart, items, sel: keep ? mc.sel : 0, nav: keep && mc.nav };
   mcPop.innerHTML = items.map((x, i) => {
     const n = (x.back || '').length + q.length;
-    return `<button type="button" class="wl-item mc-item" role="option" data-i="${i}" aria-selected="${i === mc.sel}" tabindex="-1">` +
+    return `<button type="button" class="wl-item mc-item" role="option" data-i="${i}" aria-selected="${i === mc.sel}" aria-label="${x.sw || x.arrow ? listName(x.hint, x.t) : listName(x.t, x.hint)}" tabindex="-1">` +
       (x.sw ? `<i class="mc-sw" style="background:${esc(Array.isArray(x.sw) ? x.sw[0] : x.t)}${Array.isArray(x.sw) ? ';border-color:' + esc(x.sw[1]) : ''}"></i>` : '') +
       `<span class="mc-t${x.name ? ' mc-name' : ''}">${mcMark(x.t, x.m !== undefined ? x.m : n ? [0, n] : null)}</span><small>${esc(x.hint)}</small></button>`;
   }).join('');
   mcPop.hidden = false;
   mcF.place(start);
   mcPop.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  if (mc) listShown(mcF.el, mcPop);
   return true;
 }
 const mcMark = (t, m) => m ? esc(t.slice(0, m[0])) + `<mark>${esc(t.slice(m[0], m[1]))}</mark>` + esc(t.slice(m[1])) : esc(t);
@@ -4985,12 +5019,17 @@ function mcKey(e) {
   // Ctrl+Space; on a Mac also ⌥Space, since macOS takes Ctrl+Space to switch the input source (not
   // elsewhere: Alt+Space opens Windows' window menu); Alt+Esc (⌥Esc) everywhere.
   if ((e.ctrlKey && !e.altKey && !e.metaKey && e.code === 'Space') || (isMac && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'Space') ||
-    (e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'Escape')) return mcUpdate(true);
+    (e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'Escape')) {
+    const took = mcUpdate(true);
+    if (!mc) listSay('No suggestions here', 50);
+    return took;
+  }
   if (!mc || e.ctrlKey || e.metaKey || e.altKey) return false;
   const n = mc.items.length;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     mc.sel = (mc.sel + (e.key === 'ArrowDown' ? 1 : -1) + n) % n; mc.nav = true;
     $$('.mc-item', mcPop).forEach((b, i) => b.setAttribute('aria-selected', String(i === mc.sel)));
+    listShown(mcF.el, mcPop);
     mcPop.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
     return true;
   }
@@ -7885,7 +7924,7 @@ function visAskItems(a) {
   const mark = x => (x.m ? esc(x.t.slice(0, x.m[0])) + `<mark>${esc(x.t.slice(...x.m))}</mark>` + esc(x.t.slice(x.m[1])) : esc(x.t));
   return items.length ? { html: sel => items.map((x, i) => `<button type="button" class="wl-item mc-item" role="option" data-i="${i}" aria-selected="${i === sel}" tabindex="-1"><span>${mark(x)}</span></button>`).join(''), n: items.length, take: i => { const w = items[i].run; vis.answer(w); if (w.then) w.then(); } } : null;
 }
-function visAskClose() { visAsking = null; visAsk.hidden = true; visualEl.removeAttribute('aria-activedescendant'); }
+function visAskClose() { visAsking = null; visAsk.hidden = true; listGone(visualEl, visAsk); }
 function visAskFor(a) {
   const key = a && a.kind + ':' + a.q;
   if (!a || !vis.has(document.activeElement)) { visAskNo = null; visAskClose(); return; }
@@ -7904,8 +7943,7 @@ function visAskFor(a) {
 }
 function visAskDraw() {
   visAsk.innerHTML = visAsking.html(visAsking.sel);
-  $$('[role=option]', visAsk).forEach((b, i) => { b.id = 'visAsk' + i; });
-  visualEl.setAttribute('aria-activedescendant', 'visAsk' + visAsking.sel);
+  listShown(visualEl, visAsk);
   const b = $('[aria-selected="true"]', visAsk); if (b) b.scrollIntoView({ block: 'nearest' });
 }
 function visAskTake(i) { const a = visAsking; visAskClose(); a.take(i); }

@@ -1562,13 +1562,14 @@ class SessionOverUITest(TokenHostUI):
             text = f"# Typed when it was over ({silent})\n"
             # What the page asks for by itself meanwhile waits: the first to hear of it would bring up the
             # login before anything is typed, and then the page takes none.
-            held = []
-            p.route("**/api/**", held.append)
+            held, over = [], []
+            p.route("**/api/**", lambda route: route.continue_() if over else held.append(route))
             self.end(silent)
             type_page(p, text)
-            p.unroute("**/api/**")
+            over.append(True)
             for route in held:
                 route.continue_()
+            p.unroute("**/api/**")                    # (only now: it lets go of whatever still waits by itself)
             # Somebody else's login, or a wrong one, doesn't make it their page; nor does Escape end it.
             dlg = self.back("tok-vic-1")
             expect(dlg.get_by_role("alert")).to_contain_text("someone else's login")
