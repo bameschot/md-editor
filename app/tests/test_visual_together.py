@@ -247,8 +247,10 @@ class VisualTogetherTest(VisualPage, unittest.TestCase):
         self.page.locator("#visual .mmd").click()
         area = self.page.locator(".v-part textarea")
         expect(area).to_be_focused()
+        self.page.keyboard.type("Z")
         for _ in range(4):
             self.page.keyboard.press(UNDO)
+            self.page.wait_for_timeout(20)
         expect(area).to_be_focused()
         self.page.keyboard.type("W")
         self.page.wait_for_timeout(300)

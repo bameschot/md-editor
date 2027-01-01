@@ -1917,6 +1917,14 @@ export function createVisual(h) {
   // Back from a dialog, or with Tab: the caret where it was. (Browsers put it at the start of the page once a field elsewhere had it.)
   let away = false, pressed = -1e4;
   D.addEventListener('focusin', e => { if (!root.contains(e.target) && e.target.matches && e.target.matches('input,textarea,select')) away = true; });
+  // A field beside the page with nothing of its own left to undo: Safari would go on with what was typed in the page.
+  const fields = new WeakMap(), field = e => on && e.target.matches && e.target.matches('input,textarea') && e.target;     // field -> {base: its text before it was typed in, now}
+  D.addEventListener('focusin', e => { const f = field(e), x = f && fields.get(f); if (f && !(x && x.now === f.value)) fields.set(f, { base: f.value, now: f.value }); });
+  D.addEventListener('input', e => { const f = field(e), x = f && fields.get(f); if (x) x.now = f.value; }, true);
+  D.addEventListener('keydown', e => {
+    const f = field(e), x = f && fields.get(f);
+    if (x && x.base === f.value && (h.mac ? e.metaKey : e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') e.preventDefault();
+  }, true);
   root.addEventListener('pointerdown', () => { pressed = performance.now(); });
   root.addEventListener('focus', () => {
     const r = range(), at = r && (r.collapsed ? spotOf(r.startContainer, r.startOffset) : { n: 1 });
