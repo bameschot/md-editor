@@ -51,7 +51,7 @@ This decides how people log in, and it is the one choice that takes work to chan
 | | On a git host (GitHub, GitLab, Gitea, Forgejo, Azure DevOps) | On the docs editor's server (`hosted`) |
 |---|---|---|
 | Choose it when | the team already has accounts there | people have no accounts on a git host, or there is no internet |
-| Login | each person's own token for the host | an invite code from you, then an access key or a secret |
+| Login | [at the host, with a button](login-at-the-host.md), or each person's own token for it | an invite code from you, then an access key or a secret |
 | Who may edit | whoever has write access on the host; read access makes a viewer | everyone who registered; there are no viewers |
 | Publishing | a pull request, squash-merged with the person's own token | a commit to `main` |
 | If the server is lost | published pages and pushed drafts are on the host | everything is gone without a backup |

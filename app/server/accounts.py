@@ -137,6 +137,11 @@ class Accounts:
 
         return _Slot()
 
+    def login_kind(self, account: str) -> str:
+        """How the account logs in: "key" or "secret"."""
+        rec = util.read_json(os.path.join(self.logins, account + ".json")) if util.valid_account_key(account) else None
+        return "secret" if rec and rec.get("kind") == "secret" else "key"
+
     def has_login(self, account: str) -> bool:
         return util.valid_account_key(account) and os.path.exists(os.path.join(self.logins, account + ".json"))
 

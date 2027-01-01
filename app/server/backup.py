@@ -38,7 +38,7 @@ MANIFEST = "docs-editor-backup.json"
 NAME = re.compile(r"docs-editor-\d{8}-\d{6}\.tar\.gz")
 ASIDE = "before-restore-"  # where restore() puts what was in the data folder
 SKIP_TOP = {"locks", "git-home", "bin", "lost+found"}
-SKIP_SECRETS = {"sessions", "tokens", "invites", "server.key"}
+SKIP_SECRETS = {"sessions", "tokens", "grants", "invites", "server.key"}
 SMALL = 4 << 20  # files up to this size are read at once: one that is written to meanwhile stays whole
 REPOS = ("mirror.git", "system.git", os.path.join("repos", "docs.git"))  # in this order (see above)
 

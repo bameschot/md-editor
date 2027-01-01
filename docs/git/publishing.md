@@ -15,6 +15,8 @@ Publishing takes everything in your draft branch to `main`, as one commit.
 - an optional **description**: why the change was made, or what reviewers should look at;
 - on hosts with pull requests, **Leave the pull request open for review**.
 
+When your last login is more than three days ago, the editor asks you to log in again first, in the page: paste your token, access key or secret, and it goes on where you were. Your administrator [sets how long](../reference/configuration.md) that is.
+
 ## What happens
 
 ```mermaid

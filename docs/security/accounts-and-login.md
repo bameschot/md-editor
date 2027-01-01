@@ -9,15 +9,38 @@ tags: [security]
 | Mode | Login | Who they are |
 |---|---|---|
 | Local | the link printed at start, valid once, for one minute | you; nobody else can log in |
-| Token host | their own token for GitHub, GitLab, Gitea/Forgejo or Azure DevOps | the account the host says owns the token, by its immutable id |
+| Git host | [logging in at the host](#logging-in-at-the-host), or a token of their own for it: GitHub, GitLab, Gitea/Forgejo or Azure DevOps | the account the host names, by its immutable id |
 | Server-hosted repository | an access key, or their account name and their own secret | the account they registered |
 
 ### On a token host
 
-1. You paste a token. The server asks the host who owns it (a stable account id, never the login name, which can be renamed and claimed by someone else) and what it may do on this repository.
+1. You paste a token. An administrator can ask for [tokens that expire soon enough, and refuse classic ones](#which-tokens-are-taken). The server asks the host who owns it (a stable account id, never the login name, which can be renamed and claimed by someone else) and what it may do on this repository.
 2. Write access makes you an editor, read access a viewer. No access: no login.
 3. **The first time**, an editor is asked for a display name and the email their commits will carry (the host's no-reply address is suggested where it has one). The server then adds a record to `.docs-editor/users.json` on `main`, committed with your own token. When `main` is protected, it goes through a pull request your token opens and merges; if that needs a review, you can log in once it is merged.
 4. Viewers get no record: they are known only for the length of their session.
+
+### Logging in at the host
+
+When the administrator has [set it up](../operations/login-at-the-host.md), the login page has a button, **Log in with GitHub** (or Microsoft, GitLab, Gitea / Forgejo). You sign in at the host, with the company's single sign-on where there is one, and come back logged in. From there on it is as above: the same account, the same role, the same first registration.
+
+- It is OAuth 2.0's authorization code flow with PKCE (S256) and a client secret. The code in the address works once, only together with a proof that stays with the browser that started, and only for ten minutes.
+- Each login gets **tokens of its own**, which reach what you and the app may both reach. They end after one to eight hours, and the server renews them while you are logged in, beside your work: when the host can't be reached, you go on writing. Logging in on a second device leaves the first alone.
+- When the host won't renew a login (you were disabled, or the app was revoked), that session ends, and only that one.
+- **Logging out** deletes the tokens here, and tells GitHub and GitLab to forget them. You stay signed in at the host in that browser: on a shared computer, sign out there too.
+
+An administrator can allow only this: `methods = ["oauth"]`.
+
+### Which tokens are taken
+
+A token is worth stealing for as long as it works, and for everything it reaches. Where the host says so, the login page warns about a token without an expiry date (GitHub, GitLab), one of GitHub's classic tokens, and rights the editor never needs. An administrator can refuse them instead:
+
+```toml
+[upstream]
+token_max_days = 90       # GitHub and GitLab: only tokens that expire within 90 days
+classic_tokens = false    # GitHub: fine-grained tokens only
+```
+
+Gitea, Forgejo and Azure DevOps don't tell the server when a token expires. There, set the longest lifetime on the host where it offers that.
 
 ### On a server-hosted repository
 
@@ -54,16 +77,19 @@ Delete their record from `.docs-editor/users.json` on `main`, or run `python3 -m
 
 A users file that can't be read removes nobody. When it is not valid JSON, is gone from `main`, or has a record without a valid `host` and `id`, the server keeps everyone and writes an error to its log. When the file as a whole can't be read, nobody can log in or register until a maintainer repairs it; people who are logged in go on working. To remove someone meanwhile, use `remove-user`.
 
-On a token host, the host is asked again: for editors at every background fetch (every `fetch_interval` while the editor is open), for viewers at most once per `fetch_interval` when they read. When the host refuses the token (revoked or expired), or the access is gone, every session of the account ends and the stored token is deleted. The working copy, draft branch and settings stay for the next login with a new token. A host that can't be reached ends nothing.
+On a token host, the host is asked again: for editors at every background fetch (every `fetch_interval` while the editor is open), for viewers at most once per `fetch_interval` and login when they read. When the host refuses the token (revoked or expired), the sessions that use it end and it is deleted here. When the access is gone, every session of the account ends. The working copy, draft branch and settings stay for the next login with a new token. A host that can't be reached ends nothing.
 
 ## Sessions
 
 - A login starts a session with a 256-bit random id, in a cookie that page scripts can't read (`HttpOnly`), that other sites can't send (`SameSite=Strict`) and, over HTTPS, that only this exact host gets (`Secure`, `__Host-` prefix).
 - The disk holds only the SHA-256 of a session id, so a copy of the sessions folder can't be used to log in.
-- A session ends after 72 hours unused or 30 days in total (`session_idle_hours`, `session_max_days`), at logout, when the account gets a new token, when the host no longer accepts the token or the access, and when the person is removed.
+- A session ends after 24 hours unused or 7 days in total (`session_idle_hours`, `session_max_days`), at logout, when you log in again in the same browser, when the account gets a new token, when the host no longer accepts the token or the access, and when the person is removed.
+- **Publishing needs a recent login.** When the last one is more than 72 hours ago (`publish_login_hours`), the editor asks for your token, key or secret first, in the page, or opens the host's login in a window; nothing you typed is lost. That window protects against a stolen cookie, not against somebody who sits at your open browser: Microsoft is asked to check your password or second factor again, but the other hosts may send you straight back while you are signed in there. Lock your screen. So someone who gets hold of a cookie can't change what everyone reads for long. Editing, and the backup of your draft, go on without it.
+- **Log out on all devices** ends every session of yours at once: in the editor's menu at the top left, and below your name on the site for people who only read. Use it when a laptop is lost.
+- When an account's last session ends, its stored token is deleted as well. See [How tokens are kept](token-store.md#lifecycle).
 - Each account can have 20 sessions; a new one ends the one used longest ago.
 - **Admin commands** list sessions and end them: see [Admin commands](../reference/admin-commands.md).
 
 ## A new token
 
-A new token for the same account replaces the stored one; the account's other sessions end, so other devices log in again. The working copy, draft branch and settings belong to the account and are kept. See [How tokens are kept](token-store.md#lifecycle).
+A new token for the same account replaces the stored one; the sessions with the old one end, so other devices log in again. Logins at the host each have their own tokens, and go on. The working copy, draft branch and settings belong to the account and are kept. See [How tokens are kept](token-store.md#lifecycle).

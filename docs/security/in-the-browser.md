@@ -33,7 +33,7 @@ A request that changes anything must:
 - come from the editor's own pages: a matching `Origin`, and a request header (`X-Docs-Editor`) that a form on another site can't send;
 - once you're logged in, carry the session's CSRF token, compared in constant time.
 
-The session cookie is `HttpOnly` (out of reach of page scripts), `SameSite=Strict` (never sent by other sites) and, over HTTPS, `Secure` with the `__Host-` prefix (only this exact host gets it). In local mode, on plain-HTTP `127.0.0.1`, it isn't `Secure`, and only the one-time link can start a session.
+The session cookie is `HttpOnly` (out of reach of page scripts), `SameSite=Strict` (never sent by other sites) and, over HTTPS, `Secure` with the `__Host-` prefix (only this exact host gets it). While you [log in at the git host](accounts-and-login.md#logging-in-at-the-host), a second cookie ties the way back to your browser. It has to be `SameSite=Lax`, because the host sends you here; it holds no token, is signed, lasts ten minutes at most, and is worth nothing for anything else. In local mode, on plain-HTTP `127.0.0.1`, it isn't `Secure`, and only the one-time link can start a session.
 
 ## One browser, several people
 

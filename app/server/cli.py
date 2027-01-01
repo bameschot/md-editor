@@ -3,6 +3,7 @@
 import argparse
 import datetime
 import hashlib
+import ipaddress
 import json
 import logging
 import os
@@ -13,11 +14,14 @@ import sys
 import threading
 import webbrowser
 
-from . import backup, check, workers
+from . import backup, check, util, workers
 from . import config as config_mod
 from .app import WRONG_LOGINS, App
 from .gitrun import GitError, keep_files_private
 from .httpserver import CertReloader, Server, ssl_context
+from .hosts import HostError
+from .oauth import provider_for, read_secret, secret_ends
+from .tokenstore import KEY_FILE, TokenError, read_server_key
 from .users import UsersError
 
 log = logging.getLogger("docs-editor")
@@ -54,10 +58,15 @@ MIN_PYTHON = (3, 14)
 
 
 def _housekeeping(app, stop: threading.Event):
-    """Drop expired sessions now and then."""
+    """Drop expired sessions now and then, and stored tokens without a session."""
+    warned = util.now()  # at the start, by preflight
     while not stop.wait(300):
         try:
-            app.sessions.prune()
+            app.auth.tidy()
+            if util.now() - warned > 86400 and app.auth.provider:
+                warned = util.now()
+                if w := secret_ends(app.cfg):
+                    log.warning("%s", w)
         except Exception as e:
             log.error("housekeeping failed: %s", e.__class__.__name__)
 
@@ -71,8 +80,8 @@ def preflight(cfg) -> list[str]:
         return warnings
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         raise SystemExit("don't run the server as root: give it its own user account (see app/docs/running.md)")
-    for what, path in (("the TLS key", cfg.tls_key), ("the data folder", cfg.data_dir)):
-        if not path:  # behind a proxy, without TLS of its own
+    for what, path in (("the TLS key", cfg.tls_key), ("the server key", cfg.key_file), ("the client secret", cfg.client_secret_file), ("the data folder", cfg.data_dir)):
+        if not path:  # behind a proxy, without TLS of its own; or the server key is in the data folder
             continue
         try:
             mode = os.stat(path).st_mode
@@ -84,6 +93,16 @@ def preflight(cfg) -> list[str]:
                 warnings.append(f"{path} was open to other users; it is now private to this one")
             else:
                 warnings.append(f"{what} {path} can be read by other users of this machine: chmod 600 it")
+    unused = os.path.join(cfg.secrets_dir, KEY_FILE)
+    if cfg.key_file and os.path.exists(unused) and os.path.realpath(unused) != os.path.realpath(cfg.key_file):
+        warnings.append(f"{unused} is no longer used (server.key_file is): delete it")
+    if "oauth" in cfg.login_methods and (w := secret_ends(cfg)):
+        warnings.append(w)
+    if cfg.proxy and not cfg.tls:
+        apart = [p for p in cfg.trusted_proxies if not ipaddress.ip_network(p, strict=False).is_loopback]
+        if apart:
+            warnings.append(f"what the proxy sends here ({', '.join(apart)}) isn't encrypted, logins and host tokens included: unless the proxy runs "
+                            "on this machine, set server.tls_cert and server.tls_key too, and let it connect over HTTPS")
     return warnings
 
 
@@ -118,6 +137,7 @@ def serve(cfg, open_browser=False) -> None:
         serve_with_workers(cfg, claim)
         return
     app = App(cfg)
+    app.tokens.upgrade()
     ctx = ssl_context(cfg.tls_cert, cfg.tls_key) if cfg.tls else None
     srv = Server((cfg.bind, cfg.port), app, ctx, cfg.max_connections)
     app.port = srv.server_address[1]
@@ -265,16 +285,23 @@ def admin(cfg, args) -> int:
                 print(f"{account}\t{folder_size(os.path.join(users, account)) / (1 << 20):.1f} MB\t(of {limit})")
     elif args.cmd == "sessions":
         for s in app.sessions.all():
-            print(f"{s.id[:16]}\t{s.account}\t{s.role}\t{s.info.get('login', '')}\tcreated {s.created}\tseen {s.seen}")
+            via = "\tvia host" if s.grant else "\tvia token" if cfg.token_host else ""
+            print(f"{s.id[:16]}\t{s.account}\t{s.role}\t{s.info.get('login', '')}\tcreated {s.created}\tseen {s.seen}{via}")
     elif args.cmd == "end-session":
         matches = [s for s in app.sessions.all() if s.id.startswith(args.id)] if len(args.id) >= 8 else []
         if len(matches) != 1:
             print("give at least 8 characters of exactly one session id", file=sys.stderr)
             return 1
+        had = app.tokens.stored(matches[0].account)
         app.sessions.delete(matches[0].id)
-        print("session ended")
+        left = app.auth.forget_unused(matches[0].account)
+        print("session ended" + ("; it was the last one with the account's token, so its stored token was deleted" if had and not left else ""))
     elif args.cmd == "end-sessions":
-        print(f"{app.sessions.delete_account(args.account)} sessions ended")
+        if not util.valid_account_key(args.account):
+            print("give an account as `sessions` lists it, like github-1234567", file=sys.stderr)
+            return 1
+        print(f"{app.sessions.delete_account(args.account)} sessions ended" + ("; the stored token was deleted" if cfg.token_host and app.tokens.stored(args.account) else ""))
+        app.auth.forget_unused(args.account)
     elif args.cmd == "remove-user":
         token = os.environ.get("DE_ADMIN_TOKEN")
         username = ""
@@ -308,7 +335,10 @@ def describe(cfg) -> list[str]:
     if cfg.kind == "hosted":
         repo = f"server-hosted, in {cfg.hosted_repo}; {'open registration (anyone who reaches the server)' if cfg.open_registration else 'registration with invite codes'}"
     else:
-        repo = f"{cfg.kind} {cfg.upstream_url}; logins with tokens checked at {cfg.api_url}"
+        repo = f"{cfg.kind} {cfg.upstream_url}; logins are checked at {cfg.api_url}"
+        rules = ([f"that expire within {cfg.token_max_days} days"] if cfg.token_max_days else []) + ([] if cfg.classic_tokens else ["that are fine-grained"])
+        if rules and "token" in cfg.login_methods:
+            repo += f", only tokens {' and '.join(rules)}"
     if cfg.proxy:
         served = [f"serves {'https' if cfg.tls else 'plain http'} on {cfg.bind}:{cfg.port}, only to its proxies "
                   f"({', '.join(cfg.trusted_proxies)}), which serve https for {', '.join(cfg.public_hosts)}"]
@@ -316,10 +346,21 @@ def describe(cfg) -> list[str]:
         served = [f"serves https on {cfg.bind}:{cfg.port} for {', '.join(cfg.public_hosts)}"]
     if cfg.tls:
         served.append(f"certificate {cfg.tls_cert}, key {cfg.tls_key} (picked up again when they change, or on SIGHUP)")
+    logins = []
+    if "oauth" in cfg.login_methods:
+        provider = provider_for(cfg)
+        logins = [f"people log in with {provider.label}" + (" or a token" if "token" in cfg.login_methods else ", not with tokens") +
+                  f"; the registration there needs the redirect address {', '.join(u + 'login/callback' for u in public_urls(cfg, cfg.port))}"]
+        if public_urls(cfg, cfg.port) != public_urls(cfg, 443):
+            logins[0] += f" (without :{cfg.port} if people open the server without it, as when port 443 is passed on to it)"
+        if w := secret_ends(cfg):
+            logins.append(w)
     return served + [
         f"repository: {repo}; published branch {cfg.branch}",
-        f"data in {cfg.data_dir}",
+        *logins,
+        f"data in {cfg.data_dir}; " + (f"the server key in {cfg.key_file}" if cfg.key_file else "the server key too (server.key_file keeps it apart)"),
         f"sessions end after {cfg.session_idle_hours} h unused or {cfg.session_max_days} days; "
+        + (f"publishing asks for a login of the last {cfg.publish_login_hours} h; " if cfg.publish_login_hours else "") +
         f"{cfg.max_connections} connections at once; {cfg.quota_mb or 'no'} MB per editor",
         f"{cfg.login_limit} logins a minute from one address, at most {min(cfg.login_limit, WRONG_LOGINS)} of them wrong",
         f"{cfg.workers} worker processes" if cfg.workers > 1 else "one process (server.workers)",
@@ -394,6 +435,10 @@ def main(argv=None) -> int:
             serve(cfg)
         elif args.command == "check-config":
             cfg = config_mod.load(args.config)
+            if cfg.key_file:
+                read_server_key(cfg.key_file)
+            if "oauth" in cfg.login_methods:
+                read_secret(cfg.client_secret_file)
             print(f"{args.config}: no mistakes found")
             for line in describe(cfg):
                 print("  " + line)
@@ -410,7 +455,7 @@ def main(argv=None) -> int:
             except (UsersError, GitError, backup.BackupError) as e:
                 print(f"{args.cmd}: {e}", file=sys.stderr)
                 return 1
-    except config_mod.ConfigError as e:
+    except (config_mod.ConfigError, TokenError, HostError) as e:
         print(f"config: {e}", file=sys.stderr)
         return 2
     return 0

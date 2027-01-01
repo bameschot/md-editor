@@ -24,6 +24,7 @@ import { elements, elementsOf, editable, replaceBlocks, replaceEach, shape, writ
 import { structure, isBox, isEl, isText, isFixed, TEXT, altGr } from './vstruct.js';
 import { tables } from './vtable.js';
 import { finder } from './vfind.js';
+import { putBoard, boardMd } from './vcopy.js';
 import { startRule, lineRule, inlineRule, SITE } from './vtype.js';
 
 const MARKS = { bold: ['STRONG', 'B'], italic: ['EM', 'I'], strike: ['DEL', 'S', 'STRIKE'], highlight: ['MARK'], code: ['CODE'] };
@@ -289,6 +290,12 @@ export function createVisual(h) {
     let p = spotOf(r.startContainer, r.startOffset);
     if (p && isFixed(p.u)) { const q = spotOf(r.startContainer, r.startOffset, true); p = q && !isFixed(q.u) ? q : null; }
     if (p) select(locate(p.u, p.n));
+  }
+  // Firefox goes into a callout's icon, and doesn't come out of it: then into the title, where it begins.
+  function outOfIcon() {
+    const s = D.getSelection(), icon = n => { const e = isEl(n) ? n : n && n.parentNode, t = e && root.contains(e) && e.closest('.callout-title > svg'); return t ? locate(t.parentNode.querySelector(':scope > span'), 0) : null; };
+    const a = s && icon(s.anchorNode), z = s && icon(s.focusNode);
+    if (a || z) select(a || [s.anchorNode, s.anchorOffset], z || [s.focusNode, s.focusOffset]);
   }
   function reveal() {
     uncover();
@@ -609,15 +616,36 @@ export function createVisual(h) {
     if (at0) quiet(() => putCaret(at0.c));
   }
   // A new footnote at the caret: its text at the end of the page, its number here. Its number's element.
+  // Definitions of footnotes at the end of the source: [{id, lines}].
+  function addNotes(add, at) {
+    const kept = text.replace(/\s+$/, ''), end = linesOf(kept).length - 1, eol = eolOf(text);
+    const after = Object.values(doc.defs.notes).some(d => d.line <= end && end < d.line + d.lines.length);
+    setSource(kept + (kept ? eol + (after ? '' : eol) : '') + add.map(x => `[^${x.id}]: ${x.lines.map((l, k) => (k && l ? '    ' : '') + l).join(eol)}`).join(eol) + (/\n$/.test(text) ? eol : ''), null, at);
+  }
+  const nextNote = () => String(Math.max(0, ...Object.keys(doc.defs.notes).map(Number).filter(x => x > 0)) + 1);
+  // Markdown with the text of its footnotes: {md: without it, add: those this document hasn't yet}. One whose name has
+  // another text here gets a new name.
+  function takeNotes(md) {
+    sync();
+    const ls = linesOf(md), got = MD.parse(md, { ...o, edit: true }).defs.notes, add = [], names = new Map();
+    for (const d of Object.values(got)) for (let k = 0; k < d.lines.length; k++) ls[d.line + k] = null;
+    const rest = ls.filter(l => l !== null).join('\n');
+    let free = +nextNote();
+    for (const [id, d] of Object.entries(got)) {
+      const own = doc.defs.notes[id];
+      if (!rest.toLowerCase().includes(`[^${id}]`) || (own && own.lines.join('\n').trim() === d.lines.join('\n').trim())) continue;
+      if (own) { while (got[free]) free++; names.set(id, String(free++)); }
+      add.push({ id: names.get(id) || id, lines: d.lines });
+    }
+    return { md: rest.replace(/\[\^([^\]\s]+)\]/g, (m, id) => (names.has(id.toLowerCase()) ? `[^${names.get(id.toLowerCase())}]` : m)), add };
+  }
   function newNote() {
     sync(); inside();
     const r = range(), line = r && lineOf(r.endContainer);
     if (!line || /^(?:code|title)$/.test(kind(line)) || markOf(r.endContainer, ['CODE', 'A'])) return null;
-    const n = measure(line, r.endContainer, r.endOffset), kept = text.replace(/\s+$/, ''), end = linesOf(kept).length - 1, eol = eolOf(text);
-    const ids = Object.keys(doc.defs.notes).map(Number).filter(x => x > 0), id = String(Math.max(0, ...ids) + 1);
-    const after = Object.values(doc.defs.notes).some(d => d.line <= end && end < d.line + d.lines.length);
+    const n = measure(line, r.endContainer, r.endOffset), id = nextNote();
     caretAt(line, n); newStep(); pre = caret();
-    setSource(kept + (kept ? eol + (after ? '' : eol) : '') + `[^${id}]: ${/\n$/.test(text) ? eol : ''}`, null, pre);
+    addNotes([{ id, lines: [''] }], pre);
     joined = true;
     const x = noteRef(id);
     try { act(() => putNodes(line, n, [x])); } finally { joined = false; }
@@ -719,9 +747,11 @@ export function createVisual(h) {
       const ka = kind(A), kz = kind(Z), beside1 = A.parentNode === Z.parentNode || (itemOf(A) && itemOf(Z) && itemOf(A).parentNode === itemOf(Z).parentNode);
       if (ka === 'text' && kz === 'text' && blank(A) && !blank(Z) && beside1) { S.drop(A, Z); caretAt(Z, 0); return true; }
       if (ka === 'code' ? kz === 'code' : ka !== 'cell' && kz === 'text') S.join(A, Z);
+      else if (kz === 'text' && blank(Z)) S.drop(Z, A);                       // (not the empty item or quote it was in)
       caretAt(A, a.n);
       return true;
     }
+    if (Z && kind(Z) === 'text' && blank(Z) && Z.parentNode !== root) { const p = make(); blockOf(Z).before(p); S.drop(Z, p); caretAt(p, 0); return true; }
     caretAt(A || Z || hold, A ? a.n : 0);
     return true;
   }
@@ -930,6 +960,18 @@ export function createVisual(h) {
   // Markdown at the caret: its blocks among the ones here, its first and last paragraph one with the text around.
   function insertMd(md) {
     md = md.replaceAll(HOLDER, '');
+    if (/^ {0,3}\[\^[^\]\s]+\]:/m.test(md)) {                                       // (with the text of its footnotes)
+      const { md: rest, add } = takeNotes(md);
+      if (add.length) {
+        newStep(); pre = caret();
+        addNotes(add, pre);
+        joined = true;
+        try { insertMd(rest); } finally { joined = false; }
+        if (!add.every(x => refsTo(x.id.toLowerCase()).length)) undo();
+        return;
+      }
+      md = rest;
+    }
     // (this page's footnotes can be pointed to)
     const has = Object.keys(doc.defs.notes).filter(id => md.toLowerCase().includes(`[^${id.toLowerCase()}]`) && !md.toLowerCase().includes(`[^${id.toLowerCase()}]:`));
     const parsed = MD.parse(has.map(id => `[^${id}]: x\n\n`).join('') + md, { ...o, edit: true }), els = parsed.blocks.filter(b => !b.hidden).map(b => draw(b, parsed.defs).el);
@@ -940,9 +982,13 @@ export function createVisual(h) {
       const p = here();
       if (!p) return;
       const { line, n } = p;
-      if (kind(line) === 'cell' && !markOf(range().startContainer, ['A', 'CODE'])) { insertInCell(line, n, els); return; }
-      if (kind(line) !== 'text' || markOf(range().startContainer, ['A', 'CODE'])) { insert(md); return; }
-      if (els.length === 1 && isPara(els[0]) && els[0].tagName === 'P') { putNodes(line, n, [...els[0].childNodes]); return; }
+      if (kind(line) === 'cell') { insertInCell(line, n, els); return; }
+      if (kind(line) === 'title') { insertInTitle(line, n, els); return; }
+      if (kind(line) === 'code') {                                                // (pictures go below it)
+        if (els.every(x => x.tagName === 'P' && !x.textContent.trim() && x.querySelector('img'))) { boxOf(line).after(...els); caretAt(els[els.length - 1], Infinity); } else insert(md);
+        return;
+      }
+      if (els.length === 1 && isPara(els[0]) && els[0].tagName === 'P') { putIn(line, n, [...els[0].childNodes]); return; }
       const rest = n < size(line) ? tailOf(line, n) : null, li = line.parentNode.tagName === 'LI' ? line.parentNode : null;
       if (!blank(line) && isPara(els[0]) && els[0].tagName === 'P') { S.trimBreak(line); line.append(...els.shift().childNodes); if (line.tagName !== 'P') S.oneLine(line); tidy(line); }
       let end = line, shut = false;                                                // shut: nothing to type on in at its end
@@ -971,10 +1017,53 @@ export function createVisual(h) {
       touch(t); caretAt(T.cellAt(t, at.r, at.c), Infinity);
       return;
     }
+    const nodes = oneLine(els);
+    if (!nodes.length) { h.refused('A table cell can only hold text, links and pictures.'); return; }
+    putIn(cell, n, nodes);
+  }
+  const holdsImg = x => x.nodeName === 'IMG' || (isEl(x) && !!x.querySelector('img'));
+  // … into a callout's title: its text there, and pictures below it.
+  function insertInTitle(title, n, els) {
+    const nodes = oneLine(els), pics = nodes.filter(holdsImg), words = nodes.filter(x => !pics.includes(x)), says = words.some(x => x.textContent.trim());
+    if (!says && !pics.length) { h.refused('The title of a callout can only hold text and links.'); return; }
+    if (says) putIn(title, n, words);
+    if (!pics.length) return;
+    const x = D.createElement('p'), body = title.closest('.callout').querySelector('.callout-body'), first = body.firstElementChild;
+    x.append(...pics);
+    if (first && isPara(first) && blank(first)) first.replaceWith(x); else body.prepend(x);
+    if (!says) caretAt(x, Infinity);
+  }
+  // What blocks say, as one line.
+  function oneLine(els) {
     const nodes = [];
     for (const u of els.flatMap(el => (isFixed(el) ? [] : unitsIn2(el)))) if (!isFixed(u)) { S.trimBreak(u); nodes.push(...(nodes.length ? [' '] : []), ...(kind(u) === 'code' ? [u.textContent.replace(/\s*\n\s*/g, ' ')] : u.childNodes)); }
-    if (!nodes.length) { h.refused('A table cell can only hold text, links and pictures.'); return; }
-    putNodes(cell, n, nodes.map(y => (typeof y === 'string' ? D.createTextNode(y) : y)));
+    return nodes.map(y => (typeof y === 'string' ? D.createTextNode(y) : y));
+  }
+  // Inline elements at the caret (place n of its line), as the link or the code it is in can hold them: no links in
+  // a link, and only text in code and in a link to a page, with pictures behind it.
+  function putIn(line, n, nodes) {
+    const box = markOf(range().startContainer, ['A', 'CODE']);
+    if (!box) { putNodes(line, n, nodes); return; }
+    if (box.tagName === 'A') {                                                    // (at its start or end: beside it)
+      const from = measure(line, box, 0), side = n <= from ? 'before' : n >= from + len(box) ? 'after' : '';
+      if (side) {
+        while (nodes.length && nodes[nodes.length - 1].nodeName === 'BR') nodes.pop();
+        const last = nodes[nodes.length - 1];
+        if (!last) return;
+        box[side](...nodes);
+        if (isEl(last) && last.tagName !== 'IMG') { behind(last); return; }
+        caretAt(line, measure(line, last, 0) + len(last)); tidy(line);
+        return;
+      }
+    }
+    if (box.tagName === 'A' && box.dataset.wl == null) {
+      const plainer = x => { if (!isEl(x)) return [x]; if (x.matches('.fnref')) return []; for (const y of x.querySelectorAll('.fnref')) y.remove(); for (const a of x.querySelectorAll('a')) unwrap(a); return x.tagName === 'A' ? [...x.childNodes] : [x]; };
+      putNodes(line, n, nodes.flatMap(plainer));
+      return;
+    }
+    const pics = nodes.filter(holdsImg), t = nodes.filter(x => !pics.includes(x)).map(x => (x.nodeName === 'BR' ? ' ' : x.textContent)).join('').replace(/\n/g, ' ');
+    if (t) { range().insertNode(D.createTextNode(t)); line.normalize(); caretAt(line, n + t.length); }
+    if (pics.length) { box.after(...pics); tidy(line); caretAt(line, measure(line, pics[pics.length - 1], 0) + 1); }
   }
   // The lines in blocks that are not on the page yet.
   function unitsIn2(el) { root.append(el); try { return unitsIn(el); } finally { el.remove(); } }
@@ -994,6 +1083,7 @@ export function createVisual(h) {
 
   /* ---------- Marks ---------- */
   const markOf = (n, tags) => { for (n = isEl(n) ? n : n.parentNode; n && n !== root; n = n.parentNode) if (tags.includes(n.tagName)) return n; return null; };
+  const toPage = n => { const a = markOf(n, ['A']); return !!a && a.dataset.wl != null; };
   // `box` parted so that only `node` is left in it.
   function isolate(box, node) {
     for (const back of [true, false]) {
@@ -1050,7 +1140,8 @@ export function createVisual(h) {
     for (let n of list) {
       const code = tag !== 'code' && markOf(n, MARKS.code);
       if (code && !leaves(code).every(x => all.has(x))) { isolate(code, n); n = code; }     // (a mark goes around code)
-      while (n.parentNode !== el && leaves(n.parentNode).every(x => all.has(x) || (isText(x) && !x.data))) n = n.parentNode;
+      // (code stands in a link: around it, the address would be text)
+      while (n.parentNode !== el && !(tag === 'code' && n.parentNode.tagName === 'A') && leaves(n.parentNode).every(x => all.has(x) || (isText(x) && !x.data))) n = n.parentNode;
       if (!tops.includes(n)) tops.push(n);
     }
     let box = null;
@@ -1067,9 +1158,10 @@ export function createVisual(h) {
     if (kind(lineOf(r.startContainer) || root.firstElementChild) === 'code' && !crosses(r)) return;
     act(() => {
       const c = caret(), by = pieces(r), all = [...by.values()].flat();
-      const words = all.filter(n => isText(n) && n.data.trim()), off = words.length > 0 && words.every(n => markOf(n, tags));
+      const codes = n => isText(n) && !toPage(n), words = all.filter(n => (name === 'code' ? codes(n) : isText(n)) && n.data.trim()), off = words.length > 0 && words.every(n => markOf(n, tags));
+      if (name === 'code' && all.length && !all.some(codes)) { h.refused(all.some(isText) ? 'The text of a link to a page can’t be code.' : 'A picture can’t be code.'); return; }
       for (const [el, list] of by) {
-        const put = name === 'code' ? list.filter(isText) : list;
+        const put = name === 'code' ? list.filter(codes) : list;
         for (const n of put) unmark(n, name === 'code' && !off ? Object.values(MARKS).flat() : tags);
         if (!off) wrap(el, put, tag);
         merge(el);
@@ -1217,7 +1309,7 @@ export function createVisual(h) {
     if (!href) return;
     const show = (v.text || '').trim() || href;
     if (a) {
-      const title = a.getAttribute('title');
+      const title = a.dataset.wl == null && a.getAttribute('title');           // (a link to a page shows a hint of ours)
       if (href !== hrefOf(a)) { setHref(a, href); if (title && a.dataset.wl == null) a.title = title; }
       if (a.textContent !== show && !(a.querySelector('img') && !(v.text || '').trim())) a.replaceChildren(show);
       behind(a);
@@ -1425,7 +1517,7 @@ export function createVisual(h) {
         cut(line, m.to - close, m.to); cut(line, m.from, m.from + open);
         const z = m.to - close - open, on = span(locate(line, m.from), locate(line, z));
         if (m.kind === 'link') { const a = linkOver(on, m.href); if (a) behind(a); return; }
-        for (const [, list] of pieces(on)) { if (m.kind === 'code') for (const x of list) unmark(x, Object.values(MARKS).flat()); for (const x of names) wrap(line, m.kind === 'code' ? list.filter(isText) : list, MARKS[x][0].toLowerCase()); }
+        for (const [, list] of pieces(on)) { if (m.kind === 'code') for (const x of list) unmark(x, Object.values(MARKS).flat()); for (const x of names) wrap(line, m.kind === 'code' ? list.filter(n => isText(n) && !toPage(n)) : list, MARKS[x][0].toLowerCase()); }
         merge(line);
         const [end] = locate(line, z), found = names.map(x => markOf(end, MARKS[x])), mark = found.find(x => x && found.every(y => y && x.contains(y)));
         if (mark) behind(mark); else caretAt(line, z);
@@ -1525,8 +1617,13 @@ export function createVisual(h) {
     if (elsewhere(e)) return;
     const t = e.inputType;
     const mine = fn => { e.preventDefault(); act(fn); };
-    if (t === 'historyUndo') { e.preventDefault(); undo(); return; }
-    if (t === 'historyRedo') { e.preventDefault(); redo(); return; }
+    if (/^history/.test(t)) {
+      e.preventDefault();
+      const f = D.activeElement;                // (a field beside the page with nothing of its own left to undo says it here)
+      if (f && f !== root && f.matches('input,textarea,select')) return;
+      if (t === 'historyUndo') undo(); else redo();
+      return;
+    }
     if (FORMATS[t]) { e.preventDefault(); toggle(FORMATS[t]); return; }
     if (t === 'insertParagraph') { e.preventDefault(); ended(); act(split); return; }
     if (t === 'insertLineBreak') { e.preventDefault(); ended(); act(lineBreak); return; }
@@ -1590,11 +1687,11 @@ export function createVisual(h) {
   }
   function pasteIn(s, html, own) {
     if (/^https?:\/\/\S+$/.test(s.trim())) snug();
-    const line = lineNow(), r = range(), text1 = line && !crosses(r) && /^(?:code|title)$/.test(kind(line));
+    const line = lineNow(), r = range(), text1 = line && !crosses(r) && kind(line) === 'code';
     if (r && !r.collapsed && !crosses(r) && !text1 && /^https?:\/\/\S+$/.test(s.trim()) && !/^https?:\/\//.test(r.toString())) { act(() => { const a = linkOver(range(), s.trim()); if (a) behind(a); }); return; }
     const cells = !asText && line && kind(line) === 'cell' && !html && /\t/.test(s) && s.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n').map(l => l.split('\t'));
     if (cells) { act(() => { const q = here(); if (q) insertInCell(q.line, q.n, [gridOf(cells)]); }); return; }
-    const md = asText || text1 ? null : own || (copied && copied.text === s.replace(/\r\n?/g, '\n') ? copied.md : h.toMd(html, s));
+    const md = asText ? null : text1 ? (s.trim() ? null : h.toMd(html, s)) : boardMd(s, own) || h.toMd(html, s);
     if (md) insertMd(md); else if (s) act(() => insert(s));
   }
   function gridOf(rows) {
@@ -1602,13 +1699,12 @@ export function createVisual(h) {
     T.rowsOf(t).forEach((x, i) => rows[i].forEach((v, j) => { if (v.trim()) x.children[j].replaceChildren(v.trim()); }));
     return t;
   }
-  // Copied: the text, its Markdown (for pasting here) and what that shows.
-  let copied = null;                            // {text, md} (Firefox may not keep the Markdown)
   // The text selected, with what is folded in it.
   function shownText() {
     root.classList.toggle('v-all', folds.size > 0);
     try { return String(D.getSelection()); } finally { root.classList.remove('v-all'); }
   }
+  // Copied: the text, its Markdown (for pasting here) and what that shows.
   function clip(e, away) {
     const r = range();
     if (elsewhere(e) || !r || r.collapsed || !e.clipboardData || (S.locked(r.commonAncestorContainer) && !picked())) return;
@@ -1636,15 +1732,7 @@ export function createVisual(h) {
     e.preventDefault();
     const row = x => [...x.children].map(c => plainOf(c).replace(/\s+/g, ' ').trim()).join('\t');
     const s = (some ? T.rowsOf(T.part(some.t, some)).map(row).join('\n') : one ? plainOf(r.cloneContents()) : shownText()).replaceAll(HOLDER, '');
-    e.clipboardData.setData('text/plain', s);
-    copied = md ? { text: s.replace(/\r\n?/g, '\n'), md } : null;
-    if (md) {
-      const t = D.createElement('template');
-      t.innerHTML = MD.parse(md, o).html;
-      for (const x of t.content.querySelectorAll('.cb-bar,.callout-title > svg')) x.remove();
-      e.clipboardData.setData('text/markdown', md);
-      e.clipboardData.setData('text/html', one && t.content.children.length === 1 && t.content.firstElementChild.tagName === 'P' ? t.content.firstElementChild.innerHTML : t.innerHTML);
-    }
+    putBoard(e.clipboardData, s, md, one, o);
     if (away) act(() => remove(range()));
   }
   const boards = { copy: e => clip(e, false), cut: e => clip(e, true), paste: pasted };
@@ -1684,8 +1772,20 @@ export function createVisual(h) {
     }
     let to = beside(u0, dir);
     while (to && hidden(to)) to = beside(to, dir);
-    if (!el && !(to && isFixed(to))) return false;
+    if (!el && !(to && (isFixed(to) || !up))) return false;       // (sideways, browsers stop beside a task's box and a callout's icon)
     if (to) { caretAt(to, dir > 0 ? 0 : Infinity); reveal(); }
+    return true;
+  }
+  // Shift+← and → from a line's edge: what is selected goes on to the next line.
+  function pastTo(key) {
+    const s = D.getSelection(), line = lineNow() && range() && lineOf(s.focusNode);
+    if (!line) return false;
+    const dir = (key === 'ArrowRight' ? 1 : -1) * (getComputedStyle(line).direction === 'rtl' ? -1 : 1);
+    if (measure(line, s.focusNode, s.focusOffset) !== (dir > 0 ? size(line) : 0)) return false;
+    let to = beside(line, dir);
+    while (to && hidden(to)) to = beside(to, dir);
+    if (!to || isFixed(to) || tableOf(to) || tableOf(line)) return false;
+    select([s.anchorNode, s.anchorOffset], locate(to, dir > 0 ? 0 : Infinity)); reveal();
     return true;
   }
   root.addEventListener('keydown', e => {
@@ -1729,6 +1829,7 @@ export function createVisual(h) {
       if (b && !b.previousElementSibling && b.parentNode === root && !isPara(b) && (el || (r.collapsed && (unitsIn(b)[0] === line ? !measure(line, r.startContainer, r.startOffset) : e.key === 'ArrowUp' && b === tableOf(line) && !T.spotIn(line).r)))) { run(() => act(() => addAfter(b, true))); return; }
     }
     if (/^Arrow/.test(e.key) && !e.shiftKey && !e.altKey && !e.ctrlKey && past(e.key, el, line)) { e.preventDefault(); return; }
+    if (/^Arrow[LR]/.test(e.key) && e.shiftKey && !e.altKey && !e.ctrlKey && !el && pastTo(e.key)) { e.preventDefault(); return; }
     // Safari says nothing of a Backspace where the page or a cell begins, so it is taken here.
     if (e.key === 'Backspace' && !el && !e.altKey && line && !auto && !held) {
       const r = range(), b = blockOf(line);
@@ -1816,6 +1917,14 @@ export function createVisual(h) {
   // Back from a dialog, or with Tab: the caret where it was. (Browsers put it at the start of the page once a field elsewhere had it.)
   let away = false, pressed = -1e4;
   D.addEventListener('focusin', e => { if (!root.contains(e.target) && e.target.matches && e.target.matches('input,textarea,select')) away = true; });
+  // A field beside the page with nothing of its own left to undo: Safari would go on with what was typed in the page.
+  const fields = new WeakMap(), field = e => on && e.target.matches && e.target.matches('input,textarea') && e.target;     // field -> {base: its text before it was typed in, now}
+  D.addEventListener('focusin', e => { const f = field(e), x = f && fields.get(f); if (f && !(x && x.now === f.value)) fields.set(f, { base: f.value, now: f.value }); });
+  D.addEventListener('input', e => { const f = field(e), x = f && fields.get(f); if (x) x.now = f.value; }, true);
+  D.addEventListener('keydown', e => {
+    const f = field(e), x = f && fields.get(f);
+    if (x && x.base === f.value && (h.mac ? e.metaKey : e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') e.preventDefault();
+  }, true);
   root.addEventListener('pointerdown', () => { pressed = performance.now(); });
   root.addEventListener('focus', () => {
     const r = range(), at = r && (r.collapsed ? spotOf(r.startContainer, r.startOffset) : { n: 1 });
@@ -1824,7 +1933,7 @@ export function createVisual(h) {
   });
   D.addEventListener('selectionchange', () => {
     if (!on) return;
-    again();
+    again(); outOfIcon();
     if (open1) finish();
     const el = picked();
     for (const x of root.querySelectorAll('.v-picked')) if (x !== el) x.classList.remove('v-picked');

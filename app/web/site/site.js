@@ -113,13 +113,17 @@ const exportBtn = el('button', { type: 'button', class: 'site-who site-export', 
   icon('download'), el('span', { text: 'Download as HTML' }));
 const who = el('button', { type: 'button', class: 'site-who', title: 'Log out', onclick: () => logoutNow() },
   el('span', { text: session.user.name || session.user.login }), el('span', { class: 'site-who-act', text: 'Log out' }));
+// Editors have it in the editor's menu.
+const whoAll = isEditor ? null : el('button', { type: 'button', class: 'site-who', id: 'siteLogoutAll',
+  onclick: () => { if (confirm('Log out here and everywhere else you are logged in?')) logoutNow(true); } },
+  el('span', { text: 'Log out on all devices' }));
 
 fill(root, 
   el('aside', { class: 'site-side', id: 'siteSide' },
     el('a', { class: 'site-home', href: '/docs/' }, icon('logo', 'ic site-logo'), el('span', { text: repoName })),
     el('form', { role: 'search', class: 'site-searchform', onsubmit: e => { e.preventDefault(); go('/search?q=' + encodeURIComponent(search.value.trim())); } }, icon('search'), search),
     navEl,
-    el('div', { class: 'site-side-foot' }, synced, sideLinks, exportState, exportBtn, who)),
+    el('div', { class: 'site-side-foot' }, synced, sideLinks, exportState, exportBtn, who, whoAll)),
   el('div', { class: 'site-scrim', onclick: () => toggleNav(false) }),
   el('main', { class: 'site-main' },
     el('header', { class: 'site-bar' }, navToggle, crumbs, el('span', { class: 'site-spacer' }), followBtn, editBtn),

@@ -13,7 +13,7 @@ import threading
 import time
 from urllib.parse import quote
 
-from . import mdindex, relink, util
+from . import mdindex, oauth, relink, util
 from .accounts import Accounts
 from .auth import Auth, AuthError, Started
 from .dashboard import Dashboard
@@ -23,12 +23,12 @@ from .files import IMAGE_TYPES, MAX_IMAGE, MAX_MD, TRASH, FileError, ext_of, ima
 from .gitcore import GitCoreError, GitService
 from .gitrun import Git, GitError, LocalGit
 from .hosts import adapter_for
-from .httpserver import HTTPError, Response, parse_cookies
+from .httpserver import LOGIN_PATHS, HTTPError, Response, parse_cookies
 from .presence import MAX_PATH, Presence
 from .quota import ENTRY, Quota, QuotaError
 from .sessions import SessionStore
 from .site import SiteService, blob_id
-from .tokenstore import TokenStore, load_server_key
+from .tokenstore import GrantStore, TokenStore, load_server_key
 from .upkeep import Upkeep
 from .users import Mirror
 from .workspace import MAX_STATE, WorkspaceError, Workspaces
@@ -154,7 +154,8 @@ class EventStream:
         live = self.app.sessions.lookup(self.cookie)  # logged out or removed meanwhile: end the stream
         if not live or live.account != self.account:
             return sse.encode("logout", {}), False
-        self.app.auth.keep(live)
+        if not self.app.auth.keep(live):
+            return sse.encode("logout", {"reason": "your login at the host has ended"}), False
         self.app.gitsvc.seen(live.account)
         return sse.encode("ping", {}), True  # an event, not a comment: the page counts on hearing it
 
@@ -167,7 +168,7 @@ class App:
         self.cfg = cfg
         util.ensure_dir(cfg.data_dir)
         util.ensure_dir(os.path.join(cfg.data_dir, "locks"))
-        key = load_server_key(cfg.secrets_dir)
+        key = load_server_key(cfg.secrets_dir, cfg.key_file)
         self.tokens = TokenStore(cfg.secrets_dir, key)
         self.sessions = SessionStore(cfg.secrets_dir, key, cfg.session_idle_hours * 3600, cfg.session_max_days * 86400)
         self.accounts = Accounts(cfg.secrets_dir)
@@ -177,12 +178,14 @@ class App:
         if cfg.mode == "server":
             self.mirror.ensure()
         self.adapter = adapter_for(cfg, get, send) if get else adapter_for(cfg)
-        self.auth = Auth(cfg, self.tokens, self.sessions, self.accounts, self.mirror, self.adapter)
+        self.grants = GrantStore(cfg.secrets_dir, key)
+        self.auth = Auth(cfg, self.tokens, self.sessions, self.accounts, self.mirror, self.adapter, self.grants, oauth.provider_for(cfg) if cfg.token_host else None)
         self.spaces = Workspaces(cfg, self.local_git or self.git, self.mirror)
         self.auth.copy_lock = self.spaces.lock
         self.quota = Quota((cfg.quota_mb << 20) if cfg.mode == "server" else 0, self.spaces.user_dir)
         self.events = EventBus()
         self.gitsvc = GitService(cfg, self.git, self.local_git, self.mirror, self.auth, self.events, self.spaces)
+        self.auth.on_over = self.gitsvc.login_over
         self.spaces.on_change = self.gitsvc.note_change
         self.site = SiteService(cfg, self.git, self.local_git, self.mirror, self.spaces, cfg.templates)
         self.upkeep = Upkeep(self.site)
@@ -211,6 +214,10 @@ class App:
             ("GET", "/api/config"): self.api_config,
             ("GET", "/api/session"): self.api_session,
             ("POST", "/api/login/token"): self.api_login_token,
+            ("POST", "/api/login/oauth"): self.api_login_oauth,
+            ("GET", "/login/callback"): self.login_callback,
+            ("GET", "/login/done"): lambda req: self.static("index.html", "text/html; charset=utf-8"),
+            ("POST", "/api/login/oauth/result"): self.api_login_result,
             ("POST", "/api/register/token"): self.api_register_token,
             ("POST", "/api/login/key"): self.api_login_key,
             ("POST", "/api/login/secret"): self.api_login_secret,
@@ -247,6 +254,7 @@ class App:
 
     def _tick(self) -> None:
         self.presence.prune()
+        self.auth.sweep()
         self.dashboard.meter.sample()
 
     def set_mine(self, mine) -> None:
@@ -356,6 +364,14 @@ class App:
             h.append(("Strict-Transport-Security", "max-age=31536000"))
         return h
 
+    def flow_cookie(self, what: str, data: dict | None) -> tuple:
+        """What a login at the host carries along (oauth.py). Lax, as the host sends the browser back here."""
+        value, age = (oauth.seal(self.tokens.key, what, data), oauth.FLOW_TTL) if data is not None else ("", 0)
+        return ("Set-Cookie", f"{self.cookie_name}-login={value}; Max-Age={age}; Path=/; HttpOnly; SameSite=Lax" + ("; Secure" if self.cfg.https else ""))
+
+    def flow(self, req, what: str) -> dict | None:
+        return oauth.unseal(self.tokens.key, what, req.cookies.get(f"{self.cookie_name}-login"))
+
     def cookie(self, value: str | None) -> tuple:
         attrs = "; Path=/; HttpOnly; SameSite=Strict" + ("; Secure" if self.cfg.https else "")
         if value is None:
@@ -384,19 +400,21 @@ class App:
             return self.static(req.path[len("/static/"):], known=req.headers.get("If-None-Match") or "")
         req.session = session or self.session_of(req)
         if req.session and not self.mine(req.session.account):
-            if not req.path.startswith(("/api/login/", "/api/register")):
+            if not req.path.startswith(LOGIN_PATHS):
                 audit.critical("refused a request of %s: the account belongs to another worker", req.session.account)
                 req.session = None
                 raise HTTPError(500, "internal error")
         elif req.session and req.session.role == "editor":
-            self.auth.keep(req.session)  # the token stays in memory while the user is active (N3)
-            self.gitsvc.seen(req.session.account)
-            self.dashboard.names[req.session.account] = req.session.info
+            if self.auth.keep(req.session):  # the token stays in memory while the user is active (N3)
+                self.gitsvc.seen(req.session.account)
+                self.dashboard.names[req.session.account] = req.session.info
+            else:
+                req.session = None  # the host ended the login
         elif req.session and not self.auth.viewer_allowed(req.session):
             req.session = None  # the host refused the token or took the access away (S4, for readers)
         fn = self.routes.get((req.method, req.path))
         if fn:
-            if req.method != "GET" and req.session and not req.path.startswith(("/api/login/", "/api/register")):
+            if req.method != "GET" and req.session and not req.path.startswith(LOGIN_PATHS):
                 if not util_compare(req.headers.get("X-CSRF-Token", ""), req.session.csrf):
                     audit.warning("wrong CSRF token for %s on %s from %s", req.session.account, req.path, req.client)
                     raise HTTPError(403, "missing or wrong CSRF token")
@@ -465,12 +483,19 @@ class App:
         finally:
             self.wrong_logins.leave(req.client, place, wrong)
 
-    def _started(self, st: Started, extra=None):
+    def _started(self, req, st: Started, extra=None):
         body = {"ok": True, "user": self._me(st.session), "warnings": st.warnings}
         if st.access_key:
             body["access_key"] = st.access_key  # shown once, never stored in plain form
         body.update(extra or {})
+        self._replace(req, st.session)
         return Response.json(body, headers=[self.cookie(st.cookie)])
+
+    def _replace(self, req, new) -> None:
+        """Logged in with a session in this browser already: its cookie is replaced, so it ends."""
+        old = self.session_of(req)
+        if old and old.id != new.id:
+            self.auth.replaced(old, new)
 
     @staticmethod
     def _me(s) -> dict:
@@ -481,7 +506,9 @@ class App:
             res = fn(*a)
         except AuthError as e:
             audit.warning("%s refused (%d) from %s", what, e.status, req.client)
-            raise HTTPError(e.status, str(e)) from None
+            refusal = HTTPError(e.status, str(e))
+            refusal.link = e.link
+            raise refusal from None
         if isinstance(res, Started):
             audit.info("%s: %s (%s) from %s", what, res.session.account, res.session.role, req.client)
         else:
@@ -494,6 +521,7 @@ class App:
         if self.cfg.mode != "local":
             raise HTTPError(404, "not found")
         st = self._auth(req, "launch", self.auth.claim_launch, req.arg("t"))
+        self._replace(req, st.session)
         return Response.redirect("/", headers=[self.cookie(st.cookie)])
 
     def api_config(self, req):
@@ -503,6 +531,9 @@ class App:
             "kind": self.cfg.kind,
             "open_registration": self.cfg.open_registration,
             "templates": self.cfg.templates,
+            "token_max_days": self.cfg.token_max_days,
+            "classic_tokens": self.cfg.classic_tokens,
+            "login": self.cfg.login_methods if self.cfg.token_host else [],
             "upstream": up.split("://", 1)[-1].removesuffix(".git") if up else "",
             # The site's name in local mode, where there is no upstream to name it after: the checkout's folder.
             "name": os.path.basename(self.cfg.local_checkout.rstrip("/")) if self.cfg.mode == "local" and self.cfg.local_checkout else "",
@@ -516,27 +547,82 @@ class App:
 
     def api_login_token(self, req):
         self._limit(req)
-        res = self._login(req, "login with a host token", self.auth.login_token, req.json().get("token"))
-        return Response.json(res) if isinstance(res, dict) else self._started(res)
+        d = req.json()
+        res = self._login(req, "login with a host token", self.auth.login_token, d.get("token"), d.get("account"))
+        return Response.json(res) if isinstance(res, dict) else self._started(req, res)
+
+    def _callback(self, req) -> str:
+        """Where the host sends the browser back to: on the host name it uses, one of ours (check_host)."""
+        return f"{'https' if self.cfg.https else 'http'}://{req.headers.get('Host', '').lower()}/login/callback"
+
+    def _provider(self):
+        if not self.auth.provider:
+            raise HTTPError(404, "this server has no login at the host")
+        return self.auth.provider
+
+    def api_login_oauth(self, req):
+        """Log in at the host: where to go. `again`: for publishing, as `account`, with a login that is fresh."""
+        provider = self._provider()
+        self._limit(req)
+        d = req.json()
+        account = d.get("account")
+        if account is not None and not util.valid_account_key(account):
+            raise HTTPError(400, "bad account")
+        flow = oauth.new_flow(account=account, again=d.get("again") is True, old=req.session.id if req.session else "")
+        url = provider.authorize_url(self._callback(req), flow["state"], flow["verifier"], flow["again"])
+        return Response.json({"url": url}, headers=[self.flow_cookie("start", flow)])
+
+    def login_callback(self, req):
+        """Back from the host. Whatever comes of it goes into the flow cookie, for /login/done to ask."""
+        provider = self._provider()
+        flow, out, headers = self.flow(req, "start"), {}, []
+        what = f"login at {provider.label}"
+        if not flow or not util_compare(req.arg("state") or "", flow["state"]):
+            # No word about what is in the address: anyone can send a browser here.
+            out = {"error": "that login was not started in this browser, took longer than ten minutes, or another one was started after it: try again"}
+        elif req.arg("error") or not req.arg("code"):
+            audit.warning("%s refused by the host (%s) from %s", what, oauth._text(req.arg("error")), req.client)
+            said = oauth._text((req.arg("error_description") or "").split("\n")[0])
+            out = {"error": f"the login at {provider.label} was cancelled" if req.arg("error") == "access_denied" and not said.startswith("AADSTS") else f"{provider.label} did not log you in: {said or 'no reason given'}"}
+        else:
+            try:
+                res = self._login(req, what, self.auth.login_oauth, req.arg("code"), flow["verifier"], self._callback(req), flow["account"])
+            except HTTPError as e:
+                out = {"error": e.message[:600], "link": getattr(e, "link", "")}  # a browser keeps 4 KB
+            else:
+                if isinstance(res, Started):
+                    out = {"ok": True}
+                    headers.append(self.cookie(res.cookie))
+                    old = self.sessions.get(flow["old"])  # its cookie isn't sent along from another site
+                    if old:
+                        self.auth.replaced(old, res.session)
+                else:
+                    out = {"register": res}
+        out["again"] = (req.arg("state") or "").startswith(oauth.AGAIN)  # from the address: it only says which page to show
+        return Response.redirect("/login/done", [*headers, self.flow_cookie("done", out)])
+
+    def api_login_result(self, req):
+        return Response.json(self.flow(req, "done") or {}, headers=[self.flow_cookie("done", None)])
 
     def api_register_token(self, req):
         self._limit(req)
         d = req.json()
-        return self._started(self._login(req, "registration with a host token", self.auth.register_token, d.get("ticket"), d.get("name"), d.get("email")))
+        return self._started(req, self._login(req, "registration with a host token", self.auth.register_token, d.get("ticket"), d.get("name"), d.get("email")))
 
     def api_login_key(self, req):
         self._limit(req)
-        return self._started(self._login(req, "login with an access key", self.auth.login_key, req.json().get("key")))
+        d = req.json()
+        return self._started(req, self._login(req, "login with an access key", self.auth.login_key, d.get("key"), d.get("account")))
 
     def api_login_secret(self, req):
         self._limit(req)
         d = req.json()
-        return self._started(self._login(req, "login with a secret", self.auth.login_secret, d.get("login"), d.get("secret")))
+        return self._started(req, self._login(req, "login with a secret", self.auth.login_secret, d.get("login"), d.get("secret"), d.get("account")))
 
     def api_register(self, req):
         self._limit(req)
         d = req.json()
-        return self._started(self._login(req, "registration", self.auth.register_local_account, d.get("invite"), d.get("login"), d.get("name"), d.get("email"), d.get("method"), d.get("secret")))
+        return self._started(req, self._login(req, "registration", self.auth.register_local_account, d.get("invite"), d.get("login"), d.get("name"), d.get("email"), d.get("method"), d.get("secret")))
 
     # ---- the editor's files and state --------------------------------------------------------
 
@@ -551,7 +637,7 @@ class App:
     def _tree(self, req):
         s = self._editor(req)
         try:
-            tree = self.spaces.tree(s.account, self.auth.token_for(s), self.auth.git_user(s))
+            tree = self.spaces.tree(s.account, lambda: self.auth.token_for(s), self.auth.git_user(s))
         except WorkspaceError as e:
             raise HTTPError(e.status, str(e)) from None
         self.gitsvc.identify(s.account, s.info.get("login", ""), s.info.get("name", ""), s.info.get("email", ""))
@@ -596,12 +682,25 @@ class App:
         d = req.json()
         return self._git(lambda: Response.json({**r.resolve(d.get("ours"), d.get("theirs"), d.get("choices")), "status": r.status()}))
 
+    def _login_first(self, req):
+        """Publishing changes what everyone reads, so a login of long ago doesn't do (server.
+        publish_login_hours): the answer that has the page ask for a new one, else None."""
+        s = req.session
+        if not s or not self.auth.login_is_old(s):
+            return None
+        return Response.json({"error": "log in again to publish: your last login is a while ago", "login": self.auth.login_kind(s)}, 403)
+
     def api_git_publish_preview(self, req):
         r = self._repo(req)
+        if first := self._login_first(req):
+            return first
         return self._git(lambda: Response.json({**r.publish_preview(), "status": r.status()}))
 
     def api_git_publish(self, req):
         r = self._repo(req)
+        if first := self._login_first(req):
+            audit.info("publish by %s: a new login is asked for first", r.account)
+            return first
         d = req.json()
         resp = self._git(lambda: Response.json({**r.publish(d.get("title"), d.get("description"), d.get("review")), "status": r.status()}))
         audit.info("publish by %s: %s", r.account, "done" if resp.status == 200 else resp.status)
@@ -620,7 +719,7 @@ class App:
             # Viewers read main from the mirror; their own token refreshes it now and then (S3).
             try:
                 before = self.mirror.last_fetch
-                self.mirror.refresh(self.auth.token_for(s), self.auth.git_user(s), wait=False)
+                self.mirror.refresh(self.auth.token_now(s), self.auth.git_user(s), wait=False)
                 if self.mirror.last_fetch != before:
                     self.auth.reconcile()  # people taken out of the users file lose access now
             except Exception as e:  # unreachable upstream: show what was fetched last
@@ -902,10 +1001,17 @@ class App:
         return Response.json({"ok": True})
 
     def api_logout(self, req):
+        gone = at_host = False
         if req.session:
-            self.auth.logout(req.session)
-            audit.info("logout: %s from %s", req.session.account, req.client)
-        return Response.json({"ok": True}, headers=[self.cookie(None)])
+            at_host = req.session.grant
+            everywhere = req.json().get("everywhere") is True
+            gone = self.auth.logout(req.session, everywhere)
+            if everywhere:  # its open pages hear it now, not at their next sign of life
+                self.events.publish(req.session.account, "logout", {"reason": "you logged out on all your devices"})
+            audit.info("logout%s: %s from %s", " everywhere" if everywhere else "", req.session.account, req.client)
+        # `token_deleted`: the page says then that the token still works on the host.
+        # `at_host`: that the browser is still signed in at the host.
+        return Response.json({"ok": True, "token_deleted": gone, "at_host": at_host}, headers=[self.cookie(None)])
 
 
 def util_compare(a: str, b: str) -> bool:

@@ -11,13 +11,14 @@ token is never sent to another address, and responses are capped in size.
 """
 
 import base64
+import datetime
 import json
 import re
 import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 TIMEOUT = 15
 MAX_RESPONSE = 1 << 20
@@ -65,6 +66,9 @@ class Check:
     identity: Identity
     role: str | None  # "editor", "viewer" or None (no access)
     warnings: list
+    expires: int | None = None  # when the token ends by itself. None: never, or the host doesn't say:
+    expiry_told: bool = False  # whether the host says so
+    classic: bool = False  # GitHub's older kind, which reaches every repository
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -75,12 +79,20 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(_NoRedirect)
 
 
-def http_send(method: str, url: str, headers: dict, data=None) -> tuple[int, dict, bytes]:
-    """A request without redirects, `data` sent as JSON. Returns (status, headers, body) and never
-    raises for HTTP statuses; an error answer's body is kept (hosts explain refusals there)."""
+class Bearer(str):
+    """A token from a login at the host (oauth.py) rather than a pasted one. Some hosts want it in
+    another header, and the advice about pasted tokens isn't for it. Only in this process's memory."""
+
+
+def http_send(method: str, url: str, headers: dict, data=None, form=None) -> tuple[int, dict, bytes]:
+    """A request without redirects, `data` sent as JSON, or `form` as a form. Returns (status, headers,
+    body) and never raises for HTTP statuses; an error answer's body is kept (hosts explain refusals there)."""
     body = None if data is None else json.dumps(data).encode()
     h = {"User-Agent": "docs-editor", **headers}
-    if body is not None:
+    if form is not None:
+        body = urlencode(form).encode()
+        h["Content-Type"] = "application/x-www-form-urlencoded"
+    elif body is not None:
         h["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=body, headers=h, method=method)
     try:
@@ -98,6 +110,10 @@ def http_send(method: str, url: str, headers: dict, data=None) -> tuple[int, dic
     if len(body) > MAX_RESPONSE:
         raise HostError("host answer too large")
     return status, hdrs, body
+
+
+def http_form(url: str, headers: dict, fields: dict) -> tuple[int, dict, bytes]:
+    return http_send("POST", url, headers, form=fields)
 
 
 def http_get(url: str, headers: dict) -> tuple[int, dict, bytes]:
@@ -144,6 +160,21 @@ def _message(body: bytes) -> str:
     return ""
 
 
+def _time(text) -> int | None:
+    """A point in time as hosts write them: a date (its start, in UTC), or date, time and zone."""
+    m = re.fullmatch(r"(\d{4}-\d\d-\d\d)(?:[ T](\d\d:\d\d:\d\d)(?:\.\d+)?)?\s*(?:UTC|Z|([+-]\d\d):?(\d\d))?", str(text).strip())
+    if not m:
+        return None
+    zone = f"{m[3]}:{m[4]}" if m[3] else "+00:00"
+    try:
+        return int(datetime.datetime.fromisoformat(f"{m[1]}T{m[2] or '00:00:00'}{zone}").timestamp())
+    except (ValueError, OverflowError):
+        return None
+
+
+NO_EXPIRY = "The token has no expiry date: if it ever leaks, it works until somebody notices. One that expires is safer."
+
+
 def _wait_asked(status: int, headers: dict, body: bytes) -> bool:
     """Whether the host refuses because it was asked too often (GitHub says so with a 403): that says
     nothing about what the token may do."""
@@ -175,12 +206,18 @@ class Adapter:
             raise HostError(BUSY)
         return status, {k.lower(): v for k, v in hdrs.items()}, body
 
+    MAY_NOT_MERGE_IS_401 = False  # GitLab, to somebody whose token is good
+
     def _write(self, method: str, url: str, token: str, data: dict) -> tuple[int, bytes]:
         if not self.send:
             raise HostError("this server cannot send requests to the host")
         status, hdrs, body = self.send(method, url, self.auth(token), data)
         if _wait_asked(status, hdrs, body):
             raise HostError(BUSY)
+        if status == 401:  # the token is over, or hasn't the right to do this (Azure DevOps says 401 to both)
+            self.check(token)  # BadToken: it is over
+            if not self.MAY_NOT_MERGE_IS_401:
+                raise HostError(f"the host doesn't let {'this app' if isinstance(token, Bearer) else 'your token'} open or merge pull requests: a permission is missing")
         return status, body
 
     def _web(self, url) -> str:
@@ -203,6 +240,10 @@ class Adapter:
 
     def check(self, token: str) -> Check:
         raise NotImplementedError
+
+    def no_access(self) -> tuple[str, str]:
+        """Somebody logged in at the host, which shows them no repository: (what may be the matter, a page for it)."""
+        return "the host shows your account no access to the repository", ""
 
     # Pull requests: `branch` into `base`, both plain branch names.
     def find_pr(self, token: str, branch: str, base: str) -> PullRequest | None:
@@ -242,6 +283,13 @@ class GitHub(Adapter):
         ident = Identity("github", uid, login, _text(u.get("name"), login) or login, f"{uid}+{login}@{domain}")
         warnings = []
         scopes = hdrs.get("x-oauth-scopes")
+        ends = hdrs.get("github-authentication-token-expiration")  # left out when the token never expires
+        expires = _time(ends) if ends else None
+        about = {"expires": expires, "expiry_told": expires is not None or not ends, "classic": scopes is not None}
+        if isinstance(token, Bearer):  # not one that somebody made and has to look after
+            scopes, about = None, {}
+        elif not ends:
+            warnings.append(NO_EXPIRY)
         if scopes is not None:
             got = {s.strip() for s in scopes.split(",") if s.strip()}
             warnings.append("This is a classic token: it reaches every repository you can access. A fine-grained token limited to this repository is safer.")
@@ -249,14 +297,21 @@ class GitHub(Adapter):
                 warnings.append("The token has broad scopes (" + ", ".join(sorted(got & self.BROAD)) + ") that this app never needs.")
         status, _, body = self._call(f"{self.api}/repos/{quote(owner)}/{quote(repo)}", token)
         if status in (403, 404):
-            return Check(ident, None, warnings)
+            return Check(ident, None, warnings, **about)
         if status != 200:
             raise HostError(f"GitHub repository check answered {status}")
         perms = _json(body).get("permissions") or {}
         # Note: for fine-grained tokens GitHub reports the user's permissions; a token that lacks
         # write rights is caught when a push is refused.
         role = "editor" if perms.get("push") or perms.get("admin") or perms.get("maintain") else "viewer" if perms.get("pull") else None
-        return Check(ident, role, warnings)
+        return Check(ident, role, warnings, **about)
+
+    def no_access(self):
+        owner = _path_parts(self.upstream, 2)[0]
+        msg = ("GitHub shows your account no access to the repository. Does your organisation use single sign-on? "
+               "Then sign in there first, and log in here again. Otherwise ask the administrator for access, and whether the app is installed on the repository")
+        cloud = self.netloc == "github.com" or self.netloc.endswith(".ghe.com")  # a server of your own has one sign-on for all of it
+        return msg, f"https://{self.netloc}/orgs/{quote(owner)}/sso" if cloud else ""
 
     def _repo(self):
         owner, repo = _path_parts(self.upstream, 2)[:2]
@@ -303,6 +358,7 @@ class GitHub(Adapter):
 
 class GitLab(Adapter):
     kind = "gitlab"
+    MAY_NOT_MERGE_IS_401 = True
 
     def check(self, token):
         path = "/".join(_path_parts(self.upstream, 2))
@@ -316,21 +372,29 @@ class GitLab(Adapter):
         email = _text(u.get("commit_email")) or f"{uid}-{login}@users.noreply.{self.netloc}"
         ident = Identity("gitlab", uid, login, _text(u.get("name"), login) or login, email)
         warnings = []
-        status, _, body = self._call(f"{self.api}/personal_access_tokens/self", token)
+        about = {}
+        status = 0
+        if not isinstance(token, Bearer):
+            status, _, body = self._call(f"{self.api}/personal_access_tokens/self", token)
         if status == 200:
-            scopes = set(_json(body).get("scopes") or [])
+            d = _json(body)
+            scopes = set(d.get("scopes") or [])
             if scopes & {"sudo", "admin_mode"}:
                 warnings.append("The token has admin scopes (sudo / admin_mode) that this app never needs.")
+            ends = d.get("expires_at")
+            about = {"expires": _time(ends) if ends else None, "expiry_told": "expires_at" in d and (not ends or _time(ends) is not None)}
+            if about["expiry_told"] and not ends:
+                warnings.append(NO_EXPIRY)
         status, _, body = self._call(f"{self.api}/projects/{quote(path, safe='')}", token)
         if status in (403, 404):
-            return Check(ident, None, warnings)
+            return Check(ident, None, warnings, **about)
         if status != 200:
             raise HostError(f"GitLab project check answered {status}")
         p = _json(body)
         perms = p.get("permissions") or {}
         level = max((perms.get(k) or {}).get("access_level", 0) or 0 for k in ("project_access", "group_access"))
         role = "editor" if level >= 30 else "viewer" if level >= 20 or p.get("visibility") in ("public", "internal") else None
-        return Check(ident, role, warnings)
+        return Check(ident, role, warnings, **about)
 
     BUSY = {"checking", "unchecked", "preparing", "approvals_syncing", "cannot_be_merged_recheck"}
 
@@ -388,7 +452,7 @@ class Gitea(Adapter):
     kind = "gitea"
 
     def auth(self, token):
-        return {"Authorization": f"token {token}"}
+        return {"Authorization": f"{'Bearer' if isinstance(token, Bearer) else 'token'} {token}"}
 
     def git_username(self, identity):
         return identity.login
@@ -459,7 +523,8 @@ class Gitea(Adapter):
 
 
 class Azure(Adapter):
-    """Azure DevOps: https://dev.azure.com/{org}/{project}/_git/{repo}, personal access tokens."""
+    """Azure DevOps: https://dev.azure.com/{org}/{project}/_git/{repo}. Personal access tokens, and
+    tokens of Microsoft Entra ID (which git sends as a password too, as Git Credential Manager does)."""
 
     kind = "azure"
     PROFILE = "https://app.vssps.visualstudio.com/_apis/profile/profiles/me?api-version=7.1"
@@ -467,6 +532,8 @@ class Azure(Adapter):
     CONTRIBUTE = 4  # GenericContribute: push
 
     def auth(self, token):
+        if isinstance(token, Bearer):
+            return {"Authorization": f"Bearer {token}"}
         return {"Authorization": "Basic " + base64.b64encode(b":" + token.encode()).decode()}
 
     def git_username(self, identity):
@@ -499,11 +566,21 @@ class Azure(Adapter):
         if not repo_id or not project_id:
             raise HostError("Azure DevOps returned no repository id")
         tok = quote(f"repoV2/{project_id}/{repo_id}", safe="")
-        status, _, body = self._call(f"{self.api}/{quote(org)}/_apis/permissions/{self.GIT_NAMESPACE}/{self.CONTRIBUTE}?tokens={tok}&alwaysAllowAdministrators=true&api-version=7.1", token)
+        try:
+            status, _, body = self._call(f"{self.api}/{quote(org)}/_apis/permissions/{self.GIT_NAMESPACE}/{self.CONTRIBUTE}?tokens={tok}&alwaysAllowAdministrators=true&api-version=7.1", token)
+        except BadToken:
+            if not isinstance(token, Bearer):
+                raise
+            # It was good for the two questions before, so it isn't the login that is refused.
+            raise HostError("Azure DevOps doesn't let this app ask whether you may push: does it have the permission Code (read and write)?") from None
         if status not in (200, 203, 403, 404):  # an outage is no answer, and not the answer "may not push"
             raise HostError(f"Azure DevOps permission check answered {status}")
         can_push = status == 200 and (_json(body).get("value") or [False])[0] is True
         return Check(ident, "editor" if can_push else "viewer", [])
+
+    def no_access(self):
+        return ("Azure DevOps shows your account no access to the repository. Did you sign in with the account you use there? "
+                "Otherwise ask the administrator for access"), ""
 
     def _parts(self):
         parts = _path_parts(self.upstream, 4)

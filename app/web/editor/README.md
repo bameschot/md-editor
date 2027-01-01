@@ -19,6 +19,7 @@ ES modules that the server serves as they are, with no build step:
 | `diff.js` | new: Myers diff, diff3, and Markdown blocks (replaces md-editor's LCS line diff) |
 | `merge.js`, `merge.css` | new: resolving an update's conflicts |
 | `publish.js` | new: the Publish dialog (styles in `git.css`) |
+| `relogin.js` | new: logging in again in the page, when the server asks for it before publishing |
 | `presence.js` | new: who else has a page open (avatars on tabs, rows and the header) |
 | `offline.js` | new: the offline queue and its badge; conflicts go to `merge.js`. Only a lost connection (or 502–504) counts as offline; a full quota or another refusal is said once and the change kept |
 | `render.js` | new: Markdown, diagrams and repository pictures outside the editor's preview |
@@ -32,6 +33,7 @@ ES modules that the server serves as they are, with no build step:
 | `vpanels.js` | new: the Visual view's boxes: the source of a diagram, embedded page, definition list or footnote under it, and the page's details above the page |
 | `frontmatter.js` | new: the fields of a page's front matter, read and changed one at a time |
 | `vfind.js` | new: find and replace in the Visual view: the text as it is read, not its Markdown |
+| `vcopy.js` | new: what is copied from the Visual view or the preview, as the Markdown it stands for, so that pasting it here keeps links to pages, callouts, diagrams and footnotes |
 | `vtype.js` | new: which Markdown typed in the Visual view becomes a heading, a list, bold … |
 
 `app/tools/port_editor.py` made the first version and lists every change made to md-editor's code.

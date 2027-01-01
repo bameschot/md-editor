@@ -11,6 +11,8 @@ import ssl
 from . import util
 from .backup import NAME
 from .dashboard import certificate_ends
+from .hosts import HostError
+from .oauth import read_secret, secret_ends
 
 DISK = 0.1  # of the disk: less room than this is worth telling (as on the dashboard)
 CERTIFICATE = 14  # days
@@ -74,4 +76,11 @@ def problems(cfg, backups: str | None = None, hours: float = 26) -> list[str]:
             out.append("the certificate has expired")
         elif ends - util.now() < CERTIFICATE * 86400:
             out.append(f"the certificate expires in {(ends - util.now()) // 86400} days")
+    if "oauth" in cfg.login_methods:
+        try:
+            read_secret(cfg.client_secret_file)
+        except HostError as e:
+            out.append(str(e))
+        if w := secret_ends(cfg):
+            out.append(w)
     return out

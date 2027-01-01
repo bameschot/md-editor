@@ -44,7 +44,7 @@ from dataclasses import dataclass
 from . import util
 from .files import TMP_NAME
 from .gitrun import GitError, lost_push_race
-from .hosts import BadToken, HostError, NeedsReview, NotMergeable, PullRequest
+from .hosts import BadToken, Bearer, HostError, NeedsReview, NotMergeable, PullRequest
 from .locks import FileLock, lock_at
 
 log = logging.getLogger("docs-editor")
@@ -503,6 +503,9 @@ class UserRepo:
         return "authentication failed" in low or "could not read username" in low or " 401" in low or " 403" in low
 
     def _token_rejected(self):
+        live = self.svc.auth.live_token(self.account)
+        if live and isinstance(live[0], Bearer):
+            return  # renewed by itself; whether the login is over is for the host to say (GitService.recheck)
         self.token_state = "rejected"
         self.svc.auth.drop_token(self.account)
         self.svc.events.publish(self.account, "token", {"state": "rejected"})
@@ -558,8 +561,10 @@ class UserRepo:
                         self.token_state = "missing"
                         return None
                     token, user = live
-                    if check and not self.svc.recheck(self.account, token):
-                        return None
+                    if check:
+                        token = self.svc.recheck(self.account, token)
+                        if not token:
+                            return None
                     auth = {"token": token, "username": user}
                 self.svc.mirror.refresh(auth.get("token"), auth.get("username", ""), force=force, since=since)
                 self.svc.auth.reconcile()
@@ -984,8 +989,13 @@ class UserRepo:
         try:
             yield adapter, live[0]
         except BadToken:
-            self.svc.end_sessions(self.account, "the host no longer accepts the token", "the host no longer accepts your token: log in again with a new one")
-            raise GitCoreError("the host no longer accepts your token: log in again", 401) from None
+            try:
+                if self.svc.auth.refused(self.account, live[0]):  # renewed by another request, in the middle of this
+                    raise GitCoreError("your login was just renewed: try again", 503)
+            except HostError as e:
+                raise GitCoreError(f"the host: {e}", 502) from None
+            self.svc.token_over(self.account, live[0])
+            raise GitCoreError(f"the host no longer accepts your {'login' if isinstance(live[0], Bearer) else 'token'}: log in again", 401) from None
         except HostError as e:
             raise GitCoreError(f"the host: {e}", 502) from None
 
@@ -1268,26 +1278,39 @@ class GitService:
             except GitError as e:
                 log.warning("status of %s failed: %s", r.account, e)
 
-    def recheck(self, account: str, token: str) -> bool:
-        """Host access, checked again on every fetch (S4). False: stop the remote work."""
-        adapter = self.auth.adapter
-        if not adapter:
-            return True
+    def recheck(self, account: str, token: str) -> str | None:
+        """Host access, checked again on every fetch (S4). The token to go on with (another one when a
+        login at the host was renewed), or None: stop the remote work."""
+        if not self.auth.adapter:
+            return token
         try:
-            check = adapter.check(token)
+            check, token = self.auth.ask_host(account, token)
         except BadToken:  # revoked or expired: a 401 from the host, not a guess from git's output
-            self.end_sessions(account, "the host no longer accepts the token", "the host no longer accepts your token: log in again with a new one")
-            return False
+            self.token_over(account, token)
+            return None
         except HostError as e:
             r = self.repos.get(account)
             if r:
                 r.fetch_error = f"could not reach the host: {e}"
-            return False
+            return None
         ident = check.identity
         if util.account_key(ident.host, ident.id) != account or check.role != "editor":
             self.end_sessions(account, "write access removed on the host", "your write access to the repository was removed")
-            return False
-        return True
+            return None
+        return token
+
+    def token_over(self, account: str, token: str) -> None:
+        """The host no longer knows `token`, and Auth ended the sessions with it. (For a login at the
+        host it has told them: on_over.)"""
+        if not isinstance(token, Bearer):
+            self.login_over(account, "the host no longer accepts your token: log in again with a new one")
+
+    def login_over(self, account: str, reason: str = "the host no longer accepts your login") -> None:
+        """Some of an account's sessions have ended. Its pages look whether theirs is one of them."""
+        r = self.repos.get(account)
+        if r and not any(s.account == account for s in self.auth.sessions.all()):
+            r.token_state = "rejected"
+        self.events.publish(account, "logout", {"reason": reason})
 
     def end_sessions(self, account: str, why: str, reason: str) -> None:
         self.auth.revoke(account, why)

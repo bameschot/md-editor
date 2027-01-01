@@ -102,7 +102,7 @@ function tokensOf(nodes, on = new Set()) {
       });
     }
     else if (tag === 'SUP' && attr(n, 'data-fn') != null) out.push({ t: 'fn', v: attr(n, 'data-fn') });
-    else if (tag === 'A' && attr(n, 'data-wl') != null) out.push({ t: 'wiki', title: attr(n, 'data-wl'), head: attr(n, 'data-wh') || '', show: n.textContent });
+    else if (tag === 'A' && attr(n, 'data-wl') != null) out.push({ t: 'wiki', title: attr(n, 'data-wl'), head: attr(n, 'data-wh') || '', show: n.textContent.replaceAll(HOLDER, '') });
     else if (tag === 'A') out.push({ t: 'link', href: attr(n, 'data-dropped') ?? attr(n, 'href') ?? '', title: attr(n, 'title') || '', in: tokensOf(n.childNodes, on) });
     else if (tag === 'SPAN' && has(n, 'tag')) {                          // (typed in, it may be a tag and more text)
       const v = n.textContent.replace(HOLD, ''), m = TAG.exec(v);

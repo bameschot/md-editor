@@ -20,15 +20,18 @@ import unittest
 from unittest import mock
 from urllib.parse import quote
 
-from app.server import workers
+from app.server import util, workers
 from app.server.app import App
 from app.server.config import ConfigError, validate
 from app.server.httpserver import Request
+from app.server.oauth import GitHubLogin
 from app.server.workers import Crew, LinkSubscription, Mixup, SharedNumbers, Supervisor, claim_data, owner_of, read_message, send_message
 from app.tests import test_isolation
 from app.server.httpserver import Server
+from app.tests.fakehost import FakeHost, secret_file
 from app.tests.support import Client, bare_repo_with_users, make_config, tempdir
 from app.tests.test_gitcore import EventReader, git, put
+from app.tests.test_oauth import Browser
 from app.tests.test_server import fake_github
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -645,6 +648,41 @@ class TokenHostTest(unittest.TestCase):
             self.assertEqual(self.through(gone, front).get("/api/fs/tree")[0], 401)
             self.assertEqual(self.through(stays, front).get("/api/fs/tree")[0], 200)
         self.assertFalse(os.path.exists(os.path.join(self.cfg.data_dir, "users", self.account(1))))
+
+    def test_logins_at_the_host(self):
+        """One worker does the logins; the tokens of an account are renewed by its own, and only once."""
+        host = FakeHost()
+        self.addCleanup(host.close)
+        host.people = self.people
+        host.user, host.roles[self.ids[1]] = (self.ids[1], "e1"), "editor"
+        self.cfg.client_id = host.client_id
+        self.cfg.client_secret_file = secret_file(self.tmp.name)
+        for app, port in zip(self.apps, self.ports):
+            app.auth.provider = GitHubLogin(self.cfg)
+            host.attach(app, port)
+        self.login("tok-1-a-secret", 0)  # registered
+        b = Browser(self.ports[2])
+        self.assertEqual(b.log_in().get("ok"), True)
+        me = self.account(1)
+        for front in range(N):
+            self.assertEqual(put(self.through(b, front), "a.md", b"a")[0], 200)
+        self.assertEqual(self.tokens_in_memory(), {w: {me} if w == 1 else set() for w in range(N)})
+        host.forms.clear()
+        out = []
+        with mock.patch("app.server.util.now", return_value=util.now() + host.LASTS - 60):
+            asking = [threading.Thread(target=lambda f=f: out.append(self.through(b, f).get("/api/git/status")[0])) for f in (0, 1, 2) * 3]
+            [t.start() for t in asking]
+            [t.join() for t in asking]
+            self.assertEqual((out, len(host.forms)), ([200] * 9, 1))
+            # Meanwhile the same browser logs in again, in the worker for logins.
+            again = Browser(self.ports[0])
+            again.jar = dict(b.jar)
+            self.assertEqual(again.log_in().get("ok"), True)
+            self.assertEqual(self.through(b, 1).get("/api/session")[0], 401)
+            self.assertEqual(self.through(again, 1).get("/api/session")[0], 200)
+            self.assertEqual(len(self.apps[1].grants.accounts()), 1)
+            self.assertEqual(self.through(again, 2).post("/api/logout", {"everywhere": True})[0], 200)
+        self.assertEqual((self.tokens_in_memory()[1], self.apps[0].grants.accounts()), (set(), []))
 
     def test_viewers(self):
         c = Client(self.ports[0])

@@ -1,7 +1,8 @@
-// Phase 1 shell: login, self-registration and the signed-in placeholder. The editor (ported from
-// md-editor) arrives in phase 2. All text from the server reaches the page through textContent only.
+// The login page: logging in at the git host, with a token, a key or a secret, and registering.
+// All text from the server reaches the page through textContent only.
 
 const HOST_NAMES = { github: 'GitHub', gitlab: 'GitLab', gitea: 'Gitea / Forgejo', azure: 'Azure DevOps', hosted: 'this server', local: 'this computer' };
+const LOGIN_NAMES = { ...HOST_NAMES, azure: 'Microsoft' };   // where "Log in with …" leads
 const TOKEN_HELP = {
   github: 'Use a fine-grained personal access token limited to this repository, with Contents and Pull requests set to read and write, and an expiry date.',
   gitlab: 'Use a personal or project access token with the api and write_repository scopes, and an expiry date.',
@@ -87,17 +88,40 @@ async function boot() {
     show(h('div', { class: 'card' }, h('h1', { text: 'Docs editor' }), h('p', { class: 'error', text: e.message })));
     return;
   }
+  let back = null;
+  if (location.pathname === '/login/done') {   // from the host: how it went
+    back = await api('POST', '/api/login/oauth/result', {}).catch((e) => ({ error: e.message }));
+    history.replaceState(null, '', '/');
+    if (back.again) { again(back); return; }
+    if (back.register) { register(cfg, back.register); return; }
+  }
   try {
     const s = await api('GET', '/api/session');
     csrf = s.csrf;
     home(s.user, cfg);
   } catch (e) {
     if (e.status !== 401) throw e;
-    login(cfg);
+    login(cfg, back);
   }
 }
 
-function login(cfg) {
+// This window was opened by the editor for a new login before publishing (editor/relogin.js).
+function again(back) {
+  const ok = !!back.ok;
+  const ch = new BroadcastChannel('docs-editor:login');
+  ch.postMessage({ ok, error: ok ? '' : back.error || 'That account is not registered here: log in with the one you had.' });
+  ch.close();
+  show(h('div', { class: 'card' }, h('h1', { text: ok ? 'You are logged in' : 'That did not work' }),
+    h('p', { class: 'muted', text: 'You can close this window and go on in the editor.' })));
+  window.close();
+}
+
+async function atHost(extra = {}) {
+  location.assign((await api('POST', '/api/login/oauth', extra)).url);
+  await new Promise((r) => setTimeout(r, 10000));   // the button stays as it is while the browser leaves
+}
+
+function login(cfg, back) {
   if (cfg.mode === 'local') {
     show(h('div', { class: 'card' }, h('h1', { text: 'Docs editor' }),
       h('p', { class: 'muted', text: 'Open the link printed in the terminal where the editor was started. It works once, for one minute; restart the editor for a new one.' })));
@@ -107,20 +131,48 @@ function login(cfg) {
   const name = HOST_NAMES[cfg.kind] || cfg.kind;
   let why = '';
   try { why = sessionStorage.getItem('docs-editor:logout-reason') || ''; sessionStorage.removeItem('docs-editor:logout-reason'); } catch { /* no storage */ }
+  let note = '';
+  try {
+    const left = sessionStorage.getItem('docs-editor:token-deleted');
+    if (left === 'host') note = `You are logged out here. In this browser you are still signed in to ${LOGIN_NAMES[cfg.kind]}: on a shared computer, sign out there too.`;
+    else if (left) note = `You are logged out, and this server no longer has your token. The token itself still works on ${name}: delete it there if you no longer need it.`;
+    sessionStorage.removeItem('docs-editor:token-deleted');
+  } catch { /* no storage */ }
+  const byHost = (cfg.login || []).includes('oauth'), byToken = (cfg.login || []).includes('token');
+  const finish = (card) => {
+    const err = card.querySelector('.error');
+    if (why) err.textContent = `You were logged out: ${why}.`;
+    if (back && back.error) {
+      err.textContent = back.error.charAt(0).toUpperCase() + back.error.slice(1) + '. ';
+      if (/^https:\/\//.test(back.link || '')) err.append(h('a', { href: back.link, target: '_blank', rel: 'noreferrer', text: 'Sign in to your organisation' }));
+    }
+    if (note) card.insertBefore(h('p', { class: 'muted small', role: 'status', id: 'tokenNote', text: note }), card.children[1]);
+    show(card);
+  };
+  if (byHost) {
+    const card = form('Log in', `The documentation is in ${cfg.upstream}. Your access on ${name} decides what you can do here.`, [], `Log in with ${LOGIN_NAMES[cfg.kind]}`, () => atHost());
+    if (byToken) card.append(h('p', { class: 'small other-way' }, h('button', { type: 'button', class: 'link', text: 'Use a token instead', onclick: () => tokenLogin(cfg, name, finish, true) })));
+    finish(card);
+  } else tokenLogin(cfg, name, finish, false);
+}
+
+function tokenLogin(cfg, name, finish, other) {
   const card = form('Log in', `Log in with your ${name} token for ${cfg.upstream}. Your access on ${name} decides what you can do here.`,
     [...field(`${name} token`, { name: 'token', type: 'password', autocomplete: 'off', required: true, spellcheck: 'false' }),
-      h('p', { class: 'muted small', text: TOKEN_HELP[cfg.kind] || '' })],
+      h('p', { class: 'muted small', text: TOKEN_HELP[cfg.kind] || '' }),
+      cfg.token_max_days || !cfg.classic_tokens ? h('p', { class: 'muted small', id: 'tokenRules', text: 'This server only takes '
+        + (cfg.classic_tokens ? 'tokens' : 'fine-grained tokens') + (cfg.token_max_days ? ` that expire within ${cfg.token_max_days} days.` : ', no classic ones.') }) : null],
     'Log in', async (v) => {
       const r = await api('POST', '/api/login/token', { token: v.token });
       if (r.register) register(cfg, r);
       else done(r, cfg);
     });
-  if (why) card.querySelector('.error').textContent = `You were logged out: ${why}.`;
-  show(card);
+  if (other) card.append(h('p', { class: 'small other-way' }, h('button', { type: 'button', class: 'link', text: `Log in with ${LOGIN_NAMES[cfg.kind]} instead`, onclick: () => login(cfg) })));
+  if (other) show(card); else finish(card);
 }
 
 function register(cfg, r) {
-  show(form('Register', 'First time here: you are added to the repository\u2019s users file, committed with your own token. Check the name and the email your commits will carry.',
+  show(form('Register', 'First time here: you are added to the repository\u2019s users file, committed in your own name. Check the name and the email your commits will carry.',
     [...field('Display name', { name: 'name', type: 'text', value: r.name, required: true }),
       ...field('Commit email', { name: 'email', type: 'email', value: r.email, required: true })],
     'Register', async (v) => done(await api('POST', '/api/register/token', { ticket: r.ticket, name: v.name, email: v.email }), cfg),
@@ -173,7 +225,8 @@ async function done(r, cfg) {
 function home(user, cfg, warn) {
   if (!(warn && warn.length)) { location.replace('/'); return; }   // the server serves editors the editor, viewers the site
   const logout = async () => {
-    await api('POST', '/api/logout', {});
+    const r = await api('POST', '/api/logout', {});
+    try { if (r.at_host) sessionStorage.setItem('docs-editor:token-deleted', 'host'); else if (r.token_deleted) sessionStorage.setItem('docs-editor:token-deleted', '1'); } catch { /* no storage */ }
     csrf = '';
     login(cfg);
   };

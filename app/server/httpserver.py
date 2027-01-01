@@ -39,6 +39,7 @@ from urllib.parse import parse_qs, urlsplit
 log = logging.getLogger("docs-editor")
 
 MAX_URL = 8192
+LOGIN_PATHS = ("/api/login/", "/login/", "/api/register")  # these need no session, and are for one worker (workers.LOGIN_WORKER)
 HEALTH = "/healthz"
 HANDSHAKE_TIMEOUT = 10
 KEEP_ALIVE_IDLE = 5  # seconds a kept-alive connection may wait for its next request

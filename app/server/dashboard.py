@@ -273,6 +273,7 @@ class Dashboard:
                 "disk_free": disk.free if disk else None,
                 "disk_total": disk.total if disk else None,
                 "certificate_ends": self.certificate(),
+                "client_secret_ends": util.day(cfg.client_secret_expires) if cfg.client_secret_expires else None,
                 "fetched": _at(m.last_fetch),
                 "fetch_tried": _at(m.last_try),
                 "kind": cfg.kind,

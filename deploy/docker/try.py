@@ -36,7 +36,7 @@ def ask(port, method, path, body=None, who=None):
 
 
 def volumes(tmp) -> list:
-    return ["-v", f"{tmp}/c.toml:{CONFIG}:ro", "-v", f"{tmp}/certs:/certs:ro", "-v", f"{tmp}/backups:/backups", "-v", f"{NAME}:/data"]
+    return ["-v", f"{tmp}/c.toml:{CONFIG}:ro", "-v", f"{tmp}/server.key:/config/server.key:ro", "-v", f"{tmp}/certs:/certs:ro", "-v", f"{tmp}/backups:/backups", "-v", f"{NAME}:/data"]
 
 
 def admin(*args) -> str:
@@ -66,9 +66,12 @@ def main() -> None:
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "30", "-subj", "/CN=docs.test",
                         "-keyout", f"{tmp}/certs/privkey.pem", "-out", f"{tmp}/certs/fullchain.pem"], check=True, capture_output=True)
         os.chmod(f"{tmp}/certs/privkey.pem", 0o644)  # a throwaway one, that the container's user can read
+        with open(f"{tmp}/server.key", "w") as f:
+            f.write(os.urandom(32).hex() + "\n")
+        os.chmod(f"{tmp}/server.key", 0o644)  # the same
         with open(os.path.join(HERE, "docs-editor.toml")) as f:
             conf = f.read()
-        for a, b in (("docs.example.com", "docs.test"), ("workers = 1", "workers = 3")):
+        for a, b in (("docs.example.com", "docs.test"), ("workers = 1", "workers = 3"), ("#key_file", "key_file")):
             assert conf.count(a) == 1, a
             conf = conf.replace(a, b)
         with open(f"{tmp}/c.toml", "w") as f:

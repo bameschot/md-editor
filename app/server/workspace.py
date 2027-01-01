@@ -63,8 +63,9 @@ class Workspaces:
             return self.cfg.local_checkout
         return os.path.join(self.user_dir(account), "work")
 
-    def tree(self, account: str, token: str | None = None, username: str = "") -> Tree:
-        """The account's working copy, cloned from the mirror the first time."""
+    def tree(self, account: str, token=lambda: None, username: str = "") -> Tree:
+        """The account's working copy, cloned from the mirror the first time. `token()`: the host token
+        for that. It is only asked for then, as a login at the host may have to be renewed for it."""
         self.must_be_mine(account)
         if self.cfg.mode == "local":
             if self._local_git_dir is None:
@@ -88,6 +89,7 @@ class Workspaces:
             raise WorkspaceError("log in again", 401)
 
     def _clone(self, account, work, token, username):
+        token = token()
         if self.cfg.token_host and not token:
             raise WorkspaceError("log in again: your host token is needed to set up your copy", 401)
         try:

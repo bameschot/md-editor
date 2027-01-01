@@ -3,9 +3,10 @@
 
    Everything from the server reaches the page as text (textContent), never as HTML. */
 
-import { api, forgetListing, logout, ownChange, streamDown, streamHeard } from './backend.js';
+import { api, forgetListing, logout, ownChange, sameAgain, streamDown, streamHeard } from './backend.js';
 import { openMerge } from './merge.js';
 import { openPublish, prLink } from './publish.js';
+import { withLogin } from './relogin.js';
 
 const $ = s => document.querySelector(s);
 let deps = null, status = null, upstream = null, busy = '';
@@ -189,7 +190,7 @@ function update() {
 function publish() {
   return run('Preparing…', async () => {
     await deps.flush();
-    const p = await api('POST', '/api/git/publish/preview', { json: {} });
+    const p = await withLogin(() => api('POST', '/api/git/publish/preview', { json: {} }));
     status = p.status;
     closePop();
     openPublish(p, { send: sendPublish });
@@ -199,7 +200,7 @@ async function sendPublish(form) {
   await deps.flush();
   let r;
   try {
-    r = await api('POST', '/api/git/publish', { json: form });
+    r = await withLogin(() => api('POST', '/api/git/publish', { json: form }));
   } catch (e) {
     if (e.status === 409 && e.data && e.data.conflicts && e.data.conflicts.length) {
       conflicts = e.data;
@@ -290,10 +291,20 @@ function connect() {
       [['Log in again', () => logout(), true]], true);
     if (status) { status.token = 'rejected'; render(); }
   });
-  es.addEventListener('logout', (ev) => {
-    // Why, for the login page to say (a token the host no longer accepts, access taken away).
-    try { const why = JSON.parse(ev.data || '{}').reason; if (why) sessionStorage.setItem('docs-editor:logout-reason', String(why)); } catch { /* none */ }
-    es.close(); location.replace('/');
+  es.addEventListener('logout', async (ev) => {
+    es.close(); streamDown();
+    let why = '';
+    try { why = JSON.parse(ev.data || '{}').reason || ''; } catch { /* none */ }
+    // Why, for the login page to say (a login the host no longer accepts, access taken away).
+    try { if (why) sessionStorage.setItem('docs-editor:logout-reason', String(why)); } catch { /* no storage */ }
+    // Still logged in, as the same person? This was about another of their sessions, or they logged
+    // in again in this browser, which ends the session from before: go on.
+    if (await sameAgain().catch(() => false)) {
+      try { sessionStorage.removeItem('docs-editor:logout-reason'); } catch { /* no storage */ }
+      connect();
+      return;
+    }
+    location.replace('/');
   });
   // Another page of this user took this page's place (at most four per user): connect again
   // when this one is looked at.

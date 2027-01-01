@@ -8,11 +8,13 @@ On a server, the repository lives on a git host, or in a bare repository the ser
 
 | `upstream.kind` | Host | Login | Publishing |
 |---|---|---|---|
-| `github` | GitHub and GitHub Enterprise | a GitHub token | a pull request, squash-merged |
-| `gitlab` | GitLab | a GitLab token | a merge request, squash-merged |
-| `gitea` | Gitea and Forgejo | a Gitea or Forgejo token | a pull request, squash-merged |
-| `azure` | Azure DevOps | a personal access token | a pull request, squash-merged |
+| `github` | GitHub and GitHub Enterprise | at GitHub, or a GitHub token | a pull request, squash-merged |
+| `gitlab` | GitLab | at GitLab, or a GitLab token | a merge request, squash-merged |
+| `gitea` | Gitea and Forgejo | there, or a Gitea or Forgejo token | a pull request, squash-merged |
+| `azure` | Azure DevOps | with your work account at Microsoft, or a personal access token | a pull request, squash-merged |
 | `hosted` | a bare repository in the server's data folder | an invite code, then an access key or your own secret | a squash commit, pushed to `main` |
+
+Logging in at the host itself, with a button, works once an administrator has [set it up](../operations/login-at-the-host.md). The rest of this page says "token" for both: a login at the host gives the server a token too, one that it renews by itself.
 
 ## One token, used for everything you do
 
@@ -48,7 +50,7 @@ Use a token for just this repository where the host allows it, with an expiry.
 | Gitea, Forgejo | `write:repository` and `read:user` | `read:repository` and `read:user` |
 | Azure DevOps | *Code (read and write)* | *Code (read)* |
 
-Where the host reports a token's scopes, the docs editor warns about tokens with more rights than it needs.
+Where the host reports it, the docs editor warns about tokens with more rights than it needs and about tokens that never expire. An administrator can [refuse those](../security/accounts-and-login.md#which-tokens-are-taken).
 
 ## A new token for the same account
 

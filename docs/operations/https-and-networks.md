@@ -144,6 +144,10 @@ A cloud load balancer, an ingress, or a tunnel such as Cloudflare's or Tailscale
 
 Make sure that nobody can go around it: only the proxy may reach the server's port.
 
+### When the proxy is on another machine
+
+Then logins, cookies and people's tokens go over your network between the two, in plain HTTP. Encrypt that part too: give the server a certificate of its own (`tls_cert` and `tls_key` next to `proxy = true`; one from your own authority will do) and let the proxy connect to `https://`, checking that certificate. An encrypted network between the two, such as WireGuard, does the same. The server warns at start-up when a trusted proxy may be elsewhere and it has no certificate.
+
 ## Only on a private network
 
 An office, a home network or a VPN is a good place for the editor, because fewer people can try things. It still needs HTTPS. From easy to laborious:
@@ -166,7 +170,7 @@ A bare address works too: `public_hosts = ["192.168.1.20"]`, with a certificate 
 | the server | your registry or package source, port 443 | updates |
 | your monitoring | `https://docs.example.com/healthz` | [alerts](../security/backups-and-alerts.md#7-someone-who-watches-the-server-from-outside) |
 
-Nothing else. For GitHub, the API is on `api.github.com`; for the others it is on the host itself.
+Nothing else. For GitHub, the API is on `api.github.com`; for Azure DevOps, `app.vssps.visualstudio.com` says who somebody is, and [logging in with Microsoft](login-at-the-host.md#azure-devops-with-single-sign-on) needs `login.microsoftonline.com`; for the others it is all on the host itself.
 
 ## Out through a company proxy
 
