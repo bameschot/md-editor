@@ -79,6 +79,10 @@ The Publish button then says **In review**, and its window has the link to the p
 - Edits you make in the meantime go into the same pull request.
 - Once it is merged on the host, the editor notices at its next check, deletes the draft branch and puts you back on `main`.
 
+## Comments on the pages
+
+Open [comments](../using/comments.md) are published with their page, where everyone who writes finds them; readers of the site don't see them. Resolved ones are taken out first. A change that is only a comment counts as a change of the page, so that it reaches the others.
+
 ## Publishing nothing
 
 When your draft holds no changes any more (you undid them, or they are already on `main`), the window says **Everything is published**. Your next change goes into the same draft branch; **Close the draft branch** under **Details** removes it.

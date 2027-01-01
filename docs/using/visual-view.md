@@ -37,6 +37,8 @@ Not what you meant? **Backspace** or **Ctrl+Z** right after it gives back what y
 
 **Pictures:** click one for its bar. You can write its description, replace it, link it or remove it. From the keyboard, press **Ctrl+Enter** with the caret beside it. In a task, where that ticks the task, press **Shift+F10** for a menu with the same.
 
+**Comments:** the speech bubble in the bar over selected words puts a [comment](comments.md) on them.
+
 ## The right mouse button
 
 It opens a menu with what fits the spot: a link, a picture, a table, code, a heading. For the browser's own menu, with its spelling suggestions, hold **Shift** and click, or use a touch screen's long press as always.

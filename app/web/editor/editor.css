@@ -5,7 +5,7 @@
   --border:#e9e9e5; --border-strong:#dcdcd6; --hover:rgba(20,20,40,.05); --press:rgba(20,20,40,.09);
   --accent:#5b5bd6; --accent-soft:rgba(91,91,214,.11); --accent-text:#4a4ac4;
   --co-note:#2563eb; --co-tip:#15803d; --co-important:#7c3aed; --co-warning:#b45309; --co-caution:#b91c1c;
-  --code-bg:#f3f3f0; --mark:#fbeaa0; --mark-cur:#f6b54e; --cur-line:rgba(20,20,40,.035); --code-ink:#b4446c; --shadow:0 10px 30px -8px rgba(20,20,40,.18), 0 2px 6px rgba(20,20,40,.06);
+  --code-bg:#f3f3f0; --mark:#fbeaa0; --mark-cur:#f6b54e; --cm:#dff0dc; --cm-now:#a5d8a0; --cur-line:rgba(20,20,40,.035); --code-ink:#b4446c; --shadow:0 10px 30px -8px rgba(20,20,40,.18), 0 2px 6px rgba(20,20,40,.06);
   --danger:#d43c3c;
   --hl-kw:#7c3aed; --hl-str:#0f7a5f; --hl-num:#b45309; --hl-com:#9a9aa2; --hl-fn:#2563eb; --hl-lit:#c2410c;
   --hl-tag:#be185d; --hl-attr:#a16207; --hl-ins:#15803d; --hl-del:#b91c1c;
@@ -23,7 +23,7 @@
     --border:#28282d; --border-strong:#35353b; --hover:rgba(255,255,255,.05); --press:rgba(255,255,255,.09);
     --accent:#8f8ff7; --accent-soft:rgba(143,143,247,.15); --accent-text:#a5a5fa;
     --co-note:#6aa5fb; --co-tip:#4ade80; --co-important:#b09afc; --co-warning:#f5a524; --co-caution:#f87171;
-    --code-bg:#1f1f23; --mark:#6b5a12; --mark-cur:#a8661c; --cur-line:rgba(255,255,255,.04); --code-ink:#e38bab; --shadow:0 12px 34px -8px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.3);
+    --code-bg:#1f1f23; --mark:#6b5a12; --mark-cur:#a8661c; --cm:#26402c; --cm-now:#3d7049; --cur-line:rgba(255,255,255,.04); --code-ink:#e38bab; --shadow:0 12px 34px -8px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.3);
     --danger:#f06b6b;
     --hl-kw:#c4a7ff; --hl-str:#7dd3b8; --hl-num:#fbbf77; --hl-com:#6c6c76; --hl-fn:#8ab4ff; --hl-lit:#fdba74;
     --hl-tag:#f9a8d4; --hl-attr:#fcd34d; --hl-ins:#86efac; --hl-del:#fca5a5;
@@ -38,7 +38,7 @@
   --border:#28282d; --border-strong:#35353b; --hover:rgba(255,255,255,.05); --press:rgba(255,255,255,.09);
   --accent:#8f8ff7; --accent-soft:rgba(143,143,247,.15); --accent-text:#a5a5fa;
   --co-note:#6aa5fb; --co-tip:#4ade80; --co-important:#b09afc; --co-warning:#f5a524; --co-caution:#f87171;
-  --code-bg:#1f1f23; --mark:#6b5a12; --mark-cur:#a8661c; --cur-line:rgba(255,255,255,.04); --code-ink:#e38bab; --shadow:0 12px 34px -8px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.3);
+  --code-bg:#1f1f23; --mark:#6b5a12; --mark-cur:#a8661c; --cm:#26402c; --cm-now:#3d7049; --cur-line:rgba(255,255,255,.04); --code-ink:#e38bab; --shadow:0 12px 34px -8px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.3);
   --danger:#f06b6b;
   --hl-kw:#c4a7ff; --hl-str:#7dd3b8; --hl-num:#fbbf77; --hl-com:#6c6c76; --hl-fn:#8ab4ff; --hl-lit:#fdba74;
   --hl-tag:#f9a8d4; --hl-attr:#fcd34d; --hl-ins:#86efac; --hl-del:#fca5a5;
@@ -375,7 +375,7 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 .toolbar{display:flex;align-items:center;gap:1px;height:42px;padding:0 10px;border-bottom:1px solid var(--border);overflow-x:auto;scrollbar-width:none;flex:none}
 .toolbar::-webkit-scrollbar{display:none}
 .toolbar .icon-btn{width:32px;height:30px;border-radius:7px;flex:none}
-@media (min-width:821px) and (max-width:1090px){.toolbar .icon-btn{width:30px}}      /* (all of them fit at 1024) */
+@media (min-width:821px) and (max-width:1090px){.toolbar .icon-btn{width:29px}}      /* (all of them fit at 1024) */
 .toolbar .sep{width:1px;height:18px;background:var(--border-strong);margin:0 6px;flex:none}
 .tb-h{font:650 13px/1 var(--font-ui);letter-spacing:-.02em}
 
@@ -427,15 +427,16 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 .app[data-view="visual"] .pane-editor,.app[data-view="visual"] .pane-preview{display:none}
 /* The changes beside the text (changes.js), in the preview's place. */
 .pane-changes{display:none;flex-direction:column}
-.app.changes .panes{grid-template-columns:minmax(240px,var(--split,50%)) 0 minmax(240px,1fr)}
-.app.changes .pane-changes{display:flex;grid-column:3;grid-row:1}
-.app.changes .pane-preview{display:none}
-.app.changes .splitter{display:block;grid-column:2;grid-row:1}
-.app.changes :is(.pane-editor,.pane-visual){grid-column:1;grid-row:1;border-right:1px solid var(--border)}
-.app.changes[data-view="preview"] .panes{grid-template-columns:1fr}
-.app.changes[data-view="preview"] .pane-changes{grid-column:1}
-.app.changes[data-view="preview"] .splitter{display:none}
-.app.changes[data-view="visual"] .find{right:auto;left:14px;width:min(460px,calc(var(--split,50%) - 28px))}
+.app.beside .panes{grid-template-columns:minmax(240px,var(--split,50%)) 0 minmax(240px,1fr)}
+.app.changes #changesPane,.app.comments #commentsPane{display:flex}
+.app.beside .pane-changes{grid-column:3;grid-row:1}
+.app.beside .pane-preview{display:none}
+.app.beside .splitter{display:block;grid-column:2;grid-row:1}
+.app.beside :is(.pane-editor,.pane-visual){grid-column:1;grid-row:1;border-right:1px solid var(--border)}
+.app.beside[data-view="preview"] .panes{grid-template-columns:1fr}
+.app.beside[data-view="preview"] .pane-changes{grid-column:1}
+.app.beside[data-view="preview"] .splitter{display:none}
+.app.beside[data-view="visual"] .find{right:auto;left:14px;width:min(460px,calc(var(--split,50%) - 28px))}
 .ch-head{display:flex;align-items:center;gap:4px;flex:none;min-height:40px;padding:4px 8px 4px 16px;border-bottom:1px solid var(--border)}
 .ch-head h2{margin:0 6px 0 0;font-size:13px;font-weight:600}
 .ch-head .icon-btn{width:28px;height:28px}
@@ -457,6 +458,48 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 .diff .is-at{box-shadow:inset 3px 0 0 var(--accent)}
 .diff-more{display:block;margin:8px 0 0 16px;padding:6px 10px;border-radius:7px;color:var(--accent-text);font:550 12.5px/1.4 var(--font-ui)}
 .diff-more:hover{background:var(--hover)}
+/* Comments (commentpane.js), in the same place. */
+.seg #commentsBtn b{display:inline-block;min-width:16px;margin-left:5px;padding:0 4px;border-radius:8px;background:var(--accent-soft);color:var(--accent-text);font-size:11px;font-weight:650;line-height:16px;text-align:center}
+.seg #commentsBtn b[hidden]{display:none}
+::highlight(c-open){background-color:var(--cm)}
+::highlight(c-now){background-color:var(--cm-now)}
+.cm-body{display:flex;flex-direction:column;gap:10px;padding:12px}
+.cm-body:focus-visible{box-shadow:none}
+.cm-none{padding:4px;color:var(--muted);font-size:13px;line-height:1.5}
+.cm-none p{margin:0 0 10px}
+.cm-none p:first-child{color:var(--text);font-weight:600}
+.cm{flex:none;padding:10px 12px 12px;border:1px solid var(--border);border-radius:10px;background:var(--panel);font-size:13px;line-height:1.5;outline:none}
+.cm.is-at{border-color:var(--accent);box-shadow:0 1px 6px rgba(0,0,0,.08)}
+.cm:focus-visible{box-shadow:0 0 0 2px var(--accent)}
+.cm.is-done :is(.cm-on,.cm-said){opacity:.7}
+.cm-top{display:flex;align-items:flex-start;gap:2px}
+.cm .icon-btn{flex:none;width:26px;height:26px}
+.cm-on{flex:1;min-width:0;margin-right:6px;padding:3px 0 3px 9px;border-left:3px solid var(--cm-now);text-align:left;color:var(--muted);font-size:12.5px;line-height:1.4}
+.cm-on:hover{color:var(--text)}
+.cm-on :is(q,span){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.cm-on q{quotes:none}
+.cm-on small{display:block;margin-top:2px;font-size:11.5px;font-style:italic}
+.cm-said{margin:8px 0 0;padding:0;list-style:none}
+.cm-said li{position:relative;display:grid;grid-template-columns:24px minmax(0,1fr);column-gap:8px;margin-top:10px}
+.cm-face{grid-row:1 / 3;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:hsl(var(--hue) 45% 42%);color:#fff;font-size:10px;font-weight:650}
+.cm-by{display:flex;align-items:center;gap:6px;min-height:24px}
+.cm-by b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.cm-by time{flex:none;color:var(--muted);font-size:12px}
+.cm-own{margin-left:auto;opacity:0}
+.cm-own:is(:focus-visible,[aria-expanded="true"]),.cm-said li:hover .cm-own{opacity:1}
+.cm-said :is(p,textarea,.cm-acts){grid-column:2}
+.cm-said p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.cm-said .cm-end{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
+.cm-end .ic{width:14px;height:14px}
+.cm-field{display:block;width:100%;margin-top:10px;padding:6px 9px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font:inherit;resize:none;overflow-y:auto}
+.cm-field:focus{border-color:var(--accent);outline:none}
+.cm-acts{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
+.cm-acts[hidden]{display:none}
+.cm-acts .btn{height:30px;padding:0 12px;font-size:12.5px}
+.cm-done{align-self:flex-start;padding:6px 8px;border-radius:7px;color:var(--accent-text);font-size:12.5px;font-weight:550}
+.cm-done:hover{background:var(--hover)}
+.cm-done[hidden]{display:none}
+@media (pointer:coarse){.cm-own{opacity:1}.cm .icon-btn{width:34px;height:34px}.cm-field{font-size:16px}}
 /* withEditor(): the editor pane shown invisibly for one programmatic edit in Preview view, so execCommand can
    focus it and the change lands in the textarea's native undo history. */
 .app.ed-ghost[data-view] .pane-editor{display:block;position:fixed;left:0;top:0;width:min(100vw,900px);height:100px;opacity:0;pointer-events:none;z-index:-1}
@@ -967,7 +1010,7 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 .md tbody tr:last-child td{border-bottom:0}
 .md .empty-doc{color:var(--faint);font-style:italic}
 .hl-kw{color:var(--hl-kw)} .hl-str{color:var(--hl-str)} .hl-num{color:var(--hl-num)} .hl-com{color:var(--hl-com);font-style:italic}
-.hl-fn{color:var(--hl-fn)} .hl-lit{color:var(--hl-lit)} .hl-tag{color:var(--hl-tag)} .hl-attr{color:var(--hl-attr)} .hl-pun{color:var(--muted)} .hl-mth{color:var(--hl-fn)}
+.hl .own{color:var(--faint)} .hl-fn{color:var(--hl-fn)} .hl-lit{color:var(--hl-lit)} .hl-tag{color:var(--hl-tag)} .hl-attr{color:var(--hl-attr)} .hl-pun{color:var(--muted)} .hl-mth{color:var(--hl-fn)}
 /* Mermaid in the editor: the line a diagram fails on, and the bracket pair at the caret (CSS Custom Highlight API) */
 .hl .mm-err{text-decoration:underline wavy var(--danger);text-decoration-skip-ink:none;text-underline-offset:3px}
 ::highlight(mm-br){background-color:color-mix(in srgb,var(--accent) 26%,transparent)}
@@ -1011,8 +1054,8 @@ dialog::backdrop{background:rgba(10,10,20,.32)}
   .app[data-view="edit"] #editor{padding-left:max(48px, calc((100% - 1400px) / 2));padding-right:max(48px, calc((100% - 1400px) / 2))}
   .app[data-view="visual"] .md,.app[data-view="preview"] .md{max-width:calc(1400px + 96px);padding-left:48px;padding-right:48px}
 }
-@media (max-width:1180px){.seg #changesBtn span{display:none}.seg #changesBtn .ic{display:inline-block}}
-@media (max-width:800px){.seg #changesBtn{display:none}}      /* (it is in the ⋯ menu too) */
+@media (max-width:1280px){.seg :is(#changesBtn,#commentsBtn) span{display:none}.seg :is(#changesBtn,#commentsBtn) .ic{display:inline-block}}
+@media (max-width:800px){.seg :is(#changesBtn,#commentsBtn){display:none}}      /* (they are in the ⋯ menu too) */
 @media (max-width: 1100px){
   .seg button{padding:0 8px}
 }
@@ -1026,9 +1069,9 @@ dialog::backdrop{background:rgba(10,10,20,.32)}
   .scrim{display:block;position:fixed;inset:0;z-index:39;background:rgba(10,10,20,.3);opacity:0;pointer-events:none;transition:opacity .2s}
   .app.sb-open .scrim{opacity:1;pointer-events:auto}
   .seg .seg-split{display:none}
-  .panes,.app[data-view] .panes,.app.changes[data-view] .panes{grid-template-columns:1fr}
-  .app.changes :is(.pane-editor,.pane-visual,.splitter,.toolbar){display:none}
-  .app.changes .pane-changes{grid-column:1}
+  .panes,.app[data-view] .panes,.app.beside[data-view] .panes{grid-template-columns:1fr}
+  .app.beside :is(.pane-editor,.pane-visual,.pane-preview,.splitter,.toolbar){display:none}
+  .app.beside .pane-changes{grid-column:1}
   .ch-head .icon-btn{width:36px;height:36px}
   .ch-all{height:36px}
 

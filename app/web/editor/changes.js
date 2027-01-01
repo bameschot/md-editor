@@ -11,6 +11,7 @@
      close() */
 
 import { comparison, el, icon, plural, unseen } from './compare.js';
+import { withoutComments } from './comments.js';
 import { published } from './git.js';
 
 export function createChanges(pane, h) {
@@ -61,12 +62,14 @@ export function createChanges(pane, h) {
     if (drawn && drawn.text === text && drawn.base === base) return;
     const t0 = performance.now(), again = drawn && drawn.base === base, top = body.scrollTop;
     drawn = { text, base };
-    cmp = comparison(base.text || '', text);
+    const was = withoutComments(base.text || ''), words = withoutComments(text);
+    cmp = comparison(was, words);
     prev.disabled = next.disabled = !cmp.changes;
     at = -1;
     if (!cmp.changes) {
       count.textContent = count.title = '';
       body.replaceChildren(el('p', { class: 'ch-none', text: base.text === null ? `A new page, still empty: ${unknown()}.`
+        : (was !== base.text || words !== text) && base.text !== text ? 'Only comments changed in this page.'
         : unseen(base.text, text) || (base.from !== path ? `Only its place changed: it was ${base.from}.` : 'Nothing changed in this page yet. Type, and it shows here.') }));
       took = performance.now() - t0;
       return;

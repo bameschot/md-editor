@@ -12,6 +12,7 @@
 
    Texts from the server reach the page through renderMarkdown (MD.parse escapes) or textContent. */
 import { api } from './api.js';
+import { withoutComments } from './comments.js';
 import { mergeBlocks } from './diff.js';
 import { renderMarkdown } from './render.js';
 
@@ -91,7 +92,7 @@ export async function openMerge(data, { onDone, toast }) {
   for (const f of data.files) {
     if (f.text && f.ours && f.theirs) {
       const [base, ours, theirs] = data.texts ? [data.texts[f.path].base, data.texts[f.path].ours, data.texts[f.path].theirs]
-        : await Promise.all([f.base ? versionText(data.base, f.path) : '', versionText(data.ours, f.path), versionText(data.theirs, f.path)]);
+        : await Promise.all([f.base ? versionText(data.base, f.path) : '', versionText(data.ours, f.path), versionText(data.theirs, f.path)]).then(x => x.map(withoutComments));      // (the server puts the comments of both sides together)
       files.push(new TextFile(f, data, { base, ours, theirs }));
     } else files.push(new ChoiceFile(f));
   }

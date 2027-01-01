@@ -1,5 +1,5 @@
 ---
-order: 7
+order: 8
 tags: [editor, site]
 ---
 # Exporting, printing and sharing
@@ -14,6 +14,8 @@ From the editor's ⋯ menu:
 | **Download .md** | the page's Markdown |
 | **Print / save as PDF** | the browser's print dialog, with the page laid out for paper; folded callouts print open |
 | **Copy as rich text** (Ctrl+Shift+C) | the selection, or the page, ready to paste into an email, Google Docs or Word |
+
+[Comments](comments.md) are left out. When the page has some, the menu also has **Export as HTML, with the comments** and **Print with the comments**; **Download .md** always has them.
 
 Select several pages in the sidebar (Ctrl/⌘-click or Shift-click) to export them together as one HTML file, with a contents list and a search across all of them.
 

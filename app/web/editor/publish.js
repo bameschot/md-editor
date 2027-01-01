@@ -14,6 +14,7 @@
      view(path)         read that page
      edit(path)         write in it, with its changes beside it
      active()           the page that is open
+     comments(files)    how many comments are open on them
      reading()          whether the page behind it is the site, not the editor
      toast(text)        for when the window was closed meanwhile
      closed()
@@ -178,6 +179,7 @@ function build(h) {
       desc.placeholder = ask ? 'Why the change, or what a reviewer should look at' : 'Why the change';
       put('Publish your changes', [
         list(),
+        h.comments(p.files) ? note(`${plural(h.comments(p.files), 'open comment')} ${h.comments(p.files) === 1 ? 'stays' : 'stay'} with the pages, for everyone who writes. Readers don’t see them.`) : null,
         p.behind ? note(`Other people published meanwhile (${plural(p.behind, 'change')}): ${p.behind === 1 ? 'that is' : 'those are'} put together with yours first.`) : null,
         el('label', { class: 'pub-label', for: 'pubTitle', text: 'What did you change?' }), title,
         el('label', { class: 'pub-label', for: 'pubDesc' }, 'More about it ', el('span', { class: 'pub-opt', text: '(optional)' })), desc,

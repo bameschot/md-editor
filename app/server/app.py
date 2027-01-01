@@ -15,7 +15,7 @@ import threading
 import time
 from urllib.parse import quote
 
-from . import config, mdindex, oauth, relink, util
+from . import comments, config, mdindex, oauth, relink, util
 from .accounts import Accounts
 from .auth import Auth, AuthError, Started
 from .dashboard import Dashboard
@@ -843,7 +843,16 @@ class App:
 
     def api_site_page(self, req):
         v = self._view(req)
-        return Response.json(self._fs(self.site.page, v, req.arg("path")))
+        page = self._fs(self.site.page, v, req.arg("path"))
+        if req.session.role != "editor":  # the comments on a page are for who writes it
+            page["text"] = comments.without(page["text"])
+        return Response.json(page)
+
+    @staticmethod
+    def _readable(req, path: str, data: bytes) -> bytes:
+        if req.session.role == "editor" or not path.lower().endswith(".md") or b"<!-- comments" not in data:
+            return data
+        return comments.without(data.decode("utf-8", "replace")).encode("utf-8")
 
     def api_site_search(self, req):
         v = self._view(req)
@@ -860,7 +869,7 @@ class App:
         """A page's text at a commit, or a picture's bytes (only the safe types inline, S1)."""
         v = self._view(req)
         path = req.arg("path") or ""
-        data = self._fs(self.site.version, v, path, req.arg("commit"))
+        data = self._readable(req, path, self._fs(self.site.version, v, path, req.arg("commit")))
         want = IMAGE_TYPES.get(ext_of(path))
         if path.lower().endswith(".md"):
             ctype, disp = "text/plain; charset=utf-8", "attachment"
@@ -873,7 +882,10 @@ class App:
     def api_site_export(self, req):
         """What the static HTML export of the whole site needs (the browser renders and packs it)."""
         v = self._view(req)
-        return Response.json(self._fs(self.site.export, v))
+        site = self._fs(self.site.export, v)
+        for page in site["pages"].values():  # (for everyone: it is made to be passed on)
+            page["text"] = comments.without(page["text"])
+        return Response.json(site)
 
     def api_site_health(self, req):
         return self._upkeep(self.upkeep.health, self._view(req))
@@ -893,6 +905,7 @@ class App:
     def api_site_raw(self, req):
         v = self._view(req)
         data, ctype, inline = self._fs(self.site.raw, v, req.arg("path"))
+        data = self._readable(req, req.arg("path") or "", data)
         name = (req.arg("path") or "file").rsplit("/", 1)[-1]
         # Headers are Latin-1: the plain name is for old browsers, the real one goes in filename*.
         safe = "".join(c if c.isascii() and (c.isalnum() or c in "._-") else "_" for c in name)[-100:]

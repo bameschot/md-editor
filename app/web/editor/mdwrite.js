@@ -643,6 +643,23 @@ export function rewrite(source, was, now, opts = {}, html = null) {
 // before block i. null: it can't be written so that everything around it stays what it is; so it is when
 // what stood between two lists goes, which makes them one: replace the lists too then, by the joined one.
 export function replaceBlocks(text, doc, i, n, now, opts = {}) {
+  const cut = endOfPage(text), r = replaceIn(cut < text.length ? text.slice(0, cut) : text, doc, i, n, now, opts);
+  // (a blank line between what is now the end of the page and its comments)
+  if (r && r.end === cut && cut < text.length) { const gap = (r.text || text.slice(0, r.start)).trim() ? (/^[\r\n]/.test(text.slice(cut)) ? 1 : 2) - /[\r\n]$/.test(r.text || text.slice(0, r.start)) : 0; r.text += (/\r\n/.test(text) ? '\r\n' : '\n').repeat(Math.max(0, gap)); }
+  return r;
+}
+// Where the page ends, with the end of its last line: before the comments on it (comments.js), when those are the last
+// thing in the file. What is added at the end of the page goes there, and not after them.
+export function endOfPage(text) {
+  if (!text.includes('<!-- comments')) return text.length;
+  const ls = text.split(/\r\n?|\n/), c = MD.commentBlocks(ls).pop();
+  if (!c || ls.slice(c.b + 1).some(l => l.trim())) return text.length;
+  let k = c.a;
+  while (k && !ls[k - 1].trim()) k--;
+  return k ? startOf(text, k) : 0;
+}
+const startOf = (text, line) => { let k = 0; for (const m of text.matchAll(/\r\n?|\n/g)) if (++k === line) return m.index + m[0].length; return k < line ? text.length : 0; };
+function replaceIn(text, doc, i, n, now, opts) {
   const { starts, eol, style } = linesOf(text, doc), o = { style, ...opts, defs: doc.defs }, bs = doc.blocks;
   const lineEnd = l => (l + 1 < starts.length ? starts[l + 1] - (text.slice(0, starts[l + 1]).endsWith('\r\n') ? 2 : 1) : text.length);
   const old = bs.slice(i, i + n);

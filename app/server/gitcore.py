@@ -41,7 +41,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
-from . import util
+from . import comments, util
 from .files import TMP_NAME
 from .gitrun import NO_SUBMODULES, GitError, lost_push_race
 from .hosts import BadToken, Bearer, HostError, NeedsReview, NotMergeable, PullRequest
@@ -117,7 +117,7 @@ def _split_z(out: bytes) -> list[str]:
 # objects, its remote branches or the remote). Any other one ends what is remembered about the copy
 # (FileLock.changed), so one missing here costs time, never a stale page. Keep it that way round.
 READS = {"cat-file", "check-ref-format", "commit-tree", "diff", "fetch", "for-each-ref", "grep", "hash-object", "log", "ls-files",
-         "ls-tree", "merge-base", "merge-tree", "push", "remote", "rev-list", "rev-parse", "status", "var"}
+         "ls-tree", "merge-base", "merge-file", "merge-tree", "push", "remote", "rev-list", "rev-parse", "status", "var"}
 
 
 def reads_only(args) -> bool:
@@ -643,12 +643,17 @@ class UserRepo:
     def _merge_in(self, head: str | None, theirs: str, publishing: bool = False) -> None:
         """Merge `theirs` into the working branch (under the lock); 409 with the conflicts, untouched."""
         if head:
-            _, conflicts = self._merge_tree(head, theirs)
+            tree, conflicts, settled = self._merge_tree(head, theirs)
             if conflicts:
                 info = self._conflict_info(head, theirs, conflicts)
                 if publishing:
                     info["publishing"] = True
                 raise GitCoreError("the same lines changed here and upstream", 409, info)
+            if settled:
+                self._go_to(self.out(["commit-tree", tree, "-p", head, "-p", theirs, "-m", f"Merge {self.base_branch()} into {self.current_branch() or 'HEAD'}"], env=self.env()))
+                self.upstream_seen = theirs
+                self._save()
+                return
         branch = self.current_branch() or "HEAD"
         p = self.g(["-c", "commit.gpgsign=false", "merge", "-q", "--no-verify", "--no-edit", "-m", f"Merge {self.base_branch()} into {branch}", theirs],
                    check=False, env=self.env())
@@ -662,8 +667,60 @@ class UserRepo:
 
     # ---- conflicts -----------------------------------------------------------------------------
 
-    def _merge_tree(self, ours: str, theirs: str) -> tuple[str, dict]:
-        """(merged tree, {path: {stage: (mode, blob)}}) for the conflicted paths ({} when clean)."""
+    def _go_to(self, commit: str) -> None:
+        """The branch and the files to a commit made on top of the branch."""
+        if self.g(["merge", "--ff-only", "-q", commit], check=False).returncode != 0:
+            raise GitCoreError("the working copy changed while merging: try again", 409)
+
+    def _with_files(self, tree: str, blobs: dict) -> str:
+        """The tree with other content, {path: (mode, blob), or None for a file that goes}, made in a
+        separate index."""
+        index = os.path.join(self.out(["rev-parse", "--absolute-git-dir"]), "docs-editor-merge-index")
+        util.remove(index)
+        env = {**self.env(), "GIT_INDEX_FILE": index}
+        try:
+            self.g(["read-tree", tree], env=env)
+            for path, got in blobs.items():
+                if got:
+                    self.g(["update-index", "--add", "--cacheinfo", f"{got[0]},{got[1]},{path}"], env=env)
+                else:
+                    self.g(["update-index", "--force-remove", "--", path], env=env)
+            return self.out(["write-tree"], env=env)
+        finally:
+            util.remove(index)
+
+    def _store(self, text: str) -> str:
+        return self.out(["hash-object", "-w", "--stdin"], stdin=text.encode("utf-8"))
+
+    def _sides(self, st: dict) -> list | None:
+        """The texts of a conflicted page, [base ("" for none), ours, theirs], when both sides have it."""
+        try:
+            return [self.g(["cat-file", "blob", st[k][1]]).stdout.decode("utf-8") if k in st else "" for k in (1, 2, 3)] if 2 in st and 3 in st else None
+        except UnicodeDecodeError:
+            return None
+
+    def _settle(self, path: str, st: dict) -> str | None:
+        """A page that only conflicts because both sides commented on it: its text, with the comments of
+        both. None when the text itself conflicts."""
+        texts = self._sides(st) if path.lower().endswith(".md") and 120000 not in {int(m) for m, _ in st.values()} else None
+        if not texts or not any("<!-- comments" in t for t in texts):
+            return None
+        (b, was), (o, mine), (t, other) = ((text.rstrip() + "\n", threads) for text, threads in map(comments.split, texts))
+        if o == t or t == b:
+            text = o
+        elif o == b:
+            text = t
+        else:
+            blobs = [self._store(x) for x in (o, b, t)]
+            p = self.g(["merge-file", "-p", "-q", "--object-id", *blobs], check=False)
+            if p.returncode != 0:  # the same lines, or a git that can't do it this way: for the person to settle
+                return None
+            text = p.stdout.decode("utf-8")
+        return comments.joined(text, comments.merge(was, mine, other))
+
+    def _merge_tree(self, ours: str, theirs: str) -> tuple[str, dict, bool]:
+        """(merged tree, {path: {stage: (mode, blob)}} for the conflicted paths ({} when clean), whether
+        there were more, which are settled: git itself would not merge these)."""
         p = self.g(["merge-tree", "--write-tree", "-z", "--no-messages", ours, theirs], check=False)
         if p.returncode not in (0, 1):
             raise GitCoreError("the update could not be worked out: " + p.stderr.decode("utf-8", "replace").strip()[-300:])
@@ -675,7 +732,15 @@ class UserRepo:
             meta, path = rec.split(b"\t", 1)
             mode, blob, stage = meta.decode().split()
             conflicts.setdefault(path.decode("utf-8", "replace"), {})[int(stage)] = (mode, blob)
-        return tree, conflicts
+        settled = {}
+        for path, st in conflicts.items():
+            text = self._settle(path, st)
+            if text is not None:
+                settled[path] = (st[2][0], self._store(text))
+        if settled:
+            tree = self._with_files(tree, settled)
+            conflicts = {p: st for p, st in conflicts.items() if p not in settled}
+        return tree, conflicts, bool(settled)
 
     def _conflict_info(self, ours: str, theirs: str, conflicts: dict) -> dict:
         """What the resolution view needs: the three commits and, per path, which sides have it."""
@@ -708,44 +773,43 @@ class UserRepo:
                 raise GitCoreError("nothing to resolve", 409)
             if self.out(["rev-parse", up]) != theirs or not self.ok(["merge-base", "--is-ancestor", ours, "HEAD"]):
                 raise GitCoreError("upstream changed again: look at the conflicts once more", 409, self._fresh(head))
-            tree, conflicts = self._merge_tree(head, theirs)
+            tree, conflicts, _ = self._merge_tree(head, theirs)
             if set(conflicts) != set(choices):
                 raise GitCoreError("the conflicts changed: look at them once more", 409, self._fresh(head))
             if head != ours and _split_z(self.g(["diff", "--name-only", "-z", ours, head, "--", *conflicts]).stdout):
                 raise GitCoreError("you changed a conflicted page meanwhile: look at it once more", 409, self._fresh(head))
-            gitdir = self.out(["rev-parse", "--absolute-git-dir"])
-            index = os.path.join(gitdir, "docs-editor-merge-index")
-            util.remove(index)
-            env = {**self.env(), "GIT_INDEX_FILE": index}
-            try:
-                self.g(["read-tree", tree], env=env)
-                for path, c in choices.items():
-                    st = conflicts[path]
-                    if not isinstance(c, dict):
-                        raise GitCoreError("bad resolution for " + path, 400)
-                    if c.get("delete") is True:
-                        self.g(["update-index", "--force-remove", "--", path], env=env)
-                    elif c.get("take") in ("ours", "theirs"):
-                        side = st.get(2 if c["take"] == "ours" else 3)
-                        if side:
-                            self.g(["update-index", "--add", "--cacheinfo", f"{side[0]},{side[1]},{path}"], env=env)
-                        else:  # that side deleted it
-                            self.g(["update-index", "--force-remove", "--", path], env=env)
-                    elif isinstance(c.get("content"), str):
-                        try:
-                            check_path(path)
-                        except FileError as e:
-                            raise GitCoreError(f"{path}: {e}", e.status) from None
-                        data = c["content"].encode("utf-8")
-                        if not path.lower().endswith(".md") or len(data) > MAX_MD:
-                            raise GitCoreError(f"{path}: only Markdown pages can be edited here", 400)
-                        blob = self.out(["hash-object", "-w", "--stdin"], stdin=data)
-                        self.g(["update-index", "--add", "--cacheinfo", f"100644,{blob},{path}"], env=env)
-                    else:
-                        raise GitCoreError("bad resolution for " + path, 400)
-                final = self.out(["write-tree"], env=env)
-            finally:
-                util.remove(index)
+            blobs = {}
+            for path, c in choices.items():
+                st = conflicts[path]
+                if not isinstance(c, dict):
+                    raise GitCoreError("bad resolution for " + path, 400)
+                if c.get("delete") is True:
+                    blobs[path] = None
+                    continue
+                if c.get("take") in ("ours", "theirs"):
+                    blobs[path] = side = st.get(2 if c["take"] == "ours" else 3)  # None: that side deleted it
+                    if not side or not path.lower().endswith(".md"):
+                        continue
+                    text = None
+                elif isinstance(c.get("content"), str):
+                    try:
+                        check_path(path)
+                    except FileError as e:
+                        raise GitCoreError(f"{path}: {e}", e.status) from None
+                    text = c["content"]
+                    if not path.lower().endswith(".md") or len(text.encode("utf-8")) > MAX_MD:
+                        raise GitCoreError(f"{path}: only Markdown pages can be edited here", 400)
+                else:
+                    raise GitCoreError("bad resolution for " + path, 400)
+                # The comments of both sides, whatever the text became.
+                texts = self._sides(st)
+                threads = comments.merge(*(comments.split(x)[1] for x in texts)) if texts else {}
+                if text is not None or threads:
+                    if text is None:
+                        text = texts[1 if c["take"] == "ours" else 2]
+                    text = comments.joined(comments.without(text), threads) if threads else text
+                    blobs[path] = ("100644", self._store(text))
+            final = self._with_files(tree, blobs)
             branch = self.current_branch() or "HEAD"
             msg = f"Merge {self.base_branch()} into {branch}\n\nResolved: " + ", ".join(sorted(choices)[:MAX_LISTED])
             commit = self.out(["commit-tree", final, "-p", head, "-p", theirs, "-m", msg], env=self.env())
@@ -762,7 +826,7 @@ class UserRepo:
     def _fresh(self, head) -> dict:
         up = self.upstream_ref()
         theirs = self.out(["rev-parse", up])
-        _, conflicts = self._merge_tree(head, theirs)
+        _, conflicts, _ = self._merge_tree(head, theirs)
         return self._conflict_info(head, theirs, conflicts) if conflicts else {"conflicts": []}
 
     # ---- publish -------------------------------------------------------------------------------
@@ -988,11 +1052,37 @@ class UserRepo:
                 with self.lock:
                     self._save()
             self.commit()  # before anything that can fail or take long
+            self._drop_resolved()
             return self._publish(title, description, review)
         finally:
             self.publishing = self._landing = False
             self.busy.release()
             self.svc.publish_status(self)
+
+    def _drop_resolved(self) -> None:
+        """The comments that were resolved on the pages of this draft go before it is published."""
+        with self.lock:
+            head, target = self.head(), self._target()
+            if not head or not self.on_bundle(self.current_branch()):
+                return
+            _, changes = self._mine(head, self.out(["rev-parse", target]) if target else None)
+            paths = {p[-1] for c, p in changes if c != "D" and p[-1].lower().endswith(".md")}
+            # (only those with comments are read)
+            found = self.g(["grep", "-l", "-z", "--full-name", "-e", "^<!-- comments", head], check=False).stdout if paths else b""
+            blobs = {}
+            for path in paths & {name.split(":", 1)[1] for name in _split_z(found)}:
+                try:
+                    text = self.g(["cat-file", "blob", f"{head}:{path}"]).stdout.decode("utf-8")
+                except UnicodeDecodeError:
+                    continue
+                left = comments.drop_resolved(text)
+                if left != text:
+                    blobs[path] = ("100644", self._store(left))
+            if blobs:
+                tree = self._with_files(head, blobs)
+                self._go_to(self.out(["commit-tree", tree, "-p", head, "-m", f"Resolved comments removed from {len(blobs)} page{'' if len(blobs) == 1 else 's'}"], env=self.env()))
+        if blobs:
+            self.svc.events.publish(self.account, "files", {})
 
     def _publish(self, title, description, review) -> dict:
         """In three parts. Everyone publishes to the same main, so one at a time per server: racing

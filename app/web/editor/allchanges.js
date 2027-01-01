@@ -7,6 +7,7 @@
      publish()         the publish window; null when that is what this opened from
      changed(p)        something was discarded, and this is the preview since */
 
+import { withoutComments } from './comments.js';
 import { comparison, el, icon, plural, unseen } from './compare.js';
 import { versionText, versionUrl } from './merge.js';
 
@@ -27,7 +28,8 @@ export async function changesIn(f, p) {
     return { box: el('div', { class: 'pub-pics' }, pic(before, p.since, before === after || !after ? 'Before' : 'Before the move'), pic(after, p.head, 'Now')), cmp: null };
   }
   if (!isText(f.path)) return only('Changes in this kind of file are not shown.');
-  const [was, now] = await Promise.all([before ? versionText(p.since, before) : '', after ? versionText(p.head, after) : '']);
+  const all = await Promise.all([before ? versionText(p.since, before) : '', after ? versionText(p.head, after) : '']), [was, now] = isPage(f.path) ? all.map(withoutComments) : all;
+  if (was === now && all[0] !== all[1] && before && after && (was !== all[0] || now !== all[1])) return only('Only comments changed.');
   if (!was && !now) return only(!before ? 'A new page, still empty.' : !after ? 'The page was empty.' : 'The page is empty.');
   if (was === now) return only(f.from ? 'Only its place changed.' : 'The text is the same.');
   if (unseen(was, now)) return only(unseen(was, now));
