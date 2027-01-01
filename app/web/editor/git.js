@@ -1,116 +1,71 @@
-/* Version control in the editor: the branch button and its panel, the banner for upstream changes
-   and token trouble, and the server's event stream (/api/events) for this user.
+/* Version control in the editor: the Publish button, what its window (publish.js) does, the banner
+   for upstream changes and token trouble, and the server's event stream (/api/events) for this user.
 
    Everything from the server reaches the page as text (textContent), never as HTML. */
 
 import { api, forgetListing, ownChange, sameAgain, streamDown, streamHeard } from './backend.js';
 import { comeBack, leavePage, loggedOut, session } from './api.js';
 import { openMerge } from './merge.js';
-import { openPublish, prLink } from './publish.js';
+import { bridge } from './bridge.js';
+import { countOf, openAll } from './allchanges.js';
+import { el, plural } from './compare.js';
+import { versionText } from './merge.js';
+import { closePublish, openDone, openPublish, publishAgain, publishError, publishOpen, refreshDetails } from './publish.js';
 import { loginAgain, withLogin } from './relogin.js';
 
 const $ = s => document.querySelector(s);
 let deps = null, status = null, upstream = null, busy = '';
-const btn = $('#gitBtn'), label = $('#gitLabel'), pop = $('#gitPop'), bar = $('#gitBar');
+const btn = $('#gitBtn'), label = $('#gitLabel'), bar = $('#gitBar');
 
-function el(tag, attrs = {}, ...kids) {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v == null || v === false) continue;
-    if (k === 'text') e.textContent = v;
-    else if (k === 'class') e.className = v;
-    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
-    else e.setAttribute(k, v === true ? '' : String(v));
-  }
-  e.append(...kids.flat().filter(k => k != null && k !== false));
-  return e;
+/* ---------- What is changed ---------- */
+// The pages that differ from main, for the button and for the marks in the page list.
+let marked = new Set();
+export const isChanged = path => marked.has(path);
+/* What a page is compared with: {path, from, since, text}, text null for a new page. `had`: an earlier
+   answer, which comes back when it still holds. */
+export async function published(path, had) {
+  const { since, from } = await api('GET', '/api/git/published?path=' + encodeURIComponent(path));
+  if (had && had.path === path && had.since === since && had.from === from) return had;
+  return { path, from, since, text: from ? (await versionText(since, from)).replace(/\r\n?/g, '\n') : null };
 }
-
-const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
-function ago(t) {
-  if (!t) return '';
-  const s = Math.max(0, Date.now() / 1000 - t);
-  if (s < 45) return 'just now';
-  if (s < 90) return 'a minute ago';
-  if (s < 3600) return `${Math.round(s / 60)} minutes ago`;
-  if (s < 5400) return 'an hour ago';
-  if (s < 86400) return `${Math.round(s / 3600)} hours ago`;
-  return new Date(t * 1000).toLocaleString();
+let compared = '';   // what the draft is compared with: another one after an update, a publish or a discard
+function setStatus(s) {
+  status = s;
+  const now = new Set(s.paths || []);
+  const same = now.size === marked.size && [...now].every(p => marked.has(p));
+  marked = now;
+  if (!same) deps.marks();
+  const key = `${s.branch} ${s.head} ${s.ahead} ${s.behind}`;
+  if (key !== compared) { compared = key; deps.based(!!s.own); }
+  render();
 }
 
 /* ---------- The button ---------- */
+// It says what it does: "Publish · 2 pages", "In review" or "Published".
 function render() {
   if (!status) return;
   btn.hidden = false;
   const s = status, behind = (upstream && upstream.behind) || s.behind;
   const err = s.token === 'rejected' || !!s.fetch_error || (s.backup && s.backup.ok === false);
-  label.textContent = busy ? busy
-    : s.pr ? `In review · #${s.pr.number}`
-    : s.bundle ? (s.ahead ? `Draft · ${plural(s.ahead, 'commit')}` : 'Draft')
-    : s.branch || 'No branch';
-  btn.className = 'git-btn' + (busy ? ' is-busy' : err ? ' is-error' : behind ? ' is-behind' : s.bundle || s.pending ? ' is-draft' : '');
-  const parts = [s.branch ? `On ${s.branch}` : 'Not on a branch'];
-  if (s.pending) parts.push(`${plural(s.pending, 'change')} not committed yet`);
-  if (s.pr) parts.push(`pull request #${s.pr.number} open for review`);
+  const what = s.pr ? 'review' : s.own ? 'own' : s.changed ? 'publish' : 'done';
+  const [text, count, ic] = busy ? [busy, '', 'upload'] : {
+    review: ['In review', '', 'check'],
+    own: [s.branch || 'No branch', '', 'branch'],
+    publish: ['Publish', countOf(s.changed, s.paths), 'upload'],
+    done: ['Published', '', 'check'],
+  }[what];
+  label.replaceChildren(text, ...(count ? [el('span', { class: 'git-n', text: ` · ${count}` })] : []));
+  btn.querySelector('use').setAttribute('href', '#i-' + ic);
+  btn.className = 'git-btn is-' + what + (busy ? ' is-busy' : err ? ' is-error' : behind ? ' is-behind' : '');
+  const parts = [{ review: s.pr && `Pull request #${s.pr.number} waits for a review`, own: `On ${s.branch}, a branch of your own`,
+    publish: `${countOf(s.changed, s.paths)} changed: only you see that until you publish`, done: 'Nothing waits to be published' }[what]];
   if (behind) parts.push(`${s.base} has ${plural(behind, 'new commit')}`);
+  if (err) parts.push('something needs a look');
   btn.title = parts.join(' · ');
-  btn.setAttribute('aria-label', 'Version control: ' + parts.join(', '));
-  if (!pop.hidden) fillPop();
+  btn.setAttribute('aria-label', `${text}${count ? ', ' + count : ''}. ${parts.join(', ')}`);
+  refreshDetails();
 }
-
-/* ---------- The panel ---------- */
-function fillPop() {
-  const s = status, behind = (upstream && upstream.behind) || s.behind, items = [];
-  const li = (text, cls) => items.push(el('li', { class: cls, text }));
-  if (s.pending) li(`${plural(s.pending, 'change')} saved, and committed automatically later`, 'is-on');
-  else li('Every change is committed', '');
-  if (s.ahead) li(`${plural(s.ahead, 'commit')} not yet published to ${s.base}`, 'is-on');
-  if (s.pr) items.push(el('li', { class: 'is-on' }, `Pull request #${s.pr.number} is waiting for review. `, prLink(s.pr, 'Open it')));
-  if (s.bundle) {
-    const b = s.backup;
-    if (!s.remote) li('No upstream to back up to', '');
-    else if (b && b.ok === false) li(`Backup failed: ${b.error || 'unknown error'}`, 'is-error');
-    else if (b && b.at) li(`Backed up to the host ${ago(b.at)}${b.pushed && b.pushed !== s.head ? ', newer commits follow within a minute' : ''}`, '');
-    else li('Not backed up yet: it is pushed within a minute of a commit', '');
-  }
-  if (behind) li(`${s.base} has ${plural(behind, 'new commit')}${upstream && upstream.authors && upstream.authors.length ? ` by ${upstream.authors.join(', ')}` : ''}`, 'is-on');
-  else if (s.remote) li(`Up to date with ${s.base}`, '');
-  if (s.fetch_error) li(`Checking for updates failed: ${s.fetch_error}`, 'is-error');
-  if (s.token === 'rejected') li('The host no longer accepts your token: checks and backups are paused', 'is-error');
-  if (s.fetched_at) li(`Last checked ${ago(s.fetched_at)}`, '');
-
-  const act = (text, fn, primary, disabled) => el('button', { type: 'button', class: 'btn' + (primary ? ' primary' : ''), text, disabled: disabled || !!busy, onclick: fn });
-  pop.replaceChildren(...[
-    el('h2', { text: s.bundle ? 'Your draft branch' : s.branch ? 'Working on ' + s.branch : 'Version control' }),
-    el('code', { class: 'git-branch', text: s.branch || '' }),
-    el('ul', {}, items),
-    s.bundle && s.remote ? el('p', { class: 'git-note', text: 'Backups of this branch are visible to everyone with access to the repository.' }) : null,
-    el('div', { class: 'git-actions' },
-      s.bundle ? act('Publish…', publish, true) : null,
-      behind ? act('Update now', update, !s.bundle) : null,
-      s.remote ? act('Check for updates', check, !behind && !s.bundle) : null,
-      s.pending ? act('Commit now', commitNow, false) : null),
-  ].filter(Boolean));
-}
-function openPop() {
-  fillPop();
-  pop.hidden = false;
-  btn.setAttribute('aria-expanded', 'true');
-  const r = btn.getBoundingClientRect(), w = pop.offsetWidth;
-  pop.style.top = `${r.bottom + 6}px`;
-  pop.style.left = `${Math.max(12, Math.min(r.right - w, innerWidth - w - 12))}px`;
-  const first = pop.querySelector('button');
-  if (first) first.focus();
-}
-function closePop(focusBtn) {
-  if (pop.hidden) return;
-  pop.hidden = true;
-  btn.setAttribute('aria-expanded', 'false');
-  if (focusBtn) btn.focus();
-}
-btn.addEventListener('click', () => (pop.hidden ? openPop() : closePop()));
-document.addEventListener('pointerdown', e => { if (!pop.hidden && !pop.contains(e.target) && !btn.contains(e.target)) closePop(); }, true);
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !pop.hidden) { e.stopPropagation(); closePop(true); } }, true);
+btn.addEventListener('click', () => publish());
 
 /* ---------- The banner ---------- */
 function showBar(msg, actions, error) {
@@ -143,7 +98,7 @@ async function run(text, fn) {
   busy = text; render();
   const job = (async () => {
     try { return await fn(); }
-    catch (e) { deps.toast(e.message || String(e)); }
+    catch (e) { if (publishOpen()) publishError(e); else deps.toast(e.message || String(e)); }
     finally { busy = ''; running = null; render(); }
   })();
   running = job.then(() => {}, () => {});
@@ -152,18 +107,16 @@ async function run(text, fn) {
 function check() {
   return run('Checking…', async () => {
     const r = await api('POST', '/api/git/fetch', { json: {} });
-    status = r.status;
+    setStatus(r.status);
     showUpstream(r.upstream);
-    if (r.upstream && r.upstream.behind) closePop();   // the banner below the top bar has the action now
-    else deps.toast(r.status.fetch_error ? 'Could not check for updates' : `Up to date with ${r.status.base}`);
+    return true;
   });
 }
 function commitNow() {
   return run('Committing…', async () => {
     await deps.flush();
-    const r = await api('POST', '/api/git/commit', { json: {} });
-    status = r.status;
-    deps.toast(r.commit ? `Committed: ${r.commit.message}` : 'Nothing to commit');
+    setStatus((await api('POST', '/api/git/commit', { json: {} })).status);
+    return true;
   });
 }
 function update() {
@@ -171,33 +124,50 @@ function update() {
     await deps.flush();
     try {
       const r = await api('POST', '/api/git/update', { json: {} });
-      status = r.status;
       upstream = null;
+      setStatus(r.status);
       hideBar();
       deps.rescan();
-      deps.toast(r.merged ? `Updated from ${r.status.base}` : r.reason === 'already up to date' ? 'Already up to date' : r.reason);
+      if (!publishOpen()) deps.toast(r.merged ? `Updated from ${r.status.base}` : r.reason === 'already up to date' ? 'Already up to date' : r.reason);
+      return true;
     } catch (e) {
-      if (e.data && e.data.conflicts && e.data.conflicts.length) {
-        closePop();
-        conflicts = e.data;
-        resolve();
-      } else throw e;
+      if (!(e.data && e.data.conflicts && e.data.conflicts.length)) throw e;
+      closePublish();
+      conflicts = e.data;
+      resolve();
     }
   });
 }
 
-// Publishing (publish.js): what goes to main, then one commit there. When main has to be merged in
-// first and the same lines changed, the resolution view comes first and publishing goes on after it.
-function publish() {
-  return run('Preparing…', async () => {
-    await deps.flush();
-    const p = await withLogin(() => api('POST', '/api/git/publish/preview', { json: {} }));
-    status = p.status;
-    closePop();
-    openPublish(p, { send: sendPublish });
-  });
+/* ---------- Publishing ---------- */
+// The window (publish.js) has what goes to main; it becomes one commit there. When main has to be
+// merged in first and the same lines changed, the resolution view comes first and publishing goes
+// on after it. Nothing has to be committed before: the server does that as it looks.
+async function preview() {
+  await deps.flush();
+  const p = await api('POST', '/api/git/publish/preview', { json: {} });
+  setStatus(p.status);
+  return p;
 }
-async function sendPublish(form) {
+export function publish() {
+  return run('One moment…', async () => { openPublish(status && status.own ? null : await preview(), handlers); });
+}
+/* Every changed page, in the large view. */
+export function allChanges(path) {
+  return run('One moment…', async () => { openAll(await preview(), { ...handlers, publish }, path); });
+}
+const reading = () => document.body.classList.contains('mode-site');
+const handlers = {
+  send: sendPublish, preview, discard, undo,
+  act: { check, update, commit: commitNow },
+  status: () => status, upstream: () => upstream,
+  view: path => bridge.showSite && bridge.showSite(path),
+  edit: async path => { if (reading()) await bridge.edit(path); else bridge.openPath(path); deps.changes(); },
+  active: () => deps.activePath(),
+  reading, toast: text => deps.toast(text),
+  closed: () => { if (reading() && bridge.refresh) bridge.refresh(); },   // the page behind it may be no draft any more
+};
+async function sendPublish(form, files) {
   await deps.flush();
   let r;
   try {
@@ -205,20 +175,39 @@ async function sendPublish(form) {
   } catch (e) {
     if (e.status === 409 && e.data && e.data.conflicts && e.data.conflicts.length) {
       conflicts = e.data;
-      resumeWith = form;
+      resumeWith = [form, files];
+      closePublish();
       resolve();
-      return true;
+      return null;
     }
     throw e;
   }
-  status = r.status; upstream = null;
+  upstream = null;
   if (!bar.classList.contains('is-error')) hideBar();
-  render();
+  setStatus(r.status);
   deps.rescan();
-  if (r.published) deps.toast(`Published to ${r.status.base}${r.kept_draft ? '. What you typed meanwhile stays in your draft.' : ''}`);
-  else if (r.review) deps.toast(r.reason ? `Pull request #${r.pr.number} needs a review first: ${r.reason}` : `Pull request #${r.pr.number} opened for review`);
-  else deps.toast(r.reason || 'Nothing to publish');
-  return true;
+  return r;
+}
+
+/* ---------- Taking a change back ---------- */
+async function discard(path) {
+  await deps.flush();
+  const r = await api('POST', '/api/git/discard', { json: { path } });
+  setStatus(r.status);
+  forgetListing(); deps.rescan();
+  return r.undo;
+}
+async function undo(what) {
+  await deps.flush();
+  setStatus((await api('POST', '/api/git/discard', { json: { undo: what } })).status);
+  forgetListing(); deps.rescan();
+}
+// The same from the page list.
+export function discardPage(path, name) {
+  return run('Discarding…', async () => {
+    const what = await discard(path);
+    deps.toast(`${name}: changes discarded`, { label: 'Undo', fn: () => run('One moment…', () => undo(what)) });
+  });
 }
 
 // Conflicts: the resolution view (merge.js). Closing it leaves a banner to come back to it.
@@ -232,14 +221,13 @@ async function resolve() {
       toast: deps.toast,
       onDone: r => {
         conflicts = null;
-        status = r.status; upstream = null;
-        hideBar(); render();
+        upstream = null;
+        hideBar(); setStatus(r.status);
         deps.rescan();
-        const form = resumeWith;
+        const again = resumeWith;
         resumeWith = null;
-        if (!form) { deps.toast(`Updated from ${data.upstream}`); return; }
-        deps.toast(`Updated from ${data.upstream}. Publishing…`);
-        run('Publishing…', () => sendPublish(form));
+        if (!again) { deps.toast(`Updated from ${data.upstream}`); return; }
+        run('Publishing…', async () => { const done = await sendPublish(...again); if (done) openDone(done, again[1], handlers); });
       },
     });
     dlg.addEventListener('close', () => { if (conflicts) render(); });
@@ -263,18 +251,20 @@ function connect() {
     streamDown();
     if (mine.readyState === EventSource.CLOSED) setTimeout(retry, 5000, mine);
   });
-  es.addEventListener('status', e => { status = JSON.parse(e.data); render(); });
+  es.addEventListener('status', e => setStatus(JSON.parse(e.data)));
   es.addEventListener('upstream', e => showUpstream(JSON.parse(e.data)));
   // A change made by another page of this user (or ours): look at the files and the status again,
   // at most every 2 s. This page's own saves need no new look at the files; and for a page saved,
-  // here or there, the event says the one thing in the status that changed (d.pending).
+  // here or there, the event says what changed in the status (d.pending, d.changed).
   let others = false, ask = false;
   es.addEventListener('changed', e => {
     let d = {};
     try { d = JSON.parse(e.data); } catch { /* look anyway */ }
     if (!ownChange(d.paths)) { others = true; forgetListing(); }   // the next save or lookup lists again
     if (status && typeof d.pending === 'number') {
-      if (status.pending !== d.pending) { status.pending = d.pending; render(); }
+      const paths = [...new Set([...(status.paths || []), ...d.paths])];
+      if (status.pending !== d.pending || status.changed !== d.changed) setStatus({ ...status, pending: d.pending, changed: d.changed, paths: d.changed === paths.length ? paths : status.paths });
+      if (d.changed !== paths.length && d.changed <= 500) ask = true;   // not the pages this one knew of
     } else ask = true;
     if (!others && !ask) return;
     clearTimeout(rescanTimer);
@@ -282,7 +272,7 @@ function connect() {
       if (others) { others = false; deps.rescan(); }
       if (!ask) return;
       ask = false;
-      try { status = await api('GET', '/api/git/status'); render(); } catch { ask = true; /* with the next event */ }
+      try { setStatus(await api('GET', '/api/git/status')); } catch { ask = true; /* with the next event */ }
     }, 2000);
   });
   es.addEventListener('files', () => { forgetListing(); deps.rescan(); });
@@ -290,8 +280,9 @@ function connect() {
   es.addEventListener('published', e => {
     const d = JSON.parse(e.data);
     deps.toast(d.pr.state === 'merged'
-      ? `Pull request #${d.pr.number} was merged: your changes are on ${status ? status.base : 'main'}${d.kept_draft ? '. Later edits stay in your draft.' : ''}`
-      : `Pull request #${d.pr.number} was closed without merging. Your draft is kept.`);
+      ? `Your changes were approved (#${d.pr.number}): everyone can see them now${d.kept_draft ? '. What you wrote since is still yours alone' : ''}`
+      : `Pull request #${d.pr.number} was closed without merging. Your changes are still here.`);
+    publishAgain();
   });
   es.addEventListener('token', () => {
     showBar('The host no longer accepts your token. Your edits are still saved and committed here; checking for updates and backups are paused until you log in with a new token.',
@@ -341,5 +332,4 @@ export function startGit(d) {
   deps = d;
   connect();
   addEventListener('docs-editor:back', () => { forgetListing(); connect(); deps.rescan(); });
-  setInterval(() => { if (!pop.hidden) fillPop(); }, 30000);   // keep "… minutes ago" current
 }

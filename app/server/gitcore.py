@@ -54,6 +54,8 @@ ACTIVE_FOR = 900
 TICK = 2
 TIP_FOR = 600  # seconds a copy's branch and head are remembered at most, should anything but this server change it
 MAX_LISTED = 50
+MAX_PREVIEW = 2000  # changed pages the publish window lists
+MAX_MARKED = 500  # changed pages that status() names, for the marks in the page list
 FALLBACK_IDENTITY = ("Docs Editor", "docs-editor@localhost")
 TITLE_MAX = 120
 DESCRIPTION_MAX = 4000
@@ -131,6 +133,7 @@ class Draft:
     title: str
     body: str
     empty: bool = False  # main already has all of it
+    words: str = ""  # the description as it was written, without the list of pages
 
 
 class UserRepo:
@@ -144,6 +147,8 @@ class UserRepo:
         self.busy = threading.Lock()  # one background job per working copy at a time
         self._tip_was = None  # see _tip()
         self._unsaved = (None, set())  # (git_version, paths): what is not committed, as status() last saw it, and saved since
+        self._drafted = (None, None, [])  # (what it was worked out for, and _mine() for it)
+        self.moves = []  # (from, to) since the last commit, while git still sees a page gone and a new one
         self.upstream_untold = False  # main moved while no editor was open to hear of it
         self.publishing = False
         self._landing = False  # publishing: a fetch leaves the pull request alone, publish() follows it
@@ -271,18 +276,20 @@ class UserRepo:
     def note_change(self, paths) -> None:
         """Called by the file layer (under the lock) after a write, move or delete."""
         self.first_change = self.first_change or util.now()
+        if len(paths) == 2 and not os.path.lexists(os.path.join(self.work, paths[0])):
+            self.moves.append(tuple(paths))
         if self.local:
             self.touched.update(paths)
             self._save()
         event = {"paths": list(paths)[:MAX_LISTED]}
-        pending = self._saved(paths)
-        if pending is not None:
-            event["pending"] = pending
+        unsaved = self._saved(paths)
+        if unsaved is not None:
+            event.update(pending=len(unsaved), changed=len(self._once(unsaved | {p[-1] for _, p in self._drafted[2]})))
         self.svc.events.publish(self.account, "changed", event)
 
-    def _saved(self, paths) -> int | None:
-        """How many changes wait to be committed after one page was saved, the one thing in status()
-        that changes: with it, no open page has to ask. None (they ask): anything else changed, or
+    def _saved(self, paths) -> set | None:
+        """Which changes wait to be committed after one page was saved, the one thing in status()
+        that changes: with them, no open page has to ask. None (they ask): anything else changed, or
         there is nothing to count from. Not in a local checkout, which other programs change too."""
         version, unsaved = self._unsaved
         if self.local or version is not self.lock.git_version:
@@ -291,7 +298,7 @@ class UserRepo:
             self._unsaved = (None, set())
             return None
         unsaved.add(paths[0])
-        return len(unsaved)
+        return unsaved
 
     def look(self) -> None:
         """Changes left uncommitted before a restart are due at once. Asking git takes a while, and after
@@ -361,6 +368,7 @@ class UserRepo:
             # A failure leaves the changes pending and tries again after the next interval.
             self.first_change = util.now()
             self.looked = True  # whatever there was goes in now
+            self.moves = []  # which git finds itself, from now on
             self._mend_objects()
             paths = self._stage()
             if paths == []:
@@ -777,13 +785,39 @@ class UserRepo:
         return self._name_status(["diff", "--name-status", "-z", "-M", base, head])
 
     def _title_of(self, ref: str, path: str) -> str:
+        return self._titles([(ref, path)])[0]
+
+    def _titles(self, pages: list) -> list[str]:
+        """The title of each (commit, path)."""
         from . import mdindex
 
-        if not path.lower().endswith(".md"):
-            return posixpath.basename(path)
-        p = self.g(["cat-file", "blob", f"{ref}:{path}"], check=False)
-        text = p.stdout[:200_000].decode("utf-8", "replace") if p.returncode == 0 else ""
-        return mdindex.parse(path, text).title if text else mdindex.title_from_name(path)
+        out = []
+        for i in range(0, len(pages), 200):  # so many in memory at a time
+            some = pages[i:i + 200]
+            read = [(c, p) for c, p in some if p.lower().endswith(".md") and "\n" not in p]
+            texts = dict(zip(read, self._blobs([f"{c}:{p}" for c, p in read]), strict=True))
+            for c, p in some:
+                text = texts.get((c, p), b"")[:200_000].decode("utf-8", "replace")
+                out.append(mdindex.parse(p, text).title if text else mdindex.title_from_name(p) if p.lower().endswith(".md") else posixpath.basename(p))
+        return out
+
+    def _blobs(self, names: list) -> list[bytes]:
+        """The contents of these blobs, in one git call; b"" for what is none."""
+        if not names:
+            return []
+        out = self.g(["cat-file", "--batch"], stdin="".join(n + "\n" for n in names).encode("utf-8", "surrogateescape")).stdout
+        blobs, i = [], 0
+        for n in names:
+            nl = out.index(b"\n", i)
+            head = out[i:nl].rsplit(b" ", 2)
+            if len(head) == 3 and head[1] == b"blob" and head[2].isdigit():
+                size = int(head[2])
+                blobs.append(out[nl + 1:nl + 1 + size])
+                i = nl + 2 + size
+            else:  # "<name> missing"
+                blobs.append(b"")
+                i = nl + 1
+        return blobs
 
     def _suggest(self, changes, head: str, base: str | None) -> str:
         verbs = {"A": "Add", "D": "Delete", "R": "Move"}
@@ -804,31 +838,145 @@ class UserRepo:
             lines.append(f"- … and {len(changes) - MAX_LISTED} more")
         return "\n".join(lines)
 
+    def _own(self, branch: str | None) -> bool:
+        """A branch you chose yourself (locally): the editor commits there, and publishes nothing."""
+        return self.local and branch != self.base_branch() and not self.on_bundle(branch)
+
+    def _mine(self, head: str, theirs: str | None) -> tuple[str | None, list]:
+        """(where the draft left main, what it changed since)."""
+        base = self.out(["merge-base", head, theirs], check=False) or None if theirs else None
+        return base, self._changes_since(base, head)
+
     def publish_preview(self) -> dict:
-        """What Publish would do: the draft's changes against main, a suggested title, the open PR."""
+        """What Publish would do: the draft's changes against main, a suggested title, the open PR.
+        `since` and `head` are the commits with the pages as they were and as they are."""
+        if self._own(self.current_branch()):
+            raise GitCoreError("there is no draft to publish", 409)
         self.commit()
         with self.lock:
             branch = self.current_branch()
             head = self.head()
-            if not self.on_bundle(branch) or not head:
-                raise GitCoreError("there is no draft to publish", 409)
             target = self._target()
             theirs = self.out(["rev-parse", target]) if target else None
-            base = self.out(["merge-base", head, theirs]) if theirs else None
-            changes = self._changes_since(base, head)
+            base, changes = self._mine(head, theirs) if head and self.on_bundle(branch) else (None, [])
             words = {"A": "added", "D": "deleted", "R": "moved", "C": "copied"}
-            files = [{"status": words.get(c, "edited"), "path": p[-1], "from": p[0] if len(p) > 1 else None,
-                      "title": self._title_of(base if c == "D" and base else head, p[0] if c == "D" else p[-1])}
-                     for c, p in changes[:MAX_LISTED]]
-            behind = int(self.out(["rev-list", "--count", f"HEAD..{theirs}"]) or 0) if theirs else 0
-            return {"branch": branch, "base": self.base_branch(), "strategy": self.strategy(), "files": files,
-                    "more_files": max(0, len(changes) - MAX_LISTED), "commits": int(self.out(["rev-list", "--count", f"{theirs}..HEAD" if theirs else "HEAD"]) or 0),
-                    "behind": behind, "title": self._suggest(changes, head, base) if changes else "", "pr": self.pr, "review": self.review}
+            listed = changes[:MAX_PREVIEW]
+            titles = self._titles([(base if c == "D" and base else head, p[-1]) for c, p in listed])
+            files = [{"status": words.get(c, "edited"), "path": p[-1], "from": p[0] if len(p) > 1 else None, "title": t}
+                     for (c, p), t in zip(listed, titles, strict=True)]
+            behind = int(self.out(["rev-list", "--count", f"{head}..{theirs}" if head else theirs]) or 0) if theirs else 0
+            return {"branch": branch, "since": base, "head": head, "base": self.base_branch(), "strategy": self.strategy(), "files": files,
+                    "more_files": max(0, len(changes) - MAX_PREVIEW), "behind": behind, "title": self._suggest(changes, head, base) if changes else "", "pr": self.pr, "review": self.review}
+
+    def published(self, path) -> dict:
+        """What the page at `path` is compared with while it is written: where the draft left main
+        (`since`), and the page's name there (`from`), or None for a page that is new. Nothing is
+        committed for it."""
+        from .files import check_path
+
+        check_path(path)
+        with self.lock:
+            _, head, _ = self._work_state()
+            ahead, behind = self._ahead_behind(head)
+            base, changes = self._left(head, ahead, behind)
+            for src, dst in reversed(self.moves):
+                if path == dst or path.startswith(dst + "/"):
+                    path = src + path[len(dst):]
+            path = next((p[0] for c, p in changes if c == "R" and p[-1] == path), path)
+            return {"since": base, "from": path if base and self.ok(["cat-file", "-e", f"{base}:{path}"]) else None}
+
+    # ---- taking a change back --------------------------------------------------------------------
+
+    def discard(self, tree, path, find=None) -> dict:
+        """Make one page as it is on main again (where the draft left it): an edited or deleted one
+        gets its text back, a new one goes, a moved one returns and the links to it with it. Nothing
+        is lost: it is one more commit on the draft, and `undo` is what undo_discard() takes."""
+        from . import relink
+
+        with self.lock:
+            self._still(self.current_branch())
+            self.commit()
+            head, target = self.head(), self._target()
+            base, changes = self._mine(head, self.out(["rev-parse", target]) if target else None) if self.on_bundle(self.current_branch()) and head else (None, [])
+            code, paths = next(((c, p) for c, p in changes if p[-1] == path), (None, None))
+            if not code:
+                raise GitCoreError("there is nothing to discard: this page is as it was", 404)
+            touched = set(paths)
+            if code == "R":
+                old, new = paths
+                if tree.exists(old):
+                    raise GitCoreError(f"another page has its former name now ({old}): move that one first", 409)
+                tree.move(new, old)
+                touched.update(relink.relink(tree, new, old, find))
+                self._bring_back(base, [old])
+            elif code in "AC":
+                tree.remove(path)
+            else:
+                self._bring_back(base, [path])
+            self._tidy(tree, [path])
+            self.note_change(sorted(touched))
+            self.commit()
+            return self._taken_back(head, touched)
+
+    def _tidy(self, tree, gone: list) -> None:
+        """The folders these pages were the last ones in go with them: git knows no empty folders."""
+        from .files import FileError
+
+        for p in gone:
+            while (p := posixpath.dirname(p)):
+                try:
+                    tree.remove(p)
+                except FileError:  # not empty, or gone already
+                    break
+
+    def undo_discard(self, tree, since, head, paths) -> dict:
+        """The pages again as they were at `since`, one of the draft's commits, unless they changed
+        after `head`, the commit that discarded them."""
+        from .files import check_path
+
+        if not (isinstance(since, str) and isinstance(head, str) and OID.fullmatch(since) and OID.fullmatch(head)
+                and isinstance(paths, list) and 0 < len(paths) <= 5000 and all(isinstance(p, str) for p in paths)):
+            raise GitCoreError("bad request", 400)
+        for p in paths:
+            check_path(p)
+        with self.lock:
+            self._still(self.current_branch())
+            self.commit()
+            if not all(self.ok(["merge-base", "--is-ancestor", c, "HEAD"]) for c in (since, head)):
+                raise GitCoreError("the draft was published or closed meanwhile", 409)
+            if _split_z(self.g(["diff", "--name-only", "-z", head, "HEAD", "--", *paths]).stdout):
+                raise GitCoreError("the page was changed meanwhile: its earlier version is in its history", 409)
+            there = set(_split_z(self.g(["ls-tree", "-r", "-z", "--name-only", "--full-tree", since, "--", *paths]).stdout)) & set(paths)
+            was = self.head()
+            for p in paths:
+                if p not in there and tree.exists(p):
+                    tree.remove(p)
+            self._bring_back(since, sorted(there))
+            self._tidy(tree, [p for p in paths if p not in there])
+            self.note_change(sorted(paths))
+            self.commit()
+            return self._taken_back(was, paths)
+
+    def _still(self, branch) -> None:
+        if self.publishing:
+            raise GitCoreError("the draft is being published: try again in a moment", 409)
+        if self._own(branch):
+            raise GitCoreError("this branch is yours: take changes back with git", 409)
+
+    def _bring_back(self, commit: str | None, paths: list) -> None:
+        if paths:
+            self.g(["restore", f"--source={commit}", "--worktree", "--", *paths])
+
+    def _taken_back(self, was: str, paths) -> dict:
+        self.svc.events.publish(self.account, "files", {})
+        return {"undo": {"since": was, "head": self.head(), "paths": sorted(paths)}}
 
     def publish(self, title, description, review=False) -> dict:
         """Publish the draft (see the module notes). 409 with conflicts when upstream must be merged
         in first and the same lines changed; the resolution view then calls this again."""
         title, description, review = clean_title(title), clean_description(description), review is True
+        if not title and self.pr:  # one that was in review goes with what was written for it
+            title, description = self.pr.get("title") or "", description or self.pr.get("description") or ""
         if self.strategy() != "pr":
             review = False
         if not self.busy.acquire(timeout=30):  # the background job (commit, backup, fetch) first
@@ -921,7 +1069,7 @@ class UserRepo:
             if not changes:
                 return Draft(branch, head, theirs, "", "", empty=True)
             title = title or self._suggest(changes, head, theirs)
-            return Draft(branch, head, theirs, title, "\n\n".join(x for x in (description, "Pages:\n" + self._change_list(changes)) if x))
+            return Draft(branch, head, theirs, title, "\n\n".join(x for x in (description, "Pages:\n" + self._change_list(changes)) if x), words=description)
 
     def _nothing_new(self, draft) -> dict:
         self._drop_backup(draft.branch)
@@ -1031,7 +1179,7 @@ class UserRepo:
                 pr = pr if pr.state == "open" else None
             base = self.base_branch()
             pr = pr or adapter.find_pr(token, draft.branch, base) or adapter.create_pr(token, draft.branch, base, draft.title, draft.body)
-        self._remember_pr(pr, draft.branch)
+        self._remember_pr(pr, draft.branch, draft)
         return pr
 
     def _publish_pr(self, pr, draft, again: bool, last: bool) -> dict | bool | None:
@@ -1065,9 +1213,10 @@ class UserRepo:
                 return None
         return True
 
-    def _remember_pr(self, pr: PullRequest, branch: str) -> None:
+    def _remember_pr(self, pr: PullRequest, branch: str, draft: Draft | None = None) -> None:
         with self.lock:
-            self.pr = {**pr.to_json(), "branch": branch}
+            words = {"title": draft.title, "description": draft.words} if draft else {k: (self.pr or {}).get(k, "") for k in ("title", "description")}
+            self.pr = {**pr.to_json(), "branch": branch, **words}
             self._save()
 
     def _check_pr(self) -> None:
@@ -1175,17 +1324,51 @@ class UserRepo:
                 return (n[0], n[1]) if head else (0, n[0])
         return (int(self.out(["rev-list", "--count", head, "--"])) if head else 0), 0
 
+    def _committed(self, head: str | None, ahead: int, behind: int) -> set:
+        """The paths in which the draft's commits differ from main."""
+        return {p[-1] for _, p in self._left(head, ahead, behind)[1]}
+
+    def _left(self, head: str | None, ahead: int, behind: int) -> tuple[str | None, list]:
+        """_mine() for main as it is now, worked out once per commit: the status is asked for after
+        every save."""
+        key = (head, ahead, behind)
+        if self._drafted[0] != key:
+            base, changes = head, []
+            if head and ahead:
+                target = self._target() if self.local else f"refs/remotes/origin/{self.base_branch()}"
+                try:
+                    base, changes = self._mine(head, target)
+                except GitError:  # a history that has nothing in common with main's
+                    log.warning("what the draft of %s changed could not be worked out", self.account)
+            self._drafted = (key, base, changes)
+        return self._drafted[1:]
+
+    def _once(self, changed: set) -> set:
+        """Without the former names of pages that moved since the last commit."""
+        def now(p):
+            for src, dst in self.moves:
+                if p == src or p.startswith(src + "/"):
+                    p = dst + p[len(src):]
+            return p
+
+        return {p for p in changed if now(p) == p or now(p) not in changed or os.path.lexists(os.path.join(self.work, p))} if self.moves else changed
+
     def status(self) -> dict:
         with self.lock:
             branch, head, pending = self._work_state()
             ahead, behind = self._ahead_behind(head)
+            own = self._own(branch)
+            changed = set() if own else self._once(self._committed(head, ahead, behind) | (self.touched if self.local else self._unsaved[1]))
         return {
             "mode": "local" if self.local else "server",
             "branch": branch,
             "head": head,
             "base": self.base_branch(),
             "bundle": self.on_bundle(branch),
+            "own": own,
             "pending": pending,
+            "changed": len(changed),  # pages and pictures that differ from main, about: publish_preview() knows
+            "paths": sorted(changed)[:MAX_MARKED],
             "ahead": ahead,
             "behind": behind,
             "remote": self.has_origin(),

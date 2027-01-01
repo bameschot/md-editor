@@ -340,9 +340,9 @@ class LoginBeforePublishingTest(TokenCareTest):
         self.aged(c, self.HOURS - 1)
         self.assertEqual(c.post("/api/git/publish/preview", {})[0], 200)
         self.aged(c, 2)
-        for path in ("/api/git/publish/preview", "/api/git/publish"):
-            st, _, body = c.post(path, {"title": "A"})
-            self.assertEqual((st, body["login"]), (403, "token"), body)
+        st, _, body = c.post("/api/git/publish", {"title": "A"})
+        self.assertEqual((st, body["login"]), (403, "token"), body)
+        self.assertEqual(c.post("/api/git/publish/preview", {})[0], 200, "looking at what would go, and writing the summary, comes before the login")
         put(c, "a.md", b"# A\n\nMore.\n")
         self.assertEqual(c.post("/api/git/commit", {})[0], 200)
         # Somebody else's token doesn't do, and changes nothing here.
@@ -358,7 +358,7 @@ class LoginBeforePublishingTest(TokenCareTest):
         self.cfg.publish_login_hours = 0
         c = self.login()
         self.aged(c, 150)
-        self.assertEqual(c.post("/api/git/publish/preview", {})[0], 409, "nothing to publish yet")
+        self.assertEqual(c.post("/api/git/publish", {})[0], 409, "nothing to publish yet")
 
     def test_server_hosted(self):
         with tempdir() as tmp:
@@ -378,7 +378,7 @@ class LoginBeforePublishingTest(TokenCareTest):
                         self.assertEqual(c.post(f"/api/login/{kind}", {**login, "account": "server-00"})[0], 403)
                         self.assertEqual(c.post(f"/api/login/{kind}", {**login, "account": me})[0], 200)
                         c.refresh_csrf()
-                        self.assertEqual(c.post("/api/git/publish/preview", {})[0], 409, "nothing to publish yet")
+                        self.assertEqual(c.post("/api/git/publish", {})[0], 409, "nothing to publish yet")
                 finally:
                     run.app.gitsvc.stop()
                     self.app = app

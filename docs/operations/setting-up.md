@@ -290,7 +290,7 @@ curl -k --max-time 5 https://docs.example.com:8443/healthz    # a timeout, or "c
 
 **On a git host:** follow [Connect your git host](connect-your-git-host.md). It has the steps for GitHub, GitLab, Gitea, Forgejo and Azure DevOps: the repository's settings, its address, the test of the way there, and how people log in.
 
-Protecting `main` is fine. If it needs reviews, people tick **Leave the pull request open for review** when they publish, and it is merged on the host. An editor's first login adds them to `.docs-editor/users.json` on `main`; that then needs a merged pull request as well.
+Protecting `main` is fine. If it needs reviews, people press **Ask for review** when they publish, and it is merged on the host. An editor's first login adds them to `.docs-editor/users.json` on `main`; that then needs a merged pull request as well.
 
 **Kept by the server:** it starts empty. To bring pages along, do it **before the first start**, or with the server stopped and an empty `data/repos`. On your own computer:
 

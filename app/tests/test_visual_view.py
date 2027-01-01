@@ -471,7 +471,8 @@ class VisualViewTest(VisualPage, unittest.TestCase):
 
     # ---------- the app around it ----------
     def test_it_is_offered_and_not_forced(self):
-        expect(self.page.locator('.seg:has([data-view="visual"]) button')).to_have_text(["Visual", "Markdown", "Split", "Preview"])
+        expect(self.page.locator(".topbar .seg [data-view]")).to_have_text(["Visual", "Markdown", "Split", "Preview"])
+        expect(self.page.locator("#changesBtn")).to_be_hidden()               # (nothing to compare with here)
         expect(self.page.locator("#editor")).to_be_visible()                  # (who never chose it starts as before)
         expect(self.page.locator("#visual")).to_be_hidden()
 

@@ -252,6 +252,7 @@ class App:
             ("POST", "/api/fs/remove"): self.api_fs_remove,
             ("GET", "/api/events"): self.api_events,
             ("GET", "/api/git/status"): self.api_git_status,
+            ("GET", "/api/git/published"): self.api_git_published,
             ("POST", "/api/git/commit"): self.api_git_commit,
             ("POST", "/api/git/fetch"): self.api_git_fetch,
             ("POST", "/api/git/update"): self.api_git_update,
@@ -268,6 +269,7 @@ class App:
             ("POST", "/api/git/resolve"): self.api_git_resolve,
             ("POST", "/api/git/publish/preview"): self.api_git_publish_preview,
             ("POST", "/api/git/publish"): self.api_git_publish,
+            ("POST", "/api/git/discard"): self.api_git_discard,
             ("POST", "/api/presence"): self.api_presence,
         }
 
@@ -747,6 +749,11 @@ class App:
         r = self._repo(req)
         return self._git(lambda: Response.json(r.status()))
 
+    def api_git_published(self, req):
+        """What the editor compares a page with while it is written: {since, from}."""
+        r = self._repo(req)
+        return self._git(lambda: Response.json(self._fs(r.published, req.arg("path") or "")))
+
     def api_git_commit(self, req):
         r = self._repo(req)
         return self._git(lambda: Response.json({"commit": r.commit(), "status": r.status()}))
@@ -781,9 +788,18 @@ class App:
 
     def api_git_publish_preview(self, req):
         r = self._repo(req)
-        if first := self._login_first(req):
-            return first
         return self._git(lambda: Response.json({**r.publish_preview(), "status": r.status()}))
+
+    def api_git_discard(self, req):
+        """{path}: that page as it is on main again. {undo}: what an earlier answer gave, to take that back."""
+        r, tree = self._repo(req), self._tree(req)
+        d, account = req.json(), req.session.account
+        undo = d.get("undo") if isinstance(d.get("undo"), dict) else None
+        with self._room(account, 0, True):
+            resp = self._git(lambda: Response.json({**(self._fs(r.undo_discard, tree, undo.get("since"), undo.get("head"), undo.get("paths")) if undo is not None
+                                                        else self._fs(r.discard, tree, d.get("path"), self._finder(account))), "status": r.status()}))
+        self.quota.forget(account)  # larger or smaller now: counted again when it is next asked for
+        return resp
 
     def api_git_publish(self, req):
         r = self._repo(req)

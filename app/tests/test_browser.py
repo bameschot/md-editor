@@ -390,9 +390,8 @@ class EditorUITest(BrowserTest):
         p = self.page
         p.locator("#emptyNew").click()
         type_page(p, "# Setup guide\n\nHello.\n")
-        p.locator("#gitBtn").click()
-        p.get_by_role("button", name="Commit now").click(timeout=15000)
-        expect(p.locator("#gitLabel")).to_have_text("Draft · 1 commit")
+        expect(p.locator("#gitLabel")).to_have_text("Publish · 1 page")
+        self.assertEqual(self.run_.app.gitsvc.repo(next(iter(self.run_.app.gitsvc.repos))).status()["ahead"], 0, "publishing doesn't wait for a commit")
         # Someone else publishes to main.
         repo = self.run_.app.cfg.hosted_repo
         w = os.path.join(self.tmp.name, "other")
@@ -403,9 +402,12 @@ class EditorUITest(BrowserTest):
             f.write("# Intro\n")
         for args in (["add", "-A"], ["commit", "-q", "-m", "intro"], ["push", "-q", "origin", "HEAD:main"]):
             subprocess.run(["git", *args], cwd=w, check=True, env=env)
-        if p.locator("#gitPop").is_hidden():
-            p.locator("#gitBtn").click()
+        p.locator("#gitBtn").click()
+        p.locator("#pubDetails summary").click()
+        expect(p.locator("#pubDetails")).to_contain_text("1 commit not yet on main")
         p.get_by_role("button", name="Check for updates").click()
+        expect(p.locator(".pub-note")).to_contain_text("Other people published meanwhile (1 change)")
+        p.keyboard.press("Escape")
         expect(p.locator("#gitBarMsg")).to_have_text("main changed upstream: 1 file by Bo.")
         p.locator("#gitBar").get_by_role("button", name="Update now").click()
         expect(p.locator("#docList")).to_contain_text("Intro")
@@ -528,12 +530,18 @@ class SiteUITest(BrowserTest):
         p.keyboard.press("End")
         p.keyboard.type(" safely")
         expect(p.locator("#editor")).to_have_value(was.replace("# Deploying", "# Deploying safely", 1))      # (the field gets it a moment later)
-        # The buttons at the top fit on every screen (Done and the menu come last).
+        # The buttons at the top fit on every screen ("Back to reading" and the menu come last), and say what they do.
+        expect(p.locator("#gitLabel")).to_have_text("Publish · 1 page")
         size = p.viewport_size
         for width in (900, 768, 761, 760, 481, 480, 390, 360, 320):
             p.set_viewport_size({"width": width, "height": 700})
             self.assertLessEqual(p.evaluate("Math.max(document.documentElement.scrollWidth, document.querySelector('#moreBtn').getBoundingClientRect().right, document.querySelector('#accBtn').getBoundingClientRect().right)"), width, width)
             expect(p.locator('.seg [data-view="visual"]')).to_be_visible()
+            self.assertTrue(p.locator("#gitLabel").inner_text().startswith("Publish"), width)
+            for text in ("Published", "In review", "Publishing…"):  # what else it says, and it still fits
+                right = p.evaluate("""t => { const l = document.querySelector('#gitLabel'), was = [...l.childNodes]; l.replaceChildren(t);
+                  const r = Math.max(document.documentElement.scrollWidth, document.querySelector('#accBtn').getBoundingClientRect().right); l.replaceChildren(...was); return r; }""", text)
+                self.assertLessEqual(right, width, text)
         p.set_viewport_size(size)
         p.locator("#doneBtn").click()
         expect(p.locator(".site-doc h1")).to_have_text("Deploying safely")
@@ -686,7 +694,10 @@ class MergeUITest(BrowserTest):
         publish(self.run_, self.tmp.name, {"ops/deploy.md": DEPLOY.replace(b"B[Build]", b"B[Build] --> P[Production]").replace(b"previous tag.", b"previous tag, then tell the team.")})
         p = self.page
         p.locator("#gitBtn").click()
+        p.locator("#pubDetails summary").click()
         p.get_by_role("button", name="Check for updates").click()
+        expect(p.locator(".pub-note")).to_contain_text("Other people published meanwhile")
+        p.keyboard.press("Escape")
         p.locator("#gitBar").get_by_role("button", name="Update now").click()
         dlg = p.locator(".merge-dlg")
         expect(dlg).to_be_visible()
@@ -769,11 +780,11 @@ class PublishUITest(BrowserTest):
         expect(p.locator(".site-draft")).to_have_text("Draft")
         p.keyboard.press("e")
         p.locator("#gitBtn").click()
-        p.get_by_role("button", name="Publish…").click()
         dlg = p.locator(".pub-dlg")
-        expect(dlg.locator(".pub-files li")).to_have_count(2)
+        expect(dlg.locator(".pub-files > li")).to_have_count(2)
+        expect(dlg).to_contain_text("2 pages changed")
         expect(dlg).to_contain_text("Release checklist")
-        expect(dlg.locator(".pub-sub")).to_contain_text("one commit on main")
+        expect(dlg.locator("#pubAsk")).to_have_count(0)  # no pull requests here
         expect(dlg).not_to_contain_text("[object")
         dlg.locator("#pubTitle").fill("Add the release checklist")
         dlg.locator("#pubGo").click()
@@ -782,8 +793,9 @@ class PublishUITest(BrowserTest):
         expect(merge).to_be_visible()
         merge.locator(".mg-conflict").first.get_by_role("button", name="Use yours").click()
         merge.get_by_role("button", name="Finish update").click()
-        expect(p.locator(".toast")).to_contain_text("Published to main")
-        expect(p.locator("#gitLabel")).to_have_text("main")
+        expect(dlg).to_contain_text("Everyone can see it now")
+        expect(dlg).to_contain_text("2 pages are on main.")
+        expect(p.locator("#gitLabel")).to_have_text("Published")
         self.assertEqual(git("--git-dir", app.cfg.hosted_repo, "log", "-1", "--format=%s|%an", "main"), "Add the release checklist|ann")
         self.assertEqual(git("--git-dir", app.cfg.hosted_repo, "rev-list", "--count", f"{before}..main"), "1")
         self.assertIn("said Ann", git("--git-dir", app.cfg.hosted_repo, "show", "main:ops/deploy.md"))
@@ -1790,38 +1802,327 @@ class LoginToPublishUITest(TokenHostUI):
         LoginBeforePublishingTest.aged(self, c, 100)
         p.evaluate("window.__same = true")
         expect(p.locator("#saveState")).to_have_text("Saved")
+        # Looking at what would go, and saying what it is, needs no new login; publishing does.
         p.locator("#gitBtn").click()
-        p.get_by_role("button", name="Commit now").click()
-        p.get_by_role("button", name="Publish…").click()
+        expect(p.locator(".pub-files > li")).to_have_count(1)
+        p.locator("#pubTitle").fill("Say more")
+        p.locator("#pubGo").click()
         dlg = p.locator("#reloginDlg")
         expect(dlg).to_contain_text("Nothing you typed is lost")
-        # Cancelled: nothing happens but a word about why.
+        # Cancelled: nothing happens but a word about why, and the window is as it was.
         dlg.get_by_role("button", name="Cancel").click()
-        expect(p.locator(".toast")).to_contain_text("log in again to publish")
-        if not p.get_by_role("button", name="Publish…").is_visible():
-            p.locator("#gitBtn").click()
-        p.get_by_role("button", name="Publish…").click()
+        expect(p.locator(".pub-error")).to_contain_text("log in again to publish")
+        expect(p.locator("#pubTitle")).to_have_value("Say more")
+        p.locator("#pubGo").click()
         for token, said in (("tok-nobody", "rejected this token"), ("tok-vic-1", "someone else's login")):
             dlg.get_by_label("GitHub token").fill(token)
             dlg.get_by_role("button", name="Log in").click()
             expect(dlg.locator("[role=alert]")).to_contain_text(said)
         dlg.get_by_label("GitHub token").fill("tok-ann-1")
         p.keyboard.press("Enter")
-        # And on it goes, to what was asked for.
+        # And on it goes, to what was asked for (which this host, a stand-in, can't do).
         expect(dlg).to_have_count(0)
-        expect(p.locator("#pubHead")).to_have_text("Publish to main")
-        expect(p.locator(".pub-files li")).to_have_count(1)
-        # The login ran out of time again while the dialog was open: asked for once more, on top of it.
-        c.cookie = "de=" + p.context.cookies()[0]["value"]
-        LoginBeforePublishingTest.aged(self, c, 100)
-        p.locator("#pubTitle").fill("Say more")
-        p.locator("#pubGo").click()
-        dlg.get_by_label("GitHub token").fill("tok-ann-1")
-        dlg.get_by_role("button", name="Log in").click()
-        expect(dlg).to_have_count(0)
+        expect(p.locator(".pub-error")).not_to_contain_text("log in again")
+        expect(p.locator("#pubTitle")).to_have_value("Say more")
         self.assertTrue(p.evaluate("window.__same"), "the page was not loaded again")
         self.assertIn("Typed before the login.", p.locator("#editor").input_value())
         self.assertEqual([m for m in self.problems if "status of 403" not in m and "status of 502" not in m and "status of 409" not in m], [])
+
+
+@unittest.skipUnless(sync_playwright, "playwright is not installed")
+class PublishFlowUITest(TokenHostUI):
+    """From the first change to everyone seeing it, on a host with pull requests (FakeGitHub)."""
+
+    def make_config(self):
+        from app.tests.support import bare_repo_with_users
+        from app.tests.test_publish import FakeGitHub
+
+        self.bare = bare_repo_with_users(self.tmp.name, files=SITE)
+        self.host = FakeGitHub({"tok-ann-1": (1, "ann", "editor")}, self.bare)
+        return make_config(self.tmp.name, kind="github", upstream_url=self.bare, api_url="https://api.github.test")
+
+    def running_args(self):
+        return (self.host.get, "github.test", self.host.send)
+
+    def main(self, path):
+        from app.tests.test_gitcore import git
+
+        return git("--git-dir", self.bare, "show", "main:" + path)
+
+    def begin(self, text="# Deploying\n\nA word from Ann.\n"):
+        p = self.page
+        self.log_in("tok-ann-1", p)
+        p.goto(self.base + "/docs/ops/deploy")
+        p.locator(".site-welcome").get_by_role("button", name="Look around first").click()
+        self.open_editor("docs")
+        self.assertIn("Published", p.locator("#gitLabel").inner_text())
+        type_page(p, text)
+        expect(p.locator("#gitLabel")).to_have_text("Publish · 1 page")
+        return p, p.locator(".pub-dlg")
+
+    def test_from_the_first_change_to_the_page_everyone_sees(self):
+        p, dlg = self.begin("# Deploying\n\n```mermaid\nflowchart LR\n  A[Merge] --> B[Ship]\n```\n\nSee [[Setting up]].\n")
+        expect(p.locator("#docList .doc", has_text="Deploying").locator(".draft-dot")).to_be_visible()
+        expect(p.locator("#docList .draft-dot")).to_have_count(1)
+        # A page begun this very moment goes along.
+        p.locator("#newBtn").click()
+        type_page(p, "# Fresh page\n\nSome words.\n")
+        p.locator("#gitBtn").click()
+        expect(dlg.locator(".pub-files > li")).to_have_count(2)
+        expect(p.locator("#gitLabel")).to_have_text("Publish · 2 pages")
+        self.assertEqual(dlg.locator("#pubTitle").input_value(), "Update Deploying and 1 other page")
+        # What changed, by the word.
+        row = dlg.locator("[data-path='ops/deploy.md']")
+        row.locator(".pub-row").click()
+        expect(row.locator(".add mark")).to_have_text("Ship")
+        expect(row.locator(".del mark")).to_have_text("Build")
+        expect(row.locator(".gap").first).to_contain_text("unchanged line")
+        new = dlg.locator("[data-path='ops/fresh-page.md']")
+        new.locator(".pub-row").click()
+        expect(new.locator(".add").first).to_have_text("# Fresh page")
+        # Published, with the way there.
+        dlg.locator("#pubGo").click()
+        expect(dlg).to_contain_text("Everyone can see it now")
+        expect(dlg.locator(".pub-links button")).to_have_text(["Deploying", "Fresh page"])
+        expect(p.locator("#gitLabel")).to_have_text("Published")
+        expect(p.locator("#docList .draft-dot")).to_have_count(0)
+        self.assertIn("B[Ship]", self.main("ops/deploy.md"))
+        dlg.locator("#pubView").click()
+        expect(p.locator(".site-doc h1")).to_have_text("Fresh page")
+        expect(p.locator(".site-draft")).to_have_count(0)
+        expect(p.locator(".site-pub")).to_be_hidden()
+        self.assertEqual(self.problems, [])
+
+    def test_discarding_a_change_and_undoing_that(self):
+        p, dlg = self.begin()
+        was = SITE["ops/deploy.md"].decode()
+        p.locator("#gitBtn").click()
+        p.locator("#pubTitle").fill("My own words")
+        dlg.get_by_role("button", name="Discard the changes in Deploying").click()
+        expect(dlg).to_contain_text("Everything is published")
+        expect(dlg).to_contain_text("Deploying is as it is on main again.")
+        expect(p.locator("#gitLabel")).to_have_text("Published")
+        expect(p.locator("#editor")).to_have_value(was)
+        dlg.get_by_role("button", name="Undo").click()
+        expect(dlg.locator(".pub-files > li")).to_have_count(1)
+        expect(p.locator("#pubTitle")).to_have_value("My own words")
+        expect(p.locator("#editor")).to_have_value("# Deploying\n\nA word from Ann.\n")
+        p.keyboard.press("Escape")
+        # From the page list.
+        doc = p.locator("#docList .doc", has_text="Deploying")
+        doc.hover()
+        doc.locator(".doc-more").click()
+        p.get_by_role("menuitem", name="Discard changes").click()
+        expect(p.locator("#editor")).to_have_value(was)
+        expect(p.locator("#docList .draft-dot")).to_have_count(0)
+        p.locator(".toast").get_by_role("button", name="Undo").click()
+        expect(p.locator("#editor")).to_have_value("# Deploying\n\nA word from Ann.\n")
+        expect(p.locator("#gitLabel")).to_have_text("Publish · 1 page")
+        doc.hover()
+        doc.locator(".doc-more").click()
+        expect(p.get_by_role("menuitem", name="Discard changes")).to_be_visible()
+        p.keyboard.press("Escape")
+        self.assertEqual(self.problems, [])
+
+    def test_the_changes_beside_the_text(self):
+        p, _ = self.begin(SITE["ops/deploy.md"].decode().replace("Build", "Make") + "\nOne more line.\n")
+        pane, count = p.locator("#changesPane"), p.locator("#changesPane .ch-n")
+        expect(pane).to_be_hidden()
+        p.locator("#changesBtn").click()
+        expect(count).to_have_text("2 changes")
+        expect(pane.locator(".add mark")).to_have_text("Make")
+        expect(p.locator("#previewPane")).to_be_hidden()
+        # It follows what is typed, and a click on a change goes there.
+        pane.locator(".add", has_text="One more line.").click()
+        p.keyboard.type("Now! ")
+        expect(pane.locator(".add").last).to_have_text("Now! One more line.")
+        expect(pane.locator(".is-at").last).to_have_text("Now! One more line.")
+        pane.get_by_role("button", name="Next change").click()
+        expect(pane.locator(".is-at mark").last).to_have_text("Make")
+        self.assertIn("Make", p.evaluate("editor.value.slice(editor.selectionStart).split('\\n')[0]"))
+        # Beside the Visual view too; Split and Preview bring the preview back.
+        p.locator(".topbar [data-view=visual]").click()
+        pane.locator(".add").last.click()
+        p.keyboard.type("Hey ")
+        expect(pane.locator(".add").last).to_have_text("Hey Now! One more line.")
+        p.locator(".topbar [data-view=split]").click()
+        expect(pane).to_be_hidden()
+        expect(p.locator("#preview")).to_contain_text("Hey Now! One more line.")
+        # Another page, a new one, and what is left after publishing.
+        p.locator("#changesBtn").click()
+        p.locator("#docList .doc", has_text="Setting up").click()
+        expect(pane).to_contain_text("Nothing changed in this page yet.")
+        p.locator("#newBtn").click()
+        type_page(p, "# Fresh page\n")
+        expect(pane).to_contain_text("A new page: nobody else sees it until you publish.")
+        expect(pane.locator(".add")).to_have_text("# Fresh page")
+        p.locator("#docList .doc", has_text="Deploying").click()
+        expect(count).to_have_text("2 changes")
+        p.locator("#gitBtn").click()
+        p.locator("#pubGo").click()
+        expect(p.locator("#pubView")).to_be_visible()
+        p.keyboard.press("Escape")
+        expect(pane).to_contain_text("Nothing changed in this page yet.")
+        self.assertEqual(self.problems, [])
+
+    def test_every_change_in_the_large_view(self):
+        p, _ = self.begin()
+        r = next(iter(self.run_.app.gitsvc.repos.values()))
+        long = "".join(f"Line {i}.\n" for i in range(4000))
+        for name, text in (("long.md", "# Long\n\n" + long), *((f"many/p{i:02}.md", f"# Page {i:02}\n") for i in range(60))):
+            os.makedirs(os.path.dirname(os.path.join(r.work, name)), exist_ok=True)
+            with open(os.path.join(r.work, name), "w", encoding="utf-8") as f:
+                f.write(text)
+        p.locator("#moreBtn").click()
+        p.get_by_role("menuitem", name="All changed pages").click()
+        dlg = p.locator(".all-dlg")
+        at, name, files = dlg.locator(".all-at"), dlg.locator(".all-name h3"), dlg.locator(".mg-file")
+        expect(dlg.locator("h2")).to_have_text("62 pages changed")
+        expect(files).to_have_count(62)
+        expect(name).to_have_text("Deploying")
+        # Every line of a long page is there, and it says so.
+        dlg.locator("[data-path='long.md']").click()
+        more = dlg.locator(".diff-more")
+        expect(more).to_have_text("Show 2,502 more lines")
+        more.click()
+        expect(more).to_have_count(0)
+        expect(dlg.locator(".diff .add")).to_have_count(4002)
+        # From change to change, and on to the next page.
+        p.keyboard.press("n")
+        expect(name).to_have_text("Page 00")
+        p.keyboard.press("p")
+        expect(name).to_have_text("Long")
+        dlg.locator(".all-find").fill("page 5")
+        expect(files).to_have_count(10)
+        dlg.locator("[data-path='many/p59.md']").click()
+        expect(at).to_have_text("1 change")
+        dlg.get_by_role("button", name="Discard the changes in Page 59").click()
+        expect(dlg).to_contain_text("Page 59 is removed.")
+        expect(dlg.locator("h2")).to_have_text("61 pages changed")
+        dlg.get_by_role("button", name="Undo").click()
+        expect(name).to_have_text("Page 59")
+        # Into the editor, with the changes beside the page; and from the publish window.
+        dlg.get_by_role("button", name="Edit this page").click()
+        expect(dlg).to_have_count(0)
+        expect(p.locator("#docName")).to_have_text("Page 59")
+        expect(p.locator("#changesPane .add")).to_have_text("# Page 59")
+        p.locator("#gitBtn").click()
+        p.locator("#pubLarge").click()
+        dlg.locator("[data-path='many/p00.md']").click()
+        dlg.get_by_role("button", name="Discard the changes in Page 00").click()
+        expect(dlg.locator("h2")).to_have_text("61 pages changed")
+        p.keyboard.press("Escape")
+        expect(p.locator(".pub-dlg .pub-h")).to_have_text("61 pages changed")
+        p.locator(".pub-dlg").get_by_role("button", name="Show 53 more").click()
+        expect(p.locator(".pub-dlg [data-path='many/p59.md']")).to_have_count(1)
+        self.assertEqual(self.problems, [])
+
+    def test_changes_on_a_phone(self):
+        p, _ = self.begin()
+        p.set_viewport_size({"width": 390, "height": 800})
+        pane = p.locator("#changesPane")
+        p.locator("#moreBtn").click()
+        p.get_by_role("menuitem", name="Changes in this page").click()
+        expect(pane.locator(".add")).to_have_text("A word from Ann.")
+        expect(p.locator("#editor")).to_be_hidden()
+        pane.locator(".add").click()
+        expect(pane).to_be_hidden()
+        expect(p.locator("#editor")).to_be_focused()
+        p.locator("#moreBtn").click()
+        p.get_by_role("menuitem", name="All changed pages").click()
+        dlg = p.locator(".all-dlg")
+        expect(dlg.locator(".diff .add")).to_be_visible()
+        dlg.get_by_role("button", name="All changed pages").click()
+        expect(dlg.locator(".mg-file")).to_be_visible()
+        expect(dlg.locator(".diff")).to_be_hidden()
+        self.assertEqual(self.problems, [])
+
+    def test_closing_the_window_meanwhile_and_closing_an_empty_draft(self):
+        p, dlg = self.begin()
+        held = []
+        p.route("**/api/git/publish", lambda r: held.append(r))
+        p.get_by_role("button", name="Back to reading").click()
+        p.locator(".site-pub").click()
+        # Keys for reading do nothing behind the window; Enter in the summary publishes.
+        dlg.get_by_role("button", name="Discard the changes in Deploying").focus()
+        p.keyboard.press("e")
+        expect(p.locator("body")).to_have_class(re.compile("mode-site"))
+        p.locator("#pubTitle").focus()
+        p.keyboard.press("Enter")
+        expect(dlg.locator("#pubGo")).to_have_text("Publishing…")
+        expect(dlg.locator("#pubAsk")).to_be_disabled()
+        p.keyboard.press("Escape")
+        expect(dlg).to_have_count(0)
+        held[0].continue_()
+        expect(p.locator(".toast")).to_contain_text("everyone can see it now")
+        p.unroute("**/api/git/publish")
+        # A draft whose changes were all discarded.
+        p.keyboard.press("e")
+        type_page(p, "# Deploying\n\nAnother word.\n")
+        expect(p.locator("#gitLabel")).to_have_text("Publish · 1 page")
+        p.locator("#gitBtn").click()
+        dlg.get_by_role("button", name="Discard the changes in Deploying").click()
+        expect(dlg).to_contain_text("Everything is published")
+        dlg.locator("summary").click()
+        expect(dlg.locator(".pub-branch")).to_contain_text("docs/ann-")
+        dlg.get_by_role("button", name="Close the draft branch").click()
+        expect(dlg.locator(".pub-branch")).to_have_text("Branch main")
+        self.assertEqual(self.problems, [])
+
+    def test_a_review(self):
+        p, dlg = self.begin()
+        p.locator("#gitBtn").click()
+        p.locator("#pubTitle").fill("")
+        dlg.locator("#pubAsk").click()
+        expect(dlg.locator(".pub-error")).to_contain_text("Say in a few words")
+        p.locator("#pubTitle").fill("A word about deploying")
+        dlg.locator("#pubAsk").click()
+        expect(dlg).to_contain_text("Your changes are sent for review")
+        expect(p.locator("#gitLabel")).to_have_text("In review")
+        self.assertNotIn("A word from Ann", self.main("ops/deploy.md"))
+        p.keyboard.press("Escape")
+        type_page(p, "# Deploying\n\nA word from Ann, and another.\n")
+        expect(p.locator("#saveState")).to_have_text("Saved")
+        p.locator("#gitBtn").click()
+        expect(dlg.locator("#pubHead")).to_have_text("In review")
+        expect(dlg).to_contain_text("pull request #1, “A word about deploying”")
+        expect(dlg.locator(".pub-files > li")).to_have_count(1)
+        expect(dlg.locator("#pubAsk")).to_have_count(0)
+        # The host wants the review: it says so, and nothing is lost.
+        self.host.require_review = True
+        dlg.locator("#pubGo").click()
+        expect(dlg).to_contain_text("It needs a review first")
+        expect(dlg).to_contain_text("approving review")
+        p.keyboard.press("Escape")
+        self.host.require_review = False
+        p.locator("#gitBtn").click()
+        dlg.locator("#pubGo").click()
+        expect(dlg).to_contain_text("Everyone can see it now")
+        self.assertIn("and another", self.main("ops/deploy.md"))
+        self.assertEqual(len(self.host.prs), 1)
+        expect(p.locator("#gitLabel")).to_have_text("Published")
+        self.assertEqual(self.problems, [])
+
+    def test_from_the_page_on_a_phone(self):
+        self.page.set_viewport_size({"width": 390, "height": 780})
+        p, dlg = self.begin()
+        self.assertEqual(p.locator("#gitLabel").inner_text(), "Publish")
+        p.get_by_role("button", name="Back to reading").click()
+        expect(p.locator(".site-draft")).to_be_visible()
+        p.reload()  # the editor is not loaded then
+        p.locator(".site-pub").click()
+        expect(dlg.locator(".pub-files > li")).to_have_count(1)
+        box = dlg.bounding_box()
+        self.assertEqual((box["x"], box["width"]), (0, 390))
+        self.assertLessEqual(box["y"] + box["height"], 780)
+        dlg.locator("#pubGo").click()
+        expect(dlg).to_contain_text("Everyone can see it now")
+        dlg.locator(".dlg-actions").get_by_role("button", name="Close").click()
+        expect(p.locator(".site-pub")).to_be_hidden()
+        expect(p.locator(".site-draft")).to_have_count(0)
+        expect(p.locator(".site-doc")).to_contain_text("A word from Ann.")
+        self.assertLessEqual(p.evaluate("document.documentElement.scrollWidth"), 390)
+        self.assertEqual(self.problems, [])
 
 
 @unittest.skipUnless(sync_playwright, "playwright is not installed")
@@ -1848,9 +2149,11 @@ class HostLoginUITest(TokenHostUI):
         return cfg
 
     def running_args(self):
+        from app.tests.test_publish import FakeGitHub
         from app.tests.test_server import fake_github
 
-        return (fake_github(self.host.people), "github.test")
+        people, pulls = fake_github(self.host.people), FakeGitHub(self.host.people, self.bare)
+        return (lambda url, headers: (pulls.get if "/pulls" in url else people)(url, headers), "github.test", pulls.send)
 
     def test_there_and_back(self):
         p = self.page
@@ -1944,8 +2247,7 @@ class HostLoginUITest(TokenHostUI):
         LoginBeforePublishingTest.aged(self, c, 100)
         p.evaluate("window.__same = true")
         p.locator("#gitBtn").click()
-        p.get_by_role("button", name="Commit now").click()
-        p.get_by_role("button", name="Publish…").click()
+        p.locator("#pubGo").click()
         dlg = p.locator("#reloginDlg")
         self.host.ask, self.host.user = True, (1, "ann")
         for link, said in (("Cancel", "was cancelled"), ("Authorize", "")):
@@ -1955,7 +2257,7 @@ class HostLoginUITest(TokenHostUI):
             if said:
                 expect(dlg.get_by_role("alert")).to_contain_text(said)
         expect(dlg).to_have_count(0)
-        expect(p.locator("#pubHead")).to_have_text("Publish to main")
+        expect(p.locator(".pub-dlg")).to_contain_text("Everyone can see it now")  # publishing went on by itself
         for _ in range(50):
             if win.value.is_closed():
                 break

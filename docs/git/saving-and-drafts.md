@@ -9,7 +9,7 @@ tags: [git]
 What you type is written to your working copy as you go. Then it is committed:
 
 - **ten minutes** after the first change that isn't committed yet, together with everything you changed since (`commit_interval` in [the configuration](../reference/configuration.md#server)),
-- or at once with **Commit now** in the branch button.
+- or at once when you press **Publish**, which also takes along what you typed last.
 
 Each commit gets a generated message, such as *Update guide/setup.md* or *Rename guide/old.md → guide/new.md*, and you as its author. Moves, renames and deletions are commits too, with the links they rewrote in the same commit.
 
@@ -29,17 +29,18 @@ A name that is taken gets `-2`, `-3` and so on. On a server, the short hash of y
 On a token host (GitHub, GitLab, Gitea/Forgejo, Azure DevOps), your draft branch is pushed to the host at most once a minute, with your own token. If the server's disk were lost, your unpublished work would still be on the host. On a server-hosted repository, drafts are pushed to the server's own bare repository. Locally, they are pushed to your checkout's remote, with your git credentials, when it has one.
 
 > [!WARNING]
-> Backed-up draft branches are visible to everyone with access to the repository on the host. The editor says so in the branch panel. Don't put anything in a draft that the repository's readers may not see.
+> Backed-up draft branches are visible to everyone with access to the repository on the host. The Publish window says so under **Details**. Don't put anything in a draft that the repository's readers may not see.
 
 When the host stops accepting your token (it expired or was revoked), your session ends at the next check, and a window over the page says why. Everything you typed is kept: log in with a new token and carry on where you were. If a push is refused before that check, backups pause and a banner asks you to log in again.
 
-## The branch button
+## Where you are
 
-The branch button in the top bar shows where you are, and opens a panel with:
+The [Publish button](publishing.md#the-publish-button) in the top bar says whether you have changes that nobody else sees. **Details** in its window shows:
 
-- your draft branch, or **Not on a branch** when there is none yet;
-- what isn't committed, backed up or published yet;
-- **Publish…**, **Check for updates**, **Commit now** and, when `main` moved, **Update now**.
+- your draft branch;
+- how many commits aren't on `main` yet, and when they were last backed up;
+- **Check for updates** and, when `main` moved, **Update now**;
+- **Commit now**, on a branch you chose yourself in a [local checkout](local-checkouts.md).
 
 ## When the server stops
 

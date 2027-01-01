@@ -19,19 +19,19 @@ There is no save button to remember. What you type is saved within seconds. Ten 
 
 The first commit starts your **draft branch**, for example `docs/ann-1f3a9c2b/2026-12-23`. It collects your changes until you publish them. Nobody else sees it in the editor; on a token host it is also pushed to the host as a backup, at most once a minute. See [Saving and draft branches](../git/saving-and-drafts.md).
 
-The **branch button** in the top bar shows where you are: your draft branch, whether everything is committed and backed up, and what is waiting to be published.
+The button at the top now says **Publish · 1 page**: you have a change that only you see. The page has an amber dot in the list on the left.
 
 ## 4. Go back to reading
 
-Press **Done** to go back to the page. Your change shows there, marked as a **Draft** in amber, in the navigation, in search and on the page itself. Only you see drafts.
+Press **Back to reading** to go back to the page. Your change shows there, marked as a **Draft** in amber, in the navigation, in search and on the page itself. Only you see drafts.
 
 ## 5. Publish
 
-Open the branch button and choose **Publish…**. The dialog lists each page that goes to `main` (added, edited, moved or deleted) and asks for a summary, suggested from the pages, and an optional description.
+Press **Publish**, on the page or in the editor. A window lists the pages you changed; click one to see what changed in it, or discard it. Say in a few words what you changed (a suggestion is filled in).
 
-Press **Publish**. Your draft's commits become one commit on `main`, with your summary as its message and you as its author:
+Press **Publish now**. The window says when everyone can see it, and **View page** takes you there. Your draft's commits become one commit on `main`, with your summary as its message and you as its author:
 
-- **On GitHub, GitLab, Gitea/Forgejo or Azure DevOps** a pull request is opened and squash-merged with your own token, so the host's branch protection still applies. Tick **Leave the pull request open for review** to have others look first.
+- **On GitHub, GitLab, Gitea/Forgejo or Azure DevOps** a pull request is opened and squash-merged with your own token, so the host's branch protection still applies. Press **Ask for review** instead to have others look first.
 - **On a server-hosted repository** the commit goes straight to `main`.
 - **Locally** the commit is pushed to your checkout's remote, with your own git credentials.
 

@@ -10,7 +10,7 @@ The editor is a Markdown editor built for documentation. You write plain Markdow
 
 - **The sidebar** on the left lists the repository's pages and folders. Pin the ones you use most (right-click, **Pin to top**) and drag them into order; sort the rest by last edited, date created or title; filter by tag. The **Outline** tab lists the headings of the open page. Drag the sidebar's edge to resize it.
 - **Tabs** above the editor hold the open pages. A click in the sidebar opens a *preview* tab (in italics) that the next click replaces; edit it, or double-click it, to keep it. Tabs, the open page and folded folders come back after a reload.
-- **Visual, Markdown, Split and Preview** at the top right change the view. [Visual](visual-view.md) is the finished page, to type in. Markdown is the source, Split shows source and result side by side (scrolling together), and Preview is the rendered page to look at. Ticking a task box in the preview ticks it in the text.
+- **Visual, Markdown, Split and Preview** at the top right change the view. [Visual](visual-view.md) is the finished page, to type in. Markdown is the source, Split shows source and result side by side (scrolling together), and Preview is the rendered page to look at. **Changes** next to them shows [what you changed](../git/publishing.md#looking-at-your-changes) in the page, beside the text, as you type. Ticking a task box in the preview ticks it in the text.
 - **The status line** under the editor counts words and characters and estimates the reading time. A **word goal** (⋯ menu, **Set word goal…**) shows your progress towards a length.
 
 ## Suggestions while you type
@@ -69,4 +69,4 @@ Hover a heading (also one underlined with `===` or `---`), an opening code fence
 
 ## Saving
 
-Everything is saved as you type, and committed to your draft branch after a short pause. **Ctrl+S** saves right away; **Commit now** in the branch button commits right away. See [Saving and draft branches](../git/saving-and-drafts.md).
+Everything is saved as you type, and committed to your draft branch after a short pause. **Ctrl+S** saves right away. Only you see it until you [publish](../git/publishing.md). See also [Saving and draft branches](../git/saving-and-drafts.md).

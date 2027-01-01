@@ -1,34 +1,42 @@
-/* Publishing the draft (Q10): what goes to main, a summary for the one commit it becomes, and on a
-   host with pull requests the choice to leave it open for review.
+/* The publish window: the pages you changed (click one to see what changed, or discard it), a
+   summary, and Publish now or Ask for review. The same window says so when everything is published,
+   when a review is open, and afterwards that everyone can see it, with the way there. Branch,
+   commits and backups are under Details.
 
-   The server says what would be published (/api/git/publish/preview) and does it
-   (/api/git/publish). When main must be merged in first and the same lines changed, the answer is
-   the conflicts: the caller opens the resolution view and then calls submit again.
+   The server says what would be published (/api/git/publish/preview); `h` (git.js) does the work:
+
+     send(form)         publish; the server's answer, or null when something else has to come first
+     preview()          ask again what would be published
+     discard(path)      that page as it is on main again -> what undo() takes
+     undo(what)
+     act.{check, update, commit}    the buttons under Details
+     status(), upstream()           what git.js knows now
+     view(path)         read that page
+     edit(path)         write in it, with its changes beside it
+     active()           the page that is open
+     reading()          whether the page behind it is the site, not the editor
+     toast(text)        for when the window was closed meanwhile
+     closed()
 
    Everything from the server reaches the page through textContent; the pull request link is one
    the server checked to be on the upstream's own host. */
 
-function el(tag, attrs = {}, ...kids) {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v == null || v === false) continue;
-    if (k === 'text') e.textContent = v;
-    else if (k === 'class') e.className = v;
-    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
-    else e.setAttribute(k, v === true ? '' : String(v));
-  }
-  e.append(...kids.flat().filter(k => k != null && k !== false));
-  return e;
+import { config } from './api.js';
+import { hostName } from '../hosts.js';
+import { changesIn, countOf, discarded, discardTitle, isPage, openAll, STATUS, whereOf } from './allchanges.js';
+import { el, icon, plural } from './compare.js';
+
+export function ago(t) {
+  if (!t) return '';
+  const s = Math.max(0, Date.now() / 1000 - t);
+  if (s < 45) return 'just now';
+  if (s < 90) return 'a minute ago';
+  if (s < 3600) return `${Math.round(s / 60)} minutes ago`;
+  if (s < 5400) return 'an hour ago';
+  if (s < 86400) return `${Math.round(s / 3600)} hours ago`;
+  return new Date(t * 1000).toLocaleString();
 }
-const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
-function icon(name) {
-  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), use = document.createElementNS(NS, 'use');
-  svg.setAttribute('class', 'ic');
-  use.setAttribute('href', '#i-' + name);
-  svg.append(use);
-  return svg;
-}
-const STATUS = { added: 'New', edited: 'Edited', deleted: 'Deleted', moved: 'Moved', copied: 'Copied' };
+const FIRST = 8;      // pages listed before "Show all"
 
 export function prLink(pr, text) {
   return pr && pr.url && pr.url.startsWith('https://')
@@ -36,73 +44,226 @@ export function prLink(pr, text) {
     : null;
 }
 
-let dlg = null;
+/* ---------- The window ---------- */
+let dlg = null, win = null;
 
-/* Opens the dialog. `send(form)` publishes and resolves to true when the dialog may close
-   (published, left for review, or handed over to the resolution view); it throws to show an error. */
-export function openPublish(p, { send }) {
-  dlg?.remove();
-  const review = p.strategy === 'pr';
-  const n = p.files.length + (p.more_files || 0);
-  const title = el('input', { class: 'pub-field', id: 'pubTitle', type: 'text', maxlength: 120, required: true, autocomplete: 'off', value: p.title || '' });
-  const desc = el('textarea', { class: 'pub-field pub-desc', id: 'pubDesc', rows: 3, maxlength: 4000, placeholder: 'Why the change, or what reviewers should look at' });
-  const keep = review ? el('input', { type: 'checkbox', id: 'pubReview', checked: !!p.review }) : null;
-  const err = el('p', { class: 'pub-error', role: 'alert', hidden: true });
-  const go = el('button', { type: 'submit', class: 'btn primary', id: 'pubGo' });
-  const empty = !p.files.length;
-  const label = () => { go.textContent = empty ? 'Close the draft' : keep && keep.checked ? 'Open pull request' : 'Publish'; };
-  keep?.addEventListener('change', label);
-  label();
-
-  const notes = [
-    el('p', { class: 'pub-sub', text: `Your ${plural(p.commits, 'saved change')} become${p.commits === 1 ? 's' : ''} one commit on ${p.base}${review ? ', through a pull request on the host' : ''}.` }),
-    p.pr ? el('p', { class: 'pub-note' }, `Pull request #${p.pr.number} is open for review. Publishing tries to merge it now. `, prLink(p.pr, 'Open it on the host')) : null,
-    p.behind ? el('p', { class: 'pub-note', text: `${p.base} has ${plural(p.behind, 'new commit')}: ${p.behind === 1 ? 'it is' : 'they are'} merged into your draft first.` }) : null,
-  ];
-  const list = el('ul', { class: 'pub-files', 'aria-label': 'What is published' },
-    p.files.map(f => el('li', {},
-      el('span', { class: `pub-st is-${f.status}`, text: STATUS[f.status] || 'Edited' }),
-      el('span', { class: 'pub-name' }, el('b', { text: f.title || f.path }),
-        el('code', { text: f.from && f.from !== f.path ? `${f.from} → ${f.path}` : f.path })))),
-    p.more_files ? el('li', { class: 'pub-more', text: `and ${p.more_files} more` }) : null);
-
-  const form = el('form', { method: 'dialog' },
-    el('div', { class: 'dlg-head' },
-      el('h2', { id: 'pubHead', text: `Publish to ${p.base}` }),
-      el('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', onclick: () => dlg.close() }, icon('x'))),
-    el('div', { class: 'dlg-body' },
-      empty ? el('p', { class: 'pub-sub', text: `Nothing in your draft differs from ${p.base} any more. Closing it takes you back to ${p.base}.` }) : [
-        ...notes,
-        el('h3', { class: 'pub-h', text: plural(n, 'file') }),
-        list,
-        el('label', { class: 'pub-label', for: 'pubTitle', text: 'Summary' }), title,
-        el('label', { class: 'pub-label', for: 'pubDesc' }, 'Description ', el('span', { class: 'pub-opt', text: '(optional)' })), desc],
-      keep && !empty ? el('label', { class: 'pub-check' }, keep,
-        el('span', {}, 'Leave the pull request open for review',
-          el('small', { text: 'It is merged on the host once approved. Edits you make until then go into the same pull request.' }))) : null,
-      err,
-      el('div', { class: 'dlg-actions' },
-        el('button', { type: 'button', class: 'btn', text: 'Cancel', onclick: () => dlg.close() }), go)));
-
-  form.addEventListener('submit', async e => {
-    e.preventDefault();
-    if (!empty && !title.value.trim()) { title.focus(); return; }
-    go.disabled = true; err.hidden = true;
-    go.textContent = keep && keep.checked ? 'Opening…' : 'Publishing…';
-    try {
-      if (await send({ title: title.value.trim(), description: desc.value, review: !!(keep && keep.checked) })) dlg.close();
-    } catch (x) {
-      err.textContent = x.message || String(x);
-      err.hidden = false;
-    } finally {
-      go.disabled = false; label();
-    }
-  });
-
-  dlg = el('dialog', { class: 'pub-dlg', 'aria-labelledby': 'pubHead' }, form);
-  document.body.append(dlg);
-  dlg.addEventListener('close', () => { dlg.remove(); dlg = null; });
-  dlg.showModal();
-  if (!empty) title.select();
+/* Opens it, or shows `p` in the one that is open. `p`: the server's preview; null on a branch of your own. */
+export function openPublish(p, h) {
+  if (!dlg) build(h);
+  win.show(p);
   return dlg;
+}
+/* After publishing: `r` is the server's answer, `files` what the preview listed. */
+export function openDone(r, files, h) {
+  if (!dlg) build(h);
+  win.done(r, files);
+  return dlg;
+}
+export const publishOpen = () => !!dlg;
+export function publishError(msg) { win.fail(msg); }
+export function refreshDetails() { if (dlg) win.details(); }   // the status changed
+export function closePublish() { dlg?.close(); }
+/* Something was published or closed elsewhere: look again, unless it just said so itself. */
+export function publishAgain() { if (dlg && !win.isDone()) win.again(); }
+
+function build(h) {
+  const base = () => (h.status() || {}).base || 'main';
+  let mine = null, p = null, working = false, finished = false, leaving = false, typed = false, all = false, shown = new Set(), last = null;
+  const head = el('h2', { id: 'pubHead' });
+  const body = el('div', { class: 'dlg-body' }), foot = el('div', { class: 'dlg-actions' });
+  const err = el('p', { class: 'pub-error', role: 'alert', hidden: true });
+  const said = el('p', { class: 'pub-said', role: 'status', hidden: true });
+  const title = el('input', { class: 'pub-field', id: 'pubTitle', type: 'text', maxlength: 120, autocomplete: 'off', oninput: () => { typed = true; } });
+  const desc = el('textarea', { class: 'pub-field pub-desc', id: 'pubDesc', rows: 2, maxlength: 4000 });
+  const more = el('details', { class: 'pub-more', id: 'pubDetails' }), summary = el('summary', { text: 'Details' });
+  let told = false;   // that something is wrong, which opens the details once
+  const btn = (text, onclick, attrs = {}) => el('button', { type: 'button', class: 'btn' + (attrs.primary ? ' primary' : ''), text, onclick, id: attrs.id, title: attrs.title });
+  const close = () => dlg.close();
+
+  function fail(x) { err.textContent = (x && x.message) || String(x); err.hidden = false; err.scrollIntoView({ block: 'nearest' }); }
+  // One thing at a time: `b` says what is going on meanwhile.
+  async function work(b, text, fn) {
+    if (working) return;
+    working = true; err.hidden = true;
+    const was = b.textContent;
+    if (text) b.textContent = text;
+    for (const x of mine.querySelectorAll('.dlg-actions .btn, .pub-discard, .pub-details-act .btn, .pub-said button')) if (x.textContent !== 'Cancel' && x.textContent !== 'Close') x.disabled = true;
+    try { return await fn(); }
+    catch (x) { if (dlg === mine) fail(x); else h.toast((x && x.message) || String(x)); }
+    finally {
+      working = false;
+      if (text) b.textContent = was;
+      for (const x of mine.querySelectorAll('button:disabled')) x.disabled = false;
+    }
+  }
+
+  function row(f) {
+    const key = f.path, out = el('div', { class: 'pub-diff', hidden: true });
+    const name = f.title || f.path;
+    const open = el('button', { type: 'button', class: 'pub-row', 'aria-expanded': 'false', title: 'See what changed', onclick: () => flip(out.hidden) }, icon('chev'),
+      el('span', { class: `pub-st is-${f.status}`, text: STATUS[f.status] || 'Edited' }),
+      el('span', { class: 'pub-name' }, el('b', { text: name }), el('code', { text: whereOf(f) })));
+    async function flip(on) {
+      out.hidden = !on; open.setAttribute('aria-expanded', String(on));
+      if (on) shown.add(last = key); else shown.delete(key);
+      if (!on || out.firstChild) return;
+      out.append(el('p', { class: 'pub-none', text: 'Comparing…' }));
+      const q = p;
+      try { out.replaceChildren((await changesIn(f, q)).box); } catch (x) { out.replaceChildren(el('p', { class: 'pub-none', text: x.message || String(x) })); }
+    }
+    if (shown.has(key)) flip(true);
+    const drop = el('button', { type: 'button', class: 'btn pub-discard', 'aria-label': `Discard the changes in ${name}`, text: 'Discard',
+      title: discardTitle(f, base()),
+      onclick: () => work(drop, '', async () => {
+        const what = await h.discard(f.path);
+        await again();
+        say(discarded(f, name, base()), 'Undo',
+          b => work(b, '', async () => { await h.undo(what); await again(); }));
+        said.querySelector('button').focus();
+      }) });
+    return el('li', { 'data-path': f.path }, el('div', { class: 'pub-file' }, open, drop), out);
+  }
+  function say(text, label, fn) {
+    said.replaceChildren(el('span', { text }), ...(label ? [el('button', { type: 'button', class: 'pub-undo', text: label, onclick: e => fn(e.currentTarget) })] : []));
+    said.hidden = false;
+  }
+  function large() {
+    if (working) return;
+    openAll(p, { ...h, publish: null, edit: h.edit && (path => { leaving = true; close(); h.edit(path); }), changed: q => { if (dlg === mine) show(q); } }, last);
+  }
+  function list() {
+    const n = p.files.length + (p.more_files || 0), few = all ? p.files : p.files.slice(0, FIRST), rest = n - few.length;
+    return [el('div', { class: 'pub-top' }, el('h3', { class: 'pub-h', text: `${countOf(n, p.files.map(f => f.path))} changed` }),
+      el('button', { type: 'button', class: 'pub-large', id: 'pubLarge', title: 'The pages on the left, what changed on the right', onclick: large, text: 'Open in a large view' })),
+      el('ul', { class: 'pub-files', 'aria-label': 'What is published' }, few.map(row),
+        rest ? el('li', { class: 'pub-rest' }, all || p.files.length <= FIRST ? `and ${p.more_files.toLocaleString('en')} more`
+          : el('button', { type: 'button', text: `Show ${rest.toLocaleString('en')} more`, onclick: () => { all = true; show(p); } })) : null),
+      said];
+  }
+
+  /* ---- what it shows ---- */
+  function put(text, kids, acts) {
+    head.textContent = text;
+    err.hidden = true; said.hidden = true;
+    kids = kids.flat(2).filter(Boolean);
+    body.replaceChildren(...kids, ...(kids.includes(said) ? [] : [said]), err, ...(finished ? [] : [more]));
+    foot.replaceChildren(...acts.filter(Boolean));
+    if (!finished) details();
+  }
+  const note = (...kids) => el('p', { class: 'pub-note' }, kids);
+  const sub = text => el('p', { class: 'pub-sub', text });
+
+  function show(q) {
+    const first = !p && !finished;
+    p = q; finished = false;
+    const s = h.status() || {}, b = base();
+    if (!p) {
+      put(`You are on ${s.branch}`, [sub('This is a branch you chose yourself. What you write here is saved and committed to it; publish it with git, as you are used to.')], [btn('Close', close, { primary: true })]);
+    } else if (p.pr) {
+      const host = hostName(config);
+      put('In review', [
+        el('p', { class: 'pub-sub' }, `Your changes wait for a review as pull request #${p.pr.number}${p.pr.title ? `, “${p.pr.title}”` : ''}. Once it is approved and merged on ${host}, everyone sees them.`),
+        note('You can go on writing: what you change until then goes into the same pull request.'),
+        p.files.length ? list() : sub(`Nothing in it differs from ${b} any more.`)], [
+        btn('Close', close),
+        btn('Publish now', e => go(e.currentTarget, false), { id: 'pubGo', title: 'Without waiting for the review, when the host allows it' }),
+        p.pr.url && p.pr.url.startsWith('https://') ? el('a', { class: 'btn primary', href: p.pr.url, target: '_blank', rel: 'noopener noreferrer', text: `Open on ${host}` }) : null]);
+    } else if (!p.files.length) {
+      put('Everything is published', [sub(`Nothing you wrote differs from ${b}, which is what everyone sees. Change a page, and it is listed here.`)], [btn('Close', close, { primary: true })]);
+    } else {
+      if (!typed) title.value = p.title || '';
+      const ask = p.strategy === 'pr';
+      desc.placeholder = ask ? 'Why the change, or what a reviewer should look at' : 'Why the change';
+      put('Publish your changes', [
+        list(),
+        p.behind ? note(`Other people published meanwhile (${plural(p.behind, 'change')}): ${p.behind === 1 ? 'that is' : 'those are'} put together with yours first.`) : null,
+        el('label', { class: 'pub-label', for: 'pubTitle', text: 'What did you change?' }), title,
+        el('label', { class: 'pub-label', for: 'pubDesc' }, 'More about it ', el('span', { class: 'pub-opt', text: '(optional)' })), desc,
+        ask ? el('p', { class: 'pub-hint', text: 'Publish now shows it to everyone at once. Ask for review opens a pull request, and it is published when somebody approves it.' }) : null], [
+        btn('Cancel', close),
+        ask ? btn('Ask for review', e => go(e.currentTarget, true), { id: 'pubAsk', primary: p.review }) : null,
+        btn('Publish now', e => go(e.currentTarget, false), { id: 'pubGo', primary: !(ask && p.review) })]);
+    }
+    if (first) setTimeout(() => dlg && (p && p.files.length && !p.pr ? title.select() : (foot.querySelector('.primary') || foot.querySelector('button')).focus()));
+  }
+  async function go(b, review) {
+    if (!p.pr && !title.value.trim()) { title.focus(); fail('Say in a few words what you changed.'); return; }
+    await work(b, review ? 'Asking…' : 'Publishing…', async () => {
+      const r = await h.send(p.pr ? { title: '', description: '', review } : { title: title.value.trim(), description: desc.value, review }, p.files);
+      if (!r) return;
+      if (dlg === mine) done(r, p.files);
+      else h.toast(r.published ? 'Published: everyone can see it now' : r.review ? `Your changes are sent for review (#${r.pr.number})` : r.reason || 'Nothing to publish');
+    });
+  }
+  title.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); foot.querySelector('.primary')?.click(); } });
+  async function again() { const q = await h.preview(); if (dlg === mine) show(q); }
+
+  function done(r, files) {
+    finished = true;
+    const b = base(), pages = files.filter(f => f.status !== 'deleted' && isPage(f.path)), at = h.active();
+    const first = pages.find(f => f.path === at) || pages[0];
+    const see = f => { leaving = true; close(); h.view(f.path); };
+    if (r.published) {
+      const n = files.length;
+      put('Published', [
+        el('div', { class: 'pub-done' }, el('span', { class: 'pub-tick' }, icon('check')), el('h3', { text: 'Everyone can see it now' }),
+          el('p', { text: `${n ? `${countOf(n, files.map(f => f.path))} ${n === 1 ? 'is' : 'are'}` : 'Your changes are'} on ${b}.${r.kept_draft ? ' What you typed meanwhile stays with you, until you publish again.' : ''}` })),
+        pages.length > 1 ? el('ul', { class: 'pub-links' }, pages.slice(0, FIRST).map(f => el('li', {}, el('button', { type: 'button', text: f.title || f.path, onclick: () => see(f) })))) : null],
+      [btn(h.reading() ? 'Close' : 'Go on writing', close), first ? btn('View page', () => see(first), { primary: true, id: 'pubView' }) : null]);
+    } else if (r.review) {
+      const host = hostName(config);
+      put('Waiting for a review', [
+        el('div', { class: 'pub-done' }, el('span', { class: 'pub-tick is-wait' }, icon('check')), el('h3', { text: r.reason ? 'It needs a review first' : 'Your changes are sent for review' }),
+          el('p', { text: `They are in pull request #${r.pr.number}. Everyone sees them once it is approved and merged on ${host}; you can go on writing meanwhile.` }),
+          r.reason ? el('p', { class: 'pub-why', text: `${host} said: ${r.reason}` }) : null)],
+      [btn('Close', close), prLink(r.pr, `Open on ${host}`) && Object.assign(prLink(r.pr, `Open on ${host}`), { className: 'btn primary' })]);
+    } else { finished = false; put('Nothing to publish', [sub(r.reason || `Nothing you wrote differs from ${b}.`)], [btn('Close', close, { primary: true })]); }
+    setTimeout(() => foot.querySelector('.primary')?.focus());
+  }
+
+  /* ---- Details: the branch, its commits and its backup ---- */
+  function details() {
+    const s = h.status();
+    if (!s || finished) return;
+    const up = h.upstream(), behind = (up && up.behind) || s.behind, items = [], li = (text, cls) => items.push(el('li', { class: cls, text }));
+    const trouble = s.token === 'rejected' || s.fetch_error || (s.backup && s.backup.ok === false && s.bundle);
+    if (s.pending) li(`${plural(s.pending, 'change')} saved, and committed automatically later`, 'is-on');
+    if (s.ahead) li(`${plural(s.ahead, 'commit')} not yet on ${s.base}`, 'is-on');
+    if (s.bundle && s.remote) {
+      const b = s.backup;
+      if (b && b.ok === false) li(`Backup failed: ${b.error || 'unknown error'}`, 'is-error');
+      else if (b && b.at) li(`Backed up to the host ${ago(b.at)}${b.pushed && b.pushed !== s.head ? ', newer commits follow within a minute' : ''}`);
+      else li('Not backed up yet: that happens within a minute of a commit');
+    } else if (s.bundle) li('No upstream to back up to');
+    if (behind) li(`${s.base} has ${plural(behind, 'new commit')}${up && up.authors && up.authors.length ? ` by ${up.authors.join(', ')}` : ''}`, 'is-on');
+    else if (s.remote) li(`Up to date with ${s.base}`);
+    if (s.token === 'rejected') li('The host no longer accepts your login: checks and backups are paused', 'is-error');
+    else if (s.fetch_error) li(`Checking for updates failed: ${s.fetch_error}`, 'is-error');
+    if (s.fetched_at) li(`Last checked ${ago(s.fetched_at)}`);
+    const empty = p && !p.files.length && !p.pr && s.bundle;
+    const act = (text, doing, fn) => btn(text, e => work(e.currentTarget, doing, async () => { if (await h.act[fn]() && dlg && p) await again(); else details(); }));
+    if (trouble && !told) more.open = told = true;
+    const at = more.contains(document.activeElement) ? document.activeElement.textContent : '';   // the keyboard stays where it was
+    more.replaceChildren(summary,
+      el('p', { class: 'pub-branch' }, 'Branch ', el('code', { text: s.branch || 'none' })),
+      el('ul', {}, items),
+      s.bundle && s.remote ? el('p', { class: 'pub-visible', text: 'Backups of this branch are visible to everyone with access to the repository.' }) : '',
+      el('div', { class: 'pub-details-act' },
+        behind ? act('Update now', 'Updating…', 'update') : '',
+        s.remote ? act('Check for updates', 'Checking…', 'check') : '',
+        s.pending ? act('Commit now', 'Committing…', 'commit') : '',
+        empty ? btn('Close the draft branch', e => work(e.currentTarget, 'Closing…', async () => { if (await h.send({ title: '', description: '', review: false }, []) && dlg === mine) await again(); }),
+          { title: `Back to ${s.base}; your next change starts a new one` }) : ''));
+    if (at) [summary, ...more.querySelectorAll('button')].find(x => x.textContent === at)?.focus();
+    if (working) for (const x of more.querySelectorAll('button')) x.disabled = true;
+  }
+
+  dlg = el('dialog', { class: 'pub-dlg', 'aria-labelledby': 'pubHead' },
+    el('div', { class: 'dlg-head' }, head, el('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', onclick: close }, icon('x'))), body, foot);
+  document.body.append(dlg);
+  mine = dlg;
+  const clock = setInterval(() => { if (!working) details(); }, 30000);   // keeps "… minutes ago" current
+  dlg.addEventListener('close', () => { clearInterval(clock); mine.remove(); dlg = null; win = null; if (!leaving) h.closed(); });
+  win = { show, done, fail, again: () => work(foot, '', again), details: () => { if (!working) details(); }, isDone: () => finished };
+  dlg.showModal();
 }

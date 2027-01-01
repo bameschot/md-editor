@@ -303,7 +303,8 @@ class SiteService:
         else:
             tree = self._folder_tree(v)
         downloads = sorted(p for p in v.files if ext_of(p) not in IMAGE_TYPES and self.in_nav(p))
-        return {"pages": pages, "tree": tree, "downloads": downloads, "base": v.base, "summary": summary is not None}
+        return {"pages": pages, "tree": tree, "downloads": downloads, "base": v.base, "summary": summary is not None,
+                "mine": v.source[0] == "work" and not v.plain}  # whether there is something to publish
 
     def nav_json(self, v: View) -> str:
         """nav() as JSON. Everyone who sees a commit as it is (viewers, and editors without drafts)

@@ -69,6 +69,7 @@ li > a + .draft-dot{margin-left:8px;vertical-align:middle}
 .site-crumbs [aria-current]{color:var(--text);overflow:hidden;text-overflow:ellipsis}
 .site-spacer{flex:1}
 .site-edit .ic{width:16px;height:16px}
+.site-pub .ic{width:16px;height:16px}
 .site-ro{flex:none;padding:4px 11px;border:1px solid var(--border-strong);border-radius:99px;color:var(--muted);font-size:12.5px}
 .site-ro:hover{background:var(--hover);color:var(--text)}
 
@@ -131,6 +132,8 @@ li > a + .draft-dot{margin-left:8px;vertical-align:middle}
 
 /* The editor's own "Done" button (back to reading). */
 .done-btn{height:30px;padding:0 12px;font-size:13px}
+.done-btn .ic{display:none;width:17px;height:17px}
+@media (max-width:1100px){.done-btn{padding:0 8px}.done-btn span{display:none}.done-btn .ic{display:block}}
 
 @media (max-width:1180px){
   .site-body{grid-template-columns:minmax(0,1fr);max-width:832px}

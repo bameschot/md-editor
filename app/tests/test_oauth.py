@@ -624,17 +624,19 @@ class AgainTest(OAuthTest):
         b = self.browser()
         put(b, "a.md", b"# A\n")
         LoginBeforePublishingTest.aged(self, b, 100)
-        st, _, body = b.post("/api/git/publish/preview", {})
+        st, _, body = b.post("/api/git/publish", {})
         self.assertEqual((st, body["login"]), (403, "oauth"))
         self.host.user = (4, "dan")
         out = b.back(b.to_host(account=ANN, again=True))
         self.assertIn("someone else's login", out["error"])
         self.assertEqual(out["other"], "dan", "for the page to say who it was")
         self.assertTrue(out["again"])
-        self.assertEqual(b.post("/api/git/publish/preview", {})[0], 403)
+        self.assertEqual(b.post("/api/git/publish", {})[0], 403)
         self.host.user = (1, "ann")
         self.assertEqual(b.log_in(account=ANN, again=True), {"ok": True, "again": True})
-        self.assertEqual(b.post("/api/git/publish/preview", {})[0], 200)
+        st, _, body = b.post("/api/git/publish", {})
+        self.assertNotIn("login", body, "no login is asked for any more")
+        self.assertNotEqual(st, 403)
 
 
 class PublishTest(OAuthTest):
