@@ -5,7 +5,7 @@ description: Type in the finished page or in Markdown, with suggestions while yo
 <div class="f-top"><div class="f-wrap">
   <h1>Write the page. The editor minds the Markdown.</h1>
   <p class="f-lead">Type in the finished page, as in Word, or in plain text with the result beside it. Either way it is saved as text that stays readable anywhere.</p>
-  <ul class="f-jump"><li><a href="#visual">Visual</a></li><li><a href="#suggestions">Suggestions</a></li><li><a href="#diagrams">Diagrams</a></li><li><a href="#everyday">Everyday work</a></li><li><a href="#links">Links</a></li><li><a href="#slides">Slides</a></li><li><a href="#sharing">Sharing</a></li></ul>
+  <ul class="f-jump"><li><a href="#visual">Visual</a></li><li><a href="#markdown">Markdown</a></li><li><a href="#suggestions">Suggestions</a></li><li><a href="#diagrams">Diagrams</a></li><li><a href="#everyday">Everyday work</a></li><li><a href="#links">Links</a></li><li><a href="#slides">Slides</a></li><li><a href="#sharing">Sharing</a></li></ul>
 </div></div>
 
 <section class="f-part" id="visual"><div class="f-wrap f-row">
@@ -14,16 +14,38 @@ description: Type in the finished page or in Markdown, with suggestions while yo
     <p>The Visual view is the finished page, with a caret in it. There is no Markdown to see, and nobody has to learn it.</p>
     <ul class="f-points">
       <li>{{icon:check}}<span>Headings, lists, tasks, callouts, code and links, from the toolbar, the keyboard or <kbd>/</kbd></span></li>
-      <li>{{icon:auto}}<span>Tables with buttons to add, move and align rows and columns</span></li>
+      <li>{{icon:auto}}<span>Tables with handles to add, drag, align and sort rows and columns</span></li>
       <li>{{icon:graph}}<span>Click a diagram to change it, and watch it being drawn</span></li>
       <li>{{icon:history}}<span>Only what you change is rewritten, so the page’s history stays easy to read</span></li>
     </ul>
     <a class="f-more" href="../using/visual-view.html">The Visual view, in the documentation</a>
   </div>
-  {{shot:visual|The Visual view: the finished page being edited, with the buttons for rows and columns above its table}}
+  {{shot:visual|The Visual view: the finished page being edited, with the buttons and handles for rows and columns around its table}}
+</div>
+<div class="f-wrap">
+  <div class="f-grid f-after">
+    <div><h3>Select, and the tools are there</h3><p>Bold, highlight, link and more stand over the words you select. <b>Turn into</b> makes them a heading, a list, a quote or plain text again.</p></div>
+    <div><h3>Markdown, if you know it</h3><p>Type <code>##</code> and a space, or <code>**bold**</code>, and it becomes what it means. <kbd>Backspace</kbd> gives back what you typed.</p></div>
+    <div><h3>Pick what you need</h3><p>The buttons for headings, callouts and diagrams open a list: which level, which kind, which type.</p></div>
+    <div><h3>Cells as in a spreadsheet</h3><p>Select several, copy them, or paste them from a spreadsheet. <kbd>Tab</kbd> and <kbd>Enter</kbd> go on, and add a row at the end.</p></div>
+    <div><h3>Pictures</h3><p>Click one to describe it, replace it or link it. Paste or drop a new one where you want it.</p></div>
+    <div><h3>Links</h3><p>Type part of a page’s name, or of a heading, and pick it from the list. A bar by the link opens, changes or removes it.</p></div>
+    <div><h3>Fold and find</h3><p>Hide the sections you are not working on. Find and replace looks in the text you see, not in the Markdown behind it.</p></div>
+    <div><h3>Page details</h3><p>Title, description, tags, owner and review date are fields above the page.</p></div>
+    <div><h3>Without a mouse</h3><p>Everything can be reached from the keyboard, and a screen reader is told what is selected and how to open it.</p></div>
+  </div>
 </div></section>
 
-<section class="f-part side" id="suggestions"><div class="f-wrap f-row flip">
+<section class="f-part side" id="markdown"><div class="f-wrap f-row flip">
+  <div class="f-say">
+    <h2>Or in Markdown, with the page beside it</h2>
+    <p>Some people think in plain text. They get colours, suggestions and shortcuts, and Split shows the finished page next to it.</p>
+    <p>Visual, Markdown, Split and Preview are four views of one page. Switch at any moment: you stay at the same place, and a colleague can use another one on the same page.</p>
+  </div>
+  {{shot:editor|Split view: Markdown in colours on the left, the finished page with its flowchart on the right}}
+</div></section>
+
+<section class="f-part" id="suggestions"><div class="f-wrap f-row">
   <div class="f-say">
     <h2>Suggestions where you need them</h2>
     <p>Nobody has to learn Markdown first. The editor offers what fits the spot you are at.</p>
@@ -38,7 +60,7 @@ description: Type in the finished page or in Markdown, with suggestions while yo
   {{shot:commands|Typing /ta in a page: a small list offers a task list, a table and a table of contents}}
 </div></section>
 
-<section class="f-part" id="diagrams"><div class="f-wrap f-row">
+<section class="f-part side" id="diagrams"><div class="f-wrap f-row flip">
   <div class="f-say">
     <h2>Diagrams you can change next year</h2>
     <p>A diagram is a few lines of Mermaid text in the page. It has a history like the rest of the page, and nobody has to find the file it was drawn in.</p>
@@ -53,7 +75,7 @@ description: Type in the finished page or in Markdown, with suggestions while yo
   {{shot:diagram|A state diagram being written, with its drawing in a floating preview}}
 </div></section>
 
-<section class="f-part side" id="everyday"><div class="f-wrap">
+<section class="f-part" id="everyday"><div class="f-wrap">
   <div class="f-intro"><h2>Everyday work, made short</h2></div>
   <div class="f-grid">
     <div><h3>Paste from anywhere</h3><p>Text from Word, Google Docs or a web page arrives as clean Markdown, with its headings, lists and tables.</p></div>
@@ -71,7 +93,7 @@ description: Type in the finished page or in Markdown, with suggestions while yo
   </div>
 </div></section>
 
-<section class="f-part" id="links"><div class="f-wrap f-row">
+<section class="f-part side" id="links"><div class="f-wrap f-row flip">
   <div class="f-say">
     <h2>Links that survive a tidy-up</h2>
     <p>Rename a page or move a whole folder, and every link to it is rewritten in the same commit. So are the moved page’s own links and pictures.</p>
@@ -81,7 +103,7 @@ description: Type in the finished page or in Markdown, with suggestions while yo
   {{shot:graph|The link graph: pages as dots, the links between them as lines, one page on its own}}
 </div></section>
 
-<section class="f-part side" id="slides"><div class="f-wrap f-row flip">
+<section class="f-part" id="slides"><div class="f-wrap f-row">
   <div class="f-say">
     <h2>The page is also the presentation</h2>
     <p>Press Present and the page becomes slides: one for each main heading, or wherever you put a dividing line. Diagrams, tables and code come along, and long ones run on over the next slide.</p>
@@ -91,7 +113,7 @@ description: Type in the finished page or in Markdown, with suggestions while yo
   {{shot:slides|The same page as a slide: The pipeline, with its flowchart large on the screen}}
 </div></section>
 
-<section class="f-part" id="sharing"><div class="f-wrap">
+<section class="f-part side" id="sharing"><div class="f-wrap">
   <div class="f-intro"><h2>For people who don’t have the editor</h2><p>Take a page, a few pages or everything with you.</p></div>
   <div class="f-grid">
     <div><h3>One HTML file</h3><p>The page with its pictures and diagrams inside it, a table of contents, search, and a light and dark theme.</p></div>

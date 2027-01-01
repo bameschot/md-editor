@@ -6,6 +6,9 @@ screens worth showing. Each is taken in the light and in the dark theme. So the 
 show the version they are published with: a renamed button or a new look needs no new screenshots,
 and a screen that is gone fails the build.
 
+The login page is that of a server for a git host, one per kind of host; it asks the host nothing
+until somebody presses its button, so no host is needed.
+
 build_features.py runs this (it needs Playwright, like build_pages.py).
 """
 
@@ -15,13 +18,24 @@ import os
 import re
 import shutil
 import subprocess
+import sys
+import threading
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[2]
 DEMO = Path(__file__).resolve().parents[1] / "features" / "demo"
 SIZE = {"width": 1280, "height": 800}
 SCALE = 1.5  # sharp on most screens, at half the bytes of 2
 ME, NOOR, MIKA, SAM = "Alex", "Noor", "Mika", "Sam"
 
+VISITORS = """# Visitors without a booking
+
+Somebody ties up and has not booked. That is fine: there is room for them until six.
+
+1. Ask how long they stay.
+2. Look for a free berth on the map.
+3. Make the booking for them.
+"""
 BUILD = "    merge([Merge]) --> build[Build]\n    build --> tests{Tests pass?}\n"
 
 
@@ -117,6 +131,8 @@ def take(url: str, demo: Demo, browser, out: Path) -> dict:
         p.wait_for_function("n => document.querySelector('#docName')?.textContent === n", arg=name)
         p.wait_for_selector("html[data-ready]", state="attached")
         p.locator(f"button[data-view={view}]").click()
+        # The view puts the caret back in the next frame, which can be late: not over one set here.
+        p.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
     def caret(after, more=""):
         """The caret behind some text of the page, then type `more`."""
@@ -153,6 +169,14 @@ def take(url: str, demo: Demo, browser, out: Path) -> dict:
     cam.shoot("editor")
     edit("/docs/ops/releasing", "Releasing", "visual")
     p.locator("#visual svg.mm-svg").first.wait_for()
+    p.locator("#visual p").first.click()
+    p.evaluate("""words => {
+        const text = document.querySelector('#visual p').firstChild, i = text.data.indexOf(words), s = getSelection();
+        s.setBaseAndExtent(text, i, text, i + words.length);
+    }""", "if it goes wrong")
+    p.locator("#visualText").wait_for()
+    cam.shoot("select")
+    p.keyboard.press("ArrowRight")
     p.locator("#visual td", has_text="on call").click()
     p.locator("#visualTable").wait_for()
     cam.shoot("visual")
@@ -186,7 +210,23 @@ def take(url: str, demo: Demo, browser, out: Path) -> dict:
     # ---- git: Alex and Mika both change the pipeline ----
     mine = BUILD.replace("Tests pass?", "Tests and<br>checks pass?")
     replace(BUILD, mine)
+    replace("Tell people in #releases.", "Tell people in #releases, and say why.")
     p.wait_for_timeout(1800)
+    p.locator("#newBtn").click()
+    p.wait_for_function("() => document.querySelector('#editor').value === ''")
+    p.locator("#editor").evaluate("(e, t) => { e.focus(); document.execCommand('insertText', false, t); }", VISITORS)
+    p.wait_for_function("() => document.querySelector('#gitLabel').textContent === 'Publish · 3 pages'")  # with the bookings of before
+    edit("/docs/ops/releasing", "Releasing", "visual")
+    p.locator("#visual svg.mm-svg").first.wait_for()
+    p.locator("#changesBtn").click()
+    p.locator("#changesPane .add").first.wait_for()
+    cam.shoot("changes")
+    p.get_by_role("button", name="All pages").click()
+    p.locator(".all-dlg .add").first.wait_for()
+    cam.shoot("all")
+    p.keyboard.press("Escape")
+    p.locator("#changesBtn").click()
+    p.locator("button[data-view=edit]").click()
     p.wait_for_function("() => /Publish · /.test(document.querySelector('#gitLabel').textContent)")
     p.locator("#gitBtn").click()
     p.locator(".pub-row").first.click()
@@ -211,6 +251,37 @@ def take(url: str, demo: Demo, browser, out: Path) -> dict:
     return cam.taken
 
 
+def take_logins(browser, out: Path, tmp: Path) -> dict:
+    """The login page of a server for GitHub and of one for Azure DevOps."""
+    sys.path.insert(0, str(ROOT))
+    from app.server.app import App
+    from app.server.config import Config
+    from app.server.httpserver import Server
+
+    taken = {}
+    (tmp / "client-secret").write_text("not a secret, and never used\n")
+    for name, kind, url, tenant in (("login-github", "github", "https://git.example.com/harbour/handbook", ""),
+                                    ("login-azure", "azure", "https://dev.azure.com/contoso/Docs/_git/handbook", "contoso.onmicrosoft.com")):
+        app = App(Config(mode="server", bind="127.0.0.1", port=0, data_dir=str(tmp / name), public_hosts=["127.0.0.1"], kind=kind, upstream_url=url,
+                         site_title="Harbour handbook", login_methods=["oauth", "token"], client_id="harbour", client_secret_file=str(tmp / "client-secret"), tenant=tenant))
+        srv = Server(("127.0.0.1", 0), app)
+        app.port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            ctx = browser.new_context(viewport={"width": 460, "height": 440}, device_scale_factor=2, locale="en-GB", reduced_motion="reduce")
+            p = ctx.new_page()
+            p.goto(f"http://127.0.0.1:{app.port}/")
+            p.locator(".host-logo").first.wait_for()
+            cam = Camera(browser, p, out)
+            cam.shoot(name)
+            taken |= cam.taken
+            ctx.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+    return taken
+
+
 def shoot(out: Path, tmp: Path, start_server) -> dict:
     """Start the app on the demo, take the pictures, stop it. start_server: build_pages.py's."""
     from playwright.sync_api import sync_playwright
@@ -222,7 +293,7 @@ def shoot(out: Path, tmp: Path, start_server) -> dict:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=exe) if exe else pw.chromium.launch()
             try:
-                return take(url, demo, browser, out)
+                return take(url, demo, browser, out) | take_logins(browser, out, tmp)
             finally:
                 browser.close()
     finally:

@@ -29,6 +29,9 @@ export async function logout(everywhere = false) {
 
 /* ---------- Per-user state (instead of localStorage) ---------- */
 const items = new Map(Object.entries((await callJSON('GET', '/api/state')).items || {}));
+// What a page sends as it closes can arrive after the next one has asked: a reload would forget the view
+// chosen just before it. So it is left for that page as well, in the tab, for the same account.
+const LEFT = 'docs-editor:left-settings';
 const pending = new Map();   // key -> value, or null to delete
 let saveTimer = 0, saving = null;
 
@@ -42,13 +45,13 @@ export async function flushStore(keepalive = false) {
   if (!pending.size) return;
   const set = {}, del = [];
   for (const [k, v] of pending) { if (v === null) del.push(k); else set[k] = v; }
-  const sent = new Map(pending);
+  const sent = onWay = new Map(pending);
   pending.clear();
   saving = callJSON('PUT', '/api/state', { json: { set, del }, keepalive }).catch(e => {
     for (const [k, v] of sent) if (!pending.has(k)) pending.set(k, v);   // try again later
     if (!offline.isNetError(e)) console.warn('Could not save editor settings:', e.message);   // offline: just later
     saveTimer = setTimeout(flushStore, 5000);
-  }).finally(() => { saving = null; });
+  }).finally(() => { saving = null; onWay = new Map(); });
   await saving;
 }
 
@@ -64,7 +67,18 @@ export const store = {
     items.delete(k); pending.set(k, null); scheduleStore();
   },
 };
-addEventListener('pagehide', () => { flushStore(true); });
+let onWay = new Map();   // sent, and no answer yet
+addEventListener('pagehide', () => {
+  const left = [...onWay, ...pending];
+  try { if (left.length && !loggedOut()) sessionStorage.setItem(LEFT, JSON.stringify({ account: session.user.account, at: Date.now(), left })); } catch { /* no storage, or no room */ }
+  flushStore(true);
+});
+try {
+  const d = JSON.parse(sessionStorage.getItem(LEFT) || 'null');
+  sessionStorage.removeItem(LEFT);
+  // (Later than that it has long arrived, and another device may have changed it since.)
+  if (d && d.account === session.user.account && Math.abs(Date.now() - d.at) < 10000) for (const [k, v] of d.left) { if (v === null) store.removeItem(k); else store.setItem(k, v); }
+} catch { /* no storage */ }
 
 /* ---------- The working copy, as directory handles ---------- */
 // One listing of the whole tree, reused by a scan's many entries() calls and by every save; our own
