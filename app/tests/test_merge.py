@@ -54,6 +54,17 @@ class MergeTest(unittest.TestCase):
             self.assertEqual(st, 200)
             self.assertIn(want.encode(), text)
 
+    def test_resolving_takes_disk_room_too(self):
+        a, body = self.conflicted()
+        quota, head = self.run_.app.quota, self.repo(a).head()
+        ask = lambda text: a.post("/api/git/resolve", {"ours": body["ours"], "theirs": body["theirs"], "choices": {
+            "guide.md": {"content": text}, "gone.md": {"delete": True}, "pic.png": {"take": "theirs"}}})
+        quota.limit = quota.usage(a.account) + 100_000
+        st, _, out = ask("x" * 200_000)
+        self.assertEqual(st, 507, out)
+        self.assertEqual(self.repo(a).head(), head, "nothing was merged")
+        self.assertEqual(ask("# Guide\n")[0], 200)
+
     def test_resolve(self):
         a, body = self.conflicted()
         r = self.repo(a)

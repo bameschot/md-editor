@@ -305,6 +305,7 @@ class TokenServerTest(unittest.TestCase):
         "tok-ann-1": (1, "ann", "editor"),
         "tok-ann-2": (1, "ann", "editor"),
         "tok-vic-1": (2, "vic", "viewer"),
+        "tok-bo-1": (4, "bo", "editor"),
         "tok-out-1": (3, "out", None),
     }
 
@@ -380,6 +381,16 @@ class TokenServerTest(unittest.TestCase):
         ticket = body["ticket"]
         self.assertEqual(c.post("/api/register/token", {"ticket": ticket, "name": "Ann", "email": "ann@example.com"})[0], 200)
         self.assertEqual(self.run_.client().post("/api/register/token", {"ticket": ticket, "name": "X", "email": "x@example.com"})[0], 410)
+
+    def test_nobody_registers_as_somebody_else(self):
+        self.register_ann()
+        c, _, body = self.login("tok-bo-1")
+        form = {"ticket": body["ticket"], "name": "Bo", "email": "bo@example.com"}
+        for other, words in (({"email": "Ann@Example.com"}, "email address"), ({"name": "ann"}, "this name")):
+            st, _, out = c.post("/api/register/token", {**form, **other})
+            self.assertEqual(st, 409, out)
+            self.assertIn(words, out["error"])
+        self.assertEqual(c.post("/api/register/token", form)[0], 200, "the ticket is still good")
 
     def test_registration_can_be_tried_again(self):
         """After a typing mistake, or when the host was away; it once had to begin with the login again."""
