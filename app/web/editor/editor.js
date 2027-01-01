@@ -3412,7 +3412,8 @@ function handleWrapKey(key, f = mainField) {
    both. They are forgotten when the caret is moved by mouse or by keys that leave the line. */
 /* A text field that closes pairs and gets suggestions: el; edit(start, end, text, selStart, selEnd); pairs; host: what the
    list of suggestions stands in; on(): in use; place(start): the list, near that character; enter(): the new line of Enter,
-   false: as the browser makes it; diagram: all its text is one diagram. This is the Markdown editor. */
+   false: as the browser makes it; diagram: all its text is one diagram. This is the Markdown editor; partField, below, is
+   the source of a diagram in the Visual view. */
 const mainField = { el: editor, edit, pairs: [], host: editorPane, on: () => !!active && effView() !== 'preview', enter: handleEnter,
   place(start) {
     const { x, y } = caretXY(start), lh = parseFloat(getComputedStyle(editor).lineHeight) || 25;
@@ -3454,7 +3455,7 @@ function autoPairBackspace(f = mainField) {
 }
 editor.addEventListener('mousedown', () => { mainField.pairs = []; });
 function toggleAutoPair() {
-  settings.autoPair = !apOn(); saveSettings(); mainField.pairs = [];
+  settings.autoPair = !apOn(); saveSettings(); mainField.pairs = []; partField.pairs = [];
   toast(apOn() ? 'Brackets and quotes now close themselves.' : 'Brackets and quotes no longer close themselves.');
 }
 
@@ -5000,9 +5001,12 @@ function mcKey(e) {
 }
 // While typing: open on a word character or a symbol that starts something, follow Backspace while
 // open; anything else closes it.
+const onPhone = matchMedia('(pointer: coarse)');
 function mcOnInput(e) {
   if (mcBusy) return;
-  const typed = e && e.inputType === 'insertText' && e.data && e.data.length <= 2 && /[\p{L}\p{N}_\-=.<>~|*}{()+\/#`\[\]@"%:,]$/u.test(e.data);
+  // (a phone's keyboard hands over the word it is at, whole, with every letter)
+  const word = e && e.inputType === 'insertCompositionText' && onPhone.matches;
+  const typed = e && e.data && (word || (e.inputType === 'insertText' && e.data.length <= 2)) && /[\p{L}\p{N}_\-=.<>~|*}{()+\/#`\[\]@"%:,]$/u.test(e.data);
   // A space after `rect` or `box` opens their colours (mcItems() offers them only in a sequence diagram).
   const rectSp = e && e.inputType === 'insertText' && e.data === ' ' && /^[ \t]*(?:rect|box) $/.test(mcF.el.value.slice(mcF.el.value.lastIndexOf('\n', mcF.el.selectionStart - 1) + 1, mcF.el.selectionStart));
   if (typed || rectSp || (mc && e && e.inputType === 'deleteContentBackward')) mcUpdate(false);
@@ -7578,7 +7582,58 @@ const vis = createVisual({
   bar: () => $('button', [visualText, visualImage, visualTable, visualLink].find(x => !x.hidden) || document.createElement('i')),
   refused: why => toast(why || 'Markdown can’t hold that change, so it was undone.'),
 });
+// The source of a diagram in its box: the suggestions and closing pairs of the Markdown editor.
+const partField = { el: null, host: null, diagram: true, pairs: [], edit: (...a) => editIn(partField.el, ...a), on: () => visPart.isOpen(),
+  enter() {                                      // (a new line begins like the one before)
+    const { value: v, selectionStart: s, selectionEnd: e } = this.el, ind = /^[ \t]*/.exec(v.slice(v.lastIndexOf('\n', s - 1) + 1, s))[0];
+    if (ind) this.edit(s, e, '\n' + ind);
+    return !!ind;
+  },
+  // Under that character, or above it (and over the diagram) where there is hardly room, in the part of the page that is in sight.
+  place(start) {
+    const { el, host } = this, cs = getComputedStyle(el), lh = parseFloat(cs.lineHeight), v = el.value, ls = v.lastIndexOf('\n', start - 1) + 1;
+    const ruler = document.createElement('span');
+    ruler.style.cssText = 'position:absolute;visibility:hidden;white-space:pre';
+    ruler.style.font = cs.font; ruler.style.tabSize = cs.tabSize;
+    ruler.textContent = v.slice(ls, start);
+    host.append(ruler);
+    const left = el.offsetLeft + el.clientLeft, x = left + Math.max(0, Math.min(parseFloat(cs.paddingLeft) + ruler.getBoundingClientRect().width - el.scrollLeft, el.clientWidth));
+    ruler.remove();
+    const line = parseFloat(cs.paddingTop) + (v.slice(0, ls).split('\n').length - 1) * lh - el.scrollTop;
+    if (line < -lh / 2 || line > el.clientHeight - lh / 2) { mcClose(); return; }               // (scrolled out of the box)
+    const y = el.offsetTop + el.clientTop + line, b = host.getBoundingClientRect(), pane = visualPane.getBoundingClientRect(), vv = window.visualViewport;
+    const above = b.top + y - Math.max(pane.top, vv ? vv.offsetTop : 0) - 12, below = Math.min(pane.bottom, vv ? vv.offsetTop + vv.height : pane.bottom) - b.top - y - lh - 12;
+    mcPop.style.maxHeight = '';
+    let h = mcPop.offsetHeight;
+    const up = h > below && below < 180 && above > below, room = Math.max(72, up ? above : below);
+    if (h > room) { mcPop.style.maxHeight = room + 'px'; h = mcPop.offsetHeight; }
+    mcPop.style.left = Math.max(pane.left - b.left + 8, Math.min(x, pane.left + visualPane.clientWidth - b.left - mcPop.offsetWidth - 8)) + 'px';
+    mcPop.style.top = (up ? y - h - 4 : y + lh + 4) + 'px';
+  } };
+const partTyping = {
+  start(area, box) {
+    if (!partField.el) {
+      partField.el = area; partField.host = box;
+      area.addEventListener('blur', () => setTimeout(() => { if (mcF === partField && document.activeElement !== area) mcClose(); }, 0));
+      area.addEventListener('pointerdown', () => { partField.pairs = []; if (mcF === partField) mcClose(); });
+      area.addEventListener('scroll', () => { if (mc && mcF === partField) partField.place(mc.start); }, { passive: true });
+    }
+    partField.pairs = [];
+    mcUse(partField); mcClose();
+  },
+  input(e) { mcUse(partField); mcOnInput(e); },
+  // Whether the key is dealt with.
+  key(e) {
+    mcUse(partField);
+    if (mcKey(e)) return true;
+    if (/^(Enter|ArrowUp|ArrowDown|Home|End|PageUp|PageDown)$/.test(e.key)) partField.pairs = [];
+    if (e.ctrlKey || e.metaKey || e.altKey) return false;
+    return e.key === 'Backspace' ? !e.shiftKey && autoPairBackspace(partField) : e.key.length === 1 && handleWrapKey(e.key, partField);
+  },
+  stop() { if (mcF === partField) mcClose(); },
+};
 const visPart = createPart({
+  typing: partTyping,
   root: visualEl, pane: visualPane, mac: isMac, vis: () => vis, toast, guide: showMermaidRef,
   drawDiagram(el, src, whole, first) { if (first) mmLast.delete('visual'); mmFill(el, src, whole ? null : 'visual', 0, whole); },
   pages: typed => { const f = wlFind(typed), hash = typed.includes('#') ? typed.slice(0, typed.indexOf('#') + 1) : ''; return f ? f.items.filter(x => !x.isNew).map(x => (x.head ? hash : '') + x.t) : []; },

@@ -64,7 +64,7 @@ A cell holds one line of text. Markdown tables have no line breaks or merged cel
 
 These are shown finished. Click one, and its source opens in a box under it. The page follows as you type, and the box says so if there is a mistake. **Done** or **Esc** closes it.
 
-- A **diagram** opens as its Mermaid text, see [Diagrams](diagrams.md).
+- A **diagram** opens as its Mermaid text, with the same [suggestions](diagrams.md#help-while-you-type) as in the Markdown view: they open as you type, or with **Ctrl+Space** (Mac: ⌥Space). **Tab** or **Enter** accepts one, and **Esc** closes the list first, then the box. Brackets and quotes close themselves, unless you turned that off in the ⋯ menu. See [Diagrams](diagrams.md).
 - For an **embedded page** you choose which page or section to show.
 - For a **footnote**, click its number.
 - A **definition list** opens as its Markdown.
