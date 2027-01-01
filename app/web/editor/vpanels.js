@@ -105,6 +105,7 @@ export function createPart(h) {
     h.vis().newStep();
     area.hidden = field !== area; line.hidden = field !== line; show.hidden = true;
     q('.v-part-name').textContent = NAMES[p.kind]; box.setAttribute('aria-label', NAMES[p.kind]); msg.textContent = '';
+    if (p.kind === 'diagram') area.setAttribute('aria-autocomplete', 'list'); else area.removeAttribute('aria-autocomplete');
     field.setAttribute('aria-label', { diagram: 'Diagram source (Mermaid)', embed: 'Document to show', note: 'Footnote text' }[p.kind] || 'Markdown source');
     area.classList.toggle('v-text', p.kind === 'note'); area.spellcheck = p.kind === 'note';
     q('[data-part="guide"]').hidden = p.kind !== 'diagram'; q('[data-part="open"]').hidden = p.kind !== 'embed';

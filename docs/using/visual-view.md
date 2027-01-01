@@ -79,7 +79,7 @@ These are shown finished. Click one, and its source opens in a box under it. The
 - **Ctrl+Enter** in a task ticks it. After a footnote's number, it opens the footnote.
 - **Esc**, then **Tab** leaves the text. If the caret is in a table or link, that takes you to the bar with its buttons first; **Esc** goes back to the text.
 
-A screen reader is told what is selected and how to open it.
+A screen reader is told what is selected and how to open it. When a list of suggestions opens, here or in the Markdown view, it is told how many there are and which one is chosen.
 
 ## Good to know
 

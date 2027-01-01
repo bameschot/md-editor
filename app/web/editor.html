@@ -214,7 +214,7 @@
             <button class="find-btn" type="button" id="replAll">All</button>
           </div>
         </div>
-        <textarea id="editor" aria-label="Markdown source" placeholder="Start writing…  The first line becomes the title." spellcheck="true"></textarea>
+        <textarea id="editor" aria-label="Markdown source" aria-autocomplete="list" placeholder="Start writing…  The first line becomes the title." spellcheck="true"></textarea>
         <div class="mm-float mm-host" id="mmFloat" role="region" aria-label="Diagram preview" hidden>
           <div class="mm-float-head"><span>Diagram preview</span><button type="button" data-mf="curve" id="mfCurve" hidden></button><button type="button" data-mf="zoom" title="Open in the viewer" aria-label="Open in the viewer">⤢</button><button type="button" data-mf="close" title="Hide until the cursor leaves this diagram" aria-label="Hide the preview"><svg class="ic"><use href="#i-x"/></svg></button></div>
           <div class="mm-float-body" id="mmFloatBody"></div>
@@ -225,7 +225,7 @@
         title="Drag to resize · double-click to reset"></div>
       <section class="pane pane-visual" id="visualPane" aria-label="Visual editor">
         <section class="v-details" id="visualDetails" aria-label="Page details" hidden><button type="button" class="v-details-head" aria-expanded="false" aria-controls="visualDetailsBody"><svg class="ic"><use href="#i-chev"/></svg><span>Page details</span><span class="v-details-sum"></span></button><div class="v-details-body" id="visualDetailsBody" hidden></div></section>
-        <div class="md" id="visual" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Document" aria-describedby="visualHelp" spellcheck="true"></div>
+        <div class="md" id="visual" contenteditable="true" role="textbox" aria-multiline="true" aria-autocomplete="list" aria-label="Document" aria-describedby="visualHelp" spellcheck="true"></div>
         <p id="visualHelp" hidden>The finished page, to type in. The arrow keys also select diagrams and other parts; Control or Command and Enter opens the source of the one selected. Escape, then Tab, leaves the text, first for the buttons of the selected text or picture, or of the table or link you are in. Shift and F10 opens a menu with what can be done here.</p><p class="v-said" id="visualSaid" role="status"></p>
         <div class="v-ask" id="visualAsk" role="listbox" aria-label="Suggestions" hidden></div><datalist id="visualLangs"></datalist>
         <div class="v-link v-pick" id="visualText" role="toolbar" aria-label="Selected text" hidden><button type="button" data-pick="bold" aria-label="Bold" title="Bold"><svg class="ic"><use href="#i-bold"/></svg></button><button type="button" data-pick="italic" aria-label="Italic" title="Italic"><svg class="ic"><use href="#i-italic"/></svg></button><button type="button" data-pick="highlight" aria-label="Highlight" title="Highlight"><span class="v-mark">A</span></button><button type="button" data-pick="code" aria-label="Inline code" title="Inline code"><svg class="ic"><use href="#i-code"/></svg></button><button type="button" data-pick="link" aria-label="Link" title="Link"><svg class="ic"><use href="#i-link"/></svg></button><button type="button" data-pick="type" aria-haspopup="menu" aria-expanded="false" title="Heading, list or quote">Turn into</button></div>
@@ -264,6 +264,7 @@
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="only-said" id="listSaid" role="status"></div>
 <div class="dropzone" id="dropzone" aria-hidden="true">Drop to import, or to add images</div>
 
 <dialog id="moveDialog" aria-labelledby="moveTitle">
