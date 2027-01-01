@@ -7,6 +7,7 @@ import http.server
 import io
 import json
 import os
+import re
 import tempfile
 import threading
 import unittest
@@ -23,7 +24,8 @@ except ImportError:  # pragma: no cover
     sync_playwright = None
 
 ROOT = Path(__file__).resolve().parents[2]
-SHOTS = ("page", "health", "history", "news", "editor", "visual", "commands", "diagram", "graph", "slides", "publish", "conflict")
+SHOTS = ("page", "health", "history", "news", "editor", "select", "visual", "commands", "diagram", "graph", "slides", "changes", "all", "publish", "conflict",
+         "login-github", "login-azure")
 
 
 def make_site(site: Path) -> Path:
@@ -33,7 +35,9 @@ def make_site(site: Path) -> Path:
         at = site / md.relative_to(ROOT / "docs").with_suffix(".html")
         at = at.with_name("index.html") if md.name == "README.md" else at
         at.parent.mkdir(parents=True, exist_ok=True)
-        at.write_text("<title>a page</title>")
+        heads = re.findall(r"^#{2,6} (.+)$", md.read_text(encoding="utf-8"), re.M)
+        ids = (re.sub(r"[^a-z0-9]+", "-", h.lower()).strip("-") for h in heads)
+        at.write_text("<title>a page</title>" + "".join(f'<h2 id="{i}"></h2>' for i in ids))
     shots = site / "features" / "shots"
     shots.mkdir(parents=True)
     pixel = (site / "app" / "icon-192.png").read_bytes()

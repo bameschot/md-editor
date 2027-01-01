@@ -34,12 +34,15 @@ python3 -m app local ~/path/to/your/docs</code></pre>
 </div></section>
 
 <section class="f-part" id="security"><div class="f-wrap">
-  <div class="f-intro"><h2>Careful with tokens and drafts</h2><p>It holds two things worth protecting: people’s git tokens, and work they haven’t published yet.</p></div>
+  <div class="f-intro"><h2>Careful with tokens and drafts</h2><p>It holds two things worth protecting: people’s logins at the git host, and work they haven’t published yet.</p></div>
   <div class="f-grid">
-    <div><h3>No service account</h3><p>Each person’s git work runs with their own token, so your host’s permissions and rules apply to everyone.</p></div>
+    <div><h3>No service account</h3><p>Each person’s git work runs as themselves, so your host’s permissions and rules apply to everyone.</p></div>
     <div><h3>Tokens are not readable at rest</h3><p>The server keeps a masked copy, and the other half of the key is only in the person’s browser. Whoever steals the disk can’t use them.</p></div>
     <div><h3>Drafts are kept apart</h3><p>Every editor has a working copy of their own, chosen by the server and never by what the browser sends. Tests check this on every change.</p></div>
     <div><h3>Pages can’t carry code</h3><p>HTML in a page is shown as text, and the browser may run only the editor’s own scripts.</p></div>
+    <div><h3>Your company’s login</h3><p>People sign in at the git host, with its single sign-on and second factor. Each login gets tokens of its own, which end within hours and are renewed while it is used. <a href="../operations/login-at-the-host.html">How to set it up</a></p></div>
+    <div><h3>Logins that end</h3><p>After a day without use, after a week in any case, and on all your devices when you say so. Publishing asks for one of the last three days.</p></div>
+    <div><h3>Your rules for tokens</h3><p>Allow only the host’s own login, or only tokens that expire soon enough. Classic GitHub tokens, which reach everything, can be refused.</p></div>
     <div><h3>Nothing phones home</h3><p>No CDN, no trackers and no outside fonts. Pictures from other sites load only when you allow them.</p></div>
     <div><h3>Leaving means out</h3><p>Lose access on the git host, and your sessions here end at the next check.</p></div>
   </div>
@@ -54,7 +57,7 @@ python3 -m app local ~/path/to/your/docs</code></pre>
     <div><h3>Dashboard</h3><p>Who is online, what waits to be committed, and how busy the server is. It is off until you turn it on.</p></div>
     <div><h3>Limits</h3><p>Disk space per editor, login attempts, connections and request sizes all have limits you can set.</p></div>
     <div><h3>More people</h3><p>Add worker processes for more people typing at the same time.</p></div>
-    <div><h3>A guide for each situation</h3><p>Proxies, private certificates, updates, moving house, emergencies. <a href="../operations/index.html">Setup and operations guide</a></p></div>
+    <div><h3>A guide for each situation</h3><p>Connecting each git host step by step, proxies, private certificates, updates, moving house, emergencies. <a href="../operations/index.html">Setup and operations guide</a></p></div>
   </div>
 </div></section>
 
@@ -62,7 +65,7 @@ python3 -m app local ~/path/to/your/docs</code></pre>
   <div class="f-intro"><h2>What it doesn’t do</h2><p>Better to know now than after setting it up.</p></div>
   <div class="f-grid">
     <div><h3>Typing in one paragraph together</h3><p>There are no shared cursors as in Google Docs. You see who else has the page open, and overlapping changes are merged afterwards.</p></div>
-    <div><h3>Single sign-on</h3><p>People log in with a token for the git host, or with a key when the server keeps the repository.</p></div>
+    <div><h3>Single sign-on without a git host</h3><p>It comes from your git host. When the server keeps the repository itself, people log in with a key or a secret of their own.</p></div>
     <div><h3>Comments on a page</h3><p>Reviews happen in the pull request, on your git host.</p></div>
     <div><h3>Private sections</h3><p>Whoever may read the repository can read all of it. Use a second repository, with its own server, for the rest.</p></div>
     <div><h3>Reading only, without a git host</h3><p>When the server keeps the repository itself, everyone who registers can edit.</p></div>

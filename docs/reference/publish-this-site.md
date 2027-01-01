@@ -50,7 +50,7 @@ With another `--src` the feature site is left out too: it is about the docs edit
 
 ## Edit the feature site
 
-It is in `app/features/`: a page of HTML each in `pages/`, one `template.html` around them, and `features.css` for what the editor's own stylesheet doesn't have. Write `{{icon:name}}` for one of the editor's icons and `{{shot:name|what it shows}}` for a picture. The pictures are listed in `app/tools/feature_shots.py`, and the handbook on them is in `demo/`.
+It is in `app/features/`: a page of HTML each in `pages/`, one `template.html` around them, and `features.css` for what the editor's own stylesheet doesn't have. Write `{{icon:name}}` for one of the editor's icons and `{{shot:name|what it shows}}` for a picture. The pictures are listed in `app/tools/feature_shots.py`, and the handbook on them is in `demo/`. The login page is that of a server set up for a git host; the host itself isn't asked anything.
 
 The pictures take most of the time. To see a change in the text at once, keep the ones that are there:
 

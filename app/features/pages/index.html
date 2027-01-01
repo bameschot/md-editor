@@ -1,14 +1,14 @@
 title: Docs editor: features
 nav: Overview
-description: Docs editor turns a git repository of Markdown files into a site your team reads and an editor everyone can use. It saves, merges and publishes for you.
+description: Docs editor turns a git repository of Markdown files into a site your team reads and an editor everyone can use: type in the finished page, log in with GitHub, GitLab or Microsoft. It saves, merges and publishes for you.
 ---
 <div class="f-top"><div class="f-wrap">
   <h1>Team documentation in git, without anyone typing git</h1>
-  <p class="f-lead">Docs editor turns a repository of Markdown files into a site your team reads and an editor everyone can use. Saving, merging and publishing are taken care of.</p>
+  <p class="f-lead">Docs editor turns a repository of Markdown files into a site your team reads and an editor everyone can use. You type in the finished page, and log in with the account you have. Saving, merging and publishing are taken care of.</p>
   <div class="f-acts"><a class="btn primary" href="../app/index.html">Try the editor in your browser</a><a class="btn" href="../index.html">Read the documentation</a></div>
   <p class="f-fine">Free and open source. Nothing to sign up for.</p>
 </div></div>
-<div class="f-hero"><div class="f-wrap">{{shot:editor|The editor in split view: Markdown on the left, the finished page with a flowchart on the right, the repository’s pages in the sidebar}}</div></div>
+<div class="f-hero"><div class="f-wrap">{{shot:select|Typing in the finished page: some words are selected, with a small bar of formatting over them and a flowchart below, and the repository’s pages are in the sidebar}}</div></div>
 
 <section class="f-part side" id="try"><div class="f-wrap">
   <div class="f-intro">
@@ -50,6 +50,7 @@ flowchart LR
     <h2>Writing that helps you along</h2>
     <p>Type in the finished page, as in Word, or in plain Markdown with help at hand. You can switch at any moment.</p>
     <ul class="f-points">
+      <li>{{icon:check}}<span>Nobody has to learn Markdown, and those who know it can type it</span></li>
       <li>{{icon:command}}<span>Type <kbd>/</kbd> for tables, callouts, code and diagrams</span></li>
       <li>{{icon:graph}}<span>Six kinds of diagram, drawn while you type</span></li>
       <li>{{icon:image}}<span>Paste from Word, Google Docs or a web page, pictures included</span></li>
@@ -81,6 +82,7 @@ flowchart LR
     <p>Everyone has a draft of their own. When two people change the same paragraph, they see both versions as finished pages and pick.</p>
     <ul class="f-points">
       <li>{{icon:auto}}<span>Commits by itself, on a draft branch per person</span></li>
+      <li>{{icon:target}}<span>Shows what you changed beside the text, while you write</span></li>
       <li>{{icon:branch}}<span>Publishes through a pull request, under your host’s rules</span></li>
       <li>{{icon:history}}<span>Every version of every page, to compare and restore</span></li>
       <li>{{icon:restore}}<span>Keeps going when the connection drops</span></li>
@@ -90,7 +92,21 @@ flowchart LR
   {{shot:conflict|Two versions of a flowchart side by side, yours and the one on main, with buttons to use either or both}}
 </div></section>
 
-<section class="f-part side"><div class="f-wrap">
+<section class="f-part side"><div class="f-wrap f-row flip">
+  <div class="f-say">
+    <h2>Log in with the account you have</h2>
+    <p>One button, and people sign in where they always do: at GitHub, GitLab, Gitea, Forgejo, or with their work account at Microsoft for Azure DevOps.</p>
+    <ul class="f-points">
+      <li>{{icon:check}}<span>With your company’s single sign-on and second factor, where the host asks for them</span></li>
+      <li>{{icon:branch}}<span>Who may edit and who may read is decided on the host, as it is now</span></li>
+      <li>{{icon:auto}}<span>No token to make, copy or renew</span></li>
+    </ul>
+    <a class="f-more" href="teamwork.html#login">All about logging in</a>
+  </div>
+  <div class="f-two">{{shot:login-github|The login page of a handbook on GitHub, with the button Log in with GitHub}}{{shot:login-azure|The same page for Azure DevOps, with the button Sign in with Microsoft}}</div>
+</div></section>
+
+<section class="f-part"><div class="f-wrap">
   <div class="f-intro">
     <h2>Three ways to use it</h2>
     <p>It is the same editor each time, and the same plain files. You can start with one and move to another.</p>
@@ -100,7 +116,8 @@ flowchart LR
     <tbody>
       <tr><th scope="row">For</th><td data-l="In your browser">trying it, and notes of your own</td><td data-l="On your machine">you, on a repository you already have</td><td data-l="On a server">a team</td></tr>
       <tr><th scope="row">Pages are kept in</th><td data-l="In your browser">the browser, or a folder on your disk</td><td data-l="On your machine">your git checkout</td><td data-l="On a server">GitHub, GitLab, Gitea, Forgejo, Azure DevOps, or the server itself</td></tr>
-      <tr><th scope="row">Git</th><td data-l="In your browser">no</td><td data-l="On your machine">as you, with your own credentials</td><td data-l="On a server">as each person, with their own token</td></tr>
+      <tr><th scope="row">Git</th><td data-l="In your browser">no</td><td data-l="On your machine">as you, with your own credentials</td><td data-l="On a server">as each person, with their own account</td></tr>
+      <tr><th scope="row">Logging in</th><td data-l="In your browser">not needed</td><td data-l="On your machine">not needed: it opens by itself</td><td data-l="On a server">at the git host, with a token, or with a key</td></tr>
       <tr><th scope="row">Site to read</th><td data-l="In your browser">no</td><td data-l="On your machine">yes, for you</td><td data-l="On a server">yes, for everyone who may read</td></tr>
       <tr><th scope="row">Needs</th><td data-l="In your browser">a browser</td><td data-l="On your machine">Python 3.14 and git</td><td data-l="On a server">Python 3.14 and git, or Docker</td></tr>
     </tbody>
@@ -108,7 +125,7 @@ flowchart LR
   <p class="f-fine"><a class="f-more" href="running.html">What it takes to run it</a></p>
 </div></section>
 
-<section class="f-part"><div class="f-wrap f-row">
+<section class="f-part side"><div class="f-wrap f-row">
   <div class="f-say">
     <h2>Your pages never depend on it</h2>
     <p>What you get is folders of ordinary <code>.md</code> files and pictures. They read just as well on GitHub or GitLab, open in any other editor, and carry nothing that only this one understands unless you choose to use it.</p>
