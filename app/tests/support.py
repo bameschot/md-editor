@@ -6,6 +6,7 @@ import os
 import subprocess
 import tempfile
 import threading
+import time
 
 from app.server.app import App
 from app.server.config import Config
@@ -111,5 +112,17 @@ def git_show(bare, path) -> bytes:
     return subprocess.run(["git", "--git-dir", bare, "show", f"main:{path}"], capture_output=True, check=True).stdout
 
 
+class TempDir(tempfile.TemporaryDirectory):
+    def cleanup(self):
+        """What a server that was just stopped is still doing may put a file there while it is emptied."""
+        for left in range(50, -1, -1):
+            try:
+                return super().cleanup()
+            except OSError:
+                if not left:
+                    raise
+                time.sleep(0.1)
+
+
 def tempdir():
-    return tempfile.TemporaryDirectory()
+    return TempDir()
