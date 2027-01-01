@@ -81,7 +81,7 @@ def main() -> None:
             people, keys = [], []
             for i in range(6):
                 invite = admin("invite").splitlines()[-1]
-                st, cookie, data = ask(port, "POST", "/api/register", json.dumps({"invite": invite, "login": f"p{i}", "name": f"P{i}", "email": "p@example.com", "method": "key"}))
+                st, cookie, data = ask(port, "POST", "/api/register", json.dumps({"invite": invite, "login": f"p{i}", "name": f"P{i}", "email": f"p{i}@example.com", "method": "key"}))
                 assert st == 200, data
                 who = {"Cookie": cookie.split(";")[0]}
                 who["X-CSRF-Token"] = json.loads(ask(port, "GET", "/api/session", who=who)[2])["csrf"]
