@@ -368,7 +368,7 @@ class LoginBeforePublishingTest(TokenCareTest):
                     for method, kind in (("key", "key"), ("secret", "secret")):
                         c = run.client()
                         secret = "correct horse battery" if method == "secret" else None
-                        st, _, body = c.post("/api/register", {"invite": run.app.accounts.create_invite(), "login": kind, "name": "", "email": "x@example.com", "method": method, "secret": secret})
+                        st, _, body = c.post("/api/register", {"invite": run.app.accounts.create_invite(), "login": kind, "name": "", "email": f"{kind}@example.com", "method": method, "secret": secret})
                         self.assertEqual(st, 200, body)
                         me, key = body["user"]["account"], body.get("access_key")
                         c.refresh_csrf()

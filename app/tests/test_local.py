@@ -38,7 +38,8 @@ class LocalModeTest(unittest.TestCase):
     def test_wrong_or_late_launch_token(self):
         t = self.run_.app.auth.new_launch_token()
         self.assertEqual(self.launch(t + "x")[1], 403)
-        self.assertEqual(self.launch(t)[1], 403, "a wrong guess burns the link")
+        self.assertEqual(self.launch("%E2%82%AC")[1], 403)
+        self.assertEqual(self.launch(t)[1], 303, "a wrong one doesn't use up the right one")
         t = self.run_.app.auth.new_launch_token()
         with mock.patch("app.server.util.now", return_value=util.now() + 61):
             self.assertEqual(self.launch(t)[1], 403)

@@ -96,7 +96,7 @@ To run it in a container instead, see [Run it with Docker](../getting-started/ru
 
 | What | Limit | When it's reached |
 |---|---|---|
-| Disk room per editor | `quota_mb` (500 MB) | Saving something larger is refused, and the editor says so; making things smaller, deleting and moving always work. Every file and folder counts for 1 KB more than what is in it. |
+| Disk room per editor | `quota_mb` (500 MB) | Saving is refused, and the editor says so. Pages that don't grow can still be saved until a tenth above the limit, and deleting always works. Every saved version counts, because git keeps it, and every file and folder counts for 1 KB more than what is in it. |
 | Sessions per account | 20 | Logging in once more ends the session used longest ago. |
 | Live connections per account | 4 | A fifth page takes over the oldest page's connection. |
 | Logins and registrations | `login_limit` (10) a minute per address (with IPv6: per /64 network) | Answered with "too many attempts". |
@@ -106,7 +106,7 @@ To run it in a container instead, see [Run it with Docker](../getting-started/ru
 | Request sizes before login | 64 KiB | Read and dropped, never kept in memory; answered with "not logged in". |
 | Time for one request | 30 seconds for its headers; for a body, 30 seconds and 1 more for every 20 KiB | The connection is closed. |
 
-Once a day, while an editor is away, their working copy gets git housekeeping: its own objects are packed, and unreachable ones older than two weeks (old saved versions, abandoned drafts) are dropped. The shared mirror is never pruned, because working copies borrow its objects.
+Once a day, while an editor is away, their working copy gets git housekeeping: its own objects are packed, and unreachable ones older than two weeks (old saved versions, abandoned drafts) are dropped. When someone has used 80% of their disk room, that happens every half hour, also while they work, and what is older than an hour goes. So the room comes back within two hours after they published or deleted something. The shared mirror is never pruned, because working copies borrow its objects.
 
 ## How many people it handles
 

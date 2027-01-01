@@ -220,6 +220,66 @@ class HostileMarkdownTest(BrowserTest):
             self.assertEqual(bad, [], src[:80])
         self.assertEqual(self.problems, [])
 
+    def test_no_page_keeps_the_browser_busy(self):
+        """Each of these took from ten seconds to for ever: looking for a mark's partner anew from every
+        mark, filling up a table's missing cells, repeating what was written once."""
+        p = self.page
+        p.goto(self.base + "/")
+        took = p.evaluate(r"""async () => {
+            const { MD } = await import('/static/editor/md.js'), { MM } = await import('/static/editor/mm.js');
+            const r = (x, k = 200000) => x.repeat(Math.ceil(k / x.length)), many = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+            const pages = {
+                headings: r('## Same\n'), stars: r('*a '), three: r('***a** '), pictures: '[a](b) ' + r('![', 49000),
+                table: '|' + r('a|', 8000) + '\n|' + r('-|', 8000) + '\n' + r('|a|\n', 16000),
+                quotes: '```js\n' + r('"\\') + '\n```', words: '```yaml\n' + r('a') + '\n```',
+                attributes: '```html\n' + r('a-') + '\n```', styles: '```css\n' + r('a-') + '\n```', names: '```python\n' + r('a$') + '\n```', contents: r('[toc]\n\n# a\n\n'),
+                again: '[a]: data:image/png;base64,' + 'A'.repeat(100000) + '\n\n' + r('![a] ', 49000),
+            };
+            const drawings = {
+                all: 'flowchart TD\n' + many(600, i => 'a' + i).join(' & ') + ' --> ' + many(600, i => 'b' + i).join(' & '),
+                long: 'flowchart TD\nA' + '-'.repeat(90000) + '-->B',
+                ladder: 'flowchart TD\n' + many(1400, i => `a${i}-->a${i + 1}`).join('\n') + '\n' + many(90, i => `a${i}-->a${1400 - i}`).join('\n'),
+            };
+            const out = {}, timed = (k, f) => { const t = performance.now(), v = f(); out[k] = [Math.round(performance.now() - t), v]; };
+            for (const [k, x] of Object.entries(pages)) timed(k, () => MD.parse(x).html.length);
+            for (const [k, x] of Object.entries(drawings)) timed(k, () => MM.render(x).error || 'drawn');
+            return out;
+        }""")
+        for name, (ms, _) in took.items():
+            self.assertLess(ms, 5000, name)
+        self.assertLess(took["table"][1], 2_000_000)
+        self.assertLess(took["again"][1], 5_000_000)
+        self.assertIn("too large to draw", took["all"][1])
+        self.assertIn("too large to draw", took["ladder"][1])
+        self.assertEqual(took["long"][1], "drawn")
+        # What people write is as it was: a short row is filled up, a long quote is one.
+        self.assertEqual(p.evaluate(r"""async () => {
+            const { MD } = await import('/static/editor/md.js');
+            return [MD.parse('|a|b|c|\n|-|-|-|\n|1|').html.match(/<td>/g).length, /<em>/.test(MD.parse('*' + 'word '.repeat(5000) + 'end*').html),
+                    MD.parse('## Same\n## Same\n## Same 1\n## Same').headings.map(h => h.id).join()];
+        }"""), [3, True, "same,same-1,same-1-1,same-2"])
+        self.assertEqual(self.problems, [])
+
+    def test_a_page_asks_this_server_for_pictures_only(self):
+        """A picture's address can name anything here. Everyone who read the page would start an export."""
+        c = self.run_.client()
+        self.assertEqual(c.post("/api/register", {"invite": self.run_.app.accounts.create_invite(), "login": "ann", "email": "ann@example.com", "method": "key"})[0], 200)
+        publish(self.run_, self.tmp.name, {"a.png": PNG, "README.md": "\n\n".join(["# Home", *(f"![x]({self.base}{x})" for x in (
+            "/api/site/export", "/api/logout", "/login/start", "/admin/", "/api/site/raw?path=a.png")), "![rel](a.png)"]).encode()})
+        name, value = c.cookie.split("=", 1)
+        self.page.context.add_cookies([{"name": name, "value": value, "url": self.base}])
+        p, asked = self.page, []
+        p.on("request", lambda r: asked.append(r.url.removeprefix(self.base)) if r.resource_type == "image" else None)
+        p.goto(self.base + "/")
+        expect(p.locator(".site-doc h1")).to_have_text("Home")
+        expect(p.locator(".site-doc .site-remote")).to_have_count(4)
+        expect(p.locator(".site-doc img")).to_have_count(2)
+        p.locator(".site-edit").click()
+        p.wait_for_selector("html[data-ready]", state="attached")
+        p.wait_for_timeout(500)
+        self.assertTrue(asked)
+        self.assertEqual([u for u in asked if "/raw?path=a.png" not in u and not u.startswith("blob:") and "/static/" not in u], [])
+
 
 PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000""1f15c4890000000d49444154789c6360f8cfc0f01f0005000201ffa6a9e1""0000000049454e44ae426082")
 
@@ -1260,6 +1320,21 @@ class OwnNameUITest(TokenHostUI):
 class AccountMenuUITest(TokenHostUI):
     """Who is logged in, on the site and in the editor: one menu."""
 
+    def test_a_theme_chosen_just_before_editing(self):
+        p, held = self.page, []
+        self.log_in("tok-ann-1", p)
+        p.locator(".site-bar .acc-btn").click()
+        menu = p.get_by_role("dialog", name="Your account")
+        p.route("**/api/state", lambda r: held.append(r) if r.request.method == "PUT" and not held else r.continue_())
+        menu.get_by_role("button", name="Dark").click()
+        p.keyboard.press("Escape")
+        p.locator(".site-edit").click()
+        p.wait_for_timeout(700)  # the settings are still on their way
+        held[0].continue_()
+        p.wait_for_selector("html[data-ready]", state="attached")
+        expect(p.locator("body")).to_have_class(re.compile("mode-edit"))
+        self.assertEqual(p.evaluate("document.documentElement.dataset.theme"), "dark")
+
     def test_devices_and_appearance(self):
         p = self.page
         phone = self.browser.new_context(user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1")
@@ -1471,8 +1546,15 @@ class SessionOverUITest(TokenHostUI):
         p.evaluate("window.__same = true")
         for silent in (True, False):
             text = f"# Typed when it was over ({silent})\n"
+            # What the page asks for by itself meanwhile waits: the first to hear of it would bring up the
+            # login before anything is typed, and then the page takes none.
+            held = []
+            p.route("**/api/**", held.append)
             self.end(silent)
             type_page(p, text)
+            p.unroute("**/api/**")
+            for route in held:
+                route.continue_()
             # Somebody else's login, or a wrong one, doesn't make it their page; nor does Escape end it.
             dlg = self.back("tok-vic-1")
             expect(dlg.get_by_role("alert")).to_contain_text("someone else's login")

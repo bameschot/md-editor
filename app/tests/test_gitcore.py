@@ -4,6 +4,7 @@ stream, token re-checks, and local mode on your own checkout. Real git repos; ho
 import datetime
 import json
 import os
+import shutil
 import socket
 import subprocess
 import time
@@ -110,6 +111,27 @@ class HostedGitTest(unittest.TestCase):
         git("add", "-A", cwd=w)
         git("commit", "-q", "-m", message, cwd=w)
         git("push", "-q", "origin", "HEAD:refs/heads/main", cwd=w)
+
+    def test_a_gitmodules_git_cant_read_stops_nobody(self):
+        """git reads it as soon as there is a submodule, and gives up on one that makes no sense."""
+        a = self.register("ann")
+        a.get("/api/fs/tree")
+        w = os.path.join(self.tmp.name, "other")
+        for i, text in enumerate((b"[broken", b'[submodule "x"]\n\tpath = x\n\turl = u\n\tupdate = !touch x\n')):
+            shutil.rmtree(w, ignore_errors=True)  # a pull gives up on such a file as well
+            self.publish_upstream({".gitmodules": text, "p.md": b"# P%d\n" % i})
+            if not i:
+                git("update-index", "--add", "--cacheinfo", "160000," + "1" * 40 + ",x", cwd=w)
+                git("commit", "-q", "-m", "a submodule", cwd=w)
+                git("push", "-q", "origin", "HEAD:refs/heads/main", cwd=w)
+            self.assertEqual(a.post("/api/git/update")[0], 200)
+            self.assertEqual(a.get("/api/site/page?path=p.md")[0], 200)
+            self.assertEqual(put(a, "n.md", b"# N%d\n" % i)[0], 200)
+            st, _, body = a.get("/api/git/status")
+            self.assertEqual((st, body["pending"]), (200, 1))
+            self.assertIsNotNone(self.repo(a).commit())
+            self.assertEqual(a.post("/api/git/publish", {"title": "N"})[0], 200)
+        self.assertIn("160000", git("ls-tree", "main", cwd=self.cfg.hosted_repo), "the submodule is still there")
 
     # ---- commits ---------------------------------------------------------------------------
 

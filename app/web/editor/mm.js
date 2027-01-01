@@ -10,6 +10,10 @@ import { MD } from './md.js';
 export const MM = (() => {
   class MMError extends Error { constructor(msg, line) { super(msg); this.line = line; } }
   const fail = (msg, line) => { throw new MMError(msg, line); };
+  // More than this nobody can read, and laying it out would take the page's time (A & B & … --> C & D & …
+  // is thousands of links in one line).
+  const MAX_SOURCE = 100000, MAX_LINKS = 1500, MAX_NODES = 1500, MAX_BENDS = 30000;
+  const tooLarge = (line = null) => fail('This diagram is too large to draw. Split it into smaller ones.', line);
   const P = '@MM@';
   const FS = 14, LH = 19;
   const r1 = n => Math.round(n * 10) / 10;
@@ -264,7 +268,7 @@ export const MM = (() => {
     const type = ch === '~' ? 'invisible' : ch === '.' ? 'dotted' : ch === '=' ? 'thick' : 'normal';
     const n = ch === '.' ? (body.match(/\./g) || []).length : body.length;
     const extra = type === 'dotted' ? n - 1 : type === 'invisible' ? n - 3 : n - (end ? 2 : 3);
-    return { type, start: start === '<' ? '>' : start || '', end: end || '', len: 1 + Math.max(0, extra), label };
+    return { type, start: start === '<' ? '>' : start || '', end: end || '', len: 1 + Math.min(50, Math.max(0, extra)), label };
   }
 
   function parseFlow(lines, hi) {
@@ -356,6 +360,7 @@ export const MM = (() => {
         const l = link();
         if (!l) fail(`Unexpected "${s.slice(p, p + 20)}"`, ln);
         const right = group();
+        if (edges.length + left.length * right.length > MAX_LINKS) tooLarge(ln);
         for (const a of left) for (const b of right) edges.push({ from: a, to: b, ...l, ln, style: null });
         left = right;
       }
@@ -481,7 +486,7 @@ export const MM = (() => {
     const LR = dir === 'LR' || dir === 'RL', titleEnd = dir === 'BT';
     const NS = 36, ES = 12, PAD = 14;
     const V = [];
-    const mk = o => { o.ins = []; o.outs = []; o.x = 0; V.push(o); return o; };
+    const mk = o => { if (V.length >= MAX_BENDS) tooLarge(); o.ins = []; o.outs = []; o.x = 0; V.push(o); return o; };
     for (const n of N) n.v = mk({ kind: 'n', n, a: (LR ? n.h : n.w) + 2 * (n.loopA || 0), b: LR ? n.w : n.h, cl: n.cl });
     // A note (`att`) sits in its node's rank, right beside it on the order axis; a note on a
     // subgraph (`att.c`) sits in the subgraph's top rank, right beside its box.
@@ -1000,6 +1005,7 @@ export const MM = (() => {
              style, sl, el (labels at the start and end, e.g. multiplicities) }
      markers: { key: { def: <marker id="${P}-key">, cut: px to pull the line back } } */
   function graph(G) {
+    if (G.edges.length > MAX_LINKS || G.nodes.length + G.subs.length > MAX_NODES) tooLarge();
     const PAD = 14, blank = () => ({ shape: [], text: [] });
     G.curve = CURVE;     // the diagram's line style (see build()); a link's own e.curve wins
     // Subgraphs: title size, and which ones lay out in their own direction. As in Mermaid, a
@@ -2185,6 +2191,7 @@ export const MM = (() => {
 
   /* ---------- Entry ---------- */
   function build(src) {
+    if (src.length > MAX_SOURCE) tooLarge();
     // Read once: getComputedStyle() forces a style recalc, which after a preview update costs more than
     // the whole layout. The body font is fixed (var(--font-ui) in every theme), like the render cache.
     if (!fam) fam = getComputedStyle(document.body).fontFamily;

@@ -43,7 +43,7 @@ from dataclasses import dataclass
 
 from . import util
 from .files import TMP_NAME
-from .gitrun import GitError, lost_push_race
+from .gitrun import NO_SUBMODULES, GitError, lost_push_race
 from .hosts import BadToken, Bearer, HostError, NeedsReview, NotMergeable, PullRequest
 from .locks import FileLock, lock_at
 
@@ -62,12 +62,14 @@ PUBLISH_WAIT = 120  # seconds a publish waits for the ones before it
 HEAD_TRIES = 5  # looks at a pull request until the host has noticed what was just pushed to it
 OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 MAINTAIN_EVERY = 86400  # a working copy's git housekeeping, at most once a day, while its editor is away
+CROWDED_EVERY = 1800  # the same for an account that is nearly out of room (quota.py), also while its editor works
 LOCAL_WORKERS = 4  # commits and housekeeping at once
 HOST_WORKERS = 4  # fetches and backup pushes at once, when upstream is on this machine: that is work for its cores
 REMOTE_WORKERS = 16  # the same for a git host, which is mostly waiting for its answers
 FETCH_SPREAD = 60  # seconds over which fetches that are all due together (a restart) are spread
 FLUSH_WORKERS = 8  # commits at once when the server stops
 PRUNE_AFTER = "14.days.ago"  # unreachable objects (old stored versions, abandoned drafts) kept this long
+PRUNE_CROWDED = "1.hour.ago"  # the same for an account that is nearly out of room
 
 
 def clean_title(v) -> str:
@@ -193,15 +195,19 @@ class UserRepo:
     # ---- housekeeping ------------------------------------------------------------------------
 
     def maintain_due(self) -> bool:
-        return not self.local and util.now() - self.gc_at >= MAINTAIN_EVERY
+        return not self.local and util.now() - self.gc_at >= (CROWDED_EVERY if self.svc.crowded(self.account) else MAINTAIN_EVERY)
 
     def maintain(self) -> None:
         """Pack this copy's own objects and drop unreachable ones older than PRUNE_AFTER, and temp
         files a crash left behind (server mode only: a local checkout is yours to look after).
         The objects borrowed from the shared mirror are not touched: gc packs local objects only,
-        and the mirror itself never prunes."""
+        and the mirror itself never prunes. An account that is nearly out of room keeps them for an
+        hour only, and git's own notes of where its branches were no longer hold on to them."""
         with self.lock:
-            self.g(["gc", "--quiet", f"--prune={PRUNE_AFTER}"], timeout=900)
+            crowded = self.svc.crowded(self.account)
+            if crowded:
+                self.g(["reflog", "expire", "--expire=now", f"--expire-unreachable={PRUNE_CROWDED}", "--all"])
+            self.g(["gc", "--quiet", f"--prune={PRUNE_CROWDED if crowded else PRUNE_AFTER}"], timeout=900)
             tmp = os.path.join(self.work, ".git", TMP_NAME)
             cutoff = util.now() - 86400
             for name in (os.listdir(tmp) if os.path.isdir(tmp) else []):
@@ -214,6 +220,7 @@ class UserRepo:
                     pass
             self.gc_at = util.now()
             self._save()
+        self.svc.on_maintained(self.account)
 
     def ref_exists(self, ref: str) -> bool:
         return self.ok(["rev-parse", "--verify", "-q", ref + "^{commit}"])
@@ -301,7 +308,7 @@ class UserRepo:
     def _pending_count(self) -> int:
         if self.local:
             return len(self.touched)
-        p = self.g(["status", "--porcelain=v1", "-z", "--untracked-files=all"], check=False)
+        p = self.g(["status", "--porcelain=v1", "-z", "--untracked-files=all", NO_SUBMODULES], check=False)
         return len([e for e in _split_z(p.stdout) if e[:2].strip() or e.startswith("??")])
 
     def _stage(self) -> list[str] | None:
@@ -1131,7 +1138,7 @@ class UserRepo:
         """(branch, head commit, pending changes). One git call in server mode: every open page asks
         for the status after every save, so each call saved here counts."""
         if not self.local:
-            p = self.g(["status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "--untracked-files=all"], check=False)
+            p = self.g(["status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "--untracked-files=all", NO_SUBMODULES], check=False)
             if p.returncode == 0:
                 branch, head, paths = self._parse_status(p.stdout)
                 self._unsaved = (self.lock.git_version, paths)
@@ -1214,6 +1221,8 @@ class GitService:
                        "host": ThreadPoolExecutor(self._part(REMOTE_WORKERS if cfg.token_host else HOST_WORKERS), thread_name_prefix="git-host")}
         self.fetch_every = cfg.fetch_interval
         self.on_tick = None  # more periodic work (presence expiry)
+        self.crowded = lambda account: False  # whether an account is nearly out of room (Quota)
+        self.on_maintained = lambda account: None  # its housekeeping was done
 
     def _part(self, n: int) -> int:
         """This worker's part of `n` jobs at once, when there are several: they share the machine."""
@@ -1392,7 +1401,7 @@ class GitService:
         return "local" not in r.queued and (not r.looked or r.commit_due() or self._maintain_due(r))
 
     def _maintain_due(self, r: UserRepo) -> bool:
-        return r.maintain_due() and not r.busy.locked() and not self.is_active(r.account)
+        return r.maintain_due() and not r.busy.locked() and (not self.is_active(r.account) or self.crowded(r.account))
 
     def _fetch_due(self, r: UserRepo) -> bool:
         return util.now() - r.fetched_at >= self.fetch_every and self.is_active(r.account)

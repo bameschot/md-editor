@@ -3978,18 +3978,19 @@ function headingOf(doc, h) {
    EMBED_DEPTH; `chain` holds the documents being shown, so one that embeds itself (directly or
    through others) gets a note instead. Embedded HTML loses data-line/data-ln (scroll sync and task
    toggles belong to the open document), heading ids and checkbox actions: it is read-only. */
-const EMBED_DEPTH = 3;
-function mdOpts(doc, idx = titleIndex(), chain = doc ? [doc.id] : []) {
+const EMBED_DEPTH = 3, EMBEDS = 200;   // (the second: in one page, those in its embeds counted too)
+function mdOpts(doc, idx = titleIndex(), chain = doc ? [doc.id] : [], count = { n: 0 }) {
   const wiki = wikiIn(idx);
-  return { wiki, relImg: !!FS, embed: (t, h) => embedHtml(t, h, idx, chain) };
+  return { wiki, relImg: !!FS, embed: (t, h) => embedHtml(t, h, idx, chain, count) };
 }
-function embedHtml(t, h, idx, chain) {
+function embedHtml(t, h, idx, chain, count) {
   const d = idx.get(t.trim().toLowerCase());
   const head = (label, cls = '') => `<div class="embed-head"><a class="wikilink${cls}" href="#" data-wl="${esc(t)}"${h ? ` data-wh="${esc(h)}"` : ''}>${esc(label)}</a></div>`;
   const name = h ? `${t} › ${h}` : t;
   if (!d) return head(name, ' missing') + `<p class="embed-note">There is no document called “${esc(t)}” yet.</p>`;
   if (chain.includes(d.id)) return head(name) + `<p class="embed-note">Not shown here: this would embed a document inside itself.</p>`;
   if (chain.length > EMBED_DEPTH) return head(name) + `<p class="embed-note">Embedded too deeply to show here.</p>`;
+  if (++count.n > EMBEDS) return head(name) + `<p class="embed-note">Not shown here: this page embeds too many documents.</p>`;
   let src = d.content;
   if (h) {
     const hd = headingOf(d, h);
@@ -3998,7 +3999,7 @@ function embedHtml(t, h, idx, chain) {
     const next = hs.find(x => x.line > hd.line && x.level <= hd.level);
     src = lines.slice(hd.line, next ? next.line : lines.length).join('\n');
   }
-  const html = MD.parse(src, mdOpts(d, idx, [...chain, d.id])).html
+  const html = MD.parse(src, mdOpts(d, idx, [...chain, d.id], count)).html
     .replace(/ data-(?:line|ln)="[^"]*"/g, '')
     .replace(/ id="(?:h-|fn)[^"]*"/g, '')
     .replace(/<input type="checkbox"/g, '<input type="checkbox" disabled');

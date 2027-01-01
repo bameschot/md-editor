@@ -572,7 +572,7 @@ class TokenHostTest(unittest.TestCase):
         st, _, d = c.post("/api/login/token", {"token": token})
         self.assertEqual(st, 200, d)
         if d.get("register"):
-            st, _, d = c.post("/api/register/token", {"ticket": d["ticket"], "name": "", "email": "e@example.com"})
+            st, _, d = c.post("/api/register/token", {"ticket": d["ticket"], "name": "", "email": f"{token[:5]}@example.com"})
             self.assertEqual(st, 200, d)
         c.refresh_csrf()
         return c
@@ -776,7 +776,7 @@ class ProcessTest(unittest.TestCase):
         self.assertIn(b"with 3 workers", line, self.log())
         people = []
         for i in range(6):
-            r, d = self.ask("POST", "/api/register", json.dumps({"login": f"p{i}", "name": f"P{i}", "email": "p@example.com", "method": "key"}))
+            r, d = self.ask("POST", "/api/register", json.dumps({"login": f"p{i}", "name": f"P{i}", "email": f"p{i}@example.com", "method": "key"}))
             self.assertEqual(r.status, 200, d)
             h = {"Cookie": r.getheader("Set-Cookie").split(";")[0]}
             r, d = self.ask("GET", "/api/session", headers=h)

@@ -26,7 +26,7 @@ from .hosts import BadToken, Bearer, Check, HostError, Identity
 from .locks import lock_at
 from .oauth import Grant, Provider, Refused
 from .tokenstore import MAX_TOKEN, PAD, GrantStore, xor
-from .users import LOGIN, USERS_PATH, ProtectedBranch, ReviewPending, User, UsersError, UsersUnreadable, add_user, clean_text, remove_user, valid_email
+from .users import LOGIN, USERS_PATH, NameTaken, ProtectedBranch, ReviewPending, User, UsersError, UsersUnreadable, add_user, clean_text, remove_user, valid_email
 
 log = logging.getLogger("docs-editor")
 audit = logging.getLogger("docs-editor.audit")
@@ -241,6 +241,8 @@ class Auth:
         except (UsersError, GitError, OSError) as e:
             with self._lock:
                 self._pending[ticket] = entry  # the host was away, for instance: they try again, until it runs out
+            if isinstance(e, NameTaken):
+                raise AuthError(str(e), 409) from None
             raise AuthError(f"registration failed: {e}", 502) from None
         account = user.account
         self._mark(account)
@@ -562,6 +564,8 @@ class Auth:
                 self.mirror.change_users(register, f"Register {login} in the docs editor", (name, email))
             except AccountError as e:
                 raise AuthError(str(e), 503) from None
+            except NameTaken as e:
+                raise AuthError(str(e), 409) from None
             except (UsersError, GitError, OSError) as e:
                 raise AuthError(f"registration failed: {e}", 502) from None
             self._mark(account)
@@ -614,9 +618,14 @@ class Auth:
         return t
 
     def claim_launch(self, t: str) -> Started:
-        """The launch link works once and only for a minute."""
-        launch, self._launch = self._launch, None
-        if not launch or not isinstance(t, str) or launch[1] < util.now() or not secrets.compare_digest(t, launch[0]):
+        """The launch link works once and only for a minute. A wrong one doesn't use it up: any program
+        or page on this machine can try one, and 256 random bits aren't guessed."""
+        with self._lock:
+            launch = self._launch
+            good = launch and isinstance(t, str) and launch[1] >= util.now() and secrets.compare_digest(t.encode("utf-8", "replace"), launch[0].encode())
+            if good:
+                self._launch = None
+        if not good:
             raise AuthError("this launch link is used or expired; restart the app for a new one", 403)
         cookie, session = self.sessions.create("local-user", "editor", {"host": "local", "login": os.environ.get("USER", "me"), "name": "", "email": ""})
         return Started(cookie, session, [])

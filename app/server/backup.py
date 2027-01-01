@@ -13,7 +13,9 @@ What makes it right although people go on working:
 - An editor's folder is read under the lock of their working copy (locks.py), one after the other:
   a save of theirs waits for as long as reading their folder takes, everyone else's doesn't.
 - In a repository, refs are read before objects. git writes the objects first and then the refs that
-  name them, so whatever a ref in the backup names is in it too.
+  name them, so whatever a ref in the backup names is in it too. A branch that is deleted in between
+  (a draft that was published) is left out: git may have cleared its objects away by then. Its
+  editor's working copy, which was read before, has that work.
 - The working copies borrow the mirror's objects, and the mirror has what the published repository
   had: they are read in that order, so the later ones have all the earlier ones need.
 """
@@ -26,6 +28,7 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 import tarfile
 import tempfile
 
@@ -40,6 +43,14 @@ ASIDE = "before-restore-"  # where restore() puts what was in the data folder
 SKIP_TOP = {"locks", "git-home", "bin", "lost+found"}
 SKIP_SECRETS = {"sessions", "tokens", "grants", "invites", "server.key"}
 SMALL = 4 << 20  # files up to this size are read at once: one that is written to meanwhile stays whole
+# What a restored repository keeps of git's settings: what the server sets, and a few harmless ones an
+# admin may have. Many others name programs that git then runs.
+SETTINGS = re.compile(r"core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|hookspath|protecthfs|protectntfs|fsmonitor|sharedrepository|compression|bigfilethreshold)"
+                      r"|extensions\.(objectformat|refstorage)|gc\.(auto|pruneexpire)|remote\.origin\.(url|fetch|mirror|tagopt)|branch\.[^\n]+\.(remote|merge)"
+                      r"|receive\.(denynonfastforwards|denydeletes|fsckobjects)|transfer\.fsckobjects|http\.receivepack|user\.(name|email)", re.I)
+OFF = {"core.hookspath": "/dev/null", "core.fsmonitor": "false"}  # these name programs: only as the server sets them
+# Parts of a repository that run programs, or have git look for its settings elsewhere.
+RISKY = ("hooks", "config.worktree", "commondir", "gitdir", "worktrees", "modules", os.path.join("info", "attributes"), os.path.join("info", "grafts"))
 REPOS = ("mirror.git", "system.git", os.path.join("repos", "docs.git"))  # in this order (see above)
 
 
@@ -68,6 +79,7 @@ def check_owner(cfg) -> None:
 class _Writer:
     def __init__(self, tar, base: str):
         self.tar, self.base = tar, base
+        self.held = None  # a list: files go there, to be written later
 
     def add(self, path: str) -> bool:
         """One file or folder (not what is in it). False: it is gone. Links and the like have no
@@ -86,15 +98,25 @@ class _Writer:
             info.mode, info.mtime = stat.S_IMODE(st.st_mode) & 0o700, int(st.st_mtime)
             if stat.S_ISDIR(st.st_mode):
                 info.type = tarfile.DIRTYPE
-                self.tar.addfile(info)
+                self._put(info, b"")
             elif stat.S_ISREG(st.st_mode):
                 with open(fd, "rb", closefd=False) as f:
-                    data = f.read() if st.st_size <= SMALL else None
-                    info.size = st.st_size if data is None else len(data)
-                    self.tar.addfile(info, f if data is None else io.BytesIO(data))
+                    data = f.read() if st.st_size <= SMALL or self.held is not None else None
+                    if data is None:
+                        info.size = st.st_size
+                        self.tar.addfile(info, f)
+                    else:
+                        self._put(info, data)
         finally:
             os.close(fd)
         return True
+
+    def _put(self, info, data: bytes) -> None:
+        if self.held is not None:
+            self.held.append((info, data))
+            return
+        info.size = len(data)
+        self.tar.addfile(info, io.BytesIO(data))
 
     def tree(self, path: str, skip=(), pages: bool = False) -> None:
         """A folder with everything in it. `pages`: an editor's own files, whatever they are called
@@ -120,10 +142,12 @@ class _Writer:
             return
         # Single refs before the file that has them packed: a ref only moves from here to there.
         first = ("logs", "refs", "HEAD", "packed-refs")
+        self.held = refs = []
         for name in [*first, *sorted(set(os.listdir(path)) - {*first, "objects"})]:
             p = os.path.join(path, name)
             if not _passing(name):
                 self.tree(p) if os.path.isdir(p) and not os.path.islink(p) else self.add(p)
+        self.held = None
         objects = os.path.join(path, "objects")
         self.tree(objects, skip={"pack"})
         # git's housekeeping replaces packs by a new one, which is there before the old ones go: look
@@ -131,9 +155,41 @@ class _Writer:
         pack, seen = os.path.join(objects, "pack"), set()
         self.add(pack)
         while os.path.isdir(pack) and (new := sorted(n for n in os.listdir(pack) if n not in seen and not _passing(n))):
-            seen.update(new)
             for name in new:
-                self.add(os.path.join(pack, name))
+                if self.add(os.path.join(pack, name)):  # one that is gone may come back under its name
+                    seen.add(name)
+        for info, data in _still_there(path, os.path.relpath(path, self.base), refs):
+            self._put(info, data)
+
+
+def _ref(line: bytes) -> str:
+    """The ref a line of packed-refs is about."""
+    return os.fsdecode(line.split(b" ", 1)[-1].strip())
+
+
+def _still_there(path: str, name: str, held: list):
+    """What was read of a repository before its objects, without the refs that were deleted since."""
+    refs = [os.path.relpath(info.name, name) for info, _ in held] + [
+        _ref(line) for info, data in held if os.path.relpath(info.name, name) == "packed-refs" for line in data.splitlines()]
+    there = {ref for ref in refs if ref.startswith("refs" + os.sep) and os.path.isfile(os.path.join(path, ref))}
+    try:  # after the single ones, as above
+        with open(os.path.join(path, "packed-refs"), "rb") as f:
+            there |= {_ref(line) for line in f}
+    except FileNotFoundError:
+        pass
+    for info, data in held:
+        rel = os.path.relpath(info.name, name)
+        if rel.startswith("refs" + os.sep) and info.isfile() and rel not in there:
+            continue
+        if rel == "packed-refs":
+            lines, keep = [], True
+            for line in data.splitlines(keepends=True):
+                if line[:1] not in b"#^":  # "^…" belongs to the ref above it
+                    keep = _ref(line) in there
+                if keep or line[:1] == b"#":
+                    lines.append(line)
+            data = b"".join(lines)
+        yield info, data
 
 
 def backup(cfg, folder: str, keep: int | None = None) -> str:
@@ -229,8 +285,9 @@ def restore(cfg, archive: str, replace: bool = False) -> str:
             about = _unpack(archive, new)
             if (about.get("kind"), about.get("upstream")) != (cfg.kind, cfg.upstream_url):
                 raise BackupError(f"the backup is of another repository ({about.get('kind')} {about.get('upstream') or ''}) than the configuration's")
+            left_out = _only_data(new)
             _move_to(new, os.path.realpath(cfg.data_dir))
-            told = _look_through(new, about, real=os.path.realpath(cfg.data_dir))
+            told = _look_through(new, about, real=os.path.realpath(cfg.data_dir)) + left_out
             if there:
                 aside = os.path.join(cfg.data_dir, f"{ASIDE}{datetime.datetime.now(datetime.UTC):%Y%m%d-%H%M%S}")
                 os.mkdir(aside, 0o700)
@@ -253,8 +310,9 @@ def try_restore(archive: str) -> str:
     try:
         with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.realpath(archive)), prefix=".docs-editor-test-") as tmp:
             about = _unpack(archive, tmp)
+            left_out = _only_data(tmp)
             _move_to(tmp, tmp)
-            return _look_through(tmp, about, real=tmp)
+            return _look_through(tmp, about, real=tmp) + left_out
     except OSError as e:
         raise BackupError(f"it could not be tried: {e.strerror or e}" + (f" ({e.filename})" if e.filename else "")) from None
 
@@ -268,7 +326,9 @@ def _unpack(archive: str, target: str) -> dict:
             about = json.loads(tar.extractfile(first).read())
             if about.get("version") != VERSION:
                 raise BackupError("the backup was made by another version of the docs editor, which this one can't read")
-            for info in tar:  # "data": nothing outside the folder, no devices, no links to elsewhere
+            for info in tar:  # "data": nothing outside the folder
+                if not (info.isfile() or info.isdir()):  # backup() writes no links or devices
+                    raise BackupError(f"the backup is damaged, or someone changed it: {info.name} is no file or folder")
                 tar.extract(info, target, filter="data")
             while z.read(SMALL):  # up to the checksum, which comes after the archive's own end
                 pass
@@ -279,6 +339,75 @@ def _unpack(archive: str, target: str) -> dict:
         if e.errno is None:  # gzip's: a wrong checksum, or no gzip file
             raise BackupError(f"the backup is damaged ({e})") from None
         raise
+
+
+def _only_data(root: str) -> str:
+    """Take out of an unpacked backup what could run a program here, should someone have got at the
+    file: git's settings beyond those the server makes, hooks, and what backup() never puts in.
+    Returns a line for the admin when that was anything."""
+    gone = []
+
+    def drop(path, tell=True):
+        if os.path.lexists(path):
+            shutil.rmtree(path) if os.path.isdir(path) else os.unlink(path)
+            if tell:
+                gone.append(os.path.relpath(path, root))
+
+    for name in os.listdir(root):
+        if name in SKIP_TOP or name == ".git" or name.startswith(ASIDE):
+            drop(os.path.join(root, name))
+    for name in SKIP_SECRETS:
+        drop(os.path.join(root, "secrets", name))
+    users = os.path.join(root, "users")
+    drop(os.path.join(users, ".git"))
+    for account in sorted(os.listdir(users)) if os.path.isdir(users) else []:
+        home = os.path.join(users, account)
+        if not util.valid_account_key(account) or not os.path.isdir(home):
+            drop(home)
+            continue
+        drop(os.path.join(home, ".git"))
+        # Without a repository of its own in it, git would look for one further up, or take the pages for one.
+        if os.path.isdir(os.path.join(home, "work")) and not os.path.isdir(os.path.join(home, "work", ".git")):
+            raise BackupError(f"the backup is damaged: {os.path.join('users', account, 'work')} is no working copy")
+    for d in {*_repos(root), *(os.path.join(root, name) for name in REPOS)}:
+        if not os.path.isdir(d):
+            continue
+        for name in RISKY:
+            path = os.path.join(d, name)
+            samples = name == "hooks" and os.path.isdir(path) and all(n.endswith(".sample") for n in os.listdir(path))
+            drop(path, tell=not samples)
+        gone += [f"{os.path.relpath(d, root)}: {key}" for key in _plain_config(os.path.join(d, "config"))]
+    if not gone:
+        return ""
+    gone.sort()
+    return ("\nLeft out, because it could run programs here: " + ", ".join(gone[:20]) + (f" and {len(gone) - 20} more" if len(gone) > 20 else "")
+            + ". If you put it there yourself, set it again. If not, someone changed the backup: use another one.")
+
+
+def _plain_config(path: str) -> list[str]:
+    """Write a repository's settings again with only SETTINGS in them. Returns the others' names."""
+    if not os.path.isfile(path):
+        return []
+    with tempfile.TemporaryDirectory() as nowhere:  # git reads the file and nothing else; includes are not followed
+        p = subprocess.run([shutil.which("git") or "git", "config", "--file", os.path.abspath(path), "--no-includes", "--list", "-z"], cwd=nowhere, capture_output=True, timeout=60,
+                           env={"PATH": os.environ.get("PATH", ""), "HOME": nowhere, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CEILING_DIRECTORIES": nowhere, "LC_ALL": "C"})
+    if p.returncode:
+        raise BackupError(f"the backup is damaged: git can't read {os.path.basename(os.path.dirname(path))}/config")
+    lines, gone = [], []
+    quote = lambda v: '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    for item in p.stdout.decode("utf-8", "surrogateescape").split("\0"):
+        if not item:
+            continue
+        key, _, value = item.partition("\n")
+        if not SETTINGS.fullmatch(key) or not value.isprintable() or "::" in value or value != OFF.get(key, value):
+            gone.append("".join(c if c.isprintable() else "?" for c in key)[:100])
+            continue
+        section, _, rest = key.partition(".")
+        sub, _, name = rest.rpartition(".")
+        lines.append(f"[{section} {quote(sub)}]" if sub else f"[{section}]")
+        lines.append(f"\t{name} = {quote(value)}")
+    util.atomic_write(path, ("\n".join(lines) + "\n").encode("utf-8", "surrogateescape"))
+    return gone
 
 
 def _repos(root: str):

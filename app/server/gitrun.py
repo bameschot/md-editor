@@ -37,6 +37,10 @@ FORCED = [
     "-c", "advice.detachedHead=false",
 ]
 
+# For `diff` and `status` of a working copy. Without it they read .gitmodules as soon as the repository
+# has a submodule, and one that git can't make sense of would stop every editor.
+NO_SUBMODULES = "--ignore-submodules=all"
+
 ASKPASS = """#!/bin/sh
 # Answers git's credential prompts from this process's environment, and only for the expected host.
 case "$1" in

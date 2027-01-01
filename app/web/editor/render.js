@@ -29,8 +29,14 @@ export function renderMarkdown(el, text, { imageUrl = null, wiki = null } = {}) 
 }
 
 // Every ```mermaid block MD.parse left in `el`, drawn (MM escapes all labels), or its source and the error.
-export function diagrams(el) {
+// `later`: a page with a great many goes on drawing between the reader's clicks, for as long as it is shown.
+export function diagrams(el, later = false) {
+  const until = performance.now() + 250;
   for (const m of el.querySelectorAll('.mmd[data-src]')) {
+    if (later && performance.now() > until) {
+      setTimeout(() => { if (m.isConnected) diagrams(el, true); });
+      return;
+    }
     const src = m.dataset.src;
     m.removeAttribute('data-src');
     const d = MM.render(src);

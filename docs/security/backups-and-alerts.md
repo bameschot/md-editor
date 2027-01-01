@@ -215,6 +215,9 @@ It answers with status 200 and `{"ok": true}` while the server is well, and need
 
 The server must be stopped, and what it has now is kept: `--replace` moves it into a folder `before-restore-…` inside the data folder. The backup is checked before anything is touched. The disk needs room for both.
 
+> [!WARNING]
+> Put back only a backup that nobody else could change. Keep them where only the server's administrators can write. A changed one could add editors or alter pages. It can't bring programs: links are refused, and git's hooks, filters and other settings that name a program are left out. If `restore` says it **left something out** that you didn't set yourself, don't start the server with it: use another backup.
+
 **systemd**
 
 ```sh

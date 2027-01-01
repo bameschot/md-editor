@@ -250,9 +250,13 @@ class Server(ThreadingHTTPServer):
 
 
 def peer_address(client_address) -> str:
-    """The client's IP address; an IPv4 client of a dual-stack socket (::ffff:a.b.c.d) as plain IPv4,
-    so logs and the login rate limit see one address per client."""
-    ip = client_address[0] if isinstance(client_address, tuple) else "-"
+    """The client's IP address, for logs and the login rate limit."""
+    return plain_address(client_address[0]) if isinstance(client_address, tuple) else "-"
+
+
+def plain_address(ip: str) -> str:
+    """An IPv4 address written as IPv6 (::ffff:a.b.c.d: a dual-stack socket's, or some proxies') as plain
+    IPv4, so that one client has one address, and not all of them the same /64. Anything else as it is."""
     try:
         a = ipaddress.ip_address(ip.split("%", 1)[0])
     except ValueError:
@@ -443,7 +447,13 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if len(self.path) > MAX_URL:
                 raise HTTPError(414, "address too long")
-            parts = urlsplit(self.path)
+            if self.request_version == "HTTP/0.9":  # without headers, so nothing here can answer it
+                raise HTTPError(400, "send an HTTP/1.1 request")
+            try:
+                parts = urlsplit(self.path)
+                query = parse_qs(parts.query, max_num_fields=50)
+            except ValueError:  # too many fields, or brackets that make no host
+                raise HTTPError(400, "bad address") from None
             path = parts.path
             if not path.startswith("/") or "\\" in path or "\0" in path:
                 raise HTTPError(400, "bad path")
@@ -466,7 +476,7 @@ class Handler(BaseHTTPRequestHandler):
                 consumed = True
                 if not keep:
                     raise HTTPError(401, "not logged in")
-            req = Request("GET" if method == "HEAD" else method, path, parse_qs(parts.query, max_num_fields=50), self.headers, body, self.client_ip)
+            req = Request("GET" if method == "HEAD" else method, path, query, self.headers, body, self.client_ip)
             req.gone = self._peer_gone
             began = time.monotonic()
             resp = app.serve(req, method == "HEAD")

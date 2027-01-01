@@ -200,6 +200,20 @@ class HostedServerTest(unittest.TestCase):
         self.assertEqual(st, 409, body)
         self.assertEqual([u.login for u in parse_users(git_show(self.cfg.hosted_repo, USERS_PATH)).users], ["dee"])
 
+    def test_nobody_registers_as_somebody_else(self):
+        """The name and the address are all that says whose work a page is, in git."""
+        def add(login, name, email):
+            return self.run_.client().post("/api/register", {"invite": code, "login": login, "name": name, "email": email, "method": "key"})[::2]
+
+        self.register("ann")
+        code = self.app.accounts.create_invite()
+        for name, email, words in (("Bob", "ANN@example.com", "email address"), (" ANN ", "b@example.com", "this name"), ("\uff21nn", "b@example.com", "this name")):
+            st, body = add("bob", name, email)
+            self.assertEqual(st, 409, name)
+            self.assertIn(words, body["error"])
+        self.assertEqual(add("bob", "Bob", "b@example.com")[0], 200, "the invite is still good")
+        self.assertEqual([u.name for u in parse_users(git_show(self.cfg.hosted_repo, USERS_PATH)).users], ["Ann", "Bob"])
+
     def test_an_event_stream_that_never_starts_holds_nothing(self):
         c, body = self.register("ann")
         account = body["user"]["account"]
@@ -291,6 +305,7 @@ class TokenServerTest(unittest.TestCase):
         "tok-ann-1": (1, "ann", "editor"),
         "tok-ann-2": (1, "ann", "editor"),
         "tok-vic-1": (2, "vic", "viewer"),
+        "tok-bo-1": (4, "bo", "editor"),
         "tok-out-1": (3, "out", None),
     }
 
@@ -366,6 +381,16 @@ class TokenServerTest(unittest.TestCase):
         ticket = body["ticket"]
         self.assertEqual(c.post("/api/register/token", {"ticket": ticket, "name": "Ann", "email": "ann@example.com"})[0], 200)
         self.assertEqual(self.run_.client().post("/api/register/token", {"ticket": ticket, "name": "X", "email": "x@example.com"})[0], 410)
+
+    def test_nobody_registers_as_somebody_else(self):
+        self.register_ann()
+        c, _, body = self.login("tok-bo-1")
+        form = {"ticket": body["ticket"], "name": "Bo", "email": "bo@example.com"}
+        for other, words in (({"email": "Ann@Example.com"}, "email address"), ({"name": "ann"}, "this name")):
+            st, _, out = c.post("/api/register/token", {**form, **other})
+            self.assertEqual(st, 409, out)
+            self.assertIn(words, out["error"])
+        self.assertEqual(c.post("/api/register/token", form)[0], 200, "the ticket is still good")
 
     def test_registration_can_be_tried_again(self):
         """After a typing mistake, or when the host was away; it once had to begin with the login again."""

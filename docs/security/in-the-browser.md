@@ -22,6 +22,8 @@ Other headers on every answer: `X-Content-Type-Options: nosniff`, `Referrer-Poli
 ## Pages can't carry code
 
 - **HTML in Markdown is shown as text**, never run. Links with `javascript:` and similar addresses are dropped, also when they are spelled with escapes (`javascript\:`). What is nested more than 60 levels deep is shown as it is written.
+- **No page can stop your browser** with a few kilobytes that become millions of table cells or thousands of lines in a diagram. Missing table cells are filled in up to 20,000 a page, a paragraph of more than 50 KB is shown as it is written, code is coloured up to 300 KB a page, and a diagram has [a largest size](../using/diagrams.md).
+- **Pictures load from picture addresses only.** One that names another address of this server, such as its export, is shown as a link, so that reading a page never starts anything.
 - **Uploads are limited** to Markdown pages and PNG, JPEG, GIF, WebP and AVIF pictures, checked by their content, not their name. SVG and HTML can't be uploaded, because a browser would run scripts in them.
 - **Files from the repository are served as downloads** (`Content-Disposition: attachment`) under a `sandbox` policy, never as pages. The editor shows pictures through `blob:` addresses it makes itself.
 

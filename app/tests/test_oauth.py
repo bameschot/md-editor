@@ -388,6 +388,7 @@ class RenewalTest(OAuthTest):
             self.until(lambda: a.get("/api/session")[0] == 401)
             for other in (b, c):
                 self.assertEqual(other.get("/api/session")[0], 200)
+            self.auth.token_for(self.session(b))  # renewed by now, not still on its way when the clock goes back
         self.assertEqual(self.grants(), {self.session(b).id})
         # The same with a page open, when the host says so in the background.
         b.get("/api/git/status")
