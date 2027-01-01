@@ -18,7 +18,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import quote, unquote, urlencode, urlsplit
 
 TIMEOUT = 15
 MAX_RESPONSE = 1 << 20
@@ -138,7 +138,7 @@ def _path_parts(url: str, n_min: int) -> list[str]:
     path = urlsplit(url).path.strip("/")
     if path.endswith(".git"):
         path = path[:-4]
-    parts = [p for p in path.split("/") if p]
+    parts = [unquote(p) for p in path.split("/") if p]  # "Our%20Docs": quoted again where it goes into an address
     if len(parts) < n_min:
         raise HostError(f"cannot read the repository from {url!r}")
     return parts
@@ -238,6 +238,10 @@ class Adapter:
     def git_username(self, identity: Identity) -> str:
         return "oauth2"
 
+    def token_page(self, days: int) -> str:
+        """Where a person makes a token, filled in as far as the host allows; `days` is how long it may last."""
+        raise NotImplementedError
+
     def check(self, token: str) -> Check:
         raise NotImplementedError
 
@@ -269,6 +273,12 @@ class GitHub(Adapter):
 
     def git_username(self, identity):
         return "x-access-token"
+
+    def token_page(self, days):
+        owner, repo = _path_parts(self.upstream, 2)[:2]
+        name = f"Docs editor {time.strftime('%Y-%m-%d')} {repo}"[:40]  # GitHub wants another name for each, of at most 40
+        return f"https://{self.netloc}/settings/personal-access-tokens/new?" + urlencode(
+            {"name": name.strip(), "target_name": owner, "expires_in": min(days or 90, 366), "contents": "write", "pull_requests": "write"}, quote_via=quote)
 
     def check(self, token):
         owner, repo = _path_parts(self.upstream, 2)[:2]
@@ -359,6 +369,9 @@ class GitHub(Adapter):
 class GitLab(Adapter):
     kind = "gitlab"
     MAY_NOT_MERGE_IS_401 = True
+
+    def token_page(self, days):
+        return f"https://{self.netloc}/-/user_settings/personal_access_tokens?" + urlencode({"name": "Docs editor", "scopes": "api,write_repository"}, quote_via=quote)
 
     def check(self, token):
         path = "/".join(_path_parts(self.upstream, 2))
@@ -457,6 +470,9 @@ class Gitea(Adapter):
     def git_username(self, identity):
         return identity.login
 
+    def token_page(self, days):
+        return f"https://{self.netloc}/user/settings/applications"
+
     def check(self, token):
         owner, repo = _path_parts(self.upstream, 2)[:2]
         status, _, body = self._call(f"{self.api}/user", token)
@@ -538,6 +554,9 @@ class Azure(Adapter):
 
     def git_username(self, identity):
         return "pat"
+
+    def token_page(self, days):
+        return f"https://{self.netloc}/{quote(_path_parts(self.upstream, 4)[0])}/_usersSettings/tokens"
 
     def check(self, token):
         parts = _path_parts(self.upstream, 4)

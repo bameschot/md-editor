@@ -85,7 +85,7 @@ class LoginUITest(BrowserTest):
     def test_register_with_key_log_out_and_back_in(self):
         p = self.page
         p.goto(self.base + "/")
-        p.get_by_role("tab", name="Register").click()
+        p.get_by_role("button", name="Register").click()
         p.get_by_label("Invite code").fill(self.run_.app.accounts.create_invite())
         p.get_by_label("Account name").fill("ann")
         p.get_by_label("Display name").fill(HOSTILE)
@@ -109,13 +109,64 @@ class LoginUITest(BrowserTest):
         p.goto(self.base + "/")
         p.get_by_label("Access key").fill("x" * 43)
         p.get_by_role("button", name="Log in").click()
-        expect(p.get_by_role("alert")).to_have_text("that login is not valid")
+        expect(p.get_by_role("alert")).to_have_text("That login is not valid.")
         self.assertEqual([m for m in self.problems if "CSP" in m], [])
+
+    def test_empty_fields_and_a_look_at_the_key(self):
+        p = self.page
+        p.goto(self.base + "/")
+        p.get_by_role("button", name="Log in").click()
+        expect(p.get_by_role("alert")).to_have_text("Fill in: Access key.")
+        field = p.get_by_label("Access key")
+        expect(field).to_be_focused()
+        p.get_by_role("button", name="Show").click()
+        expect(field).to_have_attribute("type", "text")
+        p.get_by_role("button", name="Hide").click()
+        expect(field).to_have_attribute("type", "password")
+        p.get_by_role("button", name="Use a name and secret instead").click()
+        expect(p.get_by_label("Account name")).to_be_focused()
+
+    def test_the_page_asked_for_comes_after_the_login(self):
+        app = self.run_.app
+        key = app.auth.register_local_account(app.accounts.create_invite(), "ann", "Ann", "ann@example.com", "key").access_key
+        both = self.browser.new_context()
+        self.addCleanup(both.close)
+        p, q = both.new_page(), both.new_page()
+        for page in (p, q):
+            page.goto(self.base + "/search?q=install#there")
+        p.get_by_label("Access key").fill(key)
+        p.get_by_role("button", name="Log in").click()
+        expect(p.locator(".site-home")).to_be_visible()
+        self.assertEqual(p.url, self.base + "/search?q=install#there")
+        # Another tab that waits at its login goes on by itself when it is looked at.
+        q.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(q.locator(".site-home")).to_be_visible()
+        q.close()
+        # The session ends: the login stands at the same address, and leads back there.
+        for s in app.sessions.all():
+            app.sessions.delete(s.id)
+        p.reload()
+        expect(p.get_by_label("Access key")).to_be_visible()
+        self.assertEqual(p.url, self.base + "/search?q=install#there")
+
+    def test_a_server_in_trouble(self):
+        """It is said, with a way on. It once stayed at "Loading…"."""
+        p = self.page
+        p.route("**/api/session", lambda r: r.fulfill(status=500, json={"error": "internal error"}))
+        p.goto(self.base + "/")
+        expect(p.get_by_role("alert")).to_have_text("Internal error.")
+        p.unroute("**/api/session")
+        p.get_by_role("button", name="Try again").click()
+        p.get_by_label("Access key").fill("x")
+        p.route("**/api/login/key", lambda r: r.abort())
+        p.get_by_role("button", name="Log in").click()
+        expect(p.get_by_role("alert")).to_contain_text("The server can’t be reached")
+        expect(p.get_by_role("button", name="Log in")).to_be_enabled()
 
     def test_own_secret_registration(self):
         p = self.page
         p.goto(self.base + "/")
-        p.get_by_role("tab", name="Register").click()
+        p.get_by_role("button", name="Register").click()
         p.get_by_label("Invite code").fill(self.run_.app.accounts.create_invite())
         p.get_by_label("Account name").fill("bo")
         p.get_by_label("Commit email").fill("bo@example.com")
@@ -1251,7 +1302,7 @@ class HostLoginUITest(TokenHostUI):
         p.get_by_role("button", name="Log in with GitHub instead").click()
         button.click()
         p.get_by_role("link", name="Authorize").click()
-        expect(p.get_by_role("heading", name="Register")).to_be_visible()
+        expect(p.get_by_role("heading", name="Welcome, Ann")).to_be_visible()
         p.get_by_label("Email").fill("ann@example.com")
         p.get_by_role("button", name="Register").click()
         expect(p.locator(".site-home")).to_be_visible()
@@ -1272,6 +1323,24 @@ class HostLoginUITest(TokenHostUI):
         expect(p.locator(".error")).to_contain_text("Sign in there first. ")
         expect(p.get_by_role("link", name="Sign in to your organisation")).to_have_attribute("href", "https://github.com/orgs/acme/sso")
         self.assertEqual(self.problems, [])
+
+    def test_back_to_the_page_asked_for(self):
+        p = self.page
+        self.host.ask = False
+        p.goto(self.base + "/docs/ops/deploy?x=1#top")
+        self.assertTrue(p.get_by_role("button", name="Log in with GitHub").locator("svg.host-logo").is_visible())
+        p.get_by_role("button", name="Log in with GitHub").click()
+        p.get_by_role("button", name="Register").click()
+        expect(p.locator(".site-home")).to_be_visible()
+        self.assertEqual(p.url, self.base + "/docs/ops/deploy?x=1#top")
+        # An address elsewhere, or of the login itself, is never followed.
+        for bad in ("https://evil.example/", "//evil.example/", "/\\\\evil.example/", "/login/done", "javascript:alert(1)", "/admin/"):
+            p.evaluate("bad => sessionStorage.setItem('docs-editor:place', bad)", bad)
+            p.goto(self.base + "/login/done")
+            expect(p.locator(".site-home")).to_be_visible()
+            self.assertTrue(p.url.startswith(self.base + "/"), p.url)
+            self.assertNotIn("login", p.url)
+            self.assertNotIn("admin", p.url)
 
     def test_again_before_publishing(self):
         from app.tests.test_token_care import LoginBeforePublishingTest

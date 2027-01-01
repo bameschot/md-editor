@@ -22,7 +22,7 @@ from .events import EventBus
 from .files import IMAGE_TYPES, MAX_IMAGE, MAX_MD, TRASH, FileError, ext_of, image_type
 from .gitcore import GitCoreError, GitService
 from .gitrun import Git, GitError, LocalGit
-from .hosts import adapter_for
+from .hosts import HostError, adapter_for
 from .httpserver import LOGIN_PATHS, HTTPError, Response, parse_cookies
 from .presence import MAX_PATH, Presence
 from .quota import ENTRY, Quota, QuotaError
@@ -534,10 +534,18 @@ class App:
             "token_max_days": self.cfg.token_max_days,
             "classic_tokens": self.cfg.classic_tokens,
             "login": self.cfg.login_methods if self.cfg.token_host else [],
+            "token_page": self._token_page(),
             "upstream": up.split("://", 1)[-1].removesuffix(".git") if up else "",
             # The site's name in local mode, where there is no upstream to name it after: the checkout's folder.
             "name": os.path.basename(self.cfg.local_checkout.rstrip("/")) if self.cfg.mode == "local" and self.cfg.local_checkout else "",
         })
+
+    def _token_page(self) -> str:
+        """Where people make a token at the host, for the login page to lead to."""
+        try:
+            return self.auth.adapter.token_page(self.cfg.token_max_days) if self.cfg.token_host else ""
+        except HostError:
+            return ""  # an address no repository can be read from: the login says so
 
     def api_session(self, req):
         s = req.session

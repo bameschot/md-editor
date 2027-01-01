@@ -4,7 +4,7 @@ tags: [operations, security]
 ---
 # Log in at the git host
 
-Instead of making and pasting a token, people can press **Log in with GitHub** (or Microsoft, GitLab, Gitea / Forgejo). They sign in at the host itself, with whatever it asks for: a password, a second factor, or the company's single sign-on. The docs editor never sees any of that. It gets a token for that one login, and renews it by itself.
+Instead of making and pasting a token, people can press a button with the host's logo: **Log in with GitHub**, **Log in with GitLab**, **Sign in with Microsoft** (for Azure DevOps), or for Gitea and Forgejo **Log in with** and the host's address. They sign in at the host itself, with whatever it asks for: a password, a second factor, or the company's single sign-on. The docs editor never sees any of that. It gets a token for that one login, and renews it by itself.
 
 You set this up once: register the docs editor at the host, which gives you a client id and a client secret, and put both into the configuration. How to keep it running is [further down](#managing-it).
 
@@ -32,6 +32,7 @@ It is where the host sends people back to: the address they open, followed by `/
 
 - With several names in `public_hosts`, register each one.
 - Use the port people see in their address bar, if any. When port 443 is passed on to the server's own 8443 (Docker, a firewall, a proxy), the address has no port.
+- If the host asks for a logo, use `app/web/icon.png` from the source. People see it on the host's page that asks for their permission, and recognise where they came from.
 - Register each docs editor server by itself, with a secret of its own. Then "Log out on all devices" in one doesn't reach the others, and one leaked secret is one server's.
 
 ### The secret's file

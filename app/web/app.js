@@ -1,17 +1,18 @@
 // The login page: logging in at the git host, with a token, a key or a secret, and registering.
 // All text from the server reaches the page through textContent only.
 
-const HOST_NAMES = { github: 'GitHub', gitlab: 'GitLab', gitea: 'Gitea / Forgejo', azure: 'Azure DevOps', hosted: 'this server', local: 'this computer' };
-const LOGIN_NAMES = { ...HOST_NAMES, azure: 'Microsoft' };   // where "Log in with …" leads
+import { hostLogo, hostName, loginLabel, loginLogo, loginName } from './hosts.js';
+
 const TOKEN_HELP = {
-  github: 'Use a fine-grained personal access token limited to this repository, with Contents and Pull requests set to read and write, and an expiry date.',
-  gitlab: 'Use a personal or project access token with the api and write_repository scopes, and an expiry date.',
-  gitea: 'Use an access token with repository read and write, and an expiry date.',
-  azure: 'Use a personal access token with Code (read & write) for this organisation only, and an expiry date.',
+  github: (repo) => `Choose this repository (${repo}) under “Only select repositories”, and give Contents and Pull requests read and write access.`,
+  gitlab: () => 'It needs the scopes api and write_repository, and an expiry date.',
+  gitea: () => 'It needs read and write access to repositories, read access to your user, and an expiry date.',
+  azure: () => 'It needs Code: Read & write, for this organisation only, and an expiry date.',
 };
 
 const root = document.getElementById('root');
 let csrf = '';
+let waiting = false;   // the login page is showing, and nobody has begun to type
 
 async function api(method, path, body) {
   const opt = { method, headers: { 'X-Docs-Editor': '1' }, credentials: 'same-origin' };
@@ -20,7 +21,7 @@ async function api(method, path, body) {
     opt.body = JSON.stringify(body);
   }
   if (csrf) opt.headers['X-CSRF-Token'] = csrf;
-  const r = await fetch(path, opt);
+  const r = await fetch(path, opt).catch(() => { throw new Error('the server can’t be reached: check your connection, and try again'); });
   let data = {};
   try { data = await r.json(); } catch { /* empty body */ }
   if (!r.ok) {
@@ -45,65 +46,135 @@ function h(tag, attrs = {}, ...kids) {
   return el;
 }
 
-function show(...nodes) {
-  root.replaceChildren(...nodes);
-  const first = root.querySelector('input,button');
-  if (first) first.focus();
+const ended = (s) => { const t = String(s).trim(); return t + (/[.!?]$/.test(t) ? '' : '.'); };
+const sentence = (s) => { const t = ended(s); return t.charAt(0).toUpperCase() + t.slice(1); };
+
+// Something kept in this tab for the login page, once.
+function take(key) {
+  try { const v = sessionStorage.getItem(key) || ''; sessionStorage.removeItem(key); return v; } catch { return ''; /* no storage */ }
+}
+function keep(key, value) {
+  try { sessionStorage.setItem(key, value); } catch { /* no storage */ }
 }
 
-function field(label, attrs) {
-  const id = 'f-' + Math.random().toString(36).slice(2);
-  return [h('label', { for: id, text: label }), h('input', { id, ...attrs })];
+/* ---------- The page ---------- */
+
+// `title` and what stands under it, the card, and what stands below the card.
+function show({ title, sub, card, below }) {
+  const first = !root.querySelector('h1');
+  const head = h('h1', { text: title, tabindex: '-1' });
+  root.replaceChildren(h('header', { class: 'head' }, h('img', { class: 'mark', src: '/static/icon.png', alt: '', width: 44, height: 44 }), head,
+    sub ? h('p', { class: 'sub' }, sub) : null), h('div', { class: 'card' }, card), ...(below ? [h('p', { class: 'below' }, below)] : []));
+  document.title = `${title} · Docs editor`;
+  const input = root.querySelector('input:not([type=radio])');
+  if (input) input.focus();
+  else if (!first) head.focus();   // another step: say so to somebody who can't see it
 }
 
-// A form whose submit runs `fn(values)` with a busy state and an error line.
-function form(title, intro, fields, submitLabel, fn, extra = []) {
-  const err = h('div', { class: 'error', role: 'alert' });
-  const btn = h('button', { class: 'primary', type: 'submit', text: submitLabel });
-  const f = h('form', { novalidate: true }, ...fields, ...extra, h('div', { class: 'row' }, btn), err);
-  f.addEventListener('submit', async (ev) => {
+const notice = (text, attrs = {}) => h('div', { class: 'notice', role: 'status', text, ...attrs });
+const warnings = (list) => (list || []).map((w) => h('div', { class: 'notice warn', text: w }));
+const link = (text, onclick) => h('button', { type: 'button', class: 'link', text, onclick });
+
+function field(label, attrs, hint) {
+  const id = 'f-' + attrs.name, input = h('input', { id, 'aria-describedby': hint ? id + '-hint' : null, spellcheck: 'false', autocapitalize: 'none', ...attrs });
+  let box = input;
+  if (attrs.type === 'password') {
+    const eye = h('button', { type: 'button', class: 'reveal', text: 'Show', 'aria-controls': id, onclick: () => {
+      const on = input.type === 'password';
+      input.type = on ? 'text' : 'password';
+      eye.textContent = on ? 'Hide' : 'Show';
+      input.focus();
+    } });
+    box = h('div', { class: 'secret' }, input, eye);
+  }
+  return h('div', { class: 'field' }, h('label', { for: id, text: label }), box, hint ? h('div', { class: 'hint', id: id + '-hint' }, hint) : null);
+}
+
+// Runs `fn` for a button, which says `doing` meanwhile; an error shows in `err`.
+async function busy(btn, err, doing, fn) {
+  const label = [...btn.childNodes];
+  err.replaceChildren();
+  btn.disabled = true;
+  btn.setAttribute('aria-busy', 'true');
+  btn.replaceChildren(h('span', { class: 'spin', 'aria-hidden': 'true' }), doing);
+  try { await fn(); } catch (e) { err.textContent = sentence(e.message); } finally {
+    btn.disabled = false;
+    btn.removeAttribute('aria-busy');
+    btn.replaceChildren(...label);
+  }
+}
+
+const errorLine = () => h('div', { class: 'error', role: 'alert' });
+
+// A form whose submit runs `fn(values)`.
+function form(fields, submitLabel, doing, fn, err = errorLine()) {
+  const btn = h('button', { class: 'primary wide', type: 'submit', text: submitLabel });
+  const f = h('form', { novalidate: true }, err, ...fields, btn);
+  f.addEventListener('submit', (ev) => {
     ev.preventDefault();
-    err.textContent = '';
-    btn.disabled = true;
-    try {
-      await fn(Object.fromEntries(new FormData(f)));
-    } catch (e) {
-      err.textContent = e.message;
-    } finally {
-      btn.disabled = false;
+    const empty = [...f.elements].find((i) => i.required && !i.value.trim() && !i.closest('[hidden]'));   // the rest is the server's to judge
+    if (empty) {
+      err.textContent = `Fill in: ${empty.labels[0].textContent}.`;
+      empty.focus();
+      return;
     }
+    busy(btn, err, doing, () => fn(Object.fromEntries(new FormData(f))));
   });
-  return h('div', { class: 'card' }, h('h1', { text: title }), intro ? h('p', { class: 'muted small', text: intro }) : null, f);
+  return f;
 }
 
-function warnings(list) {
-  return (list || []).map((w) => h('div', { class: 'warn', text: w }));
+const leaving = () => new Promise((r) => setTimeout(r, 10000));   // the button stays as it is while the browser leaves
+
+// Logged in: the same address again, which now answers with the page that was asked for.
+function enter() { location.reload(); return leaving(); }
+
+/* ---------- Where somebody wanted to go ---------- */
+
+const PLACE = 'docs-editor:place';
+
+// From before the host: an address on this server, or the start page.
+function placeBefore() {
+  const at = take(PLACE);
+  try {
+    const u = new URL(at, location.origin);
+    if (at.startsWith('/') && u.origin === location.origin && !/^\/(login|api|static|launch|admin)\b/.test(u.pathname)) return u.pathname + u.search + u.hash;
+  } catch { /* not an address */ }
+  return '/';
 }
+
+/* ---------- Start ---------- */
 
 async function boot() {
-  let cfg;
+  let cfg, back = null;
   try {
     cfg = await api('GET', '/api/config');
-  } catch (e) {
-    show(h('div', { class: 'card' }, h('h1', { text: 'Docs editor' }), h('p', { class: 'error', text: e.message })));
-    return;
-  }
-  let back = null;
-  if (location.pathname === '/login/done') {   // from the host: how it went
-    back = await api('POST', '/api/login/oauth/result', {}).catch((e) => ({ error: e.message }));
-    history.replaceState(null, '', '/');
-    if (back.again) { again(back); return; }
-    if (back.register) { register(cfg, back.register); return; }
-  }
-  try {
-    const s = await api('GET', '/api/session');
+    if (location.pathname === '/login/done') {   // from the host: how it went
+      root.querySelector('[role=status]')?.replaceChildren('Logging you in…');
+      back = await api('POST', '/api/login/oauth/result', {}).catch((e) => ({ error: e.message }));
+      if (back.again) { again(back); return; }
+      history.replaceState(null, '', placeBefore());
+      if (back.register) { register(cfg, back.register); return; }
+    }
+    const s = await api('GET', '/api/session').catch((e) => { if (e.status === 401) return null; throw e; });
+    if (!s) { login(cfg, back); return; }
     csrf = s.csrf;
     home(s.user, cfg);
   } catch (e) {
-    if (e.status !== 401) throw e;
-    login(cfg, back);
+    show({ title: 'Docs editor', card: [h('div', { class: 'error', role: 'alert', text: sentence(e.message) }),
+      h('button', { class: 'primary wide', type: 'button', text: 'Try again', onclick: () => location.reload() })] });
   }
 }
+
+// Back from the host with the browser's Back button: the page as it was left, its button still waiting.
+window.addEventListener('pageshow', (ev) => { if (ev.persisted) location.reload(); });
+
+// Logged in meanwhile, in another tab: this one goes on too.
+document.addEventListener('input', () => { waiting = false; });
+document.addEventListener('visibilitychange', async () => {
+  if (!waiting || document.visibilityState !== 'visible') return;
+  const r = await fetch('/api/session', { headers: { 'X-Docs-Editor': '1' }, credentials: 'same-origin', cache: 'no-store' }).catch(() => null);
+  if (r && r.ok && waiting) location.reload();
+});
 
 // This window was opened by the editor for a new login before publishing (editor/relogin.js).
 function again(back) {
@@ -111,134 +182,140 @@ function again(back) {
   const ch = new BroadcastChannel('docs-editor:login');
   ch.postMessage({ ok, error: ok ? '' : back.error || 'That account is not registered here: log in with the one you had.' });
   ch.close();
-  show(h('div', { class: 'card' }, h('h1', { text: ok ? 'You are logged in' : 'That did not work' }),
-    h('p', { class: 'muted', text: 'You can close this window and go on in the editor.' })));
+  show({ title: ok ? 'You are logged in' : 'That did not work', card: [h('p', { class: 'center', text: 'You can close this window and go on in the editor.' })] });
   window.close();
 }
 
-async function atHost(extra = {}) {
-  location.assign((await api('POST', '/api/login/oauth', extra)).url);
-  await new Promise((r) => setTimeout(r, 10000));   // the button stays as it is while the browser leaves
+/* ---------- Logging in ---------- */
+
+function repository(cfg) {
+  const at = (cfg.upstream || '').replace('/_git/', '/');
+  try { return decodeURIComponent(at); } catch { return at; }
+}
+const repoName = (cfg) => repository(cfg).split('/').filter(Boolean).pop() || '';
+const heading = (cfg) => ({ title: cfg.upstream ? `Log in to ${repoName(cfg)}` : 'Log in', sub: cfg.upstream ? [hostLogo(cfg), h('span', { text: repository(cfg) })] : null });
+
+// What to say above the login: how the one before ended, or why this one didn't work.
+function words(cfg, back) {
+  const out = [], err = errorLine(), why = take('docs-editor:logout-reason'), left = take('docs-editor:token-deleted');
+  if (left === 'host') out.push(notice(`You are logged out here. In this browser you are still signed in to ${loginName(cfg)}: on a shared computer, sign out there too.`, { id: 'tokenNote' }));
+  else if (left) out.push(notice(`You are logged out, and this server no longer has your token. The token itself still works on ${hostName(cfg)}: delete it there if you no longer need it.`, { id: 'tokenNote' }));
+  if (why) err.textContent = `You were logged out: ${ended(why)}`;
+  if (back && back.error) {
+    err.textContent = sentence(back.error) + ' ';
+    if (/^https:\/\//.test(back.link || '')) err.append(h('a', { href: back.link, target: '_blank', rel: 'noreferrer', text: 'Sign in to your organisation' }));
+  }
+  return { out, err };
 }
 
 function login(cfg, back) {
+  waiting = true;
   if (cfg.mode === 'local') {
-    show(h('div', { class: 'card' }, h('h1', { text: 'Docs editor' }),
-      h('p', { class: 'muted', text: 'Open the link printed in the terminal where the editor was started. It works once, for one minute; restart the editor for a new one.' })));
+    show({ title: 'Docs editor', card: [h('p', { text: 'Open the link printed in the terminal where the editor was started. It works once, for one minute; restart the editor for a new one.' })] });
     return;
   }
-  if (cfg.kind === 'hosted') return hostedLogin(cfg, 'key');
-  const name = HOST_NAMES[cfg.kind] || cfg.kind;
-  let why = '';
-  try { why = sessionStorage.getItem('docs-editor:logout-reason') || ''; sessionStorage.removeItem('docs-editor:logout-reason'); } catch { /* no storage */ }
-  let note = '';
-  try {
-    const left = sessionStorage.getItem('docs-editor:token-deleted');
-    if (left === 'host') note = `You are logged out here. In this browser you are still signed in to ${LOGIN_NAMES[cfg.kind]}: on a shared computer, sign out there too.`;
-    else if (left) note = `You are logged out, and this server no longer has your token. The token itself still works on ${name}: delete it there if you no longer need it.`;
-    sessionStorage.removeItem('docs-editor:token-deleted');
-  } catch { /* no storage */ }
-  const byHost = (cfg.login || []).includes('oauth'), byToken = (cfg.login || []).includes('token');
-  const finish = (card) => {
-    const err = card.querySelector('.error');
-    if (why) err.textContent = `You were logged out: ${why}.`;
-    if (back && back.error) {
-      err.textContent = back.error.charAt(0).toUpperCase() + back.error.slice(1) + '. ';
-      if (/^https:\/\//.test(back.link || '')) err.append(h('a', { href: back.link, target: '_blank', rel: 'noreferrer', text: 'Sign in to your organisation' }));
-    }
-    if (note) card.insertBefore(h('p', { class: 'muted small', role: 'status', id: 'tokenNote', text: note }), card.children[1]);
-    show(card);
-  };
-  if (byHost) {
-    const card = form('Log in', `The documentation is in ${cfg.upstream}. Your access on ${name} decides what you can do here.`, [], `Log in with ${LOGIN_NAMES[cfg.kind]}`, () => atHost());
-    if (byToken) card.append(h('p', { class: 'small other-way' }, h('button', { type: 'button', class: 'link', text: 'Use a token instead', onclick: () => tokenLogin(cfg, name, finish, true) })));
-    finish(card);
-  } else tokenLogin(cfg, name, finish, false);
+  if (cfg.kind === 'hosted') { keyLogin(cfg, 'key'); return; }
+  const ways = cfg.login || [], said = words(cfg, back);
+  if (!ways.includes('oauth')) { tokenLogin(cfg, false, said); return; }
+  const btn = h('button', { type: 'button', class: 'host wide' }, loginLogo(cfg), loginLabel(cfg));
+  btn.addEventListener('click', () => busy(btn, said.err, `Taking you to ${loginName(cfg)}…`, async () => {
+    const { url } = await api('POST', '/api/login/oauth', {});
+    keep(PLACE, location.pathname + location.search + location.hash);
+    location.assign(url);
+    await leaving();
+  }));
+  show({ ...heading(cfg), card: [...said.out, said.err, btn,
+    h('p', { class: 'hint center', text: `${cfg.kind === 'azure' ? 'Use your work or school account. ' : ''}Your access on ${hostName(cfg)} decides what you can do here.` })],
+  below: ways.includes('token') ? [link('Use a token instead', () => tokenLogin(cfg, true))] : null });
 }
 
-function tokenLogin(cfg, name, finish, other) {
-  const card = form('Log in', `Log in with your ${name} token for ${cfg.upstream}. Your access on ${name} decides what you can do here.`,
-    [...field(`${name} token`, { name: 'token', type: 'password', autocomplete: 'off', required: true, spellcheck: 'false' }),
-      h('p', { class: 'muted small', text: TOKEN_HELP[cfg.kind] || '' }),
-      cfg.token_max_days || !cfg.classic_tokens ? h('p', { class: 'muted small', id: 'tokenRules', text: 'This server only takes '
-        + (cfg.classic_tokens ? 'tokens' : 'fine-grained tokens') + (cfg.token_max_days ? ` that expire within ${cfg.token_max_days} days.` : ', no classic ones.') }) : null],
-    'Log in', async (v) => {
-      const r = await api('POST', '/api/login/token', { token: v.token });
-      if (r.register) register(cfg, r);
-      else done(r, cfg);
-    });
-  if (other) card.append(h('p', { class: 'small other-way' }, h('button', { type: 'button', class: 'link', text: `Log in with ${LOGIN_NAMES[cfg.kind]} instead`, onclick: () => login(cfg) })));
-  if (other) show(card); else finish(card);
+function tokenLogin(cfg, other, said = words(cfg)) {
+  const name = hostName(cfg), rules = [];
+  if (cfg.token_max_days || !cfg.classic_tokens) rules.push(h('p', { id: 'tokenRules', text: 'This server only takes '
+    + (cfg.classic_tokens ? 'tokens' : 'fine-grained tokens') + (cfg.token_max_days ? ` that expire within ${cfg.token_max_days} days.` : ', no classic ones.') }));
+  const f = form([field(`${name} token`, { name: 'token', type: 'password', autocomplete: 'off', required: true }, [
+    h('p', {}, 'No token yet? ', cfg.token_page ? h('a', { href: cfg.token_page, target: '_blank', rel: 'noreferrer', text: `Make one on ${name}` }) : `Make one on ${name}`, '. ',
+      TOKEN_HELP[cfg.kind] ? TOKEN_HELP[cfg.kind](repoName(cfg)) : ''), ...rules])],
+  'Log in', 'Logging in…', async (v) => {
+    const r = await api('POST', '/api/login/token', { token: v.token });
+    if (r.register) register(cfg, r);
+    else await done(r, cfg);
+  }, said.err);
+  show({ ...heading(cfg), card: [...said.out, f], below: other ? [link(`${loginLabel(cfg)} instead`, () => login(cfg))] : null });
 }
 
 function register(cfg, r) {
-  show(form('Register', 'First time here: you are added to the repository\u2019s users file, committed in your own name. Check the name and the email your commits will carry.',
-    [...field('Display name', { name: 'name', type: 'text', value: r.name, required: true }),
-      ...field('Commit email', { name: 'email', type: 'email', value: r.email, required: true })],
-    'Register', async (v) => done(await api('POST', '/api/register/token', { ticket: r.ticket, name: v.name, email: v.email }), cfg),
-    warnings(r.warnings)));
+  waiting = false;
+  show({ title: `Welcome, ${r.name || r.login}`, sub: 'One thing before you start', card: [...warnings(r.warnings),
+    h('p', { text: 'What you write is saved in the repository under this name and email address. Others who can read it will see them.' }),
+    form([field('Display name', { name: 'name', type: 'text', value: r.name, required: true, autocomplete: 'name' }),
+      field('Commit email', { name: 'email', type: 'email', value: r.email, required: true, autocomplete: 'email' })],
+    'Register', 'Registering…', async (v) => done(await api('POST', '/api/register/token', { ticket: r.ticket, name: v.name, email: v.email }), cfg))],
+  below: [`Not ${r.login}? `, link('Log in with another account', () => login(cfg))] });
 }
 
-function hostedLogin(cfg, tab) {
-  const tabs = [['key', 'Access key'], ['secret', 'Name + secret'], ['register', 'Register']];
-  const bar = h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([k, label]) =>
-    h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), text: label, onclick: () => hostedLogin(cfg, k) })));
-  let card;
-  if (tab === 'key') {
-    card = form('Log in', null, field('Access key', { name: 'key', type: 'password', autocomplete: 'off', required: true }), 'Log in',
-      async (v) => done(await api('POST', '/api/login/key', { key: v.key }), cfg));
-  } else if (tab === 'secret') {
-    card = form('Log in', null, [...field('Account name', { name: 'login', type: 'text', autocomplete: 'username', required: true }),
-      ...field('Secret', { name: 'secret', type: 'password', autocomplete: 'current-password', required: true })], 'Log in',
-      async (v) => done(await api('POST', '/api/login/secret', { login: v.login, secret: v.secret }), cfg));
-  } else {
-    const secretWrap = h('div', { hidden: true }, ...field('Your secret (at least 16 characters)', { name: 'secret', type: 'password', autocomplete: 'new-password', minlength: 16 }));
-    const pick = (ev) => { secretWrap.hidden = ev.target.value !== 'secret'; };
-    const method = h('div', { class: 'choice' },
-      h('label', {}, h('input', { type: 'radio', name: 'method', value: 'key', checked: true, onchange: pick }), 'Give me an access key'),
-      h('label', {}, h('input', { type: 'radio', name: 'method', value: 'secret', onchange: pick }), 'I choose my own secret'));
-    card = form('Register', cfg.open_registration ? 'An invite code is optional on this server.' : 'You need an invite code from the administrator.',
-      [...field('Invite code', { name: 'invite', type: 'text', autocomplete: 'off', required: !cfg.open_registration }),
-        ...field('Account name', { name: 'login', type: 'text', autocomplete: 'username', required: true }),
-        ...field('Display name', { name: 'name', type: 'text' }),
-        ...field('Commit email', { name: 'email', type: 'email', required: true }),
-        h('label', { text: 'How you log in' }), method, secretWrap],
-      'Register', async (v) => done(await api('POST', '/api/register', { invite: v.invite || null, login: v.login, name: v.name, email: v.email, method: v.method, secret: v.secret || null }), cfg));
-  }
-  card.insertBefore(bar, card.children[1]);
-  show(card);
+// A repository the server keeps itself: an access key, or a name and a secret.
+function keyLogin(cfg, way) {
+  const f = way === 'key'
+    ? form([field('Access key', { name: 'key', type: 'password', autocomplete: 'current-password', required: true })], 'Log in', 'Logging in…',
+      async (v) => done(await api('POST', '/api/login/key', { key: v.key }), cfg))
+    : form([field('Account name', { name: 'login', type: 'text', autocomplete: 'username', required: true }),
+      field('Secret', { name: 'secret', type: 'password', autocomplete: 'current-password', required: true })], 'Log in', 'Logging in…',
+    async (v) => done(await api('POST', '/api/login/secret', { login: v.login, secret: v.secret }), cfg));
+  const why = take('docs-editor:logout-reason');
+  if (why) f.querySelector('.error').textContent = `You were logged out: ${ended(why)}`;
+  show({ ...heading(cfg), card: [f, h('p', { class: 'center' }, way === 'key'
+    ? link('Use a name and secret instead', () => keyLogin(cfg, 'secret')) : link('Use an access key instead', () => keyLogin(cfg, 'key')))],
+  below: ['New here? ', link('Register', () => newAccount(cfg))] });
 }
+
+function newAccount(cfg) {
+  const own = h('div', { hidden: true }, field('Your secret', { name: 'secret', type: 'password', autocomplete: 'new-password', minlength: 16, required: true }, 'At least 16 characters.'));
+  const pick = (ev) => { own.hidden = ev.target.value !== 'secret'; };
+  const method = h('fieldset', { class: 'choice' }, h('legend', { text: 'How you log in' }),
+    h('label', {}, h('input', { type: 'radio', name: 'method', value: 'key', checked: true, onchange: pick }), 'Give me an access key, to keep in a password manager'),
+    h('label', {}, h('input', { type: 'radio', name: 'method', value: 'secret', onchange: pick }), 'I choose my own secret'));
+  show({ title: 'Register', sub: cfg.open_registration ? null : 'With an invite code from your administrator', card: [
+    form([...(cfg.open_registration ? [] : [field('Invite code', { name: 'invite', type: 'text', autocomplete: 'off', required: true })]),
+      field('Account name', { name: 'login', type: 'text', autocomplete: 'username', required: true }),
+      field('Display name', { name: 'name', type: 'text', autocomplete: 'name' }, 'Others see this name beside what you write. Leave it empty to use the account name.'),
+      field('Commit email', { name: 'email', type: 'email', required: true, autocomplete: 'email' }, 'Saved with every change you publish.'),
+      method, own],
+    'Register', 'Registering…', async (v) => done(await api('POST', '/api/register', { invite: v.invite || null, login: v.login, name: v.name, email: v.email, method: v.method, secret: v.method === 'secret' ? v.secret : null }), cfg))],
+  below: ['Registered already? ', link('Log in', () => login(cfg))] });
+  waiting = false;
+}
+
+/* ---------- Logged in ---------- */
 
 async function done(r, cfg) {
   const s = await api('GET', '/api/session');
   csrf = s.csrf;
-  if (r.access_key) {
-    show(h('div', { class: 'card' }, h('h1', { text: 'Your access key' }),
-      h('p', { class: 'small', text: 'This key is your login. It is shown only now and the server keeps no readable copy: store it in your password manager.' }),
-      h('div', { class: 'key', text: r.access_key }),
-      h('div', { class: 'row' }, h('button', { class: 'primary', type: 'button', text: 'I have stored it', onclick: () => home(s.user, cfg) }))));
-    return;
-  }
-  home(s.user, cfg, r.warnings);
+  if (!r.access_key) { await home(s.user, cfg, r.warnings); return; }
+  const key = h('div', { class: 'key', text: r.access_key });
+  const copy = h('button', { type: 'button', text: 'Copy', onclick: async () => {
+    try { await navigator.clipboard.writeText(r.access_key); copy.textContent = 'Copied'; } catch {
+      getSelection().selectAllChildren(key);   // no clipboard here (http): at least it is selected
+    }
+  } });
+  waiting = false;
+  show({ title: 'Your access key', sub: 'This is your login from now on', card: [
+    h('p', { text: 'It is shown only now, and the server keeps no readable copy: store it in your password manager. Whoever has it can log in as you.' }),
+    key, h('div', { class: 'row' }, copy, h('button', { class: 'primary', type: 'button', text: 'I have stored it', onclick: () => home(s.user, cfg) }))] });
 }
 
 function home(user, cfg, warn) {
-  if (!(warn && warn.length)) { location.replace('/'); return; }   // the server serves editors the editor, viewers the site
+  if (!(warn && warn.length)) return enter();   // the server serves editors the editor, viewers the site
+  waiting = false;
   const logout = async () => {
     const r = await api('POST', '/api/logout', {});
-    try { if (r.at_host) sessionStorage.setItem('docs-editor:token-deleted', 'host'); else if (r.token_deleted) sessionStorage.setItem('docs-editor:token-deleted', '1'); } catch { /* no storage */ }
+    if (r.at_host || r.token_deleted) keep('docs-editor:token-deleted', r.at_host ? 'host' : '1');
     csrf = '';
     login(cfg);
   };
-  show(h('div', { class: 'card' },
-    h('div', { class: 'user' },
-      h('div', {}, h('h1', { text: user.name || user.login }), h('div', { class: 'muted small', text: `${user.login} \u00b7 ${HOST_NAMES[user.host] || user.host}` })),
-      h('span', { class: 'badge', text: user.role })),
-    h('p', { class: 'muted', text: 'You are signed in.' }),
-    warnings(warn),
-    h('div', { class: 'row' },
-      h('button', { class: 'primary', type: 'button', text: user.role === 'editor' ? 'Open the editor' : 'Open the documentation site', onclick: () => location.replace('/') }),
-      h('button', { type: 'button', text: 'Log out', onclick: logout }))));
+  show({ title: 'You are logged in', sub: `${user.name || user.login} · ${user.role}`, card: [...warnings(warn),
+    h('div', { class: 'row' }, h('button', { type: 'button', text: 'Log out', onclick: logout }), h('button', { class: 'primary', type: 'button', text: 'Continue', onclick: enter }))] });
+  return undefined;
 }
 
 boot();

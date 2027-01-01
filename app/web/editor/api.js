@@ -1,5 +1,6 @@
 /* Talking to the docs-editor server, for every page (the editor and the site): the session, and
-   API calls with the request marker and CSRF headers. No session → back to the login page. */
+   API calls with the request marker and CSRF headers. No session → the page is loaded again: the server
+   answers with the login page, and after the login with the same page. */
 
 const BASE_HEADERS = { 'X-Docs-Editor': '1' };
 
@@ -14,7 +15,7 @@ export async function call(method, path, opts = {}, again = false) {
   // page's unsent changes stay queued under its own account, for when it logs in again).
   const who = r.headers.get('X-Account');
   if (session && who && who !== session.user.account) { location.reload(); throw domError('NotAllowedError', 'Another account logged in in this browser'); }
-  if (r.status === 401) { location.replace('/'); throw domError('NotAllowedError', 'You were logged out'); }
+  if (r.status === 401) { location.reload(); throw domError('NotAllowedError', 'You were logged out'); }
   // The same account logged in again elsewhere in this browser (a new session, a new CSRF token):
   // take the new token and try once more.
   if (r.status === 403 && method !== 'GET' && session && !again) {
@@ -30,7 +31,7 @@ export async function call(method, path, opts = {}, again = false) {
 // goes on with that session. Otherwise it leaves.
 export async function sameAgain() {
   const s = await fetch('/api/session', { headers: BASE_HEADERS, credentials: 'same-origin', cache: 'no-store' });
-  if (s.status === 401) { location.replace('/'); throw domError('NotAllowedError', 'You were logged out'); }
+  if (s.status === 401) { location.reload(); throw domError('NotAllowedError', 'You were logged out'); }
   const now = s.ok ? await s.json() : null;
   if (!now) return false;
   if (now.user.account !== session.user.account) { location.reload(); throw domError('NotAllowedError', 'Another account logged in in this browser'); }
@@ -64,7 +65,7 @@ export function httpError(status, msg) {
 export let session = null;
 {
   const r = await fetch('/api/session', { headers: BASE_HEADERS, credentials: 'same-origin', cache: 'no-store' });
-  if (!r.ok) { location.replace('/'); await new Promise(() => {}); }   // never start without a session
+  if (!r.ok) { location.reload(); await new Promise(() => {}); }   // never start without a session
   session = await r.json();
 }
 export const config = await (await fetch('/api/config', { headers: BASE_HEADERS, credentials: 'same-origin' })).json();

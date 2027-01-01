@@ -14,14 +14,14 @@ tags: [security]
 
 ### On a token host
 
-1. You paste a token. An administrator can ask for [tokens that expire soon enough, and refuse classic ones](#which-tokens-are-taken). The server asks the host who owns it (a stable account id, never the login name, which can be renamed and claimed by someone else) and what it may do on this repository.
+1. You paste a token. The login page links to the place where your host makes them, filled in as far as the host allows. An administrator can ask for [tokens that expire soon enough, and refuse classic ones](#which-tokens-are-taken). The server asks the host who owns it (a stable account id, never the login name, which can be renamed and claimed by someone else) and what it may do on this repository.
 2. Write access makes you an editor, read access a viewer. No access: no login.
 3. **The first time**, an editor is asked for a display name and the email their commits will carry (the host's no-reply address is suggested where it has one). The server then adds a record to `.docs-editor/users.json` on `main`, committed with your own token. When `main` is protected, it goes through a pull request your token opens and merges; if that needs a review, you can log in once it is merged.
 4. Viewers get no record: they are known only for the length of their session.
 
 ### Logging in at the host
 
-When the administrator has [set it up](../operations/login-at-the-host.md), the login page has a button, **Log in with GitHub** (or Microsoft, GitLab, Gitea / Forgejo). You sign in at the host, with the company's single sign-on where there is one, and come back logged in. From there on it is as above: the same account, the same role, the same first registration.
+When the administrator has [set it up](../operations/login-at-the-host.md), the login page has a button, **Log in with GitHub** (or with GitLab; **Sign in with Microsoft** for Azure DevOps; for Gitea and Forgejo it names your host's address). You sign in at the host, with the company's single sign-on where there is one, and come back logged in. From there on it is as above: the same account, the same role, the same first registration.
 
 - It is OAuth 2.0's authorization code flow with PKCE (S256) and a client secret. The code in the address works once, only together with a proof that stays with the browser that started, and only for ten minutes.
 - Each login gets **tokens of its own**, which reach what you and the app may both reach. They end after one to eight hours, and the server renews them while you are logged in, beside your work: when the host can't be reached, you go on writing. Logging in on a second device leaves the first alone.
@@ -29,6 +29,10 @@ When the administrator has [set it up](../operations/login-at-the-host.md), the 
 - **Logging out** deletes the tokens here, and tells GitHub and GitLab to forget them. You stay signed in at the host in that browser: on a shared computer, sign out there too.
 
 An administrator can allow only this: `methods = ["oauth"]`.
+
+### Where you come out
+
+After the login you are on the page whose address you opened, or where you were when your session ended. Other tabs that wait at the login page go on by themselves when you look at them. Logging out yourself leads to the start page.
 
 ### Which tokens are taken
 

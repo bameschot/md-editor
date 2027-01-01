@@ -3,8 +3,7 @@
    is typed in it, stays. */
 
 import { api, config, sameAgain, session } from './backend.js';
-
-const HOSTS = { github: 'GitHub', gitlab: 'GitLab', gitea: 'Gitea / Forgejo', azure: 'Azure DevOps' };
+import { hostName, loginLabel, loginLogo, loginName } from '../hosts.js';
 
 function el(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
@@ -30,7 +29,7 @@ export async function withLogin(fn) {
 
 function ask(kind) {
   if (kind === 'oauth') return askAtHost();
-  const what = kind === 'token' ? `${HOSTS[config.kind] || 'host'} token` : kind === 'secret' ? 'Secret' : 'Access key';
+  const what = kind === 'token' ? `${hostName(config)} token` : kind === 'secret' ? 'Secret' : 'Access key';
   const input = el('input', { class: 'pub-field', id: 'reloginField', type: 'password', required: true, spellcheck: 'false',
     autocomplete: kind === 'secret' ? 'current-password' : 'off' });
   const err = el('p', { class: 'pub-error', role: 'alert', hidden: true });
@@ -69,9 +68,9 @@ function ask(kind) {
 /* Logging in at the git host, in a window of its own: this page keeps what is typed in it. The window
    tells how it went (app.js, again()). */
 function askAtHost() {
-  const where = { ...HOSTS, azure: 'Microsoft' }[config.kind] || 'the host';
+  const where = loginName(config);
   const err = el('p', { class: 'pub-error', role: 'alert', hidden: true });
-  const go = el('button', { type: 'button', class: 'btn primary', text: `Log in with ${where}` });
+  const go = el('button', { type: 'button', class: 'btn host' }, loginLogo(config), loginLabel(config));
   const fail = (text) => { err.textContent = text; err.hidden = false; };
   let done = false;
   const dlg = el('dialog', { class: 'pub-dlg', id: 'reloginDlg', 'aria-labelledby': 'reloginHead' },

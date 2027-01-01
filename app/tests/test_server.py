@@ -355,6 +355,24 @@ class TokenServerTest(unittest.TestCase):
         self.assertEqual(c.post("/api/register/token", {"ticket": ticket, "name": "Ann", "email": "ann@example.com"})[0], 200)
         self.assertEqual(self.run_.client().post("/api/register/token", {"ticket": ticket, "name": "X", "email": "x@example.com"})[0], 410)
 
+    def test_registration_can_be_tried_again(self):
+        """After a typing mistake, or when the host was away; it once had to begin with the login again."""
+        from unittest import mock
+
+        from app.server.gitrun import GitError
+
+        c, _, body = self.login("tok-ann-1")
+        form = {"ticket": body["ticket"], "name": "Ann", "email": "ann@example.com"}
+        self.assertEqual(c.post("/api/register/token", {**form, "email": "ann@"})[0], 400)
+        with mock.patch.object(type(self.app.auth.mirror), "change_users", side_effect=GitError("the host is away")):
+            self.assertEqual(c.post("/api/register/token", form)[0], 502)
+        self.assertEqual(c.post("/api/register/token", form)[0], 200)
+        self.assertEqual(c.post("/api/register/token", form)[0], 410)
+
+    def test_the_login_page_knows_where_tokens_are_made(self):
+        _, _, body = self.run_.client().get("/api/config")
+        self.assertIn("token_page", body)
+
     def test_a_viewer_is_checked_with_the_host_again(self):
         from unittest import mock
 

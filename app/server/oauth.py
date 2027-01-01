@@ -210,9 +210,12 @@ class GitLabLogin(Provider):
 class GiteaLogin(Provider):
     """Gitea, and Forgejo (which gives every token all of its owner's rights, whatever the scope)."""
 
-    label = "Gitea / Forgejo"
     SCOPE = "read:user write:repository"
     AUTHORIZE, TOKEN = "/login/oauth/authorize", "/login/oauth/access_token"
+
+    def __init__(self, cfg, *a, **kw):
+        super().__init__(cfg, *a, **kw)
+        self.label = urlsplit(cfg.upstream_url).netloc  # which of the two it is can't be told: people know it by its address
 
 
 PROVIDERS = {"github": GitHubLogin, "azure": EntraLogin, "gitlab": GitLabLogin, "gitea": GiteaLogin}

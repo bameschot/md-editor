@@ -304,7 +304,7 @@ function connect() {
       connect();
       return;
     }
-    location.replace('/');
+    location.reload();   // the login page, and after it this page again
   });
   // Another page of this user took this page's place (at most four per user): connect again
   // when this one is looked at.

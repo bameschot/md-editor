@@ -207,6 +207,8 @@ class Auth:
         return self._start(account, check.role, info, login, check.warnings)
 
     def register_token(self, ticket: str, name: str, email: str) -> Started:
+        if not valid_email(email):
+            raise AuthError("enter a valid email address for your commits")  # before the ticket is used up: they try again
         with self._lock:
             self._prune_pending()
             entry = self._pending.pop(ticket, None) if isinstance(ticket, str) else None
@@ -216,8 +218,6 @@ class Auth:
         token = login.access if isinstance(login, Grant) else login
         ident = check.identity
         name = clean_text(name, 200) or ident.name
-        if not valid_email(email):
-            raise AuthError("enter a valid email address for your commits")
         user = User(ident.host, ident.id, ident.login, name, email, util.now())
         try:
             self.mirror.change_users(add_user(user), f"Register {ident.login} in the docs editor", (name, email), token, self._git_user(check), self.adapter)
@@ -227,6 +227,8 @@ class Auth:
         except ProtectedBranch:
             raise AuthError("the main branch is protected, so registration cannot be committed yet; ask a maintainer to add you to .docs-editor/users.json", 409) from None
         except (UsersError, GitError, OSError) as e:
+            with self._lock:
+                self._pending[ticket] = entry  # the host was away, for instance: they try again, until it runs out
             raise AuthError(f"registration failed: {e}", 502) from None
         account = user.account
         self._mark(account)
