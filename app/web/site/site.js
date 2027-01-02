@@ -20,11 +20,14 @@ import { bridge } from '../editor/bridge.js';
 import { waitingCount } from '../editor/queuedb.js';
 import { setupNews } from './news.js';
 import { dateOf, healthPage, overdue } from './health.js';
+import { branchBar, nameOf, openBranches, shortOf } from './branches.js';
 
 const root = document.getElementById('site');
 const hasEditor = !!document.getElementById('app');   // the editor's page; viewers get the site alone
 const isEditor = session.user.role === 'editor' && hasEditor;
 const repoName = config.title || (config.upstream || '').split('/').filter(Boolean).pop() || config.name || 'Documents';
+const canEdit = () => isEditor && !(opened && opened.readonly);   // another branch may be open, to read
+let opened = null, going = false;   // what is open; whether this page is going somewhere else itself
 let nav = null, byUrl = new Map(), order = [], current = null, navOpen = new Set();
 
 /* ---------- small DOM helpers ---------- */
@@ -60,7 +63,9 @@ const enc = p => p.split('/').map(encodeURIComponent).join('/');
 const norm = u => u.split('/').map(x => { try { return decodeURIComponent(x); } catch { return x; } }).join('/');
 function urlOf(path) {
   const page = nav && nav.pages[path];
-  if (page) return page.url;
+  return page ? page.url : urlAt(path);
+}
+function urlAt(path) {
   const d = dirOf(path);
   return isLanding(path) ? folderUrl(d) : '/docs/' + enc(path.replace(/\.md$/i, ''));
 }
@@ -91,6 +96,7 @@ async function loadNav() {
   const home = Object.keys(nav.pages).find(p => /^(readme|index)\.md$/i.test(p));
   if (home && !order.includes(home)) order.unshift(home);
   if (pubBtn) pubBtn.hidden = !nav.mine;
+  if (isEditor && nav.on) showOpened(nav.on);
   news.refresh();
 }
 
@@ -107,6 +113,10 @@ const search = el('input', { type: 'search', class: 'site-search', placeholder: 
 const navToggle = el('button', { type: 'button', class: 'site-navbtn', 'aria-label': 'Show pages', 'aria-expanded': 'false', onclick: () => toggleNav() }, icon('sidebar'));
 const editBtn = isEditor ? el('button', { type: 'button', class: 'btn primary site-edit', title: 'Edit this page (E)', onclick: () => edit() }, icon('file'), 'Edit') : null;
 const pubBtn = isEditor ? el('button', { type: 'button', class: 'btn site-pub', hidden: true, title: 'You have changes that only you see', onclick: () => publishHere() }, icon('upload'), el('span', { text: 'Publish' })) : null;
+const branchBtn = isEditor ? el('button', { type: 'button', class: 'br-btn', 'aria-haspopup': 'dialog', hidden: true }, icon('branch'), el('span')) : null;
+const branchBtns = isEditor ? [branchBtn, document.getElementById('branchBtn')].filter(Boolean) : [];
+for (const b of branchBtns) b.addEventListener('click', () => openBranches({ ago, go: goTo }));
+const barEl = el('div', { class: 'br-bars' });   // another branch is open, or was until now
 const followBtn = el('button', { type: 'button', class: 'btn site-follow', hidden: true, onclick: () => { news.toggle(followable()); showFollow(); } }, icon('bell'), el('span'));
 const newsCount = el('span', { class: 'site-news-count', hidden: true });
 const sideLinks = [el('a', { class: 'site-who site-side-link', href: '/changes' }, icon('history'), el('span', { text: 'What’s new' }), newsCount),
@@ -146,7 +156,8 @@ fill(root,
     el('div', { class: 'site-side-foot' }, synced, sideLinks, exportState, exportBtn)),
   el('div', { class: 'site-scrim', onclick: () => toggleNav(false) }),
   el('main', { class: 'site-main' },
-    el('header', { class: 'site-bar' }, navToggle, crumbs, el('span', { class: 'site-spacer' }), followBtn, pubBtn, editBtn, roBtn, accBtn),
+    el('header', { class: 'site-bar' }, navToggle, crumbs, el('span', { class: 'site-spacer' }), branchBtn, followBtn, pubBtn, editBtn, roBtn, accBtn),
+    barEl,
     welcome(),
     el('div', { class: 'site-body' },
       articleEl,
@@ -156,6 +167,72 @@ function toggleNav(force) {
   const open = force ?? !root.classList.contains('nav-open');
   root.classList.toggle('nav-open', open);
   navToggle.setAttribute('aria-expanded', String(open));
+}
+
+/* ---------- another branch ---------- */
+// The mark of a page that differs from main.
+const dot = () => el('span', { class: 'draft-dot', title: canEdit() ? 'Draft: your version, not published yet' : 'Changed in this branch' });
+const same = (a, b) => !!a && a.branch === b.branch && a.readonly === b.readonly;
+function showOpened(on) {
+  const was = opened;
+  opened = on;
+  for (const b of branchBtns) {
+    b.hidden = false;
+    b.lastElementChild.textContent = shortOf(on);
+    b.title = `${nameOf(on)}. Open another branch`;
+    b.setAttribute('aria-label', `Branch: ${nameOf(on)}. Open another one`);
+    b.classList.toggle('is-away', !!on.readonly);
+  }
+  editBtn.hidden = !!on.readonly;
+  // (It was published, or is no longer for others to read.)
+  if (was && was.readonly && !on.readonly && !going) fill(barEl, el('div', { class: 'br-bar is-over', role: 'status' }, icon('branch'),
+    el('p', { class: 'br-bar-text' }, el('strong', { text: nameOf(was) }), el('span', { text: 'is not open any more: it was published, taken back, or you left it in another window. These are your own pages again.' })),
+    el('button', { type: 'button', class: 'btn', text: 'Close', onclick: () => fill(barEl) })));
+  else if (on.readonly) fill(barEl, branchBar(on, { pages: order.filter(p => nav.pages[p].draft).map(p => ({ title: nav.pages[p].title, url: urlOf(p) })), back: () => goTo('') }));
+  else if (!same(was, on)) fill(barEl);
+}
+const others = 'BroadcastChannel' in window && isEditor ? new BroadcastChannel('docs-editor:' + session.user.account) : null;
+if (others) others.onmessage = () => follow();
+// Another window went somewhere else, or the server did: all of them have the same one open.
+async function follow() {
+  if (going || !document.body.classList.contains('mode-site')) { if (!going) await leaveEditor(); return; }
+  await stay();
+}
+// The same address there, if there is something at it; else the start page.
+async function stay() {
+  nav = null;
+  await loadNav();
+  const p = norm(location.pathname);
+  if (p.startsWith('/docs/') && p !== '/docs/' && !pathForUrl(p) && !isFolderPath(p.slice(6).replace(/\/$/, ''))) history.replaceState(null, '', '/docs/');
+  await route(false);
+}
+// From writing to reading, where that page is not there to write in any more.
+async function leaveEditor() {
+  const on = await api('GET', '/api/git/status').then(s => s.on, () => null);
+  if (on && on.readonly && document.body.classList.contains('mode-edit')) await bridge.showSite(bridge.activePath ? bridge.activePath() : null);
+  else if (on) { nav = null; await loadNav(); }
+}
+// What the server says while the editor is there to hear it.
+let openedAt = null;
+bridge.opened = (on, head) => {
+  const was = openedAt;
+  openedAt = on.readonly ? head : null;
+  if (going || !opened) return;
+  if (same(opened, on)) { if (on.readonly && was && was !== head) follow().catch(() => {}); }   // somebody added to it
+  else if (opened.readonly || on.readonly || config.mode === 'local') follow().catch(() => {});
+  else showOpened(on);   // your own work has a draft now, or none any more
+};
+async function goTo(id) {
+  going = true;
+  try {
+    if (bridge.flush) await bridge.flush();   // what is typed goes with your own work
+    const { status } = await api('POST', '/api/git/open', { json: { branch: id } });
+    if (others) others.postMessage(0);
+    const editing = document.body.classList.contains('mode-edit'), path = editing && bridge.activePath ? bridge.activePath() : null;
+    if (!editing) await stay();
+    else if (status.on.readonly) { history.pushState(null, '', path ? urlAt(path) : '/docs/'); await stay(); }
+    else { nav = null; await loadNav(); }
+  } finally { going = false; }
 }
 
 /* ---------- the nav tree ---------- */
@@ -180,7 +257,7 @@ function renderNav(reveal = false) {
     const page = it.path ? nav.pages[it.path] : null;
     const isHere = (it.path && it.path === here) || (!it.path && it.folder != null && it.folder === hereDir);
     const label = [el('span', { class: 'site-t', text: it.title || 'Untitled' }),
-      page && page.draft ? el('span', { class: 'draft-dot', title: 'Draft: your version, not published yet' }) : null];
+      page && page.draft ? dot() : null];
     const link = it.path || it.folder != null
       ? el('a', { href: it.path ? urlOf(it.path) : folderUrl(it.folder), class: 'site-link', 'aria-current': isHere ? 'page' : null }, label)
       : el('span', { class: 'site-link site-part' }, label);
@@ -199,7 +276,7 @@ function renderNav(reveal = false) {
   // Viewers read main as this server last fetched it (S3); editors see their own copy.
   synced.hidden = isEditor || !nav.synced;
   if (!synced.hidden) synced.textContent = `Synced with the repository ${ago(nav.synced)}.`;
-  fill(navEl, ...[nav.tree.length ? list(nav.tree, 0) : el('p', { class: 'site-empty', text: isEditor ? 'No pages yet. Use Edit to write the first one.' : 'No pages yet.' }), extra].filter(Boolean));
+  fill(navEl, ...[nav.tree.length ? list(nav.tree, 0) : el('p', { class: 'site-empty', text: canEdit() ? 'No pages yet. Use Edit to write the first one.' : 'No pages yet.' }), extra].filter(Boolean));
 }
 
 /* ---------- rendering a page ---------- */
@@ -314,7 +391,8 @@ async function showPage(path) {
   document.title = `${page.title} · ${repoName}`;
   setCrumbs(path);
   fill(metaEl, );
-  if (page.draft) metaEl.append(el('span', { class: 'site-draft', text: 'Draft' }), el('span', { text: page.updated ? `Your version, not published yet. Main was last changed by ${page.updated.name} ${ago(page.updated.at)}.` : 'Your new page, not published yet.' }));
+  if (page.draft && !canEdit()) metaEl.append(el('span', { class: 'site-draft', text: 'Changed' }), el('span', { text: `Not as it is on main.${page.updated ? ` Last changed by ${page.updated.name} ${ago(page.updated.at)}.` : ''}` }));
+  else if (page.draft) metaEl.append(el('span', { class: 'site-draft', text: 'Draft' }), el('span', { text: page.updated ? `Your version, not published yet. Main was last changed by ${page.updated.name} ${ago(page.updated.at)}.` : 'Your new page, not published yet.' }));
   else if (page.updated) metaEl.append(el('span', { text: `Last changed by ${page.updated.name} ${ago(page.updated.at)}.` }));
   if (page.updated) metaEl.append(el('a', { href: urlOf(path) + '?history', class: 'site-hist-link', text: 'History' }));
   if (page.owners.length) metaEl.append(el('span', { class: 'site-owners', text: `Looked after by ${page.owners.join(', ')}.` }));
@@ -322,13 +400,13 @@ async function showPage(path) {
   if (page.reviewed) metaEl.append(el('span', { text: `Reviewed on ${dateOf(page.reviewed)}.` }));
   if (page.review && !late) metaEl.append(el('span', { text: `Next review by ${dateOf(page.review)}.` }));
   if (late) noteEl.append(el('p', { class: 'site-note late', role: 'note' }, el('strong', { text: `Due for a review since ${dateOf(page.review)}.` }),
-    ' It may be out of date.', isEditor ? [' When you have checked it, set a new ', el('code', { text: 'review:' }), ' date at the top of the page.'] : null));
+    ' It may be out of date.', canEdit() ? [' When you have checked it, set a new ', el('code', { text: 'review:' }), ' date at the top of the page.'] : null));
   metaEl.hidden = !metaEl.childNodes.length;
   renderToc(render(page.text, path));
   const foot = [];
   if (page.tags.length) foot.push(el('div', { class: 'site-tags' }, el('span', { class: 'site-foot-head', text: 'Tags' }), page.tags.map(t => el('a', { class: 'site-tag', href: '/tags/' + encodeURIComponent(t), text: '#' + t }))));
   if (page.backlinks.length) foot.push(el('div', { class: 'site-backlinks' }, el('span', { class: 'site-foot-head', text: 'Pages that link here' }),
-    el('ul', {}, page.backlinks.map(b => el('li', {}, el('a', { href: urlOf(b.path), text: b.title }), b.draft ? el('span', { class: 'draft-dot', title: 'Draft' }) : null)))));
+    el('ul', {}, page.backlinks.map(b => el('li', {}, el('a', { href: urlOf(b.path), text: b.title }), b.draft ? dot() : null)))));
   const pn = prevNext(path);
   if (pn) foot.push(pn);
   fill(footEl, ...foot);
@@ -409,8 +487,8 @@ function showFolder(dir) {
   const items = folderItems(dir);
   const files = nav.downloads.filter(p => dirOf(p) === dir);
   fill(docEl, el('h1', { text: title }),
-    items.length ? el('ul', { class: 'site-index' }, items.map(x => el('li', {}, el('a', { href: x.url, text: x.title }), x.draft ? el('span', { class: 'draft-dot', title: 'Draft' }) : null)))
-      : el('p', { class: 'site-empty', text: isEditor ? 'This folder has no pages yet. Use Edit to write the first one.' : 'This folder has no pages yet.' }),
+    items.length ? el('ul', { class: 'site-index' }, items.map(x => el('li', {}, el('a', { href: x.url, text: x.title }), x.draft ? dot() : null)))
+      : el('p', { class: 'site-empty', text: canEdit() ? 'This folder has no pages yet. Use Edit to write the first one.' : 'This folder has no pages yet.' }),
     files.length ? el('ul', { class: 'site-index' }, files.map(p => el('li', {}, el('a', { href: rawUrl(p), download: '', text: baseOf(p) })))) : null);
   tocEl.hidden = true;
   fill(footEl, );
@@ -426,7 +504,7 @@ async function showSearch(q) {
   const { results } = await api('GET', '/api/site/search?q=' + encodeURIComponent(q));
   fill(docEl, el('h1', { text: `Results for “${q}”` }),
     results.length ? el('ol', { class: 'site-results' }, results.map(r => el('li', {},
-      el('a', { href: r.url, class: 'site-result-t' }, el('span', { text: r.title }), r.draft ? el('span', { class: 'draft-dot', title: 'Draft' }) : null),
+      el('a', { href: r.url, class: 'site-result-t' }, el('span', { text: r.title }), r.draft ? dot() : null),
       el('code', { class: 'site-result-p', text: r.path }),
       el('p', { class: 'site-result-s', text: r.snippet }))))
       : el('p', { class: 'site-empty', text: `No page mentions “${q}”. Try fewer or different words.` }));
@@ -504,6 +582,7 @@ async function showAddress(scroll = true) {
     setMode('edit');   // at once, not the site first
     loadEditor().catch(() => {});   // edit() says so
     if (!nav) { try { await loadNav(); } catch { /* the editor opens without a page */ } }   // the URL's page is looked up in it
+    if (!canEdit()) { u.searchParams.delete('edit'); history.replaceState(null, '', u.pathname + u.search + u.hash); return showAddress(scroll); }
     let path = pathForUrl(u.pathname);
     if (!path && nav && norm(u.pathname).startsWith('/docs/')) path = (await movedTo(norm(u.pathname).slice(6))).path || null;
     await edit(path && nav.pages[path] ? path : null, false);
@@ -653,6 +732,7 @@ const wantsEdit = () => new URL(location.href).searchParams.has('edit');
 let opening = false;
 async function edit(path, push = true) {
   if (!isEditor || opening) return;
+  if (!canEdit()) { const b = barEl.querySelector('button'); if (b) b.focus(); return; }   // the bar says why, and this is the way back
   opening = true;
   let pushed = false;
   editBtn.disabled = true; editBtn.setAttribute('aria-busy', 'true');

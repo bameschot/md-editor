@@ -21,7 +21,8 @@ flowchart LR
 
 - **The session decides.** Which working copy a request reaches comes from the server-side session only. No request names a user, a repository or an absolute path.
 - **The mirror is read-only to editors.** It is only ever fetched from the host; working copies never push to it. Unpublished commits therefore never enter shared storage on the server.
-- **Old versions are checked.** A commit id from the browser is used only if it is reachable from your own branch or `main` (for viewers: `main`). Working copies borrow the mirror's object store, which also holds other people's backed-up drafts, so this check is what keeps those out of reach.
+- **Old versions are checked.** A commit id from the browser is used only if it is reachable from your own branch, `main` or the branch you have open (for viewers: `main`). Working copies borrow the mirror's object store, which also holds other people's backed-up drafts, so this check is what keeps those out of reach.
+- **Which branches can be opened** is decided by the server for each request. Somebody's draft is readable for other editors only while it has an open pull request into `main`, from this repository and not from a fork. Any other draft gets the answer of a branch that doesn't exist. What is opened this way can't be changed: the server refuses every write to it. See [Opening another branch](../git/branches.md).
 - **Live channels are per person.** Each event stream carries only its own account's events. Presence shares a display name and a path of a page on `main`, nothing else.
 - **One lock per working copy.** git commands and file writes on a working copy take turns; temporary files stay inside it; writes are atomic.
 

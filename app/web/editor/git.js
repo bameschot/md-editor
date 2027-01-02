@@ -30,8 +30,15 @@ export async function published(path, had) {
 }
 let staleTimer = 0;
 let compared = '';   // what the draft is compared with: another one after an update, a publish or a discard
+let away = false;
 function setStatus(s) {
   status = s;
+  if (bridge.opened && s.on) bridge.opened(s.on, s.head);
+  // Another branch is open, to read: what is here stays as it is until you are back.
+  const was = away;
+  away = !!(s.on && s.on.readonly);
+  if (away) { hideBar(); render(); return; }
+  if (was) { dispatchEvent(new Event('docs-editor:home')); deps.rescan(); }
   const now = new Set(s.paths || []);
   const same = now.size === marked.size && [...now].every(p => marked.has(p));
   marked = now;

@@ -12,6 +12,10 @@
 - Background fetch: while the user is active, upstream is fetched every fetch_interval seconds
   (refreshing the shared mirror first, with the user's token), host access is checked again (S4),
   and when the base branch moved, the user's pages get an `upstream` event.
+- Opening another branch (open()): on a server the copy goes there, to read it, as it is upstream
+  (a detached HEAD at its newest commit), while your own draft waits where it was; nothing can be
+  changed then (may_change()). branches.py says which ones there are. In local mode it is a plain
+  git switch, and you go on writing there.
 - Update: merging upstream into the working branch on demand. When the same lines changed on
   both sides nothing changes, and the conflicts go to the resolution view (resolve()).
 - Publish (phase 6): the draft becomes one commit on main. Upstream is merged in first (conflicts
@@ -45,6 +49,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from . import comments, util
+from .branches import Branches
 from .files import TMP_NAME, FileError
 from .gitrun import NO_SUBMODULES, GitError, lost_push_race
 from .hosts import BadToken, Bearer, HostError, NeedsReview, NotMergeable, PullRequest
@@ -73,6 +78,7 @@ CROWDED_EVERY = 1800  # the same for an account that is nearly out of room (quot
 LOCAL_WORKERS = 4  # commits and housekeeping at once
 HOST_WORKERS = 4  # fetches and backup pushes at once, when upstream is on this machine: that is work for its cores
 REMOTE_WORKERS = 16  # the same for a git host, which is mostly waiting for its answers
+LOOK_AGAIN = 10  # seconds: upstream is asked again for its branches when somebody opens the list of them
 FETCH_SPREAD = 60  # seconds over which fetches that are all due together (a restart) are spread
 FLUSH_WORKERS = 8  # commits at once when the server stops
 PRUNE_AFTER = "14.days.ago"  # unreachable objects (old stored versions, abandoned drafts) kept this long
@@ -160,6 +166,7 @@ class UserRepo:
         self.moves = []  # (from, to) since the last commit, while git still sees a page gone and a new one
         self.upstream_untold = False  # main moved while no editor was open to hear of it
         self.publishing = False
+        self._away = None  # see away()
         self._landing = False  # publishing: a fetch leaves the pull request alone, publish() follows it
         self.state_path = os.path.join(svc.cfg.data_dir, "local-git.json") if local else os.path.join(svc.cfg.data_dir, "users", account, "git.json")
         st = util.read_json(self.state_path) or {}
@@ -168,6 +175,8 @@ class UserRepo:
         self.touched = set(p for p in st.get("touched", []) if isinstance(p, str))
         self.on = None  # the branch the copy was last seen on: whose record `backup` and `pr` are
         self.drafts = self._read_drafts(st)
+        if not local and isinstance(st.get("away"), dict) and isinstance(st["away"].get("branch"), str):
+            self._away = st["away"]
         self.done = [x for x in st.get("done", []) if isinstance(x, str)] if isinstance(st.get("done"), list) else []  # drafts that ended, lately
         self.clash = None  # (branch, its commit upstream, who): added there, where the same lines changed here
         self.upstream_seen = st.get("upstream_seen")
@@ -204,7 +213,7 @@ class UserRepo:
 
     def _save(self):
         util.write_json(self.state_path, {
-            "identity": self.identity, "login": self.login, "touched": sorted(self.touched), "branch": self.on, "drafts": self.drafts,
+            "identity": self.identity, "login": self.login, "touched": sorted(self.touched), "branch": self.on, "drafts": self.drafts, "away": self._away,
             "done": self.done, "upstream_seen": self.upstream_seen, "last_commit": self.last_commit, "review": self.review, "gc_at": self.gc_at,
         })
 
@@ -290,13 +299,48 @@ class UserRepo:
 
     def current_branch(self) -> str | None:
         p = self.g(["symbolic-ref", "-q", "--short", "HEAD"], check=False)
-        self.on = p.stdout.decode().strip() or None
-        return self.on
+        return self._seen_on(p.stdout.decode().strip() or None)
+
+    def _seen_on(self, branch: str | None) -> str | None:
+        """(While another branch is read, what is known is still about the draft that waits.)"""
+        self.on = branch or (self._away or {}).get("home")
+        return branch
+
+    def away(self) -> dict | None:
+        """The branch that is open to read, in server mode: {branch, kind, title, person, pr, home}; `home`
+        is the draft that waits meanwhile, None for none. None: this is your own work. The copy itself
+        says which it is: what is remembered holds while it is on no branch of its own."""
+        return self._away if self._away and self._tip()[0] is None else None
+
+    def draft(self) -> str | None:
+        """Your own draft, open or waiting."""
+        return self._tip()[1]
+
+    def draft_head(self) -> str | None:
+        return self._tip()[2]
+
+    def opened(self) -> dict:
+        """What is open, for the button of the branch menu and the bar above the pages. `draft`: whether
+        you have one of your own (open, or waiting)."""
+        return self._opened(self._tip()[0])
+
+    def _opened(self, branch: str | None) -> dict:
+        if branch is None and (away := self._away):
+            return {k: away[k] for k in ("branch", "kind", "title", "person", "pr")} | {"readonly": True, "draft": bool(away["home"])}
+        own, pr = self.on_bundle(branch), self.pr
+        return {"branch": branch or "", "kind": "draft" if own else "main" if branch == self.base_branch() else "branch", "title": (pr or {}).get("title") or "",
+                "person": "", "pr": pr and {"number": pr["number"], "url": pr.get("url", "")}, "readonly": False, "draft": own}
+
+    def view_commit(self) -> str | None:
+        """What there is to read, when it isn't your own work."""
+        return self._tip()[3] if self.away() else None
 
     def work_id(self) -> str:
         """Whose work the copy holds: "" on main and on your own drafts, which are one piece of work
         that goes on through them, and else the branch. A page sends along what it has open."""
         branch = self._tip()[0]
+        if branch is None and self._away:
+            return self._away["branch"]
         return "" if self.on_bundle(branch) or branch == self.base_branch() else branch or "no branch"
 
     def must_be(self, work: str) -> None:
@@ -304,6 +348,17 @@ class UserRepo:
         now = self.work_id()
         if now != work:
             raise FileError(f"{f'the branch {now}' if now else 'your own draft'} is open now, and this was written in {work or 'your own draft'}", 409, {"work": now})
+
+    def may_change(self, work: str | None) -> None:
+        """Before any change (under the lock). `work`: what it was made for, if the page said so."""
+        if work is not None:
+            self.must_be(work)
+        if away := self.away():
+            raise FileError(f"{away['branch']} is open to read, not to change", 403)
+
+    def _at_home(self) -> None:
+        if away := self.away():
+            raise GitCoreError(f"{away['branch']} is open now: go back to your own pages first", 409)
 
     def has_origin(self) -> bool:
         return not self.local or self.ok(["remote", "get-url", "origin"])
@@ -374,7 +429,9 @@ class UserRepo:
             if not self.looked:
                 if not self.first_change and self._pending_count():  # with something saved since: all goes in with that
                     self.first_change = util.now() - self.svc.cfg.commit_interval
-                self.current_branch()
+                branch = self.current_branch()
+                if not self.local and (branch is None) != bool(self._away):  # stopped halfway, or which one it was is lost
+                    self._go_home()
                 self.looked = True
 
     def commit_due(self) -> bool:
@@ -383,11 +440,13 @@ class UserRepo:
 
     def fetch_due(self) -> bool:
         every = self.svc.fetch_every
-        return util.now() - self.fetched_at >= (min(every, REVIEW_PACE) if self.in_review() else every)
+        return util.now() - self.fetched_at >= (min(every, REVIEW_PACE) if self.in_review() or self._away else every)
 
     def _pending_count(self) -> int:
         if self.local:
             return len(self.touched)
+        if self.away():
+            return 0
         p = self.g(["status", "--porcelain=v1", "-z", "--untracked-files=all", NO_SUBMODULES], check=False)
         return len([e for e in _split_z(p.stdout) if e[:2].strip() or e.startswith("??")])
 
@@ -438,6 +497,9 @@ class UserRepo:
     def commit(self) -> dict | None:
         """Commit the editor's changes now. Returns {sha, message, branch} or None (nothing to commit)."""
         with self.lock:
+            if self.away():  # where nothing was changed
+                self.first_change = 0.0
+                return None
             # A failure leaves the changes pending and tries again after the next interval.
             self.first_change = util.now()
             self.looked = True  # whatever there was goes in now
@@ -605,8 +667,130 @@ class UserRepo:
             self.g(["branch", "-q", "-m", branch, name])
             self.drafts[name] = self.drafts.pop(branch, {})
             self.on = name
+            if self._away and self._away.get("home") == branch:
+                self._away["home"] = name
+                self.lock.changed()
             self._save()
             return name
+
+    # ---- another branch --------------------------------------------------------------------------
+
+    def _commit_of(self, branch: str) -> str | None:
+        p = self.g(["rev-parse", "--verify", "-q", f"refs/heads/{branch}^{{commit}}"], check=False)
+        return p.stdout.decode().strip() or None
+
+    def look_upstream(self) -> None:
+        """What upstream has now, for the list of branches, unless it was just asked. Not being able to
+        is no error here: the list is as it was."""
+        try:
+            if self.local:
+                self._bring(True, check=False)
+            else:
+                live = self.svc.auth.live_token(self.account) or (None, "")
+                self.svc.mirror.refresh(*live, force=util.now() - self.svc.mirror.last_fetch > LOOK_AGAIN)
+        except GitError as e:
+            log.warning("upstream could not be asked for its branches: %s", e)
+
+    def open(self, name: str) -> dict:
+        """Go to another branch: one that Branches.find() gives this person, or "" for your own work.
+        What was written is committed first, and stays where it is."""
+        self.look()
+        there = None
+        if name and (self.local or name != self.draft()):
+            there = self.svc.branches.find(self, name)
+            if not there:
+                if self.svc.branches.reviews(self.account)[1]:
+                    raise GitCoreError("the host can't be asked right now which branches are in review: try again in a moment", 502)
+                raise GitCoreError("there is no such branch", 404)
+        if self.local:
+            return self._switch(there)
+        if there:
+            self.g(["fetch", "-q", "--prune", "--no-tags", "origin"])  # from the mirror
+        with self.lock:
+            if self.publishing:
+                raise GitCoreError("your draft is being published: try again in a moment", 409)
+            self.commit()
+            if not there:
+                self._go_home()
+            else:
+                branch, tip = self.current_branch(), self.out(["rev-parse", "--verify", "-q", f"refs/remotes/origin/{name}^{{commit}}"], check=False)
+                if not tip:
+                    raise GitCoreError("there is no such branch", 404)
+                if self.head() is None:
+                    raise GitCoreError("there is nothing to come back to yet: write a page first", 409)
+                home = (self._away or {}).get("home") if branch is None else branch if self.on_bundle(branch) else None
+                was, self._away = self._away, {k: there[k] for k in ("branch", "kind", "title", "person", "pr")} | {"home": home}
+                self._save()  # first: a copy on no branch must always say what it shows
+                try:
+                    self.g(["switch", "-q", "--detach", tip])
+                except GitError:
+                    self._away = was
+                    self._save()
+                    raise
+                self.current_branch()
+        if not there:
+            self.catch_up()
+            self.fetched_at, self.fetched_refs = 0.0, None  # what came in meanwhile is looked at now
+        self._went()
+        return self.status()
+
+    def _went(self) -> None:
+        self.svc.events.publish(self.account, "files", {})
+        self.svc.publish_status(self)
+
+    def _go_home(self) -> None:
+        """Back to your own draft, or to main (under the lock)."""
+        if self.current_branch() is None:
+            home = (self._away or {}).get("home")
+            if not home or not self._commit_of(home):  # (the second: what was remembered is lost)
+                own = _split_z(self.g(["for-each-ref", "--sort=-committerdate", "--format=%(refname:lstrip=2)%00", "refs/heads/" + self.bundle_prefix().rstrip("/")]).stdout)
+                home = own[0].strip() if own else None
+            base = self.base_branch()
+            if home or self.ref_exists(f"refs/heads/{base}"):
+                self.g(["switch", "-q", home or base])
+            else:
+                self.g(["switch", "-q", "-C", base, "--no-track", f"refs/remotes/origin/{base}"])
+        self._away = None
+        self.current_branch()
+        self._save()
+
+    def _follow(self) -> None:
+        """What is read is as it is upstream now: on to its newest commit, or back home when the branch is
+        gone or is no longer for others to read (published, or taken back)."""
+        name = self._away["branch"]
+        there = self.svc.branches.find(self, name)
+        if not there and self.svc.branches.unsure(self, name):
+            return
+        with self.lock:
+            away = self.away()
+            if not away or away["branch"] != name:  # another one was opened meanwhile
+                return
+            if there:
+                tip = self.out(["rev-parse", "--verify", "-q", f"refs/remotes/origin/{away['branch']}^{{commit}}"], check=False)
+                self._away = {**away, **{k: there[k] for k in ("kind", "title", "person", "pr")}}
+                if not tip or tip == self.head():
+                    return
+                self.g(["switch", "-q", "--detach", tip])
+            else:
+                self._go_home()
+        if not there:
+            self.catch_up()
+            self.fetched_refs = None
+        self._went()
+
+    def _switch(self, there: dict | None) -> dict:
+        """The same in your own checkout: git switch, with what git says when it can't."""
+        with self.lock:
+            self.commit()
+            name = there["branch"] if there else self.base_branch()
+            args = ["switch", "-q", name] if self._commit_of(name) else ["switch", "-q", "-c", name, "--track", f"origin/{name}"]
+            p = self.g(args, check=False)
+            if p.returncode != 0:
+                said = [x.strip() for x in p.stderr.decode("utf-8", "replace").splitlines() if x.strip()]
+                raise GitCoreError("git could not open it: " + " ".join(said)[:600].removeprefix("error: ").removeprefix("fatal: "), 409)
+            self.current_branch()
+        self._went()
+        return self.status()
 
     # ---- remote work -------------------------------------------------------------------------
 
@@ -623,15 +807,17 @@ class UserRepo:
             return cfg.upstream(), {"token": token, "username": user, "host": self.svc.mirror.host}
         return cfg.hosted_repo, {}
 
-    def _tip(self) -> tuple[str | None, str | None]:
-        """(branch, head commit), remembered until git changes the copy (saving a page changes neither): the background loop asks for
-        everyone every TICK. Not in a local checkout, which is also changed by whatever else you use."""
+    def _tip(self) -> tuple:
+        """(branch, your own draft, its newest commit, the copy's commit when it is on no branch),
+        remembered until git changes the copy (saving a page changes none of it): the background loop
+        asks for everyone every TICK. Not in a local checkout, which is also changed by whatever else you use."""
         version, now = self.lock.git_version, time.monotonic()  # the version from before looking
         tip = self._tip_was
         if tip and tip[0] is version and now - tip[1] < TIP_FOR:
             return tip[2]
         branch = self.current_branch()
-        found = branch, self.head() if self.on_bundle(branch) else None  # nothing asks for main's
+        draft = branch if self.on_bundle(branch) else (self._away or {}).get("home") if branch is None else None
+        found = (branch, draft, self._commit_of(draft) if draft else None, self.head() if branch is None else None)  # nothing asks for main's
         if not self.local:
             self._tip_was = (version, now, found)
         return found
@@ -639,20 +825,22 @@ class UserRepo:
     def backup_due(self) -> bool:
         if util.now() - self.backup.get("at", 0) < BACKUP_EVERY:
             return False
-        branch, head = self._tip()
+        _, branch, head, _ = self._tip()
         if self.clash and self.clash[0] == branch:  # it would be refused until that is settled
             return False
-        return self.on_bundle(branch) and bool(head) and head != (self._know(branch).get("backup") or {}).get("pushed")
+        return bool(branch) and bool(head) and head != (self._know(branch).get("backup") or {}).get("pushed")
 
     def backup_push(self) -> bool:
-        branch = self.current_branch()
-        if not self.on_bundle(branch):
+        branch = self.draft()
+        if not branch:
             return False
         remote = self._remote()
         if not remote:
             return False
         for last in (False, True):
-            head = self.head()
+            head = self._commit_of(branch)
+            if not head:  # published meanwhile
+                return False
             try:
                 err = self._push_branch(branch, head, *remote)
                 break
@@ -663,6 +851,9 @@ class UserRepo:
                 if not self._know(branch).get("had"):
                     branch = self._rename_draft(branch)
                     continue
+                if self.away():  # taken in when it is opened again
+                    self._note(branch, backup={**(self._know(branch).get("backup") or {}), "at": util.now()})
+                    return False
                 if self._bring(True, check=False):
                     self.catch_up()
                 if self.clash:  # waits for the person, who is asked in the editor: until then there is nothing wrong
@@ -691,10 +882,11 @@ class UserRepo:
         self.svc.events.publish(self.account, "token", {"state": "rejected"})
 
     def _mirror_refs(self) -> bytes:
-        """Where the mirror has the branches this copy follows: the base branch, and this editor's
-        own drafts (backups; a new draft's name must not be one of them)."""
+        """Where the mirror has the branches this copy follows: the base branch, this editor's own
+        drafts (backups; a new draft's name must not be one of them), and the one that is open."""
+        also = [f"refs/heads/{self._away['branch']}"] if self._away else []
         return self.git.run(["for-each-ref", "--format=%(objectname) %(refname)", f"refs/heads/{self.base_branch()}",
-                             "refs/heads/" + self.bundle_prefix().rstrip("/")], git_dir=self.svc.mirror.dir).stdout
+                             "refs/heads/" + self.bundle_prefix().rstrip("/"), *also], git_dir=self.svc.mirror.dir).stdout
 
     def fetch(self, force: bool = False) -> dict | None:
         """Fetch upstream (through the mirror in server mode). Returns the upstream info.
@@ -708,10 +900,16 @@ class UserRepo:
         if check:
             self.checked_at = self.fetched_at
         fetched, refs = got
-        if self.pr and not self._landing and not self.local and self.svc.cfg.token_host:
+        if self.pr and not self._landing and not self.local and self.svc.cfg.token_host and not self.away():
             self._check_pr()
+        if self._away:
+            self._follow()
+            fetched = fetched or self.fetched_refs is None  # back home
         if not fetched:
             self.svc.publish_status(self)  # when it was last looked at
+            return None
+        if self.away():
+            self.fetched_refs = refs
             return None
         self.catch_up()
         info = self.upstream_info()
@@ -788,6 +986,7 @@ class UserRepo:
         """Merge upstream's base branch into the working branch. The merge is worked out first with
         `git merge-tree`, which touches neither the working copy nor the branch: when the same lines
         changed on both sides nothing changes, and the conflicts come back (409) for resolve()."""
+        self._at_home()
         self.commit()
         if self.has_origin():
             self.fetch(force=True)
@@ -958,6 +1157,7 @@ class UserRepo:
         if not (isinstance(ours, str) and isinstance(theirs, str) and isinstance(choices, dict)
                 and OID.fullmatch(ours) and OID.fullmatch(theirs)):
             raise GitCoreError("bad request", 400)
+        self._at_home()
         self.commit()  # what was typed while resolving goes in first
         with self.lock:
             up = self.upstream_ref()
@@ -1115,6 +1315,7 @@ class UserRepo:
     def publish_preview(self) -> dict:
         """What Publish would do: the draft's changes against main, a suggested title, the open PR.
         `since` and `head` are the commits with the pages as they were and as they are."""
+        self._at_home()
         if self._own(self.current_branch()):
             raise GitCoreError("there is no draft to publish", 409)
         self.commit()
@@ -1221,6 +1422,7 @@ class UserRepo:
             return self._taken_back(was, paths)
 
     def _still(self, branch) -> None:
+        self._at_home()
         if self.publishing:
             raise GitCoreError("the draft is being published: try again in a moment", 409)
         if self._own(branch):
@@ -1245,7 +1447,9 @@ class UserRepo:
         if not self.busy.acquire(timeout=30):  # the background job (commit, backup, fetch) first
             raise GitCoreError("another git task is running: try again in a moment", 409)
         try:
-            self.publishing = True
+            with self.lock:
+                self._at_home()
+                self.publishing = True
             if self.review != review:
                 self.review = review
                 with self.lock:
@@ -1380,6 +1584,7 @@ class UserRepo:
         """The draft is on main (as commit `squash`, or True: through a pull request). Nobody waits
         for what is left: the branch on the host goes, and the copy goes to the new main."""
         out = {"published": True, "title": draft.title}
+        self.svc.branches.news()
         if squash is True:
             out["pr"] = {**self.pr, "state": "merged"}
         else:
@@ -1486,6 +1691,7 @@ class UserRepo:
                 pr = pr if pr.state == "open" else None
             base = self.base_branch()
             pr = pr or adapter.find_pr(token, draft.branch, base) or adapter.create_pr(token, draft.branch, base, draft.title, draft.body)
+        self.svc.branches.news()
         self._remember_pr(pr, draft.branch, draft)
         return pr
 
@@ -1533,15 +1739,20 @@ class UserRepo:
 
     def _check_pr(self) -> None:
         """A pull request left for review: once it is merged, back to main; once closed, forget it."""
-        live = self.svc.auth.live_token(self.account)
+        live, was = self.svc.auth.live_token(self.account), self.pr
         adapter = self.svc.auth.adapter
-        if not live or not adapter:
+        if not live or not adapter or not was:
             return
         try:
-            now = adapter.pr_state(live[0], PullRequest(self.pr["number"], self.pr.get("url", ""), "open"))
+            now = adapter.pr_state(live[0], PullRequest(was["number"], was.get("url", ""), "open"))
         except HostError:
             return
-        branch = self.pr.get("branch")
+        with self.lock:
+            self._pr_is(now, was.get("branch"))
+
+    def _pr_is(self, now: PullRequest, branch: str) -> None:
+        if self.current_branch() != branch or not self.pr:  # another one was opened meanwhile: when this one is again
+            return
         if now.state == "open":
             if now.head != self.pr.get("head"):
                 self._remember_pr(now, branch)
@@ -1618,7 +1829,7 @@ class UserRepo:
             if p.returncode == 0:
                 branch, head, paths = self._parse_status(p.stdout)
                 self._unsaved = (self.lock.git_version, paths)
-                self.on = branch
+                self._seen_on(branch)
                 return branch, head, len(paths)
         return self.current_branch(), self.head(), self._pending_count()
 
@@ -1685,8 +1896,8 @@ class UserRepo:
         with self.lock:
             branch, head, pending = self._work_state()
             ahead, behind = self._ahead_behind(head)
-            own = self._own(branch)
-            changed = set() if own else self._once(self._committed(head, ahead, behind) | (self.touched if self.local else self._unsaved[1]))
+            own, on = self._own(branch), self._opened(branch)
+            changed = set() if own or on["readonly"] else self._once(self._committed(head, ahead, behind) | (self.touched if self.local else self._unsaved[1]))
         return {
             "mode": "local" if self.local else "server",
             "branch": branch,
@@ -1694,6 +1905,7 @@ class UserRepo:
             "base": self.base_branch(),
             "bundle": self.on_bundle(branch),
             "own": own,
+            "on": on,  # when that is another branch, open to read, the rest says nothing
             "pending": pending,
             "changed": len(changed),  # pages and pictures that differ from main, about: publish_preview() knows
             "paths": sorted(changed)[:MAX_MARKED],
@@ -1722,6 +1934,7 @@ class GitService:
         self.auth = auth
         self.events = events
         self.spaces = spaces
+        self.branches = Branches(cfg, git, local_git, mirror, auth)
         self.repos: dict[str, UserRepo] = {}
         self.active: dict[str, float] = {}
         self._lock = threading.Lock()

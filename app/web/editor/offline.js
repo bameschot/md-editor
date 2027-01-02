@@ -257,6 +257,7 @@ export function startOffline(d) {
   render();
   if (count()) sync();
   addEventListener('docs-editor:back', () => sync());   // logged in again: what was kept meanwhile goes now
+  addEventListener('docs-editor:home', () => { if (count()) sync(); });   // back in your own work, the same
 }
 
 // Somebody is about to log out, here or in another window: send what waits, and have the rest where

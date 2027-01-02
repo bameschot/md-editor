@@ -28,6 +28,7 @@ from .gitrun import NO_SUBMODULES
 PARSE_CACHE = 20000
 MAX_RESULTS = 50
 NAV_CACHE = 4  # commits whose finished nav is kept
+BASE_CACHE = 32  # commits whose index is kept: main, and the branches people have open
 UPDATED_CACHE = 20000  # pages (at a commit) whose last change is remembered
 TEXT_CACHE = 32 << 20  # bytes of page text kept, by blob id
 OVERLAY_CACHE = 1000  # editors whose changes to main are remembered
@@ -139,7 +140,7 @@ class SiteService:
         result = (docs, files, {path: bid for bid, path in want})
         with self._lock:
             self._bases[key] = result
-            while len(self._bases) > 8:
+            while len(self._bases) > BASE_CACHE:
                 self._bases.popitem(last=False)
         return result
 
@@ -203,6 +204,11 @@ class SiteService:
             return View(None, {}, {}, set(), ("mirror", self.mirror.dir))
         docs, files, ids = self._base_index(head, self.mirror.dir, None, False)
         return View(head, dict(docs), dict(files), set(), ("mirror", self.mirror.dir), plain=True, ids=ids)
+
+    def branch_view(self, commit: str, changed) -> View:
+        """Another branch, as it is at `commit`; `changed`: what differs there from main, which is marked."""
+        docs, files, ids = self._base_index(commit, self.mirror.dir, None, False)
+        return View(commit, dict(docs), dict(files), {p for p in changed if p in docs or p in files}, ("mirror", self.mirror.dir), ids=ids)
 
     def main_paths(self):
         """The paths of the pages on main (read only: it is the shared index itself)."""
@@ -562,14 +568,15 @@ class SiteService:
     # ---- history (Q13) -------------------------------------------------------------------------
 
     def repo_loc(self, v: View) -> tuple:
-        """(git, location kwargs, refs a commit must be reachable from). Viewers: main on the mirror.
+        """(git, location kwargs, refs a commit must be reachable from). Viewers: main on the mirror;
+        who has another branch open: that one and main.
         Editors: their own branch, what others added to that one on the host, and upstream main, in
         their working copy (never other people's draft branches, though their objects may share the
         mirror's store)."""
         kind, src = v.source
         g = self.local_git if self.cfg.mode == "local" else self.git
         if kind == "mirror":
-            return g, {"git_dir": src}, [v.base] if v.base else []
+            return g, {"git_dir": src}, list(dict.fromkeys(x for x in (v.base, self.mirror.head()) if x))  # (main too, for another branch)
         loc = {"cwd": src.root}
         refs = []
         if g.run(["rev-parse", "--verify", "-q", "HEAD^{commit}"], check=False, **loc).returncode == 0:

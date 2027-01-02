@@ -36,6 +36,7 @@ class FakeGitHub:
         self.prs: dict[int, dict] = {}
         self.require_review = False
         self.sent = []
+        self.listed, self.down = 0, False  # how often the open pull requests were asked for; whether the host can't say
 
     def _token(self, headers):
         return headers.get("Authorization", "").removeprefix("Bearer ")
@@ -45,8 +46,11 @@ class FakeGitHub:
         return p.stdout.decode().strip()
 
     def _json(self, pr):
-        return {"number": pr["number"], "html_url": f"https://github.test/acme/docs/pull/{pr['number']}", "state": pr["state"],
-                "merged": pr["merged"], "head": {"ref": pr["head"], "sha": pr.get("merged_sha") or self._sha(pr["head"])}}
+        uid, login = pr.get("by", (0, ""))
+        return {"number": pr["number"], "html_url": f"https://github.test/acme/docs/pull/{pr['number']}", "state": pr["state"], "title": pr.get("title"),
+                "merged": pr["merged"], "head": {"ref": pr["head"], "sha": pr.get("merged_sha") or self._sha(pr["head"]), "repo": {"id": pr.get("from", 1)}},
+                "base": {"ref": pr.get("base", "main"), "repo": {"id": 1}}, "user": {"id": uid, "login": login},
+                "requested_reviewers": [{"id": x} for x in pr.get("asked", [])]}
 
     def get(self, url, headers):
         if self._token(headers) not in self.people:
@@ -60,8 +64,11 @@ class FakeGitHub:
             pr = self.prs.get(int(m.group(1)))
             return (200, {}, json.dumps(self._json(pr)).encode()) if pr else (404, {}, b"")
         if path.endswith("/pulls"):
-            head = re.search(r"head=[^&]*%3A([^&]+)", url).group(1).replace("%2F", "/")
-            found = [self._json(p) for p in self.prs.values() if p["state"] == "open" and p["head"] == head]
+            head = re.search(r"head=[^&]*%3A([^&]+)", url)  # (without: all of them)
+            self.listed += not head
+            if self.down:
+                return 502, {}, b""
+            found = [self._json(p) for p in self.prs.values() if p["state"] == "open" and (not head or p["head"] == head.group(1).replace("%2F", "/"))]
             return 200, {}, json.dumps(found).encode()
         if "/repos/" in url:
             return 200, {}, json.dumps({"permissions": {"push": role == "editor", "pull": True}}).encode()
@@ -74,7 +81,8 @@ class FakeGitHub:
         path = url.split("?")[0]
         if method == "POST" and path.endswith("/pulls"):
             n = len(self.prs) + 1
-            self.prs[n] = {"number": n, "head": data["head"], "base": data["base"], "title": data["title"], "body": data["body"], "state": "open", "merged": False}
+            self.prs[n] = {"number": n, "head": data["head"], "base": data["base"], "title": data["title"], "body": data["body"], "state": "open", "merged": False,
+                           "by": self.people[self._token(headers)][:2]}
             return 201, {}, json.dumps(self._json(self.prs[n])).encode()
         m = re.search(r"/pulls/(\d+)/merge$", path)
         if method == "PUT" and m:

@@ -33,6 +33,6 @@ The page itself needs the server to load: you can't start the editor offline, on
 
 ## Several windows, several people, one browser
 
-- Two windows of your own share one working copy: what you save in one shows in the other.
+- Two windows of your own share one working copy: what you save in one shows in the other, and when you [open another branch](branches.md) in one, the others go along.
 - Every save says which version of the page it was made from. When there is a newer one by then, the two are put together, and your cursor stays where you are typing. Where both changed the same part, what you are typing stays, and a message offers the other version, which is in the page's version history too.
 - If someone else logs in in the same browser while your page is open, that page starts over as them instead of mixing your work with theirs. Your unsent offline changes stay queued under your own account, for when you log in again.

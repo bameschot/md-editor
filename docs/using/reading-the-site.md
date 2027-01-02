@@ -66,6 +66,8 @@ The link to it is shown to editors, who can repair things. Viewers can open it a
 
 As an editor, you see your own copy of the repository: the pages you changed but haven't published yet are marked **Draft** in amber, in the navigation, in search and on the page. Nobody else sees them. Viewers see `main`, as the server last fetched it.
 
+The branch button at the top opens something else to read: a colleague's draft that is in review, `main` without your changes, or another branch. See [Opening another branch](../git/branches.md).
+
 ## Dark mode and small screens
 
 The site follows your system's light or dark setting. Pick another under **Appearance** in the account menu: your initials, at the top right. On a narrow screen the navigation folds away behind the **Show pages** button at the top left.

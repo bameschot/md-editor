@@ -12,4 +12,5 @@ export const bridge = {
   showSite: null,     // (repo path | null) -> back to the site (set by the site)
   edit: null,         // async (repo path) -> that page in the editor (set by the site)
   refresh: null,      // () -> the site shows what is there now (set by the site)
+  opened: null,       // (what the server says is open: status.on, its commit) -> the site follows (set by the site)
 };

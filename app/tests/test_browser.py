@@ -35,7 +35,7 @@ class BrowserTest(unittest.TestCase):
         cls.pw = sync_playwright().start()
         # DE_CHROMIUM points at a browser binary when Playwright's own download is not wanted.
         exe = os.environ.get("DE_CHROMIUM")
-        cls.browser = cls.pw.chromium.launch(executable_path=exe) if exe else cls.pw.chromium.launch()
+        cls.browser = getattr(cls.pw, os.environ.get("DE_BROWSER", "chromium")).launch(executable_path=exe or None)
 
     @classmethod
     def tearDownClass(cls):

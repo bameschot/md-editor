@@ -110,6 +110,12 @@ async function tree() {
     const old = list, me = { stale: false, p: null }, began = Date.now(), seen = filesMark(), was = ours;
     listing = me;
     me.p = callJSON('GET', '/api/fs/tree' + (old ? '' : '?texts=1'), { now: !!old }).then(d => {
+      // Another branch is open, to read: this page's own work is not there to look at. It keeps what it has, or waits for it.
+      if (d.away) {
+        if (!old) return new Promise(r => { addEventListener('docs-editor:home', r, { once: true }); setTimeout(r, 5000); }).then(() => { if (listing === me) listing = null; return tree(); });
+        listAt = began; listMark = seen;
+        return list;
+      }
       if (me.stale && old) return tree();   // the files changed elsewhere meanwhile: look again (the first, big one is used, and followed by another)
       if (typeof d.work === 'string') workThere = d.work;
       for (const e of d.entries) if (e.t !== undefined) { texts.set(e.p, { m: e.m, blob: e.b, text: e.t }); delete e.t; }

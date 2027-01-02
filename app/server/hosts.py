@@ -53,6 +53,17 @@ class PullRequest:
 
 
 @dataclass
+class Review:
+    """An open pull request, as a list of them has it: whose branch waits for whom."""
+    pr: PullRequest
+    branch: str
+    title: str
+    author_id: str  # as in Identity
+    author: str
+    asked: list  # the ids of those who were asked to review it
+
+
+@dataclass
 class Identity:
     host: str  # adapter kind
     id: str  # the host's immutable account id
@@ -125,6 +136,14 @@ def _text(v, default="") -> str:
     v = v if isinstance(v, str) else default
     v = "".join(c for c in v if c.isprintable())
     return v[:TEXT_MAX]
+
+
+def _dict(v) -> dict:
+    return v if isinstance(v, dict) else {}
+
+
+def _ids(people) -> list[str]:
+    return [str(x.get("id")).lower() for x in people if isinstance(x, dict) and x.get("id")] if isinstance(people, list) else []
 
 
 def _json(body: bytes):
@@ -270,6 +289,31 @@ class Adapter:
     def find_pr(self, token: str, branch: str, base: str) -> PullRequest | None:
         raise NotImplementedError
 
+    def open_prs(self, token: str, base: str) -> list[Review]:
+        """Every open one into `base`, of branches in this repository: never one of a fork, whose branch
+        can have the name of somebody's draft here."""
+        out = []
+        for page in range(1, self.PAGES + 1):
+            status, _, body = self._call(self._list_url(base, page), token)
+            if status != 200:
+                raise HostError(f"the host's list of pull requests answered {status}")
+            found = _json(body)
+            found = found.get("value") if isinstance(found, dict) else found
+            found = found if isinstance(found, list) else []
+            out += [r for r in (self._review(d, base) for d in found if isinstance(d, dict)) if r]
+            if not found or self.FULL_PAGES and len(found) < self.PER_PAGE:
+                break
+        return out
+
+    PAGES, PER_PAGE = 5, 100
+    FULL_PAGES = True  # one that isn't full is the last (Gitea's administrator may allow fewer than asked for)
+
+    def _list_url(self, base: str, page: int) -> str:
+        raise NotImplementedError
+
+    def _review(self, d: dict, base: str) -> Review | None:
+        raise NotImplementedError
+
     def create_pr(self, token: str, branch: str, base: str, title: str, body: str) -> PullRequest:
         raise NotImplementedError
 
@@ -357,6 +401,17 @@ class GitHub(Adapter):
             raise HostError(f"GitHub pull request list answered {status}")
         found = _json(body)
         return self._pr(found[0]) if isinstance(found, list) and found else None
+
+    def _list_url(self, base, page):
+        return f"{self._repo()[1]}/pulls?state=open&base={quote(base, safe='')}&per_page={self.PER_PAGE}&page={page}"
+
+    def _review(self, d, base):
+        head, to = _dict(d.get("head")), _dict(d.get("base"))
+        here = _dict(head.get("repo")).get("id")
+        if not here or here != _dict(to.get("repo")).get("id") or to.get("ref") != base:
+            return None
+        who = _dict(d.get("user"))
+        return Review(self._pr(d), _text(head.get("ref")), _text(d.get("title")), str(who.get("id", "")), _text(who.get("login")), _ids(d.get("requested_reviewers")))
 
     def create_pr(self, token, branch, base, title, body):
         _, repo = self._repo()
@@ -446,6 +501,16 @@ class GitLab(Adapter):
         found = _json(body)
         return self._pr(found[0]) if isinstance(found, list) and found else None
 
+    def _list_url(self, base, page):
+        return f"{self._project()}/merge_requests?state=opened&target_branch={quote(base, safe='')}&per_page={self.PER_PAGE}&page={page}"
+
+    def _review(self, d, base):
+        here = d.get("source_project_id")
+        if not here or here != d.get("target_project_id") or d.get("target_branch") != base:
+            return None
+        who = _dict(d.get("author"))
+        return Review(self._pr(d), _text(d.get("source_branch")), _text(d.get("title")), str(who.get("id", "")), _text(who.get("name")) or _text(who.get("username")), _ids(d.get("reviewers")))
+
     def create_pr(self, token, branch, base, title, body):
         status, answer = self._write("POST", f"{self._project()}/merge_requests", token,
                                      {"source_branch": branch, "target_branch": base, "title": title, "description": body,
@@ -531,6 +596,18 @@ class Gitea(Adapter):
                 if isinstance(d, dict) and (d.get("head") or {}).get("ref") == branch and (d.get("base") or {}).get("ref") == base:
                     return self._pr(d)
         return None
+
+    PAGES, PER_PAGE, FULL_PAGES = 10, 50, False
+
+    def _list_url(self, base, page):
+        return f"{self._repo()}/pulls?state=open&limit={self.PER_PAGE}&page={page}"
+
+    def _review(self, d, base):
+        head, to = _dict(d.get("head")), _dict(d.get("base"))
+        if not head.get("repo_id") or head.get("repo_id") != to.get("repo_id") or to.get("ref") != base:
+            return None
+        who = _dict(d.get("user"))
+        return Review(self._pr(d), _text(head.get("ref")), _text(d.get("title")), str(who.get("id", "")), _text(who.get("full_name")) or _text(who.get("login")), _ids(d.get("requested_reviewers")))
 
     def create_pr(self, token, branch, base, title, body):
         status, answer = self._write("POST", f"{self._repo()}/pulls", token, {"head": branch, "base": base, "title": title, "body": body})
@@ -647,6 +724,17 @@ class Azure(Adapter):
             raise HostError(f"Azure DevOps pull request list answered {status}")
         found = _json(body).get("value") or []
         return self._pr(found[0]) if found else None
+
+    def _list_url(self, base, page):
+        return (f"{self._prs()}?searchCriteria.targetRefName={quote('refs/heads/' + base, safe='')}&searchCriteria.status=active"
+                f"&$top={self.PER_PAGE}&$skip={(page - 1) * self.PER_PAGE}&api-version=7.1")
+
+    def _review(self, d, base):
+        ref = _text(d.get("sourceRefName"))
+        if d.get("forkSource") or not ref.startswith("refs/heads/") or d.get("targetRefName") != f"refs/heads/{base}":
+            return None
+        who = _dict(d.get("createdBy"))
+        return Review(self._pr(d), ref.removeprefix("refs/heads/"), _text(d.get("title")), _text(who.get("id")).lower(), _text(who.get("displayName")), _ids(d.get("reviewers")))
 
     def create_pr(self, token, branch, base, title, body):
         status, answer = self._write("POST", f"{self._prs()}?api-version=7.1", token,

@@ -150,7 +150,7 @@ class EventStream:
             yield sse.encode("logout", {}), False
             return
         yield sse.encode("status", first), True
-        if r.upstream_untold and first.get("behind"):
+        if r.upstream_untold and first.get("behind") and not r.away():
             try:
                 yield sse.encode("upstream", r.upstream_info()), True
                 r.upstream_untold = False
@@ -253,6 +253,8 @@ class App:
             ("GET", "/api/events"): self.api_events,
             ("GET", "/api/git/status"): self.api_git_status,
             ("GET", "/api/git/published"): self.api_git_published,
+            ("GET", "/api/git/branches"): self.api_git_branches,
+            ("POST", "/api/git/open"): self.api_git_open,
             ("POST", "/api/git/commit"): self.api_git_commit,
             ("POST", "/api/git/fetch"): self.api_git_fetch,
             ("POST", "/api/git/update"): self.api_git_update,
@@ -729,21 +731,26 @@ class App:
         self.gitsvc.identify(s.account, s.info.get("login", ""), s.info.get("name", ""), s.info.get("email", ""))
         # A change says which work it is for (UserRepo.work_id): one that comes late, from a page that was
         # left open or was offline, never lands in another branch.
-        work = req.headers.get("X-Work") if req.method != "GET" else None
-        r = self.gitsvc.repo(s.account) if work is not None else None
-        if r:
-            tree.check = lambda: r.must_be(unquote(work))
+        # And nothing is changed in a branch that is open to read.
+        if req.method != "GET" and (r := self.gitsvc.repo(s.account)):
+            tree.check = lambda: r.may_change(self._work(req))
         return tree
 
-    def _repo(self, req):
+    @staticmethod
+    def _work(req) -> str | None:
+        work = req.headers.get("X-Work")
+        return None if work is None else unquote(work)
+
+    def _repo(self, req, anywhere: bool = False):
+        """This editor's repo. `anywhere`: whatever branch the page thinks is open."""
         s = self._editor(req)
         tree = self._tree(req)  # makes the working copy on first use
-        if req.method != "GET" and "X-Work" in req.headers:
-            with tree.lock:
-                self._fs(tree.check)
         r = self.gitsvc.repo(s.account)
         if not r:
             raise HTTPError(409, "no working copy yet")
+        if req.method != "GET" and "X-Work" in req.headers and not anywhere:
+            with tree.lock:
+                self._fs(r.must_be, self._work(req))
         return r
 
     def _git(self, fn, *a):
@@ -764,6 +771,22 @@ class App:
         """What the editor compares a page with while it is written: {since, from}."""
         r = self._repo(req)
         return self._git(lambda: Response.json(self._fs(r.published, req.arg("path") or "")))
+
+    def api_git_branches(self, req):
+        """The branches this editor may open (branches.py). `fresh=1`: upstream is asked for them first."""
+        r, q = self._repo(req), req.arg("q") or ""
+        if len(q) > 200:
+            raise HTTPError(400, "search text too long")
+        return self._git(lambda: Response.json(self.gitsvc.branches.listing(r, q, req.arg("fresh") == "1")))
+
+    def api_git_open(self, req):
+        """{branch}: open that one, "" for your own work."""
+        r, name = self._repo(req, anywhere=True), req.json().get("branch")
+        if not isinstance(name, str):
+            raise HTTPError(400, "bad branch")
+        resp = self._git(lambda: Response.json({"status": r.open(name)}))
+        self.quota.recount(r.account)  # other files now
+        return resp
 
     def api_git_commit(self, req):
         r = self._repo(req)
@@ -824,7 +847,9 @@ class App:
 
     # ---- the read-mode site -------------------------------------------------------------------
 
-    def _view(self, req):
+    def _view(self, req, main: bool = False):
+        """What this request's person reads: main, an editor's own copy, or the branch they have open.
+        `main`: for an editor who has one open, main instead of that."""
         s = req.session
         if not s:
             raise HTTPError(401, "not logged in")
@@ -841,6 +866,10 @@ class App:
             except Exception as e:  # unreachable upstream: show what was fetched last
                 log.warning("mirror refresh for a viewer failed: %s", e.__class__.__name__)
         try:
+            r = self.gitsvc.repo(s.account) if tree is not None and self.cfg.mode != "local" else None
+            commit = r.view_commit() if r else None
+            if commit:
+                return self.site.view(s) if main else self.site.branch_view(commit, self.gitsvc.branches.changed(self.git, {"git_dir": self.mirror.dir}, self.mirror.head(), commit))
             return self.site.view(s, tree)
         except GitError as e:
             raise HTTPError(502, f"could not read the repository: {e}") from None
@@ -848,7 +877,9 @@ class App:
     def api_site_nav(self, req):
         v = self._view(req)
         nav = self.site.nav_json(v)  # a JSON object, shared between requests: `synced` goes in front
-        return Response(200, f'{{"synced": {json.dumps(self.mirror.last_fetch or None)}, {nav[1:]}', "application/json; charset=utf-8")
+        r = self.gitsvc.repo(req.session.account) if req.session.role == "editor" else None
+        on = f'"on": {json.dumps(r.opened())}, ' if r else ""
+        return Response(200, f'{{"synced": {json.dumps(self.mirror.last_fetch or None)}, {on}{nav[1:]}', "application/json; charset=utf-8")
 
     def api_site_page(self, req):
         v = self._view(req)
@@ -900,7 +931,7 @@ class App:
         return self._upkeep(self.upkeep.health, self._view(req))
 
     def api_site_changes(self, req):
-        return self._upkeep(self.upkeep.changes, self._view(req), req.arg("before"), req.session.role == "editor")
+        return self._upkeep(self.upkeep.changes, self._view(req, main=True), req.arg("before"), req.session.role == "editor")
 
     def api_site_moved(self, req):
         return self._upkeep(self.upkeep.moved, self._view(req), req.arg("address"))
@@ -989,6 +1020,9 @@ class App:
         # The editor's first look brings the pages' texts too (texts=1), not a request for each.
         r = self.gitsvc.repo(req.session.account)
         with tree.lock:
+            # A branch that is only open to read is not for the editor: that has your own pages, until you are back.
+            if r and r.away():
+                return Response.json({"entries": [], "away": True})
             return Response.json({"entries": self._fs(tree.tree, req.arg("texts") == "1"), "work": r.work_id() if r else ""})
 
     def api_fs_read(self, req):

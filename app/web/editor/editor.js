@@ -9412,6 +9412,8 @@ function fsRebase(from, to) {
 /* ---------- Model -> disk ---------- */
 let fsNow = false;   // the next time also a new page that is still being typed
 let fsQueue = Promise.resolve(), fsQueued = false, fsRetry = 0, fsErrShown = false;
+// Nothing is written before the editor has started, which waits as long as another branch is open to read.
+const written = () => (document.documentElement.dataset.ready ? fsQueue : null);
 function fsRun(fn) { const p = fsQueue.then(fn).catch(fsFail); fsQueue = p; return p; }
 function fsFail(e) {
   setSaveState('error');
@@ -10055,7 +10057,7 @@ $('#wsBtn').addEventListener('click', e => {
     cur !== HOME_WS.id && { label: `Remove “${FS.name}” from this list`, icon: 'x', action: () => forgetFolder(FS.id) },
   ]);
 });
-if (!standalone) sessions.save = async () => { leave(); histFlush(); await fsQueue; await settle(); };
+if (!standalone) sessions.save = async () => { leave(); histFlush(); await written(); await settle(); };
 bridge.theme = { get: () => settings.theme, set: setTheme };
 if (!standalone) {
   for (const b of $$('.acc-btn.in-editor')) {
@@ -10146,7 +10148,7 @@ if (standalone) $('#doneBtn').hidden = true;   // no read-mode site to go back t
 const saveAll = async () => {
   leave(); histFlush();
   if (FS && active && !active._path && !active.deleted && active.content.trim()) { fsNow = true; fsSchedule(); }
-  await fsQueue;
+  await written();
 };
 bridge.flush = saveAll;
 bridge.openPath = path => {
