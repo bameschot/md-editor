@@ -13,7 +13,7 @@ Type a few words of what you know: a person, a title, the branch's name or a pag
 | Filter | Shows |
 |---|---|
 | **All** | everything you may open |
-| **Waiting for me** | the pull requests for which you were asked as a reviewer on the host |
+| **Waiting for me** | the drafts that you were [asked to review](publishing.md#reviews), here or on the host |
 | **Mine** | your own drafts |
 
 With the keyboard: the arrow keys choose, **Enter** opens, **Esc** empties the search and then closes the list.
@@ -24,19 +24,19 @@ On a server:
 
 - **Your draft**, when you have one. It is yours to edit, as always.
 - **main**, as everybody reads it: without your own changes.
-- **Drafts in review**: those with an open pull request into `main`, with their title and author.
+- **Drafts in review**: those that were [sent for review](publishing.md#reviews), with their title and author. On a host those are the open pull requests into `main`.
 - **Other branches** of the repository.
 - **Earlier drafts of yours** that are still on the host.
 
-A draft that somebody has not sent for review is theirs alone. It isn't in the list, and the server answers as if it didn't exist, even to someone who knows its name. When a pull request is closed without merging, its draft is out of reach again.
+A draft that somebody has not sent for review is theirs alone. It isn't in the list, and the server answers as if it didn't exist, even to someone who knows its name. When a request is taken back, or its pull request closed without merging, the draft is out of reach again.
 
-The list of pull requests is asked from the host at most once a minute, for everyone together. On a [repository on the server itself](hosts.md) there are no pull requests, so nobody else's drafts are listed.
+The list of pull requests is asked from the host at most once a minute, for everyone together.
 
 ## Reading it, and coming back
 
 Opening a branch puts your working copy on it, as `git switch` does. What you were writing is committed to your draft first, and the draft waits. It goes on being backed up.
 
-- **A bar above the pages** says what is open, with a link to the pull request and the list of pages that were changed. Those pages are also marked in the navigation.
+- **A bar above the pages** says what is open, with a link to the pull request where there is one, and the list of pages that were changed. In a repository hosted by this server it also has the note that came with the request. Those pages are also marked in the navigation.
 - **Everything follows**: navigation, search, history, documentation health and the HTML download are of that branch. What's new stays about `main`.
 - **It is to read only.** There is no **Edit** or **Publish** until you are back.
 - **All your windows go along**, since they share one working copy. A window in which you were writing changes to reading. If something typed there was not saved yet, it is kept and saved when you are back.
@@ -44,7 +44,7 @@ Opening a branch puts your working copy on it, as `git switch` does. What you we
 
 **Back to your draft** in the bar (or **Your draft** in the list) takes you back to your own pages. Your open tabs are still there.
 
-When a draft is published, or its pull request closed, while you read it, you are taken back to your own pages, and a message says so.
+When a draft is published or taken back from review while you read it, you are taken back to your own pages, and a message says so.
 
 ## In your own checkout
 

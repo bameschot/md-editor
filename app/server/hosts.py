@@ -3,8 +3,9 @@ id) and what they may do on the repo. The host decides the role, so nothing in t
 grant more than the host does.
 
 They also open and merge pull requests for publishing (phase 6): find the open one for a
-branch, open one, merge it with squash, and read its state. Links to a pull request are kept
-only when they point at the upstream's own host.
+branch, open one, merge it with squash, and read its state; and for reviews: list the open ones
+and the people who can be asked, ask them on a pull request, and close one. Links to a pull request
+are kept only when they point at the upstream's own host.
 
 API base URLs come only from the server config (S11). Requests never follow redirects, so a
 token is never sent to another address, and responses are capped in size.
@@ -61,6 +62,14 @@ class Review:
     author_id: str  # as in Identity
     author: str
     asked: list  # the ids of those who were asked to review it
+
+
+@dataclass
+class Person:
+    """Somebody who can be asked for a review."""
+    id: str  # as in Identity
+    login: str
+    name: str
 
 
 @dataclass
@@ -236,7 +245,7 @@ class Adapter:
 
     MAY_NOT_MERGE_IS_401 = False  # GitLab, to somebody whose token is good
 
-    def _write(self, method: str, url: str, token: str, data: dict) -> tuple[int, bytes]:
+    def _write(self, method: str, url: str, token: str, data: dict | None) -> tuple[int, bytes]:
         if not self.send:
             raise HostError("this server cannot send requests to the host")
         status, hdrs, body = self.send(method, url, self.auth(token), data)
@@ -245,7 +254,7 @@ class Adapter:
         if status == 401:  # the token is over, or hasn't the right to do this (Azure DevOps says 401 to both)
             self.check(token)  # BadToken: it is over
             if not self.MAY_NOT_MERGE_IS_401:
-                raise HostError(f"the host doesn't let {'this app' if isinstance(token, Bearer) else 'your token'} open or merge pull requests: a permission is missing")
+                raise HostError(f"the host doesn't let {'this app' if isinstance(token, Bearer) else 'your token'} open, change or merge pull requests: a permission is missing")
         return status, body
 
     @property
@@ -292,15 +301,19 @@ class Adapter:
     def open_prs(self, token: str, base: str) -> list[Review]:
         """Every open one into `base`, of branches in this repository: never one of a fork, whose branch
         can have the name of somebody's draft here."""
+        return [r for r in (self._review(d, base) for d in self._pages(lambda page: self._list_url(base, page), token, "pull requests")) if r]
+
+    def _pages(self, url, token: str, what: str) -> list[dict]:
+        """All of a list that comes in pages; `url`: the address of a page, by its number."""
         out = []
         for page in range(1, self.PAGES + 1):
-            status, _, body = self._call(self._list_url(base, page), token)
+            status, _, body = self._call(url(page), token)
             if status != 200:
-                raise HostError(f"the host's list of pull requests answered {status}")
+                raise HostError(f"the host's list of {what} answered {status}")
             found = _json(body)
             found = found.get("value") if isinstance(found, dict) else found
             found = found if isinstance(found, list) else []
-            out += [r for r in (self._review(d, base) for d in found if isinstance(d, dict)) if r]
+            out += [d for d in found if isinstance(d, dict)]
             if not found or self.FULL_PAGES and len(found) < self.PER_PAGE:
                 break
         return out
@@ -314,6 +327,69 @@ class Adapter:
     def _review(self, d: dict, base: str) -> Review | None:
         raise NotImplementedError
 
+    # Asking people to review.
+    ALL_PEOPLE = True  # whether people() has everybody who can be asked
+
+    def people(self, token: str) -> list[Person]:
+        """Those who can be asked."""
+        raise NotImplementedError
+
+    def ask(self, token: str, pr: PullRequest, add: list[Person], drop: list[Person]) -> dict[str, str]:
+        """Ask `add` for a review, and those in `drop` no longer: {id: why not} for the ones of `add` that
+        the host didn't ask. What others did there is left as it is."""
+        refused = {}
+        for p in drop:
+            try:
+                self._unask(token, pr, p)
+            except BadToken:
+                raise
+            except HostError:  # they gave their review already, or are gone
+                continue
+        for p in add:
+            try:
+                self._ask(token, pr, p)
+            except BadToken:
+                raise
+            except HostError as e:
+                refused[p.id] = str(e)
+        return refused
+
+    def _ask(self, token: str, pr: PullRequest, person: Person) -> None:
+        """Raises HostError when the host won't."""
+        raise NotImplementedError
+
+    def _unask(self, token: str, pr: PullRequest, person: Person) -> None:
+        raise NotImplementedError
+
+    CHANGE, WORDS, CLOSED, LONGEST = "PATCH", "body", {"state": "closed"}, 60000  # how a pull request is changed: with what, its text, closing it
+
+    def _one(self, pr: PullRequest) -> str:
+        """A pull request's address."""
+        raise NotImplementedError
+
+    def _change(self, token: str, pr: PullRequest, what: dict) -> bytes:
+        status, body = self._write(self.CHANGE, self._one(pr), token, what)
+        if status not in (200, 201):  # (Gitea says 201)
+            raise HostError(_message(body) or f"the pull request could not be changed ({status})")
+        return body
+
+    def _look(self, token: str, pr: PullRequest) -> dict:
+        status, _, body = self._call(self._one(pr), token)
+        if status != 200:
+            raise HostError(f"the pull request answered {status}")
+        return _dict(_json(body))
+
+    def close_pr(self, token: str, pr: PullRequest) -> None:
+        self._change(token, pr, self.CLOSED)
+
+    def note_pr(self, token: str, pr: PullRequest, was: str, note: str) -> None:
+        """Put `note` where `was` is in the pull request's text, or at its top. The rest of it, which
+        somebody may have edited there, stays."""
+        text = str(self._look(token, pr).get(self.WORDS) or "").replace("\r\n", "\n")
+        new = text.replace(was, note, 1) if was and was in text else f"{note}\n\n{text}" if note else text
+        if new != text:
+            self._change(token, pr, {self.WORDS: new.strip()[:self.LONGEST]})
+
     def create_pr(self, token: str, branch: str, base: str, title: str, body: str) -> PullRequest:
         raise NotImplementedError
 
@@ -322,6 +398,9 @@ class Adapter:
         raise NotImplementedError
 
     def pr_state(self, token: str, pr: PullRequest) -> PullRequest:
+        return self._pr(self._look(token, pr))
+
+    def _pr(self, d) -> PullRequest:
         raise NotImplementedError
 
 
@@ -413,6 +492,25 @@ class GitHub(Adapter):
         who = _dict(d.get("user"))
         return Review(self._pr(d), _text(head.get("ref")), _text(d.get("title")), str(who.get("id", "")), _text(who.get("login")), _ids(d.get("requested_reviewers")))
 
+    def people(self, token):
+        url = f"{self._repo()[1]}/collaborators?permission=push&per_page={self.PER_PAGE}&page="
+        return [Person(str(d["id"]), _text(d.get("login")), _text(d.get("name")) or _text(d.get("login")))
+                for d in self._pages(lambda page: f"{url}{page}", token, "collaborators") if d.get("id") and d.get("login") and d.get("type") != "Bot"]
+
+    def _ask(self, token, pr, person, method="POST"):
+        status, body = self._write(method, f"{self._one(pr)}/requested_reviewers", token, {"reviewers": [person.login]})
+        if status not in (200, 201):
+            raise HostError(_message(body) or f"GitHub answered {status}")
+        # A plan that allows one reviewer only says nothing about the others.
+        if method == "POST" and person.id not in _ids(_dict(_json(body)).get("requested_reviewers")):
+            raise HostError("GitHub didn't take the request")
+
+    def _unask(self, token, pr, person):
+        self._ask(token, pr, person, "DELETE")
+
+    def _one(self, pr):
+        return f"{self._repo()[1]}/pulls/{pr.number}"
+
     def create_pr(self, token, branch, base, title, body):
         _, repo = self._repo()
         status, answer = self._write("POST", f"{repo}/pulls", token, {"title": title, "head": branch, "base": base, "body": body})
@@ -429,13 +527,6 @@ class GitHub(Adapter):
         if status == 409:  # the branch moved on since `head`
             raise NotMergeable(_message(answer) or "the branch changed while merging")
         self._refused(status, answer, "pull request")
-
-    def pr_state(self, token, pr):
-        _, repo = self._repo()
-        status, _, body = self._call(f"{repo}/pulls/{pr.number}", token)
-        if status != 200:
-            raise HostError(f"GitHub pull request answered {status}")
-        return self._pr(_json(body))
 
 
 class GitLab(Adapter):
@@ -511,6 +602,32 @@ class GitLab(Adapter):
         who = _dict(d.get("author"))
         return Review(self._pr(d), _text(d.get("source_branch")), _text(d.get("title")), str(who.get("id", "")), _text(who.get("name")) or _text(who.get("username")), _ids(d.get("reviewers")))
 
+    def people(self, token):
+        url = f"{self._project()}/members/all?per_page={self.PER_PAGE}&page="
+        return [Person(str(d["id"]), _text(d.get("username")), _text(d.get("name")) or _text(d.get("username")))
+                for d in self._pages(lambda page: f"{url}{page}", token, "members")
+                if d.get("id") and d.get("username") and d.get("state", "active") == "active" and isinstance(d.get("access_level"), int) and d["access_level"] >= 30]
+
+    CHANGE, WORDS, CLOSED, LONGEST = "PUT", "description", {"state_event": "close"}, 500000
+
+    def ask(self, token, pr, add, drop):
+        """(GitLab takes the whole list at once, and without a paid plan keeps the first of it.)"""
+        now, gone = _ids(self._look(token, pr).get("reviewers")), {p.id for p in drop}
+        want = [x for x in now if x not in gone] + [p.id for p in add if p.id not in now]
+        if want == now:
+            return {}
+        try:
+            kept = _ids(_dict(_json(self._change(token, pr, {"reviewer_ids": [int(x) for x in want] or [0]}))).get("reviewers"))
+        except BadToken:
+            raise
+        except HostError as e:
+            return {p.id: str(e) for p in add if p.id not in now}
+        why = "without a paid plan, GitLab takes one reviewer" if len(kept) == 1 else "GitLab didn't take the request"
+        return {p.id: why for p in add if p.id not in kept}
+
+    def _one(self, pr):
+        return f"{self._project()}/merge_requests/{pr.number}"
+
     def create_pr(self, token, branch, base, title, body):
         status, answer = self._write("POST", f"{self._project()}/merge_requests", token,
                                      {"source_branch": branch, "target_branch": base, "title": title, "description": body,
@@ -535,12 +652,6 @@ class GitLab(Adapter):
         if status == 405:  # GitLab's answer for approvals, pipelines and draft merge requests
             raise NeedsReview(_message(answer) or "the merge request needs approval or a passing pipeline first")
         self._refused(status, answer, "merge request")
-
-    def pr_state(self, token, pr):
-        status, _, body = self._call(f"{self._project()}/merge_requests/{pr.number}", token)
-        if status != 200:
-            raise HostError(f"GitLab merge request answered {status}")
-        return self._pr(_json(body))
 
 
 class Gitea(Adapter):
@@ -609,6 +720,25 @@ class Gitea(Adapter):
         who = _dict(d.get("user"))
         return Review(self._pr(d), _text(head.get("ref")), _text(d.get("title")), str(who.get("id", "")), _text(who.get("full_name")) or _text(who.get("login")), _ids(d.get("requested_reviewers")))
 
+    def people(self, token):
+        status, _, body = self._call(f"{self._repo()}/reviewers", token)
+        if status != 200:
+            raise HostError(f"Gitea's list of reviewers answered {status}")
+        found = _json(body)
+        return [Person(str(d["id"]), _text(d.get("login")), _text(d.get("full_name")) or _text(d.get("login")))
+                for d in (found if isinstance(found, list) else []) if isinstance(d, dict) and d.get("id") and d.get("login")]
+
+    def _ask(self, token, pr, person, method="POST"):
+        status, body = self._write(method, f"{self._one(pr)}/requested_reviewers", token, {"reviewers": [person.login]})
+        if status not in (200, 201, 204):
+            raise HostError(_message(body) or f"Gitea answered {status}")
+
+    def _unask(self, token, pr, person):
+        self._ask(token, pr, person, "DELETE")
+
+    def _one(self, pr):
+        return f"{self._repo()}/pulls/{pr.number}"
+
     def create_pr(self, token, branch, base, title, body):
         status, answer = self._write("POST", f"{self._repo()}/pulls", token, {"head": branch, "base": base, "title": title, "body": body})
         if status != 201:
@@ -624,12 +754,6 @@ class Gitea(Adapter):
         if status == 409:
             raise NotMergeable(_message(answer) or "the pull request conflicts with the base branch")
         self._refused(status, answer, "pull request")
-
-    def pr_state(self, token, pr):
-        status, _, body = self._call(f"{self._repo()}/pulls/{pr.number}", token)
-        if status != 200:
-            raise HostError(f"Gitea pull request answered {status}")
-        return self._pr(_json(body))
 
 
 class Azure(Adapter):
@@ -736,6 +860,43 @@ class Azure(Adapter):
         who = _dict(d.get("createdBy"))
         return Review(self._pr(d), ref.removeprefix("refs/heads/"), _text(d.get("title")), _text(who.get("id")).lower(), _text(who.get("displayName")), _ids(d.get("reviewers")))
 
+    ALL_PEOPLE = False
+
+    def people(self, token):
+        """Those who took part in the latest pull requests: who is in the project can't be asked with the
+        right Code only."""
+        status, _, body = self._call(f"{self._prs()}?searchCriteria.status=all&$top={self.PER_PAGE}&api-version=7.1", token)
+        if status != 200:
+            raise HostError(f"Azure DevOps pull request list answered {status}")
+        found = _dict(_json(body)).get("value")
+        out = {}
+        for d in found if isinstance(found, list) else []:
+            reviewers = _dict(d).get("reviewers")
+            for who in (_dict(d).get("createdBy"), *(reviewers if isinstance(reviewers, list) else [])):
+                who = _dict(who)
+                uid, name = _text(who.get("id")).lower(), _text(who.get("displayName"))
+                if re.fullmatch(r"[0-9a-f-]{36}", uid) and name and not who.get("isContainer"):  # (a team)
+                    out.setdefault(uid, Person(uid, _text(who.get("uniqueName")), name))
+        return list(out.values())
+
+    CLOSED, WORDS, LONGEST = {"status": "abandoned"}, "description", 4000
+
+    def _ask(self, token, pr, person):
+        if person.id in _ids(self._look(token, pr).get("reviewers")):
+            return  # asking again would take back what they said
+        url = self._one(pr).replace("?", f"/reviewers/{quote(person.id)}?", 1)
+        status, body = self._write("PUT", url, token, {"id": person.id, "vote": 0})
+        if status not in (200, 201):
+            raise HostError(_message(body) or f"Azure DevOps answered {status}")
+
+    def _unask(self, token, pr, person):
+        status, body = self._write("DELETE", self._one(pr).replace("?", f"/reviewers/{quote(person.id)}?", 1), token, None)
+        if status not in (200, 204):
+            raise HostError(_message(body) or f"Azure DevOps answered {status}")
+
+    def _one(self, pr):
+        return f"{self._prs()}/{pr.number}?api-version=7.1"
+
     def create_pr(self, token, branch, base, title, body):
         status, answer = self._write("POST", f"{self._prs()}?api-version=7.1", token,
                                      {"sourceRefName": f"refs/heads/{branch}", "targetRefName": f"refs/heads/{base}", "title": title, "description": body[:4000]})
@@ -763,12 +924,6 @@ class Azure(Adapter):
                 raise NeedsReview("the branch policies ask for more before this can be merged")
             self.sleep(self.WAIT)
         raise NeedsReview("Azure DevOps did not complete the pull request; it is waiting for its policies")
-
-    def pr_state(self, token, pr):
-        status, _, body = self._call(f"{self._prs()}/{pr.number}?api-version=7.1", token)
-        if status != 200:
-            raise HostError(f"Azure DevOps pull request answered {status}")
-        return self._pr(_json(body))
 
 
 ADAPTERS = {a.kind: a for a in (GitHub, GitLab, Gitea, Azure)}

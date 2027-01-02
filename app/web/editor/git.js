@@ -65,7 +65,7 @@ function render() {
   btn.hidden = false;
   const s = status, behind = (upstream && upstream.behind) || s.behind;
   const err = s.token === 'rejected' || !!s.fetch_error || (s.backup && s.backup.ok === false);
-  const what = s.pr ? 'review' : s.own ? 'own' : s.changed ? 'publish' : 'done';
+  const what = s.pr || s.asked ? 'review' : s.own ? 'own' : s.changed ? 'publish' : 'done';
   const [text, count, ic] = busy ? [busy, '', 'upload'] : {
     review: ['In review', '', 'check'],
     own: [s.branch || 'No branch', '', 'branch'],
@@ -75,7 +75,7 @@ function render() {
   label.replaceChildren(text, ...(count ? [el('span', { class: 'git-n', text: ` · ${count}` })] : []));
   btn.querySelector('use').setAttribute('href', '#i-' + ic);
   btn.className = 'git-btn is-' + what + (busy ? ' is-busy' : err ? ' is-error' : behind ? ' is-behind' : '');
-  const parts = [{ review: s.pr && `Pull request #${s.pr.number} waits for a review`, own: `On ${s.branch}, a branch of your own`,
+  const parts = [{ review: `${s.pr ? `Pull request #${s.pr.number}` : 'Your draft'} waits for a review${s.asked && s.asked.people.length ? ` by ${s.asked.people.join(', ')}` : ''}`, own: `On ${s.branch}, a branch of your own`,
     publish: `${countOf(s.changed, s.paths)} changed: only you see that until you publish`, done: 'Nothing waits to be published' }[what]];
   if (behind) parts.push(`${s.base} has ${plural(behind, 'new commit')}`);
   if (err) parts.push('something needs a look');
@@ -177,6 +177,8 @@ export function allChanges(path) {
 const reading = () => document.body.classList.contains('mode-site');
 const handlers = {
   send: sendPublish, preview, discard, undo,
+  people: () => api('GET', '/api/git/people'),
+  withdraw: async () => { await deps.flush(); setStatus((await api('POST', '/api/git/withdraw', { json: {} })).status); },
   act: { check, update, commit: commitNow },
   status: () => status, upstream: () => upstream,
   view: path => bridge.showSite && bridge.showSite(path),

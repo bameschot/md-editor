@@ -70,7 +70,7 @@ export function openAll(p, h, path) {
   }
   function heads() {
     const n = p.files.length + (p.more_files || 0);
-    head.textContent = n ? `${countOf(n, p.files.map(f => f.path))} changed` : p.pr ? 'Nothing is left to review' : 'Everything is published';
+    head.textContent = n ? `${countOf(n, p.files.map(f => f.path))} changed` : p.pr || p.asked ? 'Nothing is left to review' : 'Everything is published';
     sub.textContent = !n ? (p.pr ? `What is in pull request #${p.pr.number} no longer differs from ${base()}.` : `Nothing you wrote differs from ${base()}.`)
       : p.behind ? `Compared with ${base()} as your draft knows it. Others published ${plural(p.behind, 'change')} since, which you don’t see here.`
         : `Compared with ${base()}, which is what everyone sees.`;
@@ -163,7 +163,7 @@ export function openAll(p, h, path) {
   const mineHasFocus = () => mine.contains(document.activeElement) && document.activeElement !== mine;
   const prev = el('button', { type: 'button', class: 'icon-btn', id: 'allPrev', 'aria-label': 'Previous change', title: 'Previous change (P)', onclick: () => walk(-1) }, icon('up'));
   const next = el('button', { type: 'button', class: 'icon-btn', id: 'allNext', 'aria-label': 'Next change', title: 'Next change (N)', onclick: () => walk(1) }, icon('down'));
-  const go = h.publish ? btn(p.pr ? 'In review' : 'Publish', () => { close(); h.publish(); }, { primary: true, id: 'allPublish' }) : null;
+  const go = h.publish ? btn(p.pr || p.asked ? 'In review' : 'Publish', () => { close(); h.publish(); }, { primary: true, id: 'allPublish' }) : null;
   body.append(el('nav', { class: 'mg-side', 'aria-label': 'Changed pages' }, find, files), pane);
   const mine = dlg = el('dialog', { class: 'merge-dlg all-dlg', 'aria-labelledby': 'allHead' },
     el('header', { class: 'mg-head' }, el('div', {}, head, sub), el('div', { class: 'mg-actions' }, prev, next, go, btn('Close', close, { id: 'allClose' })), said, err), body);

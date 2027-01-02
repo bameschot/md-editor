@@ -1,7 +1,7 @@
 """Which branches an editor may open, for the branch menu and for opening one (UserRepo.open).
 
 On a server: main, your own draft, the drafts that were sent for review (an open pull request says
-so, whoever opened it), and the ordinary branches of the repository. Somebody's draft that was not
+so, whoever opened it, or asks.py in a repository this server hosts), and the ordinary branches of the repository. Somebody's draft that was not
 sent is theirs alone: it is never listed, and asking for it by name gets the same answer as a name
 that doesn't exist. In your own checkout: the branches it has, and those of its remote; there too,
 without the drafts of others, which their editors push there as backups.
@@ -16,8 +16,9 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 
 from . import util
+from .asks import ASKED, Asks
 from .gitrun import GitError
-from .hosts import BadToken, HostError
+from .hosts import BadToken, HostError, Review
 
 log = logging.getLogger("docs-editor")
 
@@ -43,6 +44,7 @@ class Branches:
         self._reviews = (0.0, {}, "")  # (when, {branch: Review}, what went wrong)
         self._refs = (None, {})  # (the mirror's state, its branches)
         self._changed: OrderedDict = OrderedDict()  # (main, commit) -> the paths changed
+        self.asks = Asks()
 
     # ---- what there is ---------------------------------------------------------------------------
 
@@ -70,6 +72,9 @@ class Branches:
         """({branch: Review} of the open pull requests, what went wrong when it was last asked). One
         answer for everyone: whoever is here as an editor may see them all on the host."""
         adapter = self.auth.adapter
+        if self.cfg.kind == "hosted" and self.cfg.mode != "local":
+            asked = ((name, self.asked(x["tip"])) for name, x in self._upstream().items() if DRAFT.fullmatch(name))
+            return {name: Review(None, name, a.title, "", a.by, []) for name, a in asked if a}, ""
         if not adapter or self.cfg.mode == "local":
             return {}, ""
         if util.now() - self._reviews[0] < within:
@@ -89,6 +94,11 @@ class Branches:
                 log.warning("the open pull requests could not be listed: %s", e)
                 self._reviews = (util.now() - ASK_EVERY + ASK_AGAIN, self._reviews[1], str(e))
             return self._reviews[1:]
+
+    def asked(self, tip: str):
+        """The request for a review that stands at a commit of the mirror (asks.Ask), or None."""
+        ask = self.asks.newest(self.git, {"git_dir": self.mirror.dir}, (self._upstream().get(self.cfg.branch) or {}).get("tip"), tip)
+        return ask if ask and ask.state == ASKED else None
 
     def news(self) -> None:
         """A pull request was opened, merged or closed from here: the list is asked for again."""
@@ -118,14 +128,18 @@ class Branches:
         """A branch upstream as this person sees it, None when it is not for them."""
         review, own = reviews.get(name), r.on_bundle(name)
         out = {"id": name, "branch": name, "kind": "branch", "title": name, "person": ref["name"], "at": ref["at"], "tip": ref["tip"],
-               "mine": own, "waiting": False, "pr": None, "readonly": True}
+               "mine": own, "waiting": False, "pr": None, "review": bool(review), "note": "", "readonly": True}
         if name.startswith(OURS):
             return None
         if review:
             author = f"{self.cfg.kind}-{review.author_id}"
+            asked = {f"{self.cfg.kind}-{x}" for x in review.asked}
+            if ask := self.asked(ref["tip"]):  # (on a host: those whom it didn't ask)
+                asked |= {account for account, _ in ask.people}
+                out["note"] = ask.note
             names = {u.account: u.name for u in self.mirror.remembered()}
             out.update(kind="review", title=review.title or name, person=names.get(author) or review.author or ref["name"], mine=own or author == r.account,
-                       waiting=r.account in {f"{self.cfg.kind}-{x}" for x in review.asked}, pr={"number": review.pr.number, "url": review.pr.url})
+                       waiting=r.account in asked and not own, pr=review.pr and {"number": review.pr.number, "url": review.pr.url})
         elif own:
             out.update(kind="draft", title="An earlier draft of yours")
         elif DRAFT.fullmatch(name):
@@ -152,7 +166,7 @@ class Branches:
     def _main(self, ref: dict | None) -> dict:
         ref = ref or {"name": "", "at": 0, "tip": None}
         return {"id": self.cfg.branch, "branch": self.cfg.branch, "kind": "main", "title": self.cfg.branch, "person": "", "at": ref["at"], "tip": ref["tip"],
-                "mine": False, "waiting": False, "pr": None, "readonly": True}
+                "mine": False, "waiting": False, "pr": None, "review": False, "note": "", "readonly": True}
 
     def _home(self, r, refs: dict, reviews: dict) -> dict | None:
         """This person's own draft, when there is one."""
@@ -160,9 +174,12 @@ class Branches:
         if not draft:
             return None
         review, ref = reviews.get(draft), refs.get(draft)
-        pr = (r.drafts.get(draft) or {}).get("pr")  # (the host may not have been asked since)
-        return {"id": "", "branch": draft, "kind": "draft", "title": review.title if review else (pr or {}).get("title") or "", "person": "", "at": ref["at"] if ref else 0, "tip": r.draft_head(),
-                "mine": True, "waiting": False, "pr": {"number": review.pr.number, "url": review.pr.url} if review else pr and {"number": pr["number"], "url": pr.get("url", "")}, "readonly": False}
+        known = r.drafts.get(draft) or {}
+        pr, ask = known.get("pr"), known.get("asked")  # (the host may not have been asked since)
+        if review and review.pr:
+            pr = review.pr.to_json()
+        return {"id": "", "branch": draft, "kind": "draft", "title": review.title if review else (pr or ask or {}).get("title") or "", "person": "", "at": ref["at"] if ref else 0, "tip": r.draft_head(),
+                "mine": True, "waiting": False, "pr": pr and {"number": pr["number"], "url": pr.get("url", "")}, "review": bool(review or pr or ask), "note": "", "readonly": False}
 
     def _local(self, r) -> list[dict]:
         loc, main = {"cwd": r.work}, r.base_branch()
@@ -178,7 +195,7 @@ class Branches:
             if far and (name in seen or DRAFT.fullmatch(name) or name.startswith(OURS)):
                 continue
             out.append({"id": name, "branch": name, "kind": "main" if name == main else "draft" if own else "branch", "title": "" if own else name, "person": x["name"],
-                        "at": x["at"], "tip": x["tip"], "mine": own, "waiting": False, "pr": None, "readonly": False, "far": far})
+                        "at": x["at"], "tip": x["tip"], "mine": own, "waiting": False, "pr": None, "review": False, "note": "", "readonly": False, "far": far})
         return out
 
     def listing(self, r, q: str = "", fresh: bool = False) -> dict:

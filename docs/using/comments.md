@@ -34,7 +34,7 @@ A comment stays with its words when you change the text around them, or the word
 
 ## Publishing and comments
 
-Comments are part of your draft: others see them, as they see your other changes, once you [publish](../git/publishing.md).
+Comments are part of your draft: others see them, as they see your other changes, once you [publish](../git/publishing.md) or [ask for a review](../git/publishing.md#reviews).
 
 They are no change to the page itself. A publish with only comments is not in [What's new](reading-the-site.md) for readers, and for editors it says **Comments** there. The date of the last change under a page doesn't move, and when you restore an older version of a page, the comments of now stay. A duplicate of a page starts without any, and find and replace leaves them alone.
 

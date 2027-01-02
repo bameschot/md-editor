@@ -72,8 +72,8 @@ Opening the app shows the repository as a documentation site; **Edit** (or `e`) 
 
 1. `main` is merged into the draft first. If the same lines changed, the conflict view opens, and publishing carries on after **Finish update**.
 2. Then, by upstream:
-   - **GitHub, GitLab, Gitea/Forgejo, Azure DevOps:** the draft branch is pushed, a pull request opened (or the open one reused) and squash-merged, all with the user's own token, so the host's branch protection applies. With **Ask for review**, or when the host asks for approvals or checks first, it stays open: later edits go into the same pull request, and once it is merged on the host the editor notices at its next check.
-   - **Server-hosted repo:** the squash commit is pushed to `main`.
+   - **GitHub, GitLab, Gitea/Forgejo, Azure DevOps:** the draft branch is pushed, a pull request opened (or the open one reused) and squash-merged, all with the user's own token, so the host's branch protection applies. With **Ask for review** (which also makes the people chosen its reviewers), or when the host asks for approvals or checks first, it stays open: later edits go into the same pull request, and once it is merged on the host the editor notices at its next check.
+   - **Server-hosted repo:** the squash commit is pushed to `main`. **Ask for review** puts an empty commit on the draft branch first, with who is asked and a note in its message (`server/asks.py`): others may open the draft from then on, until it is published or taken back.
    - **Local mode:** the squash commit is pushed to your checkout's remote with your own git credentials, and your local `main` follows. Without a remote, your local `main` moves to it. Your other uncommitted work in the checkout is left alone.
 3. The draft branch is deleted, here and on the host, and the editor is back on `main`; the next edit starts a new draft. Anything typed while publishing stays in the draft for next time.
 
@@ -128,7 +128,7 @@ The browser tests use Playwright, a test-only dependency, and are skipped when i
 
 ```sh
 python3 -m venv .venv-test && .venv-test/bin/pip install playwright && .venv-test/bin/playwright install chromium
-.venv-test/bin/python -m unittest app.tests.test_browser app.tests.test_branches_ui app.tests.test_together_ui app.tests.test_standalone app.tests.test_features app.tests.test_visual app.tests.test_visual_view app.tests.test_visual_blocks app.tests.test_visual_tables app.tests.test_visual_parts app.tests.test_visual_complete app.tests.test_visual_said app.tests.test_visual_comments app.tests.test_visual_app app.tests.test_visual_release app.tests.test_visual_edges app.tests.test_visual_tools app.tests.test_visual_together
+.venv-test/bin/python -m unittest app.tests.test_browser app.tests.test_asks_ui app.tests.test_branches_ui app.tests.test_together_ui app.tests.test_standalone app.tests.test_features app.tests.test_visual app.tests.test_visual_view app.tests.test_visual_blocks app.tests.test_visual_tables app.tests.test_visual_parts app.tests.test_visual_complete app.tests.test_visual_said app.tests.test_visual_comments app.tests.test_visual_app app.tests.test_visual_release app.tests.test_visual_edges app.tests.test_visual_tools app.tests.test_visual_together
 ```
 
 ### At scale
@@ -146,7 +146,7 @@ DE_SCALE=huge python3 -m unittest -v app.tests.test_scale # 60 editors, 20,000 p
 ## Layout
 
 - `server/`: the Python server: `app.py` (routes and request rules), `httpserver.py` (the hardened HTTP/TLS layer), `auth.py` (login and registration), `oauth.py` (logging in at the host), `hosts.py` (host adapters: identity, role, pull requests), `tokenstore.py`, `sessions.py`, `accounts.py` (invites, keys, secrets), `users.py` (mirror and users file), `gitrun.py` (safe git calls), `cli.py`
-- `server/files.py` (the guarded file layer), `server/workspace.py` (working copies and per-user editor state), `server/gitcore.py` (autocommits, branches, backup pushes, fetches, updates, conflicts, publishing), `server/branches.py` (which branches somebody may open) and `server/events.py` (each user's event stream)
+- `server/files.py` (the guarded file layer), `server/workspace.py` (working copies and per-user editor state), `server/gitcore.py` (autocommits, branches, backup pushes, fetches, updates, conflicts, publishing), `server/branches.py` (which branches somebody may open), `server/asks.py` (who can be asked for a review, and the request as a commit) and `server/events.py` (each user's event stream)
 - `server/presence.py` (who has which page open), `server/quota.py` (disk room per editor)
 - `server/site.py` (the site's nav, pages, search, backlinks and the data for the HTML export: one index of main, shared, with each editor's drafts laid over it), `server/mdindex.py` (what the index reads from a page), `server/upkeep.py` (documentation health, what changed on main, and where moved pages went, from the front matter and git's history) and `server/relink.py` (link rewriting on moves)
 - `web/`: the browser side (ES modules, no build step): `app.js` (login), `site/` (the documentation site; `site/export.js` its static HTML export, `site/branches.js` the branch menu), `editor/` (the ported editor, see [its README](web/editor/README.md)); `editor.html` holds both the site and the editor (whose modules are loaded on the first **Edit**), `site.html` is the viewers' page

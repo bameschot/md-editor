@@ -31,9 +31,11 @@ Press **Publish**, on the page or in the editor. A window lists the pages you ch
 
 Press **Publish now**. The window says when everyone can see it, and **View page** takes you there. Your draft's commits become one commit on `main`, with your summary as its message and you as its author:
 
-- **On GitHub, GitLab, Gitea/Forgejo or Azure DevOps** a pull request is opened and squash-merged with your own token, so the host's branch protection still applies. Press **Ask for review** instead to have others look first.
+- **On GitHub, GitLab, Gitea/Forgejo or Azure DevOps** a pull request is opened and squash-merged with your own token, so the host's branch protection still applies.
 - **On a server-hosted repository** the commit goes straight to `main`.
 - **Locally** the commit is pushed to your checkout's remote, with your own git credentials.
+
+On a server you can press **Ask for review** instead, and choose [who should look at it first](../git/publishing.md#reviews).
 
 The draft branch is then removed, and your next edit starts a new one. See [Publishing](../git/publishing.md).
 

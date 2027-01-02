@@ -271,6 +271,8 @@ class App:
             ("POST", "/api/git/resolve"): self.api_git_resolve,
             ("POST", "/api/git/publish/preview"): self.api_git_publish_preview,
             ("POST", "/api/git/publish"): self.api_git_publish,
+            ("POST", "/api/git/withdraw"): self.api_git_withdraw,
+            ("GET", "/api/git/people"): self.api_git_people,
             ("POST", "/api/git/discard"): self.api_git_discard,
             ("POST", "/api/presence"): self.api_presence,
         }
@@ -841,9 +843,26 @@ class App:
             audit.info("publish by %s: a new login is asked for first", r.account)
             return first
         d = req.json()
-        resp = self._git(lambda: Response.json({**r.publish(d.get("title"), d.get("description"), d.get("review")), "status": r.status()}))
-        audit.info("publish by %s: %s", r.account, "done" if resp.status == 200 else resp.status)
+        review = d.get("review")
+        if not (isinstance(review, (bool, dict)) or review is None):
+            raise HTTPError(400, "bad review")
+        if isinstance(review, dict):
+            review = {"people": [], **review}  # an empty one is a request too, never a publish
+        resp = self._git(lambda: Response.json({**r.publish(d.get("title"), d.get("description"), review), "status": r.status()}))
+        audit.info("%s by %s: %s", "publish" if not review else "review asked", r.account, "done" if resp.status == 200 else resp.status)
         return resp
+
+    def api_git_withdraw(self, req):
+        """Take the draft back from review."""
+        r = self._repo(req)
+        resp = self._git(lambda: Response.json({**r.withdraw(), "status": r.status()}))
+        audit.info("review withdrawn by %s: %s", r.account, "done" if resp.status == 200 else resp.status)
+        return resp
+
+    def api_git_people(self, req):
+        """Who can be asked for a review (asks.People)."""
+        r = self._repo(req)
+        return self._git(lambda: Response.json(self.gitsvc.people.listing(r.account)))
 
     # ---- the read-mode site -------------------------------------------------------------------
 

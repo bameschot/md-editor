@@ -47,7 +47,7 @@ The docs editor makes some choices for you, so that a documentation team doesn't
 |---|---|
 | [Saving and draft branches](saving-and-drafts.md) | autocommits, branch names, backups |
 | [Updates and conflicts](updates-and-conflicts.md) | fetching, the upstream banner, the conflict view |
-| [Publishing](publishing.md) | the Publish button and its window, discarding changes, reviews, and what happens on each kind of host |
+| [Publishing](publishing.md) | the Publish button and its window, discarding changes, asking for a review, and what happens on each kind of host |
 | [Page history](history.md) | versions, changes, restoring, deleted pages |
 | [Local checkouts](local-checkouts.md) | how local mode shares a checkout with you and your terminal |
 | [Git hosts and tokens](hosts.md) | GitHub, GitLab, Gitea/Forgejo, Azure DevOps, a server-hosted repository; token scopes and roles |

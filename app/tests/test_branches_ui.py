@@ -25,7 +25,7 @@ class BranchMenuTest(test_browser.BrowserTest):
     PEOPLE, login, repo, draft, push, look, fetch = B.PEOPLE, B.login, B.repo, B.draft, B.push, B.look, B.fetch
 
     def setUp(self):
-        super().setUp()
+        test_browser.BrowserTest.setUp(self)
         self.app = self.run_.app
         self.bo = self.login("bo")
         self.sent = self.draft(self.bo, "guide/faq.md", FAQ, "Write the FAQ")
@@ -55,7 +55,7 @@ class BranchMenuTest(test_browser.BrowserTest):
         self.assertEqual([m for m in self.problems if "status of 409" not in m], [])
         self.app.gitsvc.stop()
         self.ctx.close()
-        super().tearDown()
+        test_browser.BrowserTest.tearDown(self)
 
     def window(self, address):
         page = self.ctx.new_page()

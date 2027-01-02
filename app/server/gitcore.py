@@ -18,6 +18,8 @@
   git switch, and you go on writing there.
 - Update: merging upstream into the working branch on demand. When the same lines changed on
   both sides nothing changes, and the conflicts go to the resolution view (resolve()).
+- Asking for a review (publish() with `review`, withdraw()): on a host the pull request is opened and
+  the people are asked there, and the draft stays as it is; asks.py says how it goes without one.
 - Publish (phase 6): the draft becomes one commit on main. Upstream is merged in first (conflicts
   go to the same view), then: on a host with an API (GitHub, GitLab, Gitea, Azure DevOps) the
   branch is pushed and a pull request opened and squash-merged with the user's token, or left
@@ -49,10 +51,11 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from . import comments, util
+from .asks import ASKED, PUBLISHED, WITHDRAWN, Ask, People, message
 from .branches import Branches
 from .files import TMP_NAME, FileError
 from .gitrun import NO_SUBMODULES, GitError, lost_push_race
-from .hosts import BadToken, Bearer, HostError, NeedsReview, NotMergeable, PullRequest
+from .hosts import BadToken, Bearer, HostError, NeedsReview, NotMergeable, Person, PullRequest
 from .locks import FileLock, lock_at
 
 log = logging.getLogger("docs-editor")
@@ -78,6 +81,7 @@ CROWDED_EVERY = 1800  # the same for an account that is nearly out of room (quot
 LOCAL_WORKERS = 4  # commits and housekeeping at once
 HOST_WORKERS = 4  # fetches and backup pushes at once, when upstream is on this machine: that is work for its cores
 REMOTE_WORKERS = 16  # the same for a git host, which is mostly waiting for its answers
+SAID = ("branch", "kind", "title", "person", "pr", "note")  # what is remembered of a branch that is open to read
 LOOK_AGAIN = 10  # seconds: upstream is asked again for its branches when somebody opens the list of them
 FETCH_SPREAD = 60  # seconds over which fetches that are all due together (a restart) are spread
 FLUSH_WORKERS = 8  # commits at once when the server stops
@@ -219,7 +223,9 @@ class UserRepo:
 
     # ---- what is known about each draft ------------------------------------------------------
     # By branch: `backup` (the last push: at, branch, pushed, ok, error), `pr` (a pull request left open
-    # for review) and `had`, the newest commit of the branch upstream that is surely in it here too.
+    # for review), `asked` (the request for one: title, description, note, at, people: [{account, name,
+    # login, and `refused`: why the host didn't ask them}]), `was` (the same, when it was taken back: to begin
+    # the next with) and `had`, the newest commit of the branch upstream that is surely in it here too.
     # Without that one nothing was pushed from here yet: a branch of that name upstream is another's.
 
     def _read_drafts(self, st: dict) -> dict:
@@ -257,8 +263,12 @@ class UserRepo:
     def pr(self, v) -> None:
         self._note(self.on, pr=v)
 
+    @property
+    def asked(self) -> dict | None:
+        return self._know(self.on).get("asked")
+
     def in_review(self) -> bool:
-        return bool(self.pr)
+        return bool(self.pr or self.asked)
 
     # ---- housekeeping ------------------------------------------------------------------------
 
@@ -307,7 +317,7 @@ class UserRepo:
         return branch
 
     def away(self) -> dict | None:
-        """The branch that is open to read, in server mode: {branch, kind, title, person, pr, home}; `home`
+        """The branch that is open to read, in server mode: {branch, kind, title, person, pr, note, home}; `home`
         is the draft that waits meanwhile, None for none. None: this is your own work. The copy itself
         says which it is: what is remembered holds while it is on no branch of its own."""
         return self._away if self._away and self._tip()[0] is None else None
@@ -326,10 +336,10 @@ class UserRepo:
 
     def _opened(self, branch: str | None) -> dict:
         if branch is None and (away := self._away):
-            return {k: away[k] for k in ("branch", "kind", "title", "person", "pr")} | {"readonly": True, "draft": bool(away["home"])}
+            return {k: away.get(k) for k in SAID} | {"readonly": True, "draft": bool(away["home"])}
         own, pr = self.on_bundle(branch), self.pr
-        return {"branch": branch or "", "kind": "draft" if own else "main" if branch == self.base_branch() else "branch", "title": (pr or {}).get("title") or "",
-                "person": "", "pr": pr and {"number": pr["number"], "url": pr.get("url", "")}, "readonly": False, "draft": own}
+        return {"branch": branch or "", "kind": "draft" if own else "main" if branch == self.base_branch() else "branch", "title": (pr or self.asked or {}).get("title") or "",
+                "person": "", "pr": pr and {"number": pr["number"], "url": pr.get("url", "")}, "note": "", "readonly": False, "draft": own}
 
     def view_commit(self) -> str | None:
         """What there is to read, when it isn't your own work."""
@@ -719,7 +729,7 @@ class UserRepo:
                 if self.head() is None:
                     raise GitCoreError("there is nothing to come back to yet: write a page first", 409)
                 home = (self._away or {}).get("home") if branch is None else branch if self.on_bundle(branch) else None
-                was, self._away = self._away, {k: there[k] for k in ("branch", "kind", "title", "person", "pr")} | {"home": home}
+                was, self._away = self._away, {k: there[k] for k in SAID} | {"home": home}
                 self._save()  # first: a copy on no branch must always say what it shows
                 try:
                     self.g(["switch", "-q", "--detach", tip])
@@ -767,7 +777,7 @@ class UserRepo:
                 return
             if there:
                 tip = self.out(["rev-parse", "--verify", "-q", f"refs/remotes/origin/{away['branch']}^{{commit}}"], check=False)
-                self._away = {**away, **{k: there[k] for k in ("kind", "title", "person", "pr")}}
+                self._away = {**away, **{k: there[k] for k in SAID}}
                 if not tip or tip == self.head():
                     return
                 self.g(["switch", "-q", "--detach", tip])
@@ -1331,8 +1341,9 @@ class UserRepo:
             files = [{"status": words.get(c, "edited"), "path": p[-1], "from": p[0] if len(p) > 1 else None, "title": t}
                      for (c, p), t in zip(listed, titles, strict=True)]
             behind = int(self.out(["rev-list", "--count", f"{head}..{theirs}" if head else theirs]) or 0) if theirs else 0
+            self._ask_again_known(branch, head)
             return {"branch": branch, "since": base, "head": head, "base": self.base_branch(), "strategy": self.strategy(), "files": files,
-                    "more_files": max(0, len(changes) - MAX_PREVIEW), "behind": behind, "title": self._suggest(changes, head, base) if changes else "", "pr": self.pr, "review": self.review}
+                    "more_files": max(0, len(changes) - MAX_PREVIEW), "behind": behind, "title": self._suggest(changes, head, base) if changes else "", "pr": self.pr, "review": self.review, "can_ask": not self.local, "asked": self.asked, "was": self._know(branch).get("was")}
 
     def published(self, path) -> dict:
         """What the page at `path` is compared with while it is written: where the draft left main
@@ -1438,25 +1449,39 @@ class UserRepo:
 
     def publish(self, title, description, review=False) -> dict:
         """Publish the draft (see the module notes). 409 with conflicts when upstream must be merged
-        in first and the same lines changed; the resolution view then calls this again."""
-        title, description, review = clean_title(title), clean_description(description), review is True
-        if not title and self.pr:  # one that was in review goes with what was written for it
-            title, description = self.pr.get("title") or "", description or self.pr.get("description") or ""
-        if self.strategy() != "pr":
-            review = False
+        in first and the same lines changed; the resolution view then calls this again.
+        `review`: send it for a review instead, or change what was asked: {people: account ids, note}, or
+        True for nobody by name."""
+        title, description = clean_title(title), clean_description(description)
+        if review:
+            if self.local:
+                raise GitCoreError("there is nobody here to ask for a review", 409)
+            review = review if isinstance(review, dict) else {}
+            people = self.svc.people.named(self.account, review.get("people") or [], (self.asked or {}).get("people", []))
+            if people is None:
+                raise GitCoreError("somebody in the list can't be asked any more: choose again", 409)
+            review = {"people": people, "note": clean_description(review.get("note"))}
+        if not title and (was := self.pr or self.asked):  # one that was in review goes with what was written for it
+            title, description = was.get("title") or "", description or was.get("description") or ""
+        with self._one_at_a_time():
+            if self.review != bool(review):
+                self.review = bool(review)
+                with self.lock:
+                    self._save()
+            self.commit()  # before anything that can fail or take long
+            self._drop_resolved()
+            return self._publish(title, description, review or None)
+
+    @contextlib.contextmanager
+    def _one_at_a_time(self):
+        """While the draft is published, sent for a review or taken back: no other git task of this person."""
         if not self.busy.acquire(timeout=30):  # the background job (commit, backup, fetch) first
             raise GitCoreError("another git task is running: try again in a moment", 409)
         try:
             with self.lock:
                 self._at_home()
                 self.publishing = True
-            if self.review != review:
-                self.review = review
-                with self.lock:
-                    self._save()
-            self.commit()  # before anything that can fail or take long
-            self._drop_resolved()
-            return self._publish(title, description, review)
+            yield
         finally:
             self.publishing = self._landing = False
             self.busy.release()
@@ -1503,18 +1528,22 @@ class UserRepo:
                 draft = self._draft(title, description)
                 if draft.empty:
                     return self._nothing_new(draft)
-                if self.strategy() != "pr":
-                    break
                 try:
-                    pr = self._open_pr(draft)
+                    if self.strategy() == "pr":
+                        pr = self._open_pr(draft, review["note"] if review else "")
+                        if review:
+                            self._ask_host(draft, review)
+                    elif review:
+                        self._ask_here(draft, review, review["people"])
                     break
                 except Raced:
                     if attempt == PUBLISH_TRIES - 1:
                         raise
                     self._bring(True, check=False)
                     self._main_known()
-            if pr and review:
-                return {"published": False, "review": True, "pr": self.pr}
+            if review:
+                self.fetch(force=True)  # the others can see it at once
+                return {"published": False, "review": True, "pr": self.pr, "asked": self.asked}
         if not svc.publish_lock.acquire(timeout=PUBLISH_WAIT):
             raise GitCoreError("many people are publishing right now: try again in a moment", 409)
         try:
@@ -1541,6 +1570,117 @@ class UserRepo:
         finally:
             svc.publish_lock.release()
         return self._nothing_new(draft) if draft.empty else self._landed(draft, landed)
+
+    # ---- asking for a review -----------------------------------------------------------------------
+
+    def _ask_here(self, draft, review: dict, people: list) -> None:
+        """The request as a commit on the draft's branch (asks.py), for `people`; Raced as _push_draft()."""
+        draft.head = self._ask_commit(Ask(ASKED, draft.title, review["note"], [(p["account"], p["name"]) for p in people]))
+        self._push_draft(draft)
+        if self.strategy() != "pr":
+            self._remember_ask(draft, review)
+
+    def _ask_commit(self, ask: Ask) -> str:
+        """An empty commit with the request, unless it says so already. Returns the draft's newest."""
+        with self.lock:
+            head = self.head()
+            now = self._ask_at(head)
+            if now and message(now) == message(ask):
+                return head
+            new = self.out(["commit-tree", f"{head}^{{tree}}", "-p", head, "-m", message(ask)], env=self.env())
+            self.g(["update-ref", "-m", "docs editor: review", "HEAD", new, head])
+            return new
+
+    def _ask_at(self, head: str) -> Ask | None:
+        return self.svc.branches.asks.newest(self.git, {"cwd": self.work}, self._target(), head)
+
+    def _ask_again_known(self, branch: str | None, head: str | None) -> None:
+        """A request that stands on the branch and isn't remembered (git.json was lost, or this is another
+        computer) is known again."""
+        if self.local or self.strategy() == "pr" or self.asked or not head or not self.on_bundle(branch):
+            return
+        ask = self._ask_at(head)
+        if ask and ask.state == ASKED:
+            self._note(branch, asked={"title": ask.title, "description": "", "note": ask.note, "at": ask.at, "people": [{"account": a, "name": n, "login": ""} for a, n in ask.people]})
+            self._save()
+
+    def _remember_ask(self, draft, review: dict, refused: dict | None = None) -> None:
+        people = [{**p, **({"refused": refused[p["account"]]} if refused and p["account"] in refused else {})} for p in review["people"]]
+        with self.lock:
+            self._note(draft.branch, was=None, asked={"title": draft.title, "description": draft.words, "note": review["note"], "at": util.now(), "people": people})
+            self._save()
+
+    def _ask_host(self, draft, review: dict) -> None:
+        """The people and the note on the pull request. Whom the host doesn't ask is asked on the branch."""
+        def person(p):
+            return Person(p["account"].split("-", 1)[1], p["login"], p["name"])
+
+        before = {p["account"]: p for p in (self.asked or {}).get("people", [])}
+        now = {p["account"] for p in review["people"]}
+        add = [p for p in review["people"] if p["account"] not in before or before[p["account"]].get("refused")]
+        drop = [p for a, p in before.items() if a not in now and not p.get("refused")]
+        pr, refused = PullRequest(self.pr["number"], self.pr.get("url", ""), "open"), {}
+        with self._host() as (adapter, token):
+            if add or drop:
+                said = adapter.ask(token, pr, [person(p) for p in add], [person(p) for p in drop])
+                refused = {p["account"]: said[person(p).id] for p in add if person(p).id in said}
+            self._remember_ask(draft, review, refused)
+            if (self.pr.get("note") or "") != review["note"]:
+                adapter.note_pr(token, pr, self.pr.get("note") or "", review["note"])
+                with self.lock:
+                    self._note(draft.branch, pr={**self.pr, "note": review["note"]})
+                    self._save()
+        self.svc.branches.news()
+        left = [p for p in review["people"] if p["account"] in refused]
+        stands = self._ask_at(self.head())
+        if left or stands and stands.state == ASKED and stands.people:
+            self._ask_here(draft, review, left)
+
+    def withdraw(self) -> dict:
+        """Take the draft back from review: its pull request is closed, and it is only its author's again."""
+        with self._one_at_a_time():
+            if not self.in_review():
+                raise GitCoreError("this draft isn't in review", 409)
+            self.commit()
+            branch, pr = self.current_branch(), self.pr
+            if pr:
+                with self._host() as (adapter, token):
+                    now = adapter.pr_state(token, PullRequest(pr["number"], pr.get("url", ""), "open"))
+                    if now.state == "open":
+                        adapter.close_pr(token, now)
+                if now.state == "merged":
+                    with self.lock:
+                        self._pr_is(now, branch)
+                    raise GitCoreError("it was published meanwhile", 409)
+            self._unask()
+            for last in (False, False, True) if not pr else ():  # (with a pull request the next backup will do)
+                try:
+                    self._push_draft(Draft(self.current_branch(), self.head(), None, "", ""))
+                    break
+                except Raced:
+                    if last:
+                        raise
+                    self._bring(True, check=False)
+                    with self.lock:
+                        self._take_in(self.current_branch(), publishing=True)
+            self._taken_from_review()
+            self.svc.branches.news()
+            if not pr:
+                self.fetch(force=True)  # nobody else finds it any more
+        return {"withdrawn": True, "pr": pr}
+
+    def _unask(self, state: str = WITHDRAWN) -> None:
+        """A request on the branch no longer stands."""
+        head = self.head()
+        ask = self._ask_at(head) if head else None
+        if ask and ask.state == ASKED:
+            self._ask_commit(Ask(state))
+
+    def _taken_from_review(self) -> None:
+        with self.lock:
+            was = self.asked or self.pr and {k: self.pr.get(k, "") for k in ("title", "description", "note")} | {"people": []}
+            self._note(self.on, pr=None, asked=None, was=was)
+            self._save()
 
     def _main_known(self) -> None:
         """After a fetch for publishing: never go by what an old one left behind."""
@@ -1681,8 +1821,8 @@ class UserRepo:
             self._note(draft.branch, backup={"at": util.now(), "branch": draft.branch, "pushed": draft.head, "ok": True, "error": ""})
             self._save()
 
-    def _open_pr(self, draft) -> PullRequest:
-        """Push the draft; its open pull request, or a new one."""
+    def _open_pr(self, draft, note: str = "") -> PullRequest:
+        """Push the draft; its open pull request, or a new one, with the note above its text."""
         self._push_draft(draft)
         with self._host() as (adapter, token):
             pr = None
@@ -1690,9 +1830,11 @@ class UserRepo:
                 pr = adapter.pr_state(token, PullRequest(self.pr["number"], self.pr.get("url", ""), "open"))
                 pr = pr if pr.state == "open" else None
             base = self.base_branch()
-            pr = pr or adapter.find_pr(token, draft.branch, base) or adapter.create_pr(token, draft.branch, base, draft.title, draft.body)
+            pr = pr or adapter.find_pr(token, draft.branch, base)
+            new = not pr
+            pr = pr or adapter.create_pr(token, draft.branch, base, draft.title, "\n\n".join(x for x in (note, draft.body) if x))
         self.svc.branches.news()
-        self._remember_pr(pr, draft.branch, draft)
+        self._remember_pr(pr, draft.branch, draft, note if new else None)
         return pr
 
     def _publish_pr(self, pr, draft, again: bool, last: bool) -> dict | bool | None:
@@ -1731,9 +1873,11 @@ class UserRepo:
                 return None
         return True
 
-    def _remember_pr(self, pr: PullRequest, branch: str, draft: Draft | None = None) -> None:
+    def _remember_pr(self, pr: PullRequest, branch: str, draft: Draft | None = None, note: str | None = None) -> None:
+        """`note`: what its text there begins with, None: as it was."""
         with self.lock:
             words = {"title": draft.title, "description": draft.words} if draft else {k: (self.pr or {}).get(k, "") for k in ("title", "description")}
+            words["note"] = (self.pr or {}).get("note", "") if note is None else note
             self._note(branch, pr={**pr.to_json(), "branch": branch, **words})
             self._save()
 
@@ -1764,8 +1908,8 @@ class UserRepo:
             self.svc.events.publish(self.account, "published", {"pr": pr, "kept_draft": kept})
         else:
             with self.lock:
-                self.pr = None
-                self._save()
+                self._unask()
+                self._taken_from_review()
             self.svc.events.publish(self.account, "published", {"pr": pr})
 
     def _finish(self, branch: str, published: str, new_base: str | None) -> bool:
@@ -1794,6 +1938,8 @@ class UserRepo:
                     kept = True
             if kept and new_base:
                 self._go_on(branch, published, new_base)
+            if kept and here and not self.local:
+                self._unask(PUBLISHED)  # what goes on is a draft again
             self.drafts.pop(branch, None)
             if kept:
                 self._note(branch, had=had)
@@ -1920,6 +2066,7 @@ class UserRepo:
             "token": self.token_state,
             "publish": self.strategy(),
             "pr": self.pr,
+            "asked": self.asked and {"at": self.asked.get("at"), "people": [p["name"] for p in self.asked["people"]]},
         }
 
 
@@ -1935,6 +2082,7 @@ class GitService:
         self.events = events
         self.spaces = spaces
         self.branches = Branches(cfg, git, local_git, mirror, auth)
+        self.people = People(cfg, mirror, auth)
         self.repos: dict[str, UserRepo] = {}
         self.active: dict[str, float] = {}
         self._lock = threading.Lock()

@@ -785,7 +785,7 @@ class PublishUITest(BrowserTest):
         expect(dlg.locator(".pub-files > li")).to_have_count(2)
         expect(dlg).to_contain_text("2 pages changed")
         expect(dlg).to_contain_text("Release checklist")
-        expect(dlg.locator("#pubAsk")).to_have_count(0)  # no pull requests here
+        expect(dlg.locator("#pubAsk")).to_be_visible()  # also without pull requests
         expect(dlg).not_to_contain_text("[object")
         dlg.locator("#pubTitle").fill("Add the release checklist")
         dlg.locator("#pubGo").click()
@@ -2344,6 +2344,7 @@ class PublishFlowUITest(TokenHostUI):
         expect(dlg.locator(".pub-error")).to_contain_text("Say in a few words")
         p.locator("#pubTitle").fill("A word about deploying")
         dlg.locator("#pubAsk").click()
+        dlg.locator("#pubSend").click()
         expect(dlg).to_contain_text("Your changes are sent for review")
         expect(p.locator("#gitLabel")).to_have_text("In review")
         self.assertNotIn("A word from Ann", self.main("ops/deploy.md"))

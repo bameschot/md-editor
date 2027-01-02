@@ -13,7 +13,7 @@ from unittest import mock
 
 from app.server import config
 from app.server.gitrun import GitError, lost_push_race
-from app.server.gitcore import UserRepo
+from app.server.gitcore import GitCoreError, UserRepo
 from app.server.hosts import HostError
 from app.tests import test_gitcore
 from app.tests.support import Running, bare_repo_with_users, make_config, tempdir
@@ -35,6 +35,7 @@ class FakeGitHub:
         self.people, self.bare = people, bare
         self.prs: dict[int, dict] = {}
         self.require_review = False
+        self.only, self.wont = None, set()  # how many reviewers the plan allows; the logins it refuses
         self.sent = []
         self.listed, self.down = 0, False  # how often the open pull requests were asked for; whether the host can't say
 
@@ -47,7 +48,7 @@ class FakeGitHub:
 
     def _json(self, pr):
         uid, login = pr.get("by", (0, ""))
-        return {"number": pr["number"], "html_url": f"https://github.test/acme/docs/pull/{pr['number']}", "state": pr["state"], "title": pr.get("title"),
+        return {"number": pr["number"], "body": pr.get("body"), "html_url": f"https://github.test/acme/docs/pull/{pr['number']}", "state": pr["state"], "title": pr.get("title"),
                 "merged": pr["merged"], "head": {"ref": pr["head"], "sha": pr.get("merged_sha") or self._sha(pr["head"]), "repo": {"id": pr.get("from", 1)}},
                 "base": {"ref": pr.get("base", "main"), "repo": {"id": 1}}, "user": {"id": uid, "login": login},
                 "requested_reviewers": [{"id": x} for x in pr.get("asked", [])]}
@@ -63,6 +64,10 @@ class FakeGitHub:
         if m:
             pr = self.prs.get(int(m.group(1)))
             return (200, {}, json.dumps(self._json(pr)).encode()) if pr else (404, {}, b"")
+        if path.endswith("/collaborators"):
+            if self.down:
+                return 502, {}, b""
+            return 200, {}, json.dumps([{"id": i, "login": who, "type": "User"} for i, who, can in self.people.values() if can == "editor"]).encode()
         if path.endswith("/pulls"):
             head = re.search(r"head=[^&]*%3A([^&]+)", url)  # (without: all of them)
             self.listed += not head
@@ -84,6 +89,18 @@ class FakeGitHub:
             self.prs[n] = {"number": n, "head": data["head"], "base": data["base"], "title": data["title"], "body": data["body"], "state": "open", "merged": False,
                            "by": self.people[self._token(headers)][:2]}
             return 201, {}, json.dumps(self._json(self.prs[n])).encode()
+        m = re.search(r"/pulls/(\d+)/requested_reviewers$", path)
+        if m:
+            pr, ids = self.prs[int(m.group(1))], {login: uid for uid, login, _ in self.people.values()}
+            if any(x in self.wont or x not in ids for x in data["reviewers"]):
+                return 422, {}, json.dumps({"message": "Reviews may only be requested from collaborators."}).encode()
+            named = [ids[x] for x in data["reviewers"]]
+            pr["asked"] = ([x for x in pr.get("asked", []) if x not in named] + (named if method == "POST" else []))[:self.only]
+            return 201 if method == "POST" else 200, {}, json.dumps(self._json(pr)).encode()
+        m = re.search(r"/pulls/(\d+)$", path)
+        if method == "PATCH" and m:
+            self.prs[int(m.group(1))].update({k: v for k, v in data.items() if k in ("state", "body", "title")})
+            return 200, {}, json.dumps(self._json(self.prs[int(m.group(1))])).encode()
         m = re.search(r"/pulls/(\d+)/merge$", path)
         if method == "PUT" and m:
             pr = self.prs[int(m.group(1))]
@@ -851,7 +868,9 @@ class LocalPublishTest(unittest.TestCase):
         r.commit()
         branch = r.current_branch()
         r.backup_push()
-        out = r.publish("Add the guide", "", True)  # no review in local mode: there is no pull request
+        with self.assertRaisesRegex(GitCoreError, "nobody here to ask"):
+            r.publish("Add the guide", "", True)
+        out = r.publish("Add the guide", "", False)
         self.assertTrue(out["published"])
         self.assertEqual(git("--git-dir", self.remote, "log", "-1", "--format=%s|%an", "main"), "Add the guide|Local Me")
         self.assertEqual(git("--git-dir", self.remote, "show", "--name-only", "--format=", "main"), "guide.md")

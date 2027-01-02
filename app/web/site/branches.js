@@ -50,7 +50,7 @@ export function openBranches(h) {
       el('span', { class: 'br-ic' }, icon(here ? 'check' : b.kind === 'main' ? 'read' : b.kind === 'branch' ? 'branch' : 'file')),
       el('span', { class: 'br-main' }, el('span', { class: 'br-title', text: title(b) }),
         sub.length ? el('span', { class: 'br-sub', text: sub.join(' · ') }) : null, el('span', { class: 'br-sub br-pages', text: pages(b, ws) })),
-      el('span', { class: 'br-badges' }, here ? badge('Open now', 'is-here') : null, b.waiting ? badge('Waiting for you', 'is-waiting') : b.pr ? badge('In review', 'is-review') : null,
+      el('span', { class: 'br-badges' }, here ? badge('Open now', 'is-here') : null, b.waiting ? badge('Waiting for you', 'is-waiting') : b.review ? badge('In review', 'is-review') : null,
         b.readonly && b.kind !== 'main' ? badge('Read only') : null));
   }
   function render() {
@@ -126,5 +126,5 @@ export function branchBar(on, { pages, back }) {
     el('p', { class: 'br-bar-text' }, el('strong', { text: nameOf(on) }), el('span', { text: on.kind === 'main' ? 'Without your changes.' : 'To read only.' }),
       on.pr && /^https:\/\//.test(on.pr.url) ? el('a', { href: on.pr.url, target: '_blank', rel: 'noopener noreferrer', text: `Pull request #${on.pr.number}` }) : null, err),
     pages.length ? el('details', { class: 'br-changed' }, el('summary', { text: `${plural(pages.length, 'page')} changed` }), el('ul', { onclick: e => { if (e.target.closest('a')) e.currentTarget.parentElement.open = false; } }, pages.map(p => el('li', {}, el('a', { href: p.url, text: p.title }))))) : null,
-    btn);
+    btn, on.note ? el('blockquote', { class: 'br-note', 'aria-label': 'Note with the request', text: on.note }) : null);
 }

@@ -91,6 +91,7 @@ li > a + .draft-dot{margin-left:8px;vertical-align:middle}
 .br-bar-text .br-bar-err:empty{display:none}
 .br-bar a{color:var(--accent-text)}
 .br-bar .btn{height:30px;padding:0 12px;font-size:13px}
+.br-note{order:9;flex:1 0 100%;max-height:96px;overflow:auto;margin:0;padding:1px 0 1px 11px;border-left:3px solid var(--border-strong);color:var(--muted);line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 .br-changed{position:relative}
 .br-changed summary{cursor:pointer;color:var(--accent-text);font-weight:550}
 .br-changed ul{position:absolute;z-index:6;top:calc(100% + 6px);right:0;width:max-content;max-width:min(380px,calc(100vw - 32px));max-height:50vh;overflow:auto;margin:0;padding:6px;list-style:none;border:1px solid var(--border);border-radius:10px;background:var(--panel);box-shadow:var(--shadow)}

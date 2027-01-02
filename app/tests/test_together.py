@@ -239,11 +239,11 @@ class TogetherTest(unittest.TestCase):
         with open(r.state_path, encoding="utf-8") as f:
             d = json.load(f)
         mine = d["drafts"][branch]
-        self.assertEqual((d["branch"], sorted(mine)), (branch, ["backup", "had", "pr"]))
+        self.assertEqual((d["branch"], sorted(mine)), (branch, ["asked", "backup", "had", "pr"]))
         old = {**{k: v for k, v in d.items() if k not in ("drafts", "branch", "done")}, "backup": mine["backup"], "pr": mine["pr"]}
         util.write_json(r.state_path, old)
         again = UserRepo(self.app.gitsvc, r.account, r.work, False)
-        self.assertEqual((again.pr, again.backup, again.drafts), (r.pr, r.backup, r.drafts))
+        self.assertEqual((again.pr, again.backup, again.drafts), (r.pr, r.backup, {branch: {k: v for k, v in r.drafts[branch].items() if k != "asked"}}))
         for junk in ({"drafts": [], "backup": 1, "pr": "x"}, {"drafts": {"x": 1}, "branch": 7, "done": 3}):
             util.write_json(r.state_path, junk)
             again = UserRepo(self.app.gitsvc, r.account, r.work, False)

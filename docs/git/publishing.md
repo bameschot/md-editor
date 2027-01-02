@@ -13,7 +13,7 @@ The button at the top of the editor says how things are:
 | It says | Meaning |
 |---|---|
 | **Publish · 2 pages** | you changed two pages, and only you see that. On a phone it says **Publish** |
-| **In review** | your changes wait for somebody's approval |
+| **In review** | you asked others to look at your changes, and they aren't published yet |
 | **Published** | nothing of yours is waiting |
 
 It is there from your first change; you don't have to commit anything. While you read, the same **Publish** is at the top of the page when you have changes.
@@ -25,12 +25,12 @@ Press it, and a window shows:
 - **the pages you changed**: new, edited, moved or deleted. Click one to see what changed in it, line by line, with the changed words marked. Changed pages also have an amber dot in the editor's page list;
 - **Discard** beside each page. It makes the page as it is on `main` again: an edited page gets its old text, a new one is removed, a deleted one comes back, a moved one returns to its place with the links to it. **Undo** takes that back, until you close the window. The menu of a page in the list has **Discard changes** too;
 - **Open in a large view**, for [all changes at once](#looking-at-your-changes);
-- **What did you change?**, suggested from the pages: it becomes the commit message on `main`. Under it there is room for why you made the change, or what a reviewer should look at.
+- **What did you change?**, suggested from the pages: it becomes the commit message on `main`. Under it there is room for why you made the change.
 
 Then choose:
 
 - **Publish now**: everyone sees it at once. The window says so, and **View page** takes you there.
-- **Ask for review** (on hosts with pull requests): see [Reviews](#reviews).
+- **Ask for review**: others look at it first. See [Reviews](#reviews).
 
 **Details**, at the bottom, has your draft branch, its commits and its backup, whether `main` moved, and **Check for updates**. It opens by itself when something is wrong there.
 
@@ -72,13 +72,50 @@ When several people publish at the same moment, the server takes them one after 
 
 ## Reviews
 
-**Ask for review** opens the pull request and leaves it open, for others to look at first. The pull request also stays open when you press **Publish now** and the host requires approvals or checks before merging.
+Press **Ask for review** when somebody should look at your changes before everyone sees them. Nobody can open your draft until you do.
 
-The Publish button then says **In review**, and its window has the link to the pull request, the pages in it, and **Publish now**, which merges it without waiting, if the host allows that. Meanwhile:
+### Asking
 
-- Edits you make go into the same pull request, within about a minute and a half.
+1. **Who should look at it?** Type part of a name and press **Enter**, or tick people in the list: up to 15. You can also ask nobody by name; everyone who writes can look at it then.
+2. **A note for them**, if you like: what to look at, or by when. It doesn't go to `main` with your changes.
+3. Press **Ask for review**.
+
+Those you asked find your draft in the [branch menu](branches.md), under **Waiting for me**. They can open and read it there.
+
+What else happens depends on where the repository lives:
+
+| Repository | What the request is |
+|---|---|
+| **GitHub, GitLab, Gitea/Forgejo, Azure DevOps** | a pull request that stays open, with your note at the top. The people are its reviewers there too, and get the host's usual notifications |
+| **Hosted by this server** | a commit without changes on your draft's branch, which says who was asked and has your note. The server sends no message: tell them |
+| **Your own checkout** | there is nobody else here, so there is no **Ask for review** |
+
+Your note, and who was asked, can be read by everyone with access to the repository.
+
+### Who can be asked
+
+- **GitHub, GitLab, Gitea/Forgejo**: everyone who may write to the repository, also those who never used this editor.
+- **Azure DevOps**: those who took part in the last 100 pull requests, and those who logged in here. The list of the whole project needs a right that this app doesn't ask for.
+- **Hosted by this server**: everyone with an account.
+
+A host can refuse somebody. GitLab takes one reviewer for each merge request without a paid plan, for instance. Your changes are still sent for review, and the window says who wasn't asked there, and why. Those people do find it in the branch menu here.
+
+### While it is in review
+
+The Publish button says **In review**. Its window has the people you asked, your note, the pages, and:
+
+- **Change request**: ask others, or no longer ask somebody, or change the note. Reviewers that somebody added on the host stay.
+- **Take it back from review**: your draft is only yours again. A pull request is closed, not merged. You keep what you wrote, and the next request begins with the same people and words, in a new pull request.
+- **Publish now**: everyone sees it at once. With a pull request that merges it, if the host allows that without a review. On a repository hosted by this server, this is how a reviewed draft gets published: you do it when the others are happy with it.
+
+A pull request also stays open when you press **Publish now** and the host requires approvals or checks before merging. You can ask people for it from the same window.
+
+Meanwhile:
+
+- Edits you make go into the same review, within about a minute and a half.
 - What a reviewer changes in it comes back to you about as fast: see [When others change your draft](#when-others-change-your-draft).
 - Once it is merged on the host, the editor notices at its next check, deletes the draft branch and puts you back on `main`. When somebody added a commit to the branch after that, the branch stays on the host.
+- When it is closed on the host without merging, it is no longer in review. Your draft stays as it is.
 
 ## When others change your draft
 

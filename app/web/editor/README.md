@@ -25,6 +25,7 @@ ES modules that the server serves as they are, with no build step:
 | `comments.js` | new: how comments are kept in the page's own file, read and written (the server's half is `app/server/comments.py`) |
 | `anchors.js` | new: where in the page a comment belongs: its words found again, and followed while the text changes |
 | `publish.js` | new: the Publish window: changed pages and what changed in them, the summary, reviews, what was published, and Details (styles in `git.css`) |
+| `askreview.js` | new: whom to ask for a review, and the note, in the Publish window |
 | `relogin.js` | new: logging in without leaving the page: when the session is over, before publishing, or when asked for |
 | `account.js`, `account.css` | new: the account menu, for the site too, and the word before a session ends |
 | `people.js` | new: initials and colours for people |
