@@ -15,11 +15,12 @@ import re
 import threading
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 
 from . import asks, gitdiff, util
 from .asks import ASKED, WITHDRAWN, Asks
 from .gitrun import GitError
-from .hosts import BadToken, HostError, Review
+from .hosts import Answer, BadToken, HostError, Person, Review
 
 log = logging.getLogger("docs-editor")
 
@@ -82,7 +83,7 @@ class Branches:
         adapter = self.auth.adapter
         if self.cfg.kind == "hosted" and self.cfg.mode != "local":
             asked = ((name, self.asked(x["tip"])) for name, x in self._upstream().items() if DRAFT.fullmatch(name))
-            return {name: Review(None, name, a.title, "", a.by, {}) for name, a in asked if a}, ""
+            return {name: Review(None, name, a.title, "", a.by, {}, answers=a.answers) for name, a in asked if a}, ""
         if not adapter or self.cfg.mode == "local":
             return {}, ""
         if util.now() - self._reviews[0] < within:
@@ -95,6 +96,7 @@ class Branches:
                 return self._reviews[1], "you are not logged in at the host"
             try:
                 found = {r.branch: r for r in reversed(adapter.open_prs(live[0], self.cfg.branch)) if r.pr.state == "open"}
+                self._read_answers(adapter, live[0], found)
                 self._version += found != self._reviews[1]
                 self._reviews = (util.now(), found, "")
             except BadToken:  # this person's, which the next fetch deals with: no answer about the list
@@ -103,6 +105,25 @@ class Branches:
                 log.warning("the open pull requests could not be listed: %s", e)
                 self._reviews = (util.now() - ASK_EVERY + ASK_AGAIN, self._reviews[1], str(e))
             return self._reviews[1:]
+
+    def _read_answers(self, adapter, token: str, found: dict) -> None:
+        """What was answered to those pull requests, asked for where something happened since the last time."""
+        was = self._reviews[1]
+
+        def read(r):
+            old = was.get(r.branch)
+            same = old and old.pr.number == r.pr.number
+            if same and r.turn and old.turn == r.turn:
+                r.answers = old.answers
+                return
+            try:
+                r.answers = tuple(sorted((a for a in adapter.answers(token, r) if a.who != r.author_id), key=lambda a: (a.at, a.who)))
+            except (HostError, NotImplementedError) as e:
+                log.warning("the answers to pull request %s could not be read: %s", r.pr.number, e)
+                r.answers, r.turn = old.answers if same else (), ""
+
+        with ThreadPoolExecutor(8, thread_name_prefix="answers") as pool:
+            list(pool.map(read, list(found.values())[-MAX_REVIEWS:]))
 
     def due(self) -> bool:
         """Whether it is time to look() again."""
@@ -129,7 +150,7 @@ class Branches:
             waits, reviews = {}, self.reviews(r.account, math.inf)[0]
             refs = self._upstream() if reviews else {}
             for name, review in reviews.items():
-                for account in self._asked(review, refs[name]["tip"]) if name in refs else ():
+                for account in self._waits_for(review, refs[name]["tip"]) if name in refs else ():
                     waits.setdefault(account, set()).add(name)
             self._waits = (key, waits)
         return sum(not r.on_bundle(name) for name in self._waits[1].get(r.account, ()))
@@ -139,6 +160,83 @@ class Branches:
         branch names (asks.py: everyone where there is no host, or those whom it refused)."""
         ask = self.asked(tip)
         return {f"{self.cfg.kind}-{x}": name for x, name in review.asked.items()} | dict(ask.people if ask else [])
+
+    def _waits_for(self, review: Review, tip: str) -> set:
+        """Those of them who didn't answer yet, or were asked again after they did."""
+        ask, done = self.asked(tip), {self._account(a.who): a for a in review.answers}
+        again = ask.again if ask and review.pr else {}  # (on a host its answers and that request are in two places)
+        return {x for x in self._asked(review, tip) if x not in done or done[x].again or again.get(x, 0) > done[x].at}
+
+    def _account(self, who: str) -> str:
+        return f"{self.cfg.kind}-{who}" if self.auth.adapter else who
+
+    def said(self, answers: tuple, g, loc: dict, main: str | None, tip: str) -> list[dict]:
+        """The answers for the pages: [{account, name, good, note, at, again, changed}]. `changed`: the draft
+        is another one than they had before them (what was only commented is no change)."""
+        names = self._people()
+        return [{"account": self._account(a.who), "name": names.get(self._account(a.who)) or a.name, "good": a.good, "note": a.note, "at": a.at, "again": a.again,
+                 "changed": self._moved_on(g, loc, main, a.commit, tip)} for a in answers]
+
+    def _moved_on(self, g, loc: dict, main: str | None, was: str, tip: str) -> bool:
+        if not was or was == tip:
+            return False
+        key = ("since", main, was, tip)
+        with self._lock:
+            hit = self._changed.get(key)
+        if hit is not None:
+            return bool(hit)
+        if g.run(["cat-file", "-e", f"{was}^{{commit}}"], check=False, **loc).returncode != 0:  # not here yet
+            return False
+        # Of what the draft changes, then or now: what others published meanwhile and came in with main is not its.
+        own = set(self.changed(g, loc, main, was)) | set(self.changed(g, loc, main, tip))
+
+        def run(args, **kw):
+            return g.run(args, **loc, **kw)
+        other = own & set(run(["diff", "--name-only", "-z", "--no-renames", was, tip]).stdout.decode("utf-8", "replace").split("\0"))
+        found = sorted(other - set(gitdiff.talk(run, was, tip))) if other else []
+        with self._lock:
+            self._changed[key] = found
+        return bool(found)
+
+    def answers_to(self, r, branch: str, tip: str) -> list[dict]:
+        """What was said about this person's own draft, as far as is known; `tip`: its newest commit in their copy."""
+        found = self.answers(branch)
+        return self.said(found, r.git, {"cwd": r.work}, (self._upstream().get(self.cfg.branch) or {}).get("tip"), tip) if found else []
+
+    def answers(self, branch: str) -> tuple:
+        """Those to one draft, as far as is known: no host is asked."""
+        if self.auth.adapter:
+            review = self._reviews[1].get(branch)
+            return review.answers if review else ()
+        ref = self._upstream().get(branch)
+        ask = self.asked(ref["tip"]) if ref else None
+        return ask.answers if ask else ()
+
+    def holds(self, branch: str, commit) -> bool:
+        """Whether `commit` is one of that branch, as it is upstream."""
+        ref = self._upstream().get(branch)
+        return bool(ref) and isinstance(commit, str) and bool(re.fullmatch(r"[0-9a-f]{40,64}", commit)) and self._run(["merge-base", "--is-ancestor", commit, ref["tip"]], check=False).returncode == 0
+
+    def answered(self, branch: str, answer: Answer) -> None:
+        """An answer was given here: known at once, and the host is asked again soon."""
+        with self._asking:
+            when, reviews, error = self._reviews
+            if review := reviews.get(branch):
+                mine = replace(review, turn="", asked={k: v for k, v in review.asked.items() if k != answer.who},
+                               answers=(*(a for a in review.answers if a.who != answer.who), answer))
+                self._reviews = (when, {**reviews, branch: mine}, error)
+                self._version += 1
+
+    def asked_again(self, branch: str, who: list[Person]) -> None:
+        """These were asked just now to look again: known at once, like an answer."""
+        with self._asking:
+            when, reviews, error = self._reviews
+            if (review := reviews.get(branch)) and who:
+                ids = {p.id for p in who}
+                mine = replace(review, turn="", asked={**review.asked, **{p.id: p.name for p in who}},
+                               answers=tuple(replace(a, again=True) if a.who in ids else a for a in review.answers))
+                self._reviews = (when, {**reviews, branch: mine}, error)
+                self._version += 1
 
     def asked(self, tip: str):
         """The request for a review that stands at a commit of the mirror (asks.Ask), or None."""
@@ -226,12 +324,11 @@ class Branches:
             return None
         if review:
             author = f"{self.cfg.kind}-{review.author_id}"
-            asked = self._asked(review, ref["tip"])
             ask = self.asked(ref["tip"])
             out["note"] = review.text or (ask.note if ask else "")
             names = self._people()
             out.update(kind="review", title=review.title or name, person=names.get(author) or review.author or ref["name"], mine=own or author == r.account,
-                       waiting=r.account in asked and not own, pr=review.pr and {"number": review.pr.number, "url": review.pr.url})
+                       waiting=r.account in self._waits_for(review, ref["tip"]) and not own, pr=review.pr and {"number": review.pr.number, "url": review.pr.url})
             out.update(readonly=own, guest=not own)  # whoever may write can help with it (UserRepo.guest)
         elif own:
             out.update(kind="draft", title="An earlier draft of yours")
@@ -343,7 +440,7 @@ class Branches:
 
     def _left(self, main: str | None, tip: str) -> dict:
         """What a branch changed since it left main, renames followed, and the pages' titles:
-        {since, changes: gitdiff.between(), files: the first ones with their titles}. Worked out once per
+        {since, changes: gitdiff.between(), files: the first ones with their titles, open: comments on them}. Worked out once per
         commit of it and of main."""
         key = (main, tip)
         with self._lock:
@@ -354,6 +451,8 @@ class Branches:
         since = self._run(["merge-base", main, tip], check=False).stdout.decode().strip() if main else ""
         changes = gitdiff.between(self._run, since, tip) if since else []
         found = {"since": since, "changes": changes, "files": gitdiff.files(self._run, changes[:MAX_PAGES], since, tip)}
+        gitdiff.count_open(self._run, tip, found["files"])
+        found["open"] = sum(f.get("open", 0) for f in found["files"])
         with self._lock:
             self._files[key] = found
             while len(self._files) > CHANGES_CACHE // 10:
@@ -388,8 +487,11 @@ class Branches:
             except GitError as e:
                 log.warning("what %s changed could not be read: %s", x["branch"], e)
                 left = {"files": [], "changes": []}
-            out.append({"id": "" if x["branch"] == home else x["branch"], **{k: x[k] for k in ("branch", "title", "person", "at", "mine", "waiting", "pr", "note")},
-                        "asked": [names.get(a) or n for a, n in self._asked(reviews[x["branch"]], x["tip"]).items() if names.get(a) or n],
+            review = reviews[x["branch"]]
+            waits = self._waits_for(review, x["tip"])
+            out.append({"id": "" if x["branch"] == home else x["branch"], **{k: x[k] for k in ("branch", "title", "person", "at", "mine", "waiting", "pr", "note", "tip")},
+                        "asked": [names.get(a) or n for a, n in self._asked(review, x["tip"]).items() if a in waits and (names.get(a) or n)],
+                        "answers": self.said(review.answers, self.git, {"git_dir": self.mirror.dir}, main, x["tip"]), "open": left.get("open", 0),
                         "since": left.get("since"), "pages": left["files"][:MAX_PAGES if name else FEW_PAGES], "count": len(left["changes"])})
         return {"reviews": out, "more": max(0, len(found) - MAX_REVIEWS), "error": error, "now": on["branch"] if on["away"] else "",
                 **({"over": self.over(r, name)} if name and not out and not error else {})}

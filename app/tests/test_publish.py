@@ -36,7 +36,7 @@ class FakeGitHub:
         self.prs: dict[int, dict] = {}
         self.require_review = False
         self.only, self.wont = None, set()  # how many reviewers the plan allows; the logins it refuses
-        self.sent = []
+        self.sent, self.looked = [], []
         self.listed, self.down = 0, False  # how often the open pull requests were asked for; whether the host can't say
 
     def _token(self, headers):
@@ -51,7 +51,7 @@ class FakeGitHub:
         return {"number": pr["number"], "body": pr.get("body"), "html_url": f"https://github.test/acme/docs/pull/{pr['number']}", "state": pr["state"], "title": pr.get("title"),
                 "merged": pr["merged"], "closed_at": None if pr["state"] == "open" else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "head": {"ref": pr["head"], "sha": pr.get("merged_sha") or self._sha(pr["head"]), "repo": {"id": pr.get("from", 1)}},
                 "base": {"ref": pr.get("base", "main"), "repo": {"id": 1}}, "user": {"id": uid, "login": login},
-                "requested_reviewers": [{"id": x} for x in pr.get("asked", [])]}
+                "requested_reviewers": [{"id": x} for x in pr.get("asked", [])], "updated_at": f"2026-01-01T00:00:00Z {len(pr.get('reviews', []))} {pr.get('asked')}"}
 
     def get(self, url, headers):
         if self._token(headers) not in self.people:
@@ -64,6 +64,10 @@ class FakeGitHub:
         if m:
             pr = self.prs.get(int(m.group(1)))
             return (200, {}, json.dumps(self._json(pr)).encode()) if pr else (404, {}, b"")
+        m = re.search(r"/pulls/(\d+)/reviews$", path)
+        if m:
+            self.looked.append(int(m.group(1)))
+            return 200, {}, json.dumps(self.prs[int(m.group(1))].get("reviews", [])).encode()
         if path.endswith("/collaborators"):
             if self.down:
                 return 502, {}, b""
@@ -98,6 +102,17 @@ class FakeGitHub:
             named = [ids[x] for x in data["reviewers"]]
             pr["asked"] = ([x for x in pr.get("asked", []) if x not in named] + (named if method == "POST" else []))[:self.only]
             return 201 if method == "POST" else 200, {}, json.dumps(self._json(pr)).encode()
+        m = re.search(r"/pulls/(\d+)/reviews$", path)
+        if method == "POST" and m:
+            pr, (uid, login, _) = self.prs[int(m.group(1))], self.people[self._token(headers)]
+            if uid == pr["by"][0]:
+                return 422, {}, json.dumps({"message": "Can not approve your own pull request"}).encode()
+            if data["event"] == "REQUEST_CHANGES" and not data["body"]:
+                return 422, {}, b"{}"
+            pr["asked"] = [x for x in pr.get("asked", []) if x != uid]
+            pr.setdefault("reviews", []).append({"id": len(pr.get("reviews", [])) + 1, "user": {"id": uid, "login": login}, "state": {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED"}[data["event"]],
+                                                 "body": data["body"], "commit_id": data["commit_id"], "submitted_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+            return 200, {}, b"{}"
         m = re.search(r"/pulls/(\d+)$", path)
         if method == "PATCH" and m:
             self.prs[int(m.group(1))].update({k: v for k, v in data.items() if k in ("state", "body", "title")})
@@ -105,7 +120,7 @@ class FakeGitHub:
         m = re.search(r"/pulls/(\d+)/merge$", path)
         if method == "PUT" and m:
             pr = self.prs[int(m.group(1))]
-            if self.require_review:
+            if self.require_review and not any(x["state"] == "APPROVED" for x in pr.get("reviews", [])):
                 return 405, {}, json.dumps({"message": "At least 1 approving review is required by reviewers with write access."}).encode()
             if data.get("sha") and data["sha"] != self._sha(pr["head"]):
                 return 409, {}, json.dumps({"message": "Head branch was modified. Review and try the merge again."}).encode()

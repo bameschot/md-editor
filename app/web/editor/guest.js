@@ -15,7 +15,7 @@ export function overText(d) {
 }
 
 let dlg = null;
-/* `h`: { status(), send(): sends what was written now, back(): to your own pages, review(path) } */
+/* `h`: { status(), send(): sends what was written now, back(): to your own pages, finish(): say what you think of it, review(path) } */
 export function openGuest(h) {
   if (dlg) return;
   const on = h.status().on, mine = dlg = el('dialog', { class: 'pub-dlg', id: 'guestDlg', 'aria-labelledby': 'guestHead' });
@@ -39,8 +39,8 @@ export function openGuest(h) {
     el('div', { class: 'dlg-head' }, el('h2', { id: 'guestHead', text: `You are in ${whoseDraft(on)}` }), el('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', onclick: () => mine.close() }, icon('x'))),
     el('div', { class: 'dlg-body' },
       el('p', { class: 'pub-sub', text: `What you write here, comments too, becomes part of “${on.title}” under your own name. ${on.person || 'The author'} publishes it, and you are named as an author then.` }), state,
-      el('p', { class: 'pub-hint' }, el('button', { type: 'button', class: 'pub-large', text: 'About this review', onclick: () => { mine.close(); h.review(reviewPath(on.branch)); } })), err),
-    el('div', { class: 'dlg-actions' }, copyLink(on.branch), send, btn(on.draft ? 'Back to your draft' : 'Back to your pages', async () => { await h.back(); mine.close(); }, { id: 'guestBack', primary: true })));
+      el('p', { class: 'pub-hint' }, el('button', { type: 'button', class: 'pub-large', text: 'About this review', onclick: () => { mine.close(); h.review(reviewPath(on.branch)); } }), copyLink(on.branch, { class: 'pub-large' })), err),
+    el('div', { class: 'dlg-actions' }, send, btn(on.draft ? 'Back to your draft' : 'Back to your pages', async () => { await h.back(); mine.close(); }, { id: 'guestBack' }), btn('Finish review…', () => { mine.close(); h.finish(); }, { id: 'guestFinish', primary: true })));
   mine.addEventListener('click', e => { if (e.target === mine) mine.close(); });
   mine.addEventListener('close', () => { mine.remove(); if (dlg === mine) dlg = null; });
   mine.show_ = show;

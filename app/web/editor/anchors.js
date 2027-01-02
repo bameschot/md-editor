@@ -11,7 +11,7 @@
 import { HOLDER } from './mdwrite.js';
 
 // What is on the page but not its text, or another page's.
-const SKIP = '.mmd,.embed,.toc,.fnref,.fn-back,.cb-bar,.mmd-err,.img-fold,.img-bar,.img-bg,.backlinks,.empty-doc,button,svg,style,script,input,.v-sel';
+const SKIP = '.mmd,.embed,.toc,.fnref,.fn-back,.cb-bar,.mmd-err,.img-fold,.img-bar,.img-bg,.backlinks,.empty-doc,.site-h1,button,svg,style,script,input,.v-sel';
 const BLOCK = /^(?:P|LI|UL|OL|H[1-6]|DIV|SECTION|BLOCKQUOTE|PRE|TABLE|THEAD|TBODY|TR|TD|TH|DL|DT|DD|DETAILS|SUMMARY|BR|HR|FIGURE)$/;
 const MAX_QUOTE = 500;
 export const flat = s => s.replaceAll(HOLDER, '').replace(/\s+/g, ' ').trim();
@@ -42,7 +42,8 @@ export function readPage(root) {
       if (n.nodeType !== 1) continue;
       if (e === root && n.dataset.line !== undefined) lines.push({ s: len, line: +n.dataset.line });
       if (n.matches('.mmd')) { gap(); things.push({ kind: 'diagram', el: n, s: len }); continue; }
-      if (n.tagName === 'IMG' && !n.closest('.embed')) { things.push({ kind: 'picture', el: n, s: len }); continue; }
+      if ((n.tagName === 'IMG' && !n.closest('.embed')) || n.matches('.site-remote')) {   // (a picture on another site is a link to it while reading)
+        things.push({ kind: 'picture', el: n, s: len }); continue; }
       if (n.matches(SKIP)) { if (BLOCK.test(n.tagName)) gap(); continue; }
       const block = BLOCK.test(n.tagName), h = /^H[1-6]$/.test(n.tagName);
       if (block) gap();

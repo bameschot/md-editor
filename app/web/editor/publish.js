@@ -17,6 +17,7 @@
      edit(path)         write in it, with its changes beside it
      active()           the page that is open
      comments(files)    how many comments are open on them
+     talk(path)         that page with its comments beside it
      reading()          whether the page behind it is the site, not the editor
      toast(text)        for when the window was closed meanwhile
      closed()
@@ -27,6 +28,7 @@
 import { config } from './api.js';
 import { hostName } from '../hosts.js';
 import { changesIn, countOf, discarded, discardTitle, isPage, mainName, openAll, STATUS, whereOf } from './allchanges.js';
+import { answerList, verdict } from './answer.js';
 import { askedList, askedNames, askForm, copyLink, refused } from './askreview.js';
 import { el, icon, plural } from './compare.js';
 
@@ -128,12 +130,14 @@ function build(h) {
       title: discardTitle(f, real()),
       onclick: () => work(drop, '', async () => {
         const what = await h.discard(f.path);
-        await again();
+        await look();
         say(discarded(f, name, real()), 'Undo',
-          b => work(b, '', async () => { await h.undo(what); await again(); }));
+          b => work(b, '', async () => { await h.undo(what); await look(); }));
         said.querySelector('button').focus();
       }) });
-    return el('li', { 'data-path': f.path }, el('div', { class: 'pub-file' }, open, drop), out);
+    const n = inReview() && isPage(f.path) ? h.comments([f]) : 0;
+    return el('li', { 'data-path': f.path }, el('div', { class: 'pub-file' }, open,
+      n ? el('button', { type: 'button', class: 'pub-talk', title: 'Read and answer them', 'aria-label': `${plural(n, 'open comment')} on ${name}: read and answer`, onclick: () => { leaving = true; close(); h.talk(f.path); } }, icon('comment'), String(n)) : null, drop), out);
   }
   function say(text, label, fn) {
     said.replaceChildren(el('span', { text }), ...(label ? [el('button', { type: 'button', class: 'pub-undo', text: label, onclick: e => fn(e.currentTarget) })] : []));
@@ -163,7 +167,25 @@ function build(h) {
     if (!finished) details();
   }
   const comments = () => (p.files.length ? h.comments(p.files) : 0);
-  const talkNote = () => { const n = comments(); return n ? note(`${plural(n, 'open comment')} on ${p.files.length === 1 ? 'this page' : 'these pages'}: read and answer ${n === 1 ? 'it' : 'them'} before you publish.`) : null; };
+  const talkNote = () => {
+    const n = comments();
+    if (!n) return null;
+    const first = p.files.find(f => isPage(f.path) && h.comments([f]));
+    return note(`${plural(n, 'open comment')} on ${p.files.length === 1 ? 'this page' : 'these pages'}. `, first ? el('button', { type: 'button', class: 'pub-large', id: 'pubTalk', text: n === 1 ? 'Read and answer it' : 'Read and answer them', onclick: () => { leaving = true; close(); h.talk(first.path); } }) : null);
+  };
+  // How it stands, for the line under the heading.
+  function standing() {
+    const how = verdict(p.answers), said = (p.answers || []).filter(a => !a.again && a.good === (how === 'good') && !(a.good && a.changed)), names = askedNames(said);
+    if (how === 'good') return `${names} ${said.length === 1 ? 'says' : 'say'} it looks good. Publish it when you are ready.`;
+    if (how === 'changes') return `${names} ${said.length === 1 ? 'asks' : 'ask'} you to change something. Change it here, then ask to look again.`;
+    return `Others look at your changes as “${(p.pr || p.asked).title || p.title}”. They can comment on them and change things in them, and say here whether it looks good.`;
+  }
+  const again = (a, b) => work(b, 'Asking…', async () => {
+    const people = (p.asked && p.asked.people || []).map(x => x.account);
+    await h.send({ title: '', description: '', review: { people: [...new Set([...people, a.account])], note: (p.asked && p.asked.note) || '', again: [a.account] } }, p.files);
+    await look();
+    say(`${a.name} is asked to look again.`);
+  });
   const note = (...kids) => el('p', { class: 'pub-note' }, kids);
   const sub = text => el('p', { class: 'pub-sub', text });
   const link = (text, onclick, id) => el('button', { type: 'button', class: 'pub-large', id, text, onclick });
@@ -181,9 +203,9 @@ function build(h) {
     } else if (p.pr || p.asked) {
       const host = hostName(config);
       put('In review', [
-        sub(`Others look at your changes as “${(p.pr || p.asked).title || p.title}”. They can open your draft, comment on it and change things in it; publish it when they are happy with it.`),
+        sub(standing()),
+        askedList(p.asked, host, answerList((p.asked && p.asked.people) || [], p.answers || [], { ago, yours: true, again })),
         helpedNote(),
-        askedList(p.asked, host),
         el('p', { class: 'pub-acts' },
           link(p.asked && p.asked.people.length ? 'Change who looks' : 'Ask somebody', () => choose(), 'pubChange'),
           copyLink(p.branch, { id: 'pubLink', class: 'pub-large' }),
@@ -193,7 +215,7 @@ function build(h) {
         p.files.length ? list() : sub(`Nothing in it differs from ${b} any more.`),
         el('p', { class: 'pub-hint', text: 'You can go on writing: they see what you change.' })], [
         btn('Close', close),
-        btn('Publish now', e => (comments() ? sure() : go(e.currentTarget, false)), { id: 'pubGo', primary: true })]);
+        btn('Publish now', e => (comments() || verdict(p.answers) !== 'good' ? sure() : go(e.currentTarget, false)), { id: 'pubGo', primary: true })]);
     } else if (!p.files.length) {
       put('Everything is published', [sub(`Nothing you wrote differs from ${b}${b === real() ? ', which is what everyone sees' : ''}. Change a page, and it is listed here.`)], [btn('Close', close, { primary: true })]);
     } else {
@@ -234,17 +256,19 @@ function build(h) {
       btn('Back', () => { kept = form.state(); form = null; back(); }), send]);
     form.focus();
   }
-  // Somebody asked something, and it isn't answered.
+  // Nobody said yet that it looks good, or somebody asked something, and it isn't answered.
   function sure() {
-    const n = comments();
+    const n = comments(), how = verdict(p.answers), no = (p.answers || []).filter(a => !a.good && !a.again), old = (p.answers || []).some(a => a.good);
     step = true;
-    put('Publish with open comments?', [
-      sub(`${plural(n, 'comment')} ${n === 1 ? 'is' : 'are'} still open. Publishing shows your changes to everyone as they are now.`),
-      sub(`The ${n === 1 ? 'comment stays' : 'comments stay'} with the pages for everyone who writes. Readers don’t see ${n === 1 ? 'it' : 'them'}.`)], [
+    put(how === 'changes' ? 'Publish without the changes?' : how ? 'Publish with open comments?' : 'Publish before the review is done?', [
+      how === 'changes' ? sub(`${askedNames(no)} asked you to change something, and ${no.length === 1 ? 'hasn’t' : 'haven’t'} said since that it looks good.`)
+        : how ? null : sub(old ? 'You changed things after it was said that it looks good. Nobody has looked at those.' : 'Nobody has said yet that it looks good.'),
+      n ? sub(`${plural(n, 'comment')} ${n === 1 ? 'is' : 'are'} still open. ${n === 1 ? 'It stays' : 'They stay'} with the pages for everyone who writes; readers don’t see ${n === 1 ? 'it' : 'them'}.`) : null,
+      sub('Publishing shows your changes to everyone as they are now.')], [
       btn('Back', back), btn('Publish anyway', e => go(e.currentTarget, false), { id: 'pubSure', primary: true })]);
     foot.querySelector('button').focus();
   }
-  const back = () => work(foot, '', async () => { await again(); foot.querySelector('.primary')?.focus(); });
+  const back = () => work(foot, '', async () => { await look(); foot.querySelector('.primary')?.focus(); });
   function takeBack() {
     step = true;
     put('Take it back from review?', [
@@ -255,7 +279,7 @@ function build(h) {
         await h.withdraw();
         kept = null;
         if (dlg !== mine) return;
-        await again();
+        await look();
         say('It is your own draft again.');
       }), { id: 'pubWithdraw', primary: true })]);
     foot.querySelector('.primary').focus();
@@ -273,7 +297,7 @@ function build(h) {
     });
   }
   title.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); desc.focus(); } });   // (never published by a key meant for the field)
-  async function again() { const q = await h.preview(); if (dlg === mine) show(q); }
+  async function look() { const q = await h.preview(); if (dlg === mine) show(q); }
 
   function done(r, files, changed) {
     finished = true;
@@ -292,11 +316,12 @@ function build(h) {
       const host = hostName(config), who = (r.asked && r.asked.people) || [], not = who.filter(x => x.refused), link = r.reason ? prLink(r.pr, `Open on ${host}`) : null;
       put('Waiting for a review', [
         el('div', { class: 'pub-done' }, el('span', { class: 'pub-tick is-wait' }, icon('check')), el('h3', { text: r.reason ? 'It needs a review first' : changed ? 'The request is changed' : 'Your changes are sent for review' }),
-          el('p', { text: 'The others who write can open your draft, comment on it and change things in it. Publish it when they are happy with it; you can go on writing meanwhile.' }),
+          el('p', { text: r.reason ? `${host} publishes it once somebody ${who.length ? 'you asked' : 'else'} says that it looks good, and its checks have passed. Press Publish now again then. You see here when somebody answers.`
+            : 'The others who write can open your draft, comment on it and change things in it, and say whether it looks good. You hear it here, and publish it then; you can go on writing meanwhile.' }),
           r.reason || !who.length ? null : el('p', { class: 'pub-why pub-asked', text: `${askedNames(who)} ${who.length === 1 ? 'is' : 'are'} asked, and ${who.length === 1 ? 'finds' : 'find'} it under Reviews.` }),
           not.length ? el('p', { class: 'pub-why', text: refused(not, host) }) : null,
           r.reason ? el('p', { class: 'pub-why', text: `${host} said: ${r.reason}` }) : null)],
-      [link && Object.assign(link, { className: 'btn' }), h.status() && h.status().branch ? copyLink(h.status().branch, { id: 'pubLink' }) : null, btn('Close', close, { primary: true })]);
+      [link && Object.assign(link, { className: 'btn' }), r.reason && !who.length && p.can_ask ? btn('Ask somebody…', () => work(foot, '', async () => { finished = false; await look(); choose(); }), { id: 'pubAskNow' }) : null, h.status() && h.status().branch ? copyLink(h.status().branch, { id: 'pubLink' }) : null, btn('Close', close, { primary: true })]);
     } else { finished = false; put('Nothing to publish', [sub(r.reason || `Nothing you wrote differs from ${b}.`)], [btn('Close', close, { primary: true })]); }
     setTimeout(() => foot.querySelector('.primary')?.focus());
   }
@@ -321,7 +346,7 @@ function build(h) {
     else if (s.fetch_error) li(`Checking for updates failed: ${s.fetch_error}`, 'is-error');
     if (s.fetched_at) li(`Last checked ${ago(s.fetched_at)}`);
     const empty = p && !p.files.length && !p.pr && !p.asked && s.bundle;
-    const act = (text, doing, fn) => btn(text, e => work(e.currentTarget, doing, async () => { if (await h.act[fn]() && dlg && p) await again(); else details(); }));
+    const act = (text, doing, fn) => btn(text, e => work(e.currentTarget, doing, async () => { if (await h.act[fn]() && dlg && p) await look(); else details(); }));
     if (trouble && !told) more.open = told = true;
     const at = more.contains(document.activeElement) ? document.activeElement.textContent : '';   // the keyboard stays where it was
     more.replaceChildren(summary,
@@ -332,7 +357,7 @@ function build(h) {
         behind ? act('Update now', 'Updating…', 'update') : '',
         s.remote ? act('Check for updates', 'Checking…', 'check') : '',
         s.pending ? act('Commit now', 'Committing…', 'commit') : '',
-        empty ? btn('Close the draft branch', e => work(e.currentTarget, 'Closing…', async () => { if (await h.send({ title: '', description: '', review: false }, []) && dlg === mine) await again(); }),
+        empty ? btn('Close the draft branch', e => work(e.currentTarget, 'Closing…', async () => { if (await h.send({ title: '', description: '', review: false }, []) && dlg === mine) await look(); }),
           { title: `Back to ${s.base}; your next change starts a new one` }) : ''));
     if (at) [summary, ...more.querySelectorAll('button')].find(x => x.textContent === at)?.focus();
     if (working) for (const x of more.querySelectorAll('button')) x.disabled = true;
@@ -348,6 +373,6 @@ function build(h) {
     if (p && !finished && (typed || desc.value.trim() || (kept && (kept.people.length || kept.note)))) keep({ branch: p.branch, title: title.value, desc: desc.value, typed, kept });
     clearInterval(clock); mine.remove(); dlg = null; win = null; if (!leaving) h.closed();
   });
-  win = { show, done, fail, ask: () => { if (p && p.files.length && p.can_ask && !inReview() && named()) choose(); }, again: () => work(foot, '', again), stale: now => { if (!working && !step && p && p.head !== now) work(foot, '', again); }, details: () => { if (!working) details(); }, isDone: () => finished };
+  win = { show, done, fail, ask: () => { if (p && p.files.length && p.can_ask && !inReview() && named()) choose(); }, again: () => work(foot, '', look), stale: now => { if (!working && !step && p && p.head !== now) work(foot, '', look); }, details: () => { if (!working) details(); }, isDone: () => finished };
   dlg.showModal();
 }

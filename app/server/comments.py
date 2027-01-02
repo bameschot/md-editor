@@ -120,6 +120,11 @@ def resolved(parts: list) -> bool:
     return done
 
 
+def open_ones(text: str) -> int:
+    """How many threads wait for an answer."""
+    return sum(bool(k) and not resolved(t) for k, t in split(text)[1].items())
+
+
 def drop_resolved(text: str) -> str:
     """Without the threads that were resolved; the same text when there are none."""
     body, threads = split(text)

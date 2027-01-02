@@ -14,6 +14,7 @@ export const bridge = {
   showSite: null,     // (repo path | null) -> back to the site (set by the site)
   edit: null,         // async (repo path) -> that page in the editor (set by the site)
   refresh: null,      // () -> the site shows what is there now (set by the site)
+  talk: null,         // async (repo path) -> that page to read, with its comments beside it (set by the site)
   reviews: null,      // (how many drafts wait for you) -> the site's and the editor's Reviews button (set by the site)
   home: null,         // async () -> your own work is open again, after another branch (set by the site)
   go: null,           // async (address) -> that page of the site (set by the site)

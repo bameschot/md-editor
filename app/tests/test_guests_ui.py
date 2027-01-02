@@ -73,7 +73,7 @@ class GuestsUITest(test_browser.BrowserTest):
 
     def test_a_fix(self):
         p = self.begin(edit=False)
-        expect(p.locator(".br-bar:visible")).to_contain_text("What you write here, comments too, goes to Bo.")
+        expect(p.locator(".br-bar:visible")).to_contain_text("Select words to comment on them. What you write here goes to Bo.")
         expect(p.locator(".site-pub")).to_be_hidden()
         p.locator(".site-edit").click()
         btn = p.locator("#gitBtn")
@@ -226,9 +226,10 @@ class GuestsUITest(test_browser.BrowserTest):
         self.assertEqual(b.publish_preview()["helped"], [])
         w.locator("#gitBtn").click()
         dlg = w.locator(".pub-dlg")
-        expect(dlg).to_contain_text("1 open comment on this page: read and answer it before you publish.")
+        expect(dlg).to_contain_text("1 open comment on this page. Read and answer it")
         dlg.locator("#pubGo").click()
-        expect(dlg.locator("h2")).to_have_text("Publish with open comments?")
+        expect(dlg.locator("h2")).to_have_text("Publish before the review is done?")
+        expect(dlg).to_contain_text("1 comment is still open.")
         expect(dlg.get_by_role("button", name="Back", exact=True)).to_be_focused()
         dlg.get_by_role("button", name="Back", exact=True).click()
         expect(dlg.locator("h2")).to_have_text("In review")

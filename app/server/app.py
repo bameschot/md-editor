@@ -273,6 +273,7 @@ class App:
             ("POST", "/api/git/publish/preview"): self.api_git_publish_preview,
             ("POST", "/api/git/publish"): self.api_git_publish,
             ("POST", "/api/git/withdraw"): self.api_git_withdraw,
+            ("POST", "/api/git/answer"): self.api_git_answer,
             ("GET", "/api/git/people"): self.api_git_people,
             ("POST", "/api/git/discard"): self.api_git_discard,
             ("POST", "/api/presence"): self.api_presence,
@@ -784,10 +785,10 @@ class App:
 
     def api_git_reviews(self, req):
         """The drafts in review (Branches.in_review). `branch=`: that one alone, whether there is one or not
-        said the same way for a draft that wasn't sent; `fresh=1`: upstream is asked first; `count=1`: only how many wait for this person."""
+        said the same way for a draft that wasn't sent; `fresh=1`: upstream is asked first; `count=1`: only how many wait for this person, and what was said about their own draft."""
         r, name = self._repo(req), req.arg("branch") or ""
         if req.arg("count") == "1":
-            return self._git(lambda: Response.json({"waiting": 0 if r.local else (self.gitsvc.branches.reviews(r.account), self.gitsvc.branches.waiting(r))[1]}))
+            return self._git(lambda: Response.json({"waiting": 0 if r.local else (self.gitsvc.branches.reviews(r.account), self.gitsvc.branches.waiting(r))[1], "answers": r.answers()}))
         return self._git(lambda: Response.json(self.gitsvc.branches.in_review(r, name, req.arg("fresh") == "1")))
 
     def api_git_open(self, req):
@@ -866,6 +867,15 @@ class App:
         r = self._repo(req)
         resp = self._git(lambda: Response.json({**r.withdraw(), "status": r.status()}))
         audit.info("review withdrawn by %s: %s", r.account, "done" if resp.status == 200 else resp.status)
+        return resp
+
+    def api_git_answer(self, req):
+        """{branch, good, note, seen}: what this person says about a draft in review (UserRepo.answer)."""
+        r, d = self._repo(req, anywhere=True), req.json()
+        if not isinstance(d.get("branch"), str) or not isinstance(d.get("good"), bool) or not isinstance(d.get("note") or "", str):
+            raise HTTPError(400, "bad answer")
+        resp = self._git(lambda: Response.json(r.answer(d["branch"], d["good"], d.get("note"), d.get("seen"))))
+        audit.info("review answered by %s: %s", r.account, "done" if resp.status == 200 else resp.status)
         return resp
 
     def api_git_people(self, req):

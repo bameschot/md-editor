@@ -13,7 +13,9 @@ The button at the top of the editor says how things are:
 | It says | Meaning |
 |---|---|
 | **Publish · 2 pages** | you changed two pages, and only you see that. On a phone it says **Publish** |
-| **In review** | you asked others to look at your changes, and they aren't published yet |
+| **In review** | you asked others to look at your changes, and nobody has answered yet |
+| **Looks good** | somebody you let look says that it can be published, and nobody asks for a change |
+| **Changes asked** | somebody asks you to change something before you publish |
 | **Published** | nothing of yours is waiting |
 
 It is there from your first change; you don't have to commit anything. While you read, the same button is at the top of the page when you have changes: **Publish**, or **In review**. Beside it, where there is room, is **Ask for a review**; while you write, that is also in the ⋯ menu and the command palette.
@@ -106,16 +108,22 @@ A host can refuse somebody. GitLab takes one reviewer for each merge request wit
 
 ### While it is in review
 
-The Publish button says **In review**. Its window has the people you asked, your note and the pages. Press **Publish now** when they are happy with it: everyone sees it at once. With a pull request that merges it, if the host allows that. When comments are still open on the pages, the window says how many, and asks before it publishes.
+When somebody [finishes their review](reviewing.md#finishing-your-review), a message says so, and the Publish button changes from **In review** to **Looks good** or **Changes asked**. Press it for the window:
 
-Under the note are:
+- **Who looks at it**, each with **No answer yet**, **Looks good** or **Asks for changes**, and what they wrote. Beside it stands whether you changed things since.
+- **Ask to look again**, after you changed what somebody asked for. The draft waits for them again.
+- **The pages**, each with the number of its open comments. Click that number to read and answer them.
+
+Press **Publish now** when you are ready: everyone sees it at once. With a pull request that merges it, if the host allows that. You don't have to go to the host for it. The window asks first when nobody has said yet that it looks good, when you changed things after that, when somebody asks for a change, or when comments are still open.
+
+Under the list are:
 
 - **Change who looks**: ask others, or no longer ask somebody, or change the note. Reviewers that somebody added on the host stay.
 - **Copy link**: the address of this review, to send to somebody.
 - **Open on** the host: the pull request there.
 - **Take it back from review**: your draft is only yours again. A pull request is closed, not merged. You keep what you wrote, and the next request begins with the same people and words, in a new pull request.
 
-A pull request also stays open when you press **Publish now** and the host requires approvals or checks before merging. The window says what the host asks for, and you can ask people for it there.
+When the host requires approvals or checks before merging, **Publish now** leaves the pull request open and says what the host is waiting for. **Ask somebody** is right there. A **Looks good** given here counts on the host as that person's approval; once it has what it needs, press **Publish now** again.
 
 Meanwhile:
 

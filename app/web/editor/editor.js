@@ -10185,4 +10185,5 @@ startGit({
   marks: () => { renderList(); changes.update(); },   // other pages are changed now, or have another name
   based: own => { ownBranch = own; if (!hasGit) { hasGit = true; $('#changesBtn').hidden = false; if (settings.changes && !narrowMQ.matches && !focusOn) { changesOn = true; applyView(); } } changes.set(changesOn, own); changes.again(); },   // compared with another version now
   changes: () => { if (!changesOn) setChanges(true); },
+  talk: () => { if (!commentsOn) setComments(true); },
 });

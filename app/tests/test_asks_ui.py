@@ -117,7 +117,7 @@ class AskOnAHostTest(test_browser.BrowserTest):
         expect(p.locator("#gitBtn")).to_have_attribute("title", "Your draft waits for a review by Bo, p3")
         p.locator("#gitBtn").click()
         expect(dlg.locator("h2")).to_have_text("In review")
-        expect(dlg.locator(".ask-chip")).to_have_text(["BBo", "Pp3"])
+        expect(dlg.locator(".ans")).to_have_text(["BBoNo answer yet", "Pp3No answer yet"])
         expect(dlg.locator(".ask-not")).to_contain_text("GitHub didn’t ask p3")
         # One thing to do next; what is needed less often stands smaller.
         expect(dlg.locator(".dlg-actions .btn")).to_have_text(["Close", "Publish now"])
@@ -212,7 +212,7 @@ class AskHostedTest(test_browser.BrowserTest):
         dlg.locator("#pubSend").click()
         expect(dlg.locator(".pub-asked")).to_contain_text("Bo is asked")
         sent = self.app.gitsvc.repo(ann.account).draft()
-        expect(dlg).to_contain_text("Publish it when they are happy with it")
+        expect(dlg).to_contain_text("You hear it here, and publish it then")
         p.keyboard.press("Escape")
         # Bo opens it.
         b = self.page_of(bo)
@@ -227,7 +227,19 @@ class AskHostedTest(test_browser.BrowserTest):
         # Ann publishes it.
         p.locator(".site-pub").click()
         expect(dlg.locator(".pub-sub").first).to_contain_text("Others look at your changes as “Write the guide”")
-        expect(dlg.locator(".ask-chip")).to_have_text(["BBo"])
+        expect(dlg.locator(".ans")).to_have_text(["BBoNo answer yet"])
+        # Bo says that it is good: no more questions then.
+        p.keyboard.press("Escape")
+        b.goto(f"{self.base}/reviews/{sent}")
+        b.locator("#rvFinish").click()
+        b.get_by_label("Looks good").check()
+        b.locator("#ansSend").click()
+        expect(b.locator(".ans")).to_contain_text("Looks good")
+        b.goto(self.base + "/docs/guide")
+        p.reload()
+        expect(p.locator(".site-pub")).to_have_text("Looks good")
+        p.locator(".site-pub").click()
+        expect(dlg.locator(".ans")).to_contain_text("BoLooks good")
         dlg.locator("#pubGo").click()
         expect(dlg).to_contain_text("Everyone can see it now")
         expect(dlg).to_contain_text("1 page is published.")

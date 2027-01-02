@@ -16,9 +16,9 @@ Click it for the list:
 |---|---|
 | **Waiting for you** | you were asked, here or on the host |
 | **Others in review** | everyone else's. You can read those too |
-| **Yours** | your own, with the people you asked |
+| **Yours** | your own, with the people it still waits for |
 
-A draft waits for you until it is published or taken back. On a git host it also stops when the host no longer lists you as somebody it waits for.
+Each has what others said about it so far, and how many comments are open. A draft waits for you until you [finish your review](#finishing-your-review), or until it is published or taken back. When its author asks you to look again, it waits for you once more.
 
 ## Opening one
 
@@ -27,11 +27,47 @@ Click a title. You see who asks, their note, and which pages are new, edited, mo
 - **Open this draft** goes to the first page that changed, or click one of the pages.
 - **Back to your draft**, in the bar at the top, takes you back. What you were writing waits until then. See [Reading it, and coming back](branches.md#reading-it-and-coming-back).
 
-Then say what you think: with [comments in the page](../using/comments.md), by [changing the text](#commenting-and-fixing) yourself, or on the pull request on the host.
+Then read, [comment](#commenting-while-you-read), [change the text](#commenting-and-fixing) where that is quicker, and [finish your review](#finishing-your-review).
+
+## Commenting while you read
+
+You don't have to open the editor for it:
+
+1. Select the words you mean. A **Comment** button appears beside them; **Ctrl+Alt+M** (⌥⌘M on a Mac) does the same.
+2. Write your comment in the pane beside the page and press **Ctrl+Enter** or **Comment**. It is saved at once.
+
+**Comments** at the top right shows and hides the pane, and has the number of open comments. When there are some, the pane is open from the start, where the window has room for it. Commented words are marked in the page: click them to go to what was said. Replying and resolving work [as in the editor](../using/comments.md#reading-and-replying).
+
+With nothing selected, **Comment** in the pane is about the whole page. You can comment the same way on the changed pages of your own draft while you read them.
+
+## Finishing your review
+
+Press **Finish review** in the bar above the draft, or on the page that is about it, and choose:
+
+| Choice | Says |
+|---|---|
+| **Looks good** | it can be published as it is |
+| **Please change something** | it isn't ready yet |
+
+Add a few words if you like, and press **Send**. The author gets a message, sees it in their **In review** window, and the draft stops waiting for you. What you wrote in the draft goes with it, and you are back at your own pages.
+
+You can answer more than once: **Change your answer** is on the page of the review, and your last answer counts. When the draft changed after your answer, it says so beside it. New comments don't count as a change.
+
+On a git host your answer is a review on the pull request, under your name:
+
+| Host | Looks good | Please change something |
+|---|---|---|
+| **GitHub, Gitea/Forgejo** | *Approve* | *Request changes* |
+| **GitLab** | *Approve* | a comment, and your approval is taken back if you gave one |
+| **Azure DevOps** | *Approve* | *Wait for author* |
+
+Reviews given on the host show up here in the same way. On a repository hosted by this server the answer is a commit without changes on the draft's branch.
+
+Your answer doesn't publish anything. That is up to the author, and on a git host also to its rules.
 
 ## Commenting and fixing
 
-With a draft in review open, press **Edit** on a page. A bar above the text says whose draft it is, with the way back. Unless you chose another view before, you see the page as it looks (**Visual**). You write in it as in your own: comments, a typing error, a new paragraph, another page.
+To change the text of a draft in review, press **Edit** on a page. A bar above the text says whose draft it is, with the way back. Unless you chose another view before, you see the page as it looks (**Visual**). You write in it as in your own: comments, a typing error, a new paragraph, another page.
 
 - **It goes to the author by itself**, within about two minutes, as commits under your own name. They see who changed which page, next to what they write themselves.
 - **The button at the top** says where it stands: **Nothing written yet** before you begin, **Goes to Ann** while something of yours is on its way, **All sent** after that. Press it to read more, or for **Send it now**.

@@ -70,6 +70,8 @@ li > a + .draft-dot{margin-left:8px;vertical-align:middle}
 .site-spacer{flex:1}
 .site-edit .ic{width:16px;height:16px}
 .site-pub .ic{width:16px;height:16px}
+.site-pub{white-space:nowrap}
+@media (max-width:480px){.site-pub:is(.is-good,.is-changes){padding:0 9px}.site-pub:is(.is-good,.is-changes) span{display:none}.site-pub:is(.is-good,.is-changes) .ic{display:block}}
 @media (max-width:1100px){.site-ask{display:none}}
 .site-ro{flex:none;padding:4px 11px;border:1px solid var(--border-strong);border-radius:99px;color:var(--muted);font-size:12.5px}
 .site-ro:hover{background:var(--hover);color:var(--text)}
@@ -94,7 +96,10 @@ li > a + .draft-dot{margin-left:8px;vertical-align:middle}
 .br-bar .btn{height:30px;padding:0 12px;font-size:13px}
 .br-bar.is-writing{padding:6px 14px;font-size:12.5px}
 .br-bar.is-writing .btn{height:28px;font-size:12.5px}
-@media (max-width:860px){.br-bar.is-writing{flex-wrap:nowrap;padding:6px 12px}.br-bar.is-writing .br-bar-text span:not(.br-bar-err){display:none}.br-bar.is-writing .btn{flex:none}.git-btn.is-guest{display:none}}
+@media (max-width:480px){.br-long{display:none}}
+
+.br-bar .btn{gap:0;white-space:pre}
+@media (max-width:860px){.br-bar.is-writing{flex-wrap:nowrap;padding:6px 12px}.br-bar.is-writing .br-bar-text span:not(.br-bar-err){display:none}.br-bar.is-writing .btn{flex:none}.is-writing .br-long{display:none}.git-btn.is-guest{display:none}}
 .br-note{order:9;flex:1 0 100%;max-height:96px;overflow:auto;margin:0;padding:1px 0 1px 11px;border-left:3px solid var(--border-strong);color:var(--muted);line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 .br-changed{position:relative}
 .br-changed summary{cursor:pointer;color:var(--accent-text);font-weight:550}
@@ -121,6 +126,10 @@ li > a + .draft-dot{margin-left:8px;vertical-align:middle}
 .br-badge{padding:2px 8px;border-radius:99px;background:var(--hover);color:var(--muted);font-size:11.5px;font-weight:550;white-space:nowrap}
 .br-badge.is-review{background:var(--draft-soft);color:var(--draft)}
 .br-badge.is-waiting{background:var(--accent);color:#fff}
+.br-badge.is-good{background:color-mix(in srgb,var(--co-tip) 13%,transparent);color:var(--co-tip)}
+.br-badge.is-changes{background:var(--draft-soft);color:var(--draft)}
+.rv-sub .br-badge{white-space:normal}
+.rv-talk{padding:2px 8px;border-radius:99px;background:var(--cm);font-size:11.5px;font-weight:550}
 .br-badge.is-here{background:var(--accent-soft);color:var(--accent-text)}
 .br-say{margin:0;padding:8px 20px;min-height:36px;border-top:1px solid var(--border);color:var(--muted);font-size:12.5px;line-height:1.5}
 /* Reviews: how many wait for you, the list, one of them, and what changed in a page. */
@@ -160,6 +169,7 @@ button.rv-page{color:var(--accent-text);text-decoration:underline;text-underline
 @media (max-width:1280px){.topbar .br-btn{padding:0 7px}.topbar .br-btn span{display:none}}
 @media (max-width:860px){.br-btn{flex:none;padding:0 7px}.br-btn span{display:none}.br-bar{padding:9px 12px}}
 @media (max-width:480px){.topbar:has(.br-btn.is-away) .rv-btn{display:none}}   /* (no room, and you are in one) */
+@media (max-width:480px){.site-bar:has(.site-talkbtn:not([hidden])) .site-follow,.site-bar:has(.br-btn.is-away) .rv-btn{display:none!important}}
 @media print{.br-btn,.br-bar{display:none!important}}
 
 /* Just registered. */
@@ -205,6 +215,26 @@ button.rv-page{color:var(--accent-text);text-decoration:underline;text-underline
 .site-toc li.l3 a{padding-left:24px;font-size:12.5px}
 .site-toc li a:hover{color:var(--text)}
 .site-toc li a.here{color:var(--accent-text);border-left-color:var(--accent)}
+
+/* Comments on a draft beside the page (talk.js; the cards are the editor's, editor.css). */
+.site-talkbtn{gap:6px}
+.site-talkbtn[aria-pressed="true"]{background:var(--accent-soft);border-color:transparent;color:var(--accent-text)}
+.site-talkbtn b{min-width:18px;padding:0 5px;border-radius:9px;background:var(--cm-now);color:var(--text);font-size:11.5px;line-height:18px;text-align:center}
+.site-talkbtn b[hidden]{display:none}
+.site-body.talking{grid-template-columns:minmax(0,1fr) 320px;max-width:1152px}
+.talking > .site-toc{display:none}
+.site-talk{display:flex;flex-direction:column;position:sticky;top:52px;align-self:start;height:calc(100vh - 52px);height:calc(100dvh - 52px);margin-right:-24px;border-left:1px solid var(--border);background:var(--side);font-size:13px}
+.site-talk[hidden]{display:none}
+.site-talk-at{position:fixed;z-index:30;box-shadow:var(--shadow);background:var(--panel)}
+.site-talk-at[hidden]{display:none}
+::highlight(s-open){background-color:var(--cm)}
+::highlight(s-now){background-color:var(--cm-now)}
+@media (max-width:1180px){
+  .site-body.talking{grid-template-columns:minmax(0,1fr);max-width:832px}
+  .site-talk{position:fixed;z-index:25;top:52px;right:0;bottom:0;align-self:stretch;width:min(380px,100vw);height:auto;margin:0;box-shadow:var(--shadow)}
+}
+@media (max-width:860px){.site-talkbtn{padding:0 8px}.site-talkbtn span{display:none}.site-talk-at{height:40px}}
+@media print{.site-talk,.site-talkbtn,.site-talk-at{display:none!important}}
 
 /* Listings: folders without a README, tags, search results. */
 .site-index{padding-left:20px}

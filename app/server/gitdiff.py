@@ -35,6 +35,15 @@ def files(run, changes: list, base: str | None, head: str) -> list[dict]:
             for (c, p), t in zip(changes, names, strict=True)]
 
 
+def count_open(run, commit: str, found: list) -> None:
+    """Puts `open` in each of files() that has open comments: how many."""
+    pages = {f["path"]: f for f in found if f["status"] != "deleted" and f["path"].lower().endswith(".md") and "\n" not in f["path"]}
+    some = {n.split(":", 1)[-1] for n in _split(run(["grep", "-l", "-z", "--full-name", "-e", "^<!-- comments", commit], check=False).stdout)} & set(pages) if pages else set()
+    for path, text in zip(sorted(some), blobs(run, [f"{commit}:{p}" for p in sorted(some)]), strict=True):
+        if n := comments.open_ones(text.decode("utf-8", "replace")):
+            pages[path]["open"] = n
+
+
 _HELPED = re.compile(r"(?im)^co-authored-by:[ \t]*([^<\n]*[^<\s])[ \t]*<")
 
 

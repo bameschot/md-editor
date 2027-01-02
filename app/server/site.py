@@ -439,13 +439,15 @@ class SiteService:
         doc = v.docs.get(path)
         if doc is None or not self.public(path):
             raise FileError("no such page", 404)
-        text = self._read(v, path).decode("utf-8", "replace")
+        data = self._read(v, path)
+        text = data.decode("utf-8", "replace")
         backlinks = sorted(({"path": p, "title": d.title, "draft": p in v.drafts} for p, d in v.docs.items()
                             if p != path and (path in d.links or self._links_by_title(d, doc) or self._links_dir(d, path))),
                            key=lambda x: x["title"].lower())
         return {"path": path, "url": doc_url(path), "title": doc.title, "text": text, "draft": path in v.drafts,
                 "description": doc.description, "tags": doc.tags, "updated": self.updated(v, path), "backlinks": backlinks,
-                "owners": doc.owners, "review": doc.review, "reviewed": doc.reviewed}
+                "owners": doc.owners, "review": doc.review, "reviewed": doc.reviewed,
+                "blob": blob_id(data) if text.encode("utf-8") == data else None}  # what a comment on it is written onto
 
     @staticmethod
     def _links_by_title(d, target) -> bool:

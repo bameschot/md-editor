@@ -199,3 +199,28 @@ button.ask-chip:hover{background:var(--hover)}
 .net-badge.is-conflict::before{background:var(--danger)}
 .net-badge:hover{background:var(--hover)}
 @media print{.net-badge,.pres{display:none!important}}
+/* What was said about a draft in review (answer.js) */
+:is(.ans-list,.md .ans-list){margin:0 0 4px;padding:0;list-style:none}
+.ans{display:grid;grid-template-columns:26px minmax(0,1fr);gap:0 9px;align-items:center;margin:0;padding:8px 0;font-size:13px;line-height:1.45}
+.ans + .ans{border-top:1px solid var(--border)}
+.ans .ask-face{width:26px;height:26px}
+.ans-by{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;min-width:0}
+.ans-by b{font-weight:600;overflow-wrap:anywhere}
+.ans-state{display:inline-flex;align-items:center;gap:5px;color:var(--muted)}
+.ans-state .ic{width:14px;height:14px}
+.ans.is-good .ans-state{color:var(--co-tip);font-weight:550}
+.ans.is-changes .ans-state{color:var(--draft);font-weight:550}
+.ans > :is(.ans-note,.ans-old){grid-column:2;margin:4px 0 0}
+.ask-asked .ans-old,.md .ans-old{display:flex;flex-wrap:wrap;gap:0 8px;margin:3px 0 0;color:var(--muted);font-size:12.5px}
+.ans-old:empty{display:none}
+.ans-picks{display:grid;gap:8px;margin:12px 0 4px}
+.ans-pick{display:flex;gap:11px;padding:11px 13px;border:1px solid var(--border);border-radius:10px;cursor:pointer;line-height:1.45}
+.ans-pick:hover{background:var(--hover)}
+.ans-pick:has(:checked){border-color:var(--accent);background:var(--accent-soft)}
+.ans-pick input{flex:none;width:17px;height:17px;margin:2px 0 0;accent-color:var(--accent)}
+.ans-pick b{display:block;font-size:14px;font-weight:600}
+.ans-pick small{color:var(--muted);font-size:12.5px}
+.pub-talk{display:inline-flex;align-items:center;gap:4px;flex:none;height:28px;padding:0 9px;border-radius:7px;background:var(--cm);font-size:12px;font-weight:600}
+.pub-talk .ic{width:14px;height:14px}
+.git-btn.is-good,.site-pub.is-good{background:color-mix(in srgb,var(--co-tip) 13%,transparent);border-color:transparent;color:var(--co-tip)}
+.git-btn.is-changes,.site-pub.is-changes{background:var(--draft-soft);border-color:transparent;color:var(--draft)}

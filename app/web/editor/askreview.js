@@ -67,13 +67,12 @@ export function askForm(have, load) {
   return { box, value: () => ({ people: [...chosen.keys()], note: note.value }), state: () => ({ people: all ? [...chosen.values()] : [...before.values()], note: note.value }), focus: () => find.focus(), typed: () => find.value.trim() };
 }
 
-/* Who was asked, and the note. `host`: its name. */
-export function askedList(asked, host) {
-  if (!asked) return null;
+/* Who was asked and what they said (`list`: answerList() of answer.js), and the note. `host`: its name. */
+export function askedList(asked, host, list) {
+  if (!asked) return list;
   const not = asked.people.filter(p => p.refused);
   return el('div', { class: 'ask-asked' },
-    asked.people.length ? el('div', { class: 'ask-who' }, el('span', { text: 'Asked:' }), el('ul', { class: 'ask-chips' }, asked.people.map(p => el('li', { class: 'ask-chip' }, face(p.name), el('span', { text: p.name })))))
-      : el('p', { class: 'ask-none', text: 'Nobody was asked by name: everyone who writes can look at it.' }),
+    list || el('p', { class: 'ask-none', text: 'Nobody was asked by name: everyone who writes can look at it.' }),
     asked.note ? el('blockquote', { class: 'ask-note', text: asked.note }) : null,
     not.length ? el('p', { class: 'ask-not', text: refused(not, host) }) : null);
 }

@@ -20,6 +20,8 @@ What you haven't sent yet waits for you: close the pane, or open another page, a
 
 In the version without a server, nobody logs in, so the first comment asks for your name. **Change** at the bottom of the pane gives you another one; comments you already wrote keep the old name.
 
+You can comment without opening the editor too, [on a draft in review](../git/reviewing.md#commenting-while-you-read) and on the changed pages of your own draft: select the words while you read.
+
 ## Reading and replying
 
 **Comments** at the top right, next to **Preview**, shows them beside the text, in the order of the page. The number there says how many are open. In a small window **Comments** is in the ⋯ menu, with the number of open ones on its button, and takes the place of the text until you click what a comment is about, or close it.

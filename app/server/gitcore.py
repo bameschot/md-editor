@@ -49,14 +49,14 @@ import stat
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from . import comments, gitdiff, util
+from . import asks, comments, gitdiff, util
 from .asks import ASKED, PUBLISHED, WITHDRAWN, Ask, People, message, published
 from .branches import Branches
 from .files import TMP_NAME, FileError
 from .gitrun import NO_SUBMODULES, GitError, lost_push_race
-from .hosts import BadToken, Bearer, HostError, NeedsReview, NotMergeable, Person, PullRequest
+from .hosts import Answer, BadToken, Bearer, HostError, NeedsReview, NotMergeable, Person, PullRequest
 from .locks import FileLock, lock_at
 
 log = logging.getLogger("docs-editor")
@@ -180,7 +180,7 @@ class UserRepo:
         self.upstream_untold = False  # main moved while no editor was open to hear of it
         self.publishing = False
         self._away = None  # see away()
-        self.told = 0  # how many drafts wait for this person, as their pages were last told
+        self.told = (0, ())  # news_of_reviews(), as this person's pages were last told
         self._landing = False  # publishing: a fetch leaves the pull request alone, publish() follows it
         self.state_path = os.path.join(svc.cfg.data_dir, "local-git.json") if local else os.path.join(svc.cfg.data_dir, "users", account, "git.json")
         st = util.read_json(self.state_path) or {}
@@ -1549,11 +1549,14 @@ class UserRepo:
             theirs = self.out(["rev-parse", target]) if target else None
             base, changes = self._mine(head, theirs) if head and self.on_bundle(branch) else (None, [])
             files = gitdiff.files(self.g, changes[:MAX_PREVIEW], base, head)
+            if self.in_review() and files:
+                gitdiff.count_open(self.g, head, files)
             helped = [name for name, _ in self._helpers(theirs, head)] if changes else []
             behind = int(self.out(["rev-list", "--count", f"{head}..{theirs}" if head else theirs]) or 0) if theirs else 0
             self._ask_again_known(branch, head)
             return {"branch": branch, "since": base, "head": head, "base": self.base_branch(), "strategy": self.strategy(), "files": files,
-                    "more_files": max(0, len(changes) - MAX_PREVIEW), "behind": behind, "title": self._suggest(changes, head, base) if changes else "", "pr": self.pr, "review": self.review, "can_ask": not self.local, "asked": self.asked, "was": self._know(branch).get("was"), "helped": helped}
+                    "more_files": max(0, len(changes) - MAX_PREVIEW), "behind": behind, "title": self._suggest(changes, head, base) if changes else "", "pr": self.pr, "review": self.review, "can_ask": not self.local, "asked": self.asked, "was": self._know(branch).get("was"), "helped": helped,
+                    "answers": self._said(False, branch, head)["answers"]}
 
     def published(self, path) -> dict:
         """What the page at `path` is compared with while it is written: where the draft left main
@@ -1660,8 +1663,8 @@ class UserRepo:
     def publish(self, title, description, review=False) -> dict:
         """Publish the draft (see the module notes). 409 with conflicts when upstream must be merged
         in first and the same lines changed; the resolution view then calls this again.
-        `review`: send it for a review instead, or change what was asked: {people: account ids, note}, or
-        True for nobody by name."""
+        `review`: send it for a review instead, or change what was asked: {people: account ids, note, again: those
+        of them who are to look at it again, after their answer}, or True for nobody by name."""
         title, description = clean_title(title), clean_description(description)
         if review:
             if self.local:
@@ -1670,7 +1673,8 @@ class UserRepo:
             people = self.svc.people.named(self.account, review.get("people") or [], (self.asked or {}).get("people", []))
             if people is None:
                 raise GitCoreError("somebody in the list can't be asked any more: choose again", 409)
-            review = {"people": people, "note": clean_description(review.get("note"))}
+            again = review.get("again") if isinstance(review.get("again"), list) else []
+            review = {"people": people, "note": clean_description(review.get("note")), "again": [p["account"] for p in people if p["account"] in again]}
         if not title and (was := self.pr or self.asked):  # one that was in review goes with what was written for it
             title, description = was.get("title") or "", description or was.get("description") or ""
         with self._one_at_a_time():
@@ -1785,7 +1789,7 @@ class UserRepo:
 
     def _ask_here(self, draft, review: dict, people: list) -> None:
         """The request as a commit on the draft's branch (asks.py), for `people`; Raced as _push_draft()."""
-        draft.head = self._ask_commit(Ask(ASKED, draft.title, review["note"], [(p["account"], p["name"]) for p in people]))
+        draft.head = self._ask_commit(Ask(ASKED, draft.title, review["note"], [(p["account"], p["name"]) for p in people], again={p["account"]: 0 for p in people if p["account"] in review["again"]}))
         self._push_draft(draft)
         if self.strategy() != "pr":
             self._remember_ask(draft, review)
@@ -1795,7 +1799,7 @@ class UserRepo:
         with self.lock:
             head = self.head()
             now = self._ask_at(head)
-            if now and message(now) == message(ask):
+            if now and not ask.again and message(replace(now, again={})) == message(ask):
                 return head
             new = self.out(["commit-tree", f"{head}^{{tree}}", "-p", head, "-m", message(ask)], env=self.env())
             self.g(["update-ref", "-m", "docs editor: review", "HEAD", new, head])
@@ -1827,24 +1831,83 @@ class UserRepo:
 
         before = {p["account"]: p for p in (self.asked or {}).get("people", [])}
         now = {p["account"] for p in review["people"]}
-        add = [p for p in review["people"] if p["account"] not in before or before[p["account"]].get("refused")]
+        again = [p for p in review["people"] if p["account"] in review["again"]]
+        add = [p for p in review["people"] if p not in again and (p["account"] not in before or before[p["account"]].get("refused"))]
         drop = [p for a, p in before.items() if a not in now and not p.get("refused")]
         pr, refused = PullRequest(self.pr["number"], self.pr.get("url", ""), "open"), {}
         with self._host() as (adapter, token):
             if add or drop:
                 said = adapter.ask(token, pr, [person(p) for p in add], [person(p) for p in drop])
                 refused = {p["account"]: said[person(p).id] for p in add if person(p).id in said}
+            for p in again:
+                try:
+                    adapter.ask_again(token, pr, person(p))
+                except BadToken:
+                    raise
+                except HostError as e:
+                    refused[p["account"]] = str(e)
             self._remember_ask(draft, review, refused)
             if (self.pr.get("note") or "") != review["note"]:
                 adapter.note_pr(token, pr, self.pr.get("note") or "", review["note"])
                 with self.lock:
                     self._note(draft.branch, pr={**self.pr, "note": review["note"]})
                     self._save()
+        self.svc.branches.asked_again(draft.branch, [person(p) for p in again if p["account"] not in refused])
         self.svc.branches.news()
         left = [p for p in review["people"] if p["account"] in refused]
         stands = self._ask_at(self.head())
         if left or stands and stands.state == ASKED and stands.people:
             self._ask_here(draft, review, left)
+
+    def answer(self, branch: str, good: bool, note, seen=None) -> dict:
+        """What this person says about somebody's draft in review: Looks good, or Please change something, with a
+        note. What they wrote in it goes to its author first. On a host it is a review there, and else a commit
+        on the branch (asks.py). `seen`: the commit they had before them, when the draft isn't open here."""
+        note = clean_description(note)
+        there = self.svc.branches.find(self, branch)
+        if not there or not there.get("guest"):
+            if there and there["mine"]:
+                raise GitCoreError("this is your own draft: somebody else says whether it looks good", 409)
+            if self.svc.branches.reviews(self.account)[1]:
+                raise GitCoreError("the host can't be asked right now whether this draft is in review: try again in a moment", 502)
+            raise GitCoreError("this draft is not in review any more", 404)
+        if not self.busy.acquire(timeout=30):
+            raise GitCoreError("another git task is running: try again in a moment", 409)
+        try:
+            here = (self.guest() or {}).get("branch") == branch
+            if here:
+                self.commit()
+            if self._unsent(branch) and not self._send(branch):
+                raise GitCoreError("what you wrote in this draft could not be sent yet: try again in a moment", 502)
+            commit = self._commit_of(branch) if here else seen if self.svc.branches.holds(branch, seen) else there["tip"]
+            if there["pr"]:
+                me = self.account.split("-", 1)[1]
+                with self._host() as (adapter, token):
+                    adapter.answer(token, PullRequest(there["pr"]["number"], there["pr"]["url"], "open"), me, good, note, commit)
+            else:
+                me = self.account
+                self._answer_here(branch, Answer(me, "", good, note, 0, commit))
+            self.svc.branches.answered(branch, Answer(me, (self.identity or FALLBACK_IDENTITY)[0], good, note, util.now(), commit))
+        finally:
+            self.busy.release()
+        return {"answered": True, "status": self.status()}
+
+    def _answer_here(self, branch: str, a: Answer) -> None:
+        """An empty commit with the answer on top of the draft as it is upstream."""
+        remote, ref = self._remote(), f"refs/heads/{branch}"
+        for last in (False, False, True):
+            self._bring(True, check=False)
+            tip = self._commit_of_ref(f"refs/remotes/origin/{branch}")
+            if not remote or not tip:
+                raise GitCoreError("this draft is not in review any more", 404)
+            new = self.out(["commit-tree", f"{tip}^{{tree}}", "-p", tip, "-m", asks.answer_message(a)], env=self.env())
+            p = self.g(["push", "-q", "--no-verify", f"--force-with-lease={ref}:{tip}", remote[0], f"{new}:{ref}"], check=False, **remote[1])
+            if p.returncode == 0:
+                break
+            err = p.stderr.decode("utf-8", "replace").strip()
+            if last or not lost_push_race(err):
+                raise GitCoreError("your answer could not be sent: " + (err.splitlines() or ["push failed"])[-1][:300], 502)
+        self._bring(True, check=False)
 
     def withdraw(self) -> dict:
         """Take the draft back from review: its pull request is closed, and it is only its author's again."""
@@ -1862,6 +1925,12 @@ class UserRepo:
                     with self.lock:
                         self._pr_is(now, branch)
                     raise GitCoreError("it was published meanwhile", 409)
+            elif self._bring(True, check=False):  # what was answered until now belongs to this request, not to the next one
+                with self.lock:
+                    try:
+                        self._take_in(branch, publishing=True)
+                    except GitCoreError as e:
+                        log.info("what others added to the draft of %s is not in it yet: %s", self.account, e)
             self._unask()
             for last in (False, False, True) if not pr else ():  # (with a pull request the next backup will do)
                 try:
@@ -2254,9 +2323,26 @@ class UserRepo:
 
         return {p for p in changed if now(p) == p or now(p) not in changed or os.path.lexists(os.path.join(self.work, p))} if self.moves else changed
 
+    def news_of_reviews(self) -> tuple:
+        """(how many drafts of others wait for this person, who answered about theirs), as far as is known."""
+        b, mine = self.svc.branches, (self._away or {}).get("home") or self.on
+        return b.waiting(self), tuple((a.who, a.at, a.good, a.again) for a in b.answers(mine)) if mine and self._know(mine).keys() & {"pr", "asked"} else ()
+
     def _waiting(self) -> int:
-        self.told = n = self.svc.branches.waiting(self)
-        return n
+        self.told = self.news_of_reviews()
+        return self.told[0]
+
+    def answers(self) -> list[dict]:
+        """What was answered about this person's own draft, when that is what is open."""
+        branch, _, head = self._tip()[:3]
+        return self._said(False, branch, head)["answers"] if not self.local and not self._is_away(branch) else []
+
+    def _said(self, guest: bool, branch: str | None, head: str | None) -> dict:
+        """What was answered: to this person about their draft, or by them about the one they help with."""
+        if self.local or not head or not (guest or self.in_review() and self.on_bundle(branch)):
+            return {"answers": [], "answer": None}
+        said = self.svc.branches.answers_to(self, branch, head)
+        return {"answers": [], "answer": next((a for a in said if a["account"] == self.account), None)} if guest else {"answers": said, "answer": None}
 
     def status(self) -> dict:
         with self.lock:
@@ -2292,6 +2378,7 @@ class UserRepo:
             "pr": self.pr,
             "reviews": None if self.local else self._waiting(),  # drafts of others that wait for this person
             "asked": self.asked and {"at": self.asked.get("at"), "people": [p["name"] for p in self.asked["people"]]},
+            **self._said(guest, branch, head),
         }
 
 
@@ -2471,7 +2558,7 @@ class GitService:
 
     def _look_at_reviews(self, repos: list, wait: bool) -> None:
         """The host's list of what is in review is asked for now and then while anybody is here, and
-        pages hear it when another number of drafts waits for them."""
+        pages hear it when another number of drafts waits for them, or somebody answered about theirs."""
         here = [r for r in repos if self.is_active(r.account)] if self.cfg.mode == "server" else []
         if not here or not (self.branches.due() or self.branches.state() != self._seen_reviews) or not self._looking.acquire(blocking=False):
             return
@@ -2482,7 +2569,7 @@ class GitService:
                     self.branches.look(random.choice(here))  # (not always the same one's login)
                 self._seen_reviews = self.branches.state()
                 for r in here:
-                    if self.branches.waiting(r) != r.told:
+                    if r.news_of_reviews() != r.told:
                         self.publish_status(r)
             except (GitError, GitCoreError, OSError) as e:
                 log.warning("what is in review could not be looked at: %s", e)

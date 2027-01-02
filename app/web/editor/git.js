@@ -12,6 +12,7 @@ import { allStale, countOf, mainName, openAll } from './allchanges.js';
 import { el, plural } from './compare.js';
 import { versionText } from './merge.js';
 import { closeGuest, openGuest, overText, refreshGuest, whoseDraft } from './guest.js';
+import { answered, newAnswers, openAnswer, stands, verdict } from './answer.js';
 import { ended } from './offline.js';
 import { closePublish, openDone, openPublish, publishAgain, publishAsk, publishError, publishOpen, publishStale, refreshDetails } from './publish.js';
 import { loginAgain, withLogin } from './relogin.js';
@@ -48,6 +49,7 @@ function setStatus(s) {
   if (s.over && s.over.length) ended(s.over);
   if (!guestOf(s)) closeGuest();
   away = !!(s.on && s.on.readonly);
+  if (!away && !guestOf(s)) heard(s);
   if (away) { hideBar(); render(); return; }
   if (was) { dispatchEvent(new Event('docs-editor:home')); deps.rescan(); }
   const now = new Set(s.paths || []);
@@ -69,6 +71,13 @@ function setStatus(s) {
 }
 let clashed = '';
 
+/* ---------- What was answered about your draft ---------- */
+function heard(s) {
+  const text = newAnswers(s.branch, s.answers || [], session.user.account);
+  if (!text) return;
+  if (publishOpen()) publishAgain(); else deps.toast(text, { label: 'Show', fn: () => publish() });
+}
+
 /* ---------- The button ---------- */
 // It says what it does: "Publish · 2 pages", "In review" or "Published".
 function render() {
@@ -76,9 +85,12 @@ function render() {
   btn.hidden = false;
   const s = status, guest = helping(), behind = !guest && ((upstream && upstream.behind) || s.behind);
   const err = s.token === 'rejected' || !!s.fetch_error || (s.backup && s.backup.ok === false);
-  const what = guest ? (s.unsent ? 'goes' : s.wrote ? 'sent' : 'guest') : s.pr || s.asked ? 'review' : s.own ? 'own' : s.changed ? 'publish' : 'done';
+  const how = s.pr || s.asked ? verdict(s.answers) : '';
+  const what = guest ? (s.unsent ? 'goes' : s.wrote ? 'sent' : 'guest') : s.pr || s.asked ? how || 'review' : s.own ? 'own' : s.changed ? 'publish' : 'done';
   const [text, count, ic] = busy ? [busy, '', 'upload'] : {
-    review: ['In review', '', 'check'],
+    review: ['In review', '', 'review'],
+    good: ['Looks good', '', 'check'],
+    changes: ['Changes asked', '', 'comment'],
     own: [s.branch || 'No branch', '', 'branch'],
     publish: ['Publish', countOf(s.changed, s.paths), 'upload'],
     done: ['Published', '', 'check'],
@@ -89,7 +101,8 @@ function render() {
   label.replaceChildren(text, ...(count ? [el('span', { class: 'git-n', text: ` · ${count}` })] : []));
   btn.querySelector('use').setAttribute('href', '#i-' + ic);
   btn.className = 'git-btn is-' + what + (busy ? ' is-busy' : err ? ' is-error' : behind ? ' is-behind' : '');
-  const parts = [{ review: `Your draft waits for a review${s.asked && s.asked.people.length ? ` by ${s.asked.people.join(', ')}` : ''}`, own: `On ${s.branch}, a branch of your own`,
+  const parts = [{ review: `Your draft waits for a review${s.asked && s.asked.people.length ? ` by ${s.asked.people.join(', ')}` : ''}`,
+    good: 'Your draft was looked at, and it can be published', changes: `${(s.answers || []).filter(a => stands(a) && !a.good).map(a => a.name).join(' and ')} asked you to change something`, own: `On ${s.branch}, a branch of your own`,
     publish: `${countOf(s.changed, s.paths)} changed: only you see that until you publish`, done: 'Nothing waits to be published',
     goes: `What you write here goes to ${draftName()} by itself`, sent: `${guest && guest.person ? guest.person : 'The author'} has everything you wrote here`,
     guest: `You are in ${draftName()}: what you write here goes there` }[what]];
@@ -191,7 +204,17 @@ export function publish(ask) {
 export function allChanges(path) {
   return run('One moment…', async () => { openAll(await preview(), { ...handlers, publish }, path); });
 }
+/* What you think of the draft you are in, said to its author. */
+export function finishReview() {
+  const on = helping();
+  if (on) openAnswer({ branch: on.branch, title: on.title, person: on.person, had: status.answer }, { flush: () => deps.flush(), done: async (a, who) => {
+    setStatus(a.status);
+    await bridge.home().catch(() => {});   // (they can go there by themselves, too)
+    deps.toast(answered(a, who));
+  } });
+}
 const guestHandlers = {
+  finish: finishReview,
   status: () => status, back: () => bridge.home(), review: url => bridge.go(url),
   send: async () => {
     await deps.flush();
@@ -215,6 +238,11 @@ const handlers = {
   }),
   active: () => deps.activePath(),
   comments: files => deps.openComments(files.map(f => f.path)),
+  talk: path => (reading() && bridge.talk ? bridge.talk(path) : run('One moment…', async () => {
+    bridge.openPath(path);
+    if (deps.activePath() !== path) { await deps.look(); bridge.openPath(path); }
+    if (deps.activePath() === path) deps.talk(); else deps.toast(`${path} could not be opened`);
+  })),
   reading, toast: text => deps.toast(text),
   closed: () => { if (reading() && bridge.refresh) bridge.refresh(); },   // the page behind it may be no draft any more
 };

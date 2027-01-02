@@ -18,6 +18,7 @@ import { withoutComments } from '../editor/comments.js';
 import { byWhom, comparison, plural, unseen } from '../editor/compare.js';
 import { accountMenu, readOnlyNote } from '../editor/account.js';
 import { api, config, logoutNow, session } from '../editor/api.js';
+import { answered, newAnswers, openAnswer, verdict } from '../editor/answer.js';
 import { reviewPath } from '../editor/askreview.js';
 import { bridge } from '../editor/bridge.js';
 import { versionText } from '../editor/merge.js';
@@ -106,7 +107,8 @@ async function loadNav() {
     const asked = !!(nav.on && nav.on.review);
     pubBtn.hidden = !(nav.mine || asked) || !!(nav.on && nav.on.away);   // (somebody else's draft is theirs to publish)
     pubBtn.title = asked ? 'Your changes are in review: see how it stands, or publish them' : 'You have changes that only you see';
-    fill(pubBtn, icon(asked ? 'review' : 'upload'), el('span', { text: asked ? 'In review' : 'Publish' }));
+    standing = asked ? standing : [];
+    showStanding(asked);
     askBtn.hidden = pubBtn.hidden || asked || config.mode === 'local';
   }
   if (isEditor && nav.on) showOpened(nav.on);
@@ -147,7 +149,62 @@ bridge.reviews = n => {
   for (const b of reviewBtns) { b.hidden = !n; b.title = what; b.setAttribute('aria-label', `Reviews: ${what}`); fill(b, icon('review'), el('span', { text: 'Reviews · ' }), some); }
 };
 // (The host may have to be asked, which the page doesn't wait for.)
-function countReviews() { if (hasReviews) api('GET', '/api/git/reviews?count=1').then(d => bridge.reviews(d.waiting), () => {}); }
+function countReviews() { if (hasReviews) api('GET', '/api/git/reviews?count=1').then(d => {
+  bridge.reviews(d.waiting);
+  const mine = !!opened && opened.review && !opened.away;
+  standing = d.answers; showStanding(mine);
+  // (while writing, the editor says it)
+  const text = mine && document.body.classList.contains('mode-site') && !document.querySelector('dialog[open]') && newAnswers(opened.branch, standing, session.user.account);
+  if (text) toast(text, { label: 'Show', fn: () => publishHere() });
+}, () => {}); }
+if (hasReviews) setInterval(() => { if (document.visibilityState === 'visible' && document.body.classList.contains('mode-site') && nav) countReviews(); }, 90000);
+// What was said about your own draft, on the button that leads to its window.
+let standing = [];
+function showStanding(asked) {
+  const how = asked ? verdict(standing) : '';
+  fill(pubBtn, icon(how === 'good' ? 'check' : how ? 'comment' : asked ? 'review' : 'upload'), el('span', { text: how === 'good' ? 'Looks good' : how ? 'Changes asked' : asked ? 'In review' : 'Publish' }));
+  pubBtn.setAttribute('aria-label', pubBtn.textContent);
+  pubBtn.classList.toggle('is-good', how === 'good'); pubBtn.classList.toggle('is-changes', how === 'changes');
+}
+/* ---------- what you think of a draft in review ---------- */
+async function finish(r) {
+  const branch = r ? r.branch : opened.branch;
+  try {
+    if (bridge.flush) await bridge.flush();
+    if (talk) await talk.flush();
+    r = (await api('GET', '/api/git/reviews?' + new URLSearchParams({ branch }))).reviews[0];
+    if (!r) { toast('This draft is not in review any more'); return; }
+  } catch (e) { toast(e.message || String(e)); return; }
+  const inside = !!opened && opened.away && opened.branch === branch;
+  openAnswer({ branch, title: r.title, person: r.person, seen: r.tip, had: r.answers.find(a => a.account === session.user.account) }, {
+    flush: bridge.flush,
+    done: async (a, who) => {
+      try { if (inside) await goTo(''); else if (document.body.classList.contains('mode-site')) { nav = null; await route(false); } } catch { /* they can go there themselves */ }
+      toast(answered(a, who));
+    } });
+}
+/* ---------- comments on a draft while reading it (talk.js) ---------- */
+const talkBtn = hasReviews ? el('button', { type: 'button', class: 'btn site-talkbtn', hidden: true }, icon('comment'), el('span', { text: 'Comments' }), el('b', { hidden: true })) : null;
+let talk = null, loading = null, talkOf = null;
+// `page`: what /api/site/page said of the one on the screen; null where there is none that can be commented on.
+async function talkAbout(page) {
+  talkOf = page && hasReviews && canEdit() && (opened.away || page.draft) ? page : null;
+  if (!talk && !talkOf) return;
+  try { await (loading ||= import('./talk.js').then(m => { talk = m.setupTalk({ body: root.querySelector('.site-body'), docEl, scroller: root.querySelector('.site-main'), btn: talkBtn, opts: parseOpts, toast, refresh: () => bridge.refresh() }); })); } catch (e) { loading = null; console.warn('Comments could not be loaded:', e.message || e); return; }
+  const on = opened && opened.away ? opened : null;
+  talk.page(talkOf, on ? on.branch : '', !!on);
+}
+// That page to read, with its comments.
+bridge.talk = async path => { nav = null; history.pushState(null, '', urlOf(path)); await route(); if (talk) talk.open(); };
+const toastEl = document.getElementById('toast');
+let toastTimer = 0;
+function toast(msg, action) {
+  if (!toastEl) return;
+  fill(toastEl, el('span', { text: msg }), action ? el('button', { type: 'button', text: action.label, onclick: () => { toastEl.classList.remove('show'); action.fn(); } }) : null);
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), Math.max(action ? 6500 : 2800, msg.length * 60));
+}
 async function showReviews() {
   if (document.body.classList.contains('mode-edit')) { if (bridge.flush) await bridge.flush(); nav = null; }   // as Back to reading
   go('/reviews');
@@ -193,7 +250,7 @@ fill(root,
     el('div', { class: 'site-side-foot' }, synced, sideLinks, exportState, exportBtn)),
   el('div', { class: 'site-scrim', onclick: () => toggleNav(false) }),
   el('main', { class: 'site-main' },
-    el('header', { class: 'site-bar' }, navToggle, crumbs, el('span', { class: 'site-spacer' }), branchBtn, reviewBtn, followBtn, askBtn, pubBtn, editBtn, roBtn, accBtn),
+    el('header', { class: 'site-bar' }, navToggle, crumbs, el('span', { class: 'site-spacer' }), branchBtn, reviewBtn, followBtn, askBtn, talkBtn, pubBtn, editBtn, roBtn, accBtn),
     barEl,
     welcome(),
     el('div', { class: 'site-body' },
@@ -215,7 +272,7 @@ function showOpened(on) {
   const was = opened, what = config.mode === 'local' ? 'branch' : 'draft', guest = !!on.away && !on.readonly;
   opened = on;
   if (bridge.guest !== guest) { bridge.guest = guest; if (bridge.view) bridge.view(); }
-  fill(guestBar, guest ? branchBar(on, { back: () => goTo(''), writing: true }) : null);
+  fill(guestBar, guest ? branchBar(on, { back: () => goTo(''), writing: true, finish }) : null);
   for (const b of branchBtns) {
     b.hidden = false;
     b.lastElementChild.textContent = shortOf(on);
@@ -230,7 +287,7 @@ function showOpened(on) {
   // (It was published, or is no longer for others to read.)
   if (!on.away && on.ended && !sawEnd.has(on.ended)) over(el('span', { text: overText(on.ended) }));
   else if (was && was.away && !on.away && !going) over(el('strong', { text: nameOf(was) }), el('span', { text: 'is not open any more: it was published, taken back, or you left it in another window. These are your own pages again.' }));
-  else if (on.away) fill(barEl, branchBar(on, { pages: order.filter(p => nav.pages[p].draft).map(p => ({ title: nav.pages[p].title, url: urlOf(p) })), back: () => goTo('') }));
+  else if (on.away) fill(barEl, branchBar(on, { pages: order.filter(p => nav.pages[p].draft).map(p => ({ title: nav.pages[p].title, url: urlOf(p) })), back: () => goTo(''), finish }));
   else if (!same(was, on)) fill(barEl);
 }
 // (About a draft there is nothing to write on the page that is about it: its pages are written in when it is open.)
@@ -240,6 +297,7 @@ function showEdit() { if (editBtn) editBtn.hidden = !canEdit() || aboutReview();
 const SAW = 'docs-editor:ended:' + (session.user ? session.user.account : '');
 const sawEnd = d => { try { localStorage.setItem(SAW, String(d.at)); } catch { /* said again, then */ } };
 sawEnd.has = d => { if (Date.now() / 1000 - d.at > 7 * 86400) return true; try { return localStorage.getItem(SAW) === String(d.at); } catch { return false; } };
+const mac = /Mac|iP(hone|ad|od)/.test(navigator.platform);
 const others = 'BroadcastChannel' in window && isEditor ? new BroadcastChannel('docs-editor:' + session.user.account) : null;
 if (others) others.onmessage = () => follow();
 // Another window went somewhere else, or the server did: all of them have the same one open.
@@ -338,12 +396,13 @@ function titleToPath(t) {
   for (const [p, x] of Object.entries(nav.pages)) if (x.title.toLowerCase() === low) best = p;
   return best;
 }
+const parseOpts = () => ({ relImg: true, wiki: t => !!titleToPath(t) });
 function render(md, path) {
-  const r = MD.parse(md, { relImg: true, wiki: t => !!titleToPath(t) });
+  const r = MD.parse(md, parseOpts());
   docEl.innerHTML = r.html;   // MD escapes raw HTML; links pass MD.safeUrl
   if (!docEl.querySelector('h1')) {
     const t = nav.pages[path] ? nav.pages[path].title : '';
-    if (t) docEl.prepend(el('h1', { text: t }));
+    if (t) docEl.prepend(el('h1', { class: 'site-h1', text: t }));
   }
   // Pictures from the repository; remote ones stay blocked (they would tell another site who reads).
   for (const im of docEl.querySelectorAll('img[data-rel]')) {
@@ -468,6 +527,7 @@ async function showPage(path, compared) {
   if (pn) foot.push(pn);
   fill(footEl, ...foot);
   if (page.was) await showChanged(page, compared);
+  return compared ? null : page;    // (among marked words there is nothing to select)
 }
 
 // A page of somebody's draft: what differs from main is marked in it, or shown by the words (`compared`).
@@ -675,7 +735,7 @@ async function showReview() {
     return;
   }
   const name = norm(location.pathname).slice('/reviews/'.length);
-  const d = await reviewsPage({ el, fill, docEl, ago, name, read: oldPage, open: async (r, path, here) => { if (here) go(urlAt(path)); else await goTo(r.id, path); } });
+  const d = await reviewsPage({ el, fill, docEl, ago, name, me: session.user.account, finish, publish: () => publishHere(), read: oldPage, open: async (r, path, here) => { if (here) go(urlAt(path)); else await goTo(r.id, path); } });
   if (name) fill(crumbs, el('li', {}, el('a', { href: '/docs/', text: repoName })), el('li', {}, el('a', { href: '/reviews', text: 'Reviews' })), el('li', {}, el('span', { 'aria-current': 'page', text: d.reviews.length ? d.reviews[0].title : (d.over && d.over.title) || 'Not in review' })));
   if (name && d.reviews.length) document.title = `${d.reviews[0].title} · Reviews · ${repoName}`;
 }
@@ -699,6 +759,8 @@ async function showAddress(scroll = true) {
   setMode('site');
   toggleNav(false);
   showEdit();
+  let page = null;
+  const mine = ++routed;
   articleEl.classList.remove('is-draft', 'is-marked-page');
   fill(noteEl);
   changesEl.hidden = true; fill(changesEl);
@@ -725,7 +787,7 @@ async function showAddress(scroll = true) {
         }
       }
       if (path && u.searchParams.has('history')) await showHistory(path, u.searchParams.get('v'), u.searchParams.get('show'));
-      else if (path) await showPage(path, u.searchParams.has('changes'));
+      else if (path) page = await showPage(path, u.searchParams.has('changes'));
       else if (p.endsWith('/')) {
         const dir = p.slice(6, -1);
         if (!dir || isFolderPath(dir)) showFolder(dir); else showMissing(gone);
@@ -738,7 +800,9 @@ async function showAddress(scroll = true) {
   showFollow();
   if (scroll) scrollToHash();
   spy();
+  if (mine === routed) await talkAbout(page);
 }
+let routed = 0;
 function pathForUrl(p) {
   p = norm(p);
   if (p === '/' || p === '/docs') p = '/docs/';
@@ -900,6 +964,8 @@ async function publishHere(ask) {
 // Keys while reading: the hidden editor never sees them (it is on the same page).
 addEventListener('keydown', e => {
   if (!document.body.classList.contains('mode-site')) return;
+  if (talk && talk.inside(e.target) && /^(Enter|Escape|Tab|Arrow\w+)$/.test(e.key)) return;   // (the comments have keys of their own)
+  if (talk && talk.can() && (mac ? e.metaKey : e.ctrlKey) && e.altKey && e.code === 'KeyM') { e.preventDefault(); talk.start(); }
   if (e.target.closest && e.target.closest('dialog') && !e.metaKey && !e.ctrlKey) return;   // the publish window
   const inField = e.target.closest && e.target.closest('input, textarea, select, [contenteditable]');
   if (!inField && !e.metaKey && !e.ctrlKey && !e.altKey) {

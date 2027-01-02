@@ -19,7 +19,7 @@ import re
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from urllib.parse import quote, unquote, urlencode, urlsplit
 
 log = logging.getLogger("docs-editor")
@@ -68,6 +68,21 @@ class Review:
     asked: dict  # {id: name} of those who were asked to review it
     text: str = ""  # what its author wrote with it
     ended: int = 0  # when it was merged or closed
+    turn: str = ""  # another one when somebody may have answered since
+    votes: dict = field(default_factory=dict)  # Azure DevOps: {id: (name, vote)} of those who did
+    answers: tuple = ()  # of Answer: the last one of everybody who gave one (Branches.reviews)
+
+
+@dataclass(frozen=True)
+class Answer:
+    """What somebody said about a draft in review."""
+    who: str  # as in Identity; in a repository this server hosts, the account
+    name: str
+    good: bool  # or: please change something
+    note: str = ""
+    at: int = 0  # 0: the host doesn't say
+    commit: str = ""  # what they had before them, where it is known
+    again: bool = False  # they were asked again since
 
 
 @dataclass
@@ -160,6 +175,27 @@ def _said(v) -> str:
     v = re.split(r"(?:\A|\n\n)Pages:\n- ", v)[0]
     v = re.sub(r"\n{3,}", "\n\n", "".join(c for c in v if c.isprintable() or c in "\n\t")).strip()
     return v if len(v) <= SAID_MAX else v[:SAID_MAX].rstrip() + "…"
+
+
+GOOD, CHANGES = "Looks good", "Please change something"
+_MARK = re.compile(r"<!-- docs-editor (good|changes) ([0-9a-f]{40,64}) -->\s*\Z")
+
+
+def _own(body) -> str:
+    """What was written with an answer, and not the words that stand there when nothing was."""
+    text = _said(body)
+    return "" if text == CHANGES else text
+
+
+def _answer_text(good: bool, note: str, commit: str) -> str:
+    """An answer as a comment, on the hosts whose approvals have no text and say nothing of a commit."""
+    return f"**{GOOD if good else CHANGES}**\n\n{note}".strip() + f"\n\n<!-- docs-editor {'good' if good else 'changes'} {commit} -->"
+
+
+def _answer_in(body) -> tuple[bool, str, str] | None:
+    """(good, note, commit) from such a comment."""
+    m = _MARK.search(body) if isinstance(body, str) else None
+    return (m[1] == "good", _said(re.sub(r"\A\*\*.*?\*\*", "", body, count=1)), m[2]) if m else None
 
 
 def _dict(v) -> dict:
@@ -406,6 +442,18 @@ class Adapter:
     def _unask(self, token: str, pr: PullRequest, person: Person) -> None:
         raise NotImplementedError
 
+    def ask_again(self, token: str, pr: PullRequest, person: Person) -> None:
+        """Somebody who answered: what they said was about an earlier text."""
+        self._ask(token, pr, person)
+
+    # What they answer. Everybody's last one counts, whether it was given here or on the host's own pages.
+    def answers(self, token: str, review: Review) -> list[Answer]:
+        raise NotImplementedError
+
+    def answer(self, token: str, pr: PullRequest, me: str, good: bool, note: str, commit: str) -> None:
+        """The answer of `me`, whose token it is, about the draft as it was at `commit`."""
+        raise NotImplementedError
+
     CHANGE, WORDS, CLOSED, LONGEST = "PATCH", "body", {"state": "closed"}, 60000  # how a pull request is changed: with what, its text, closing it
 
     def _one(self, pr: PullRequest) -> str:
@@ -539,7 +587,23 @@ class GitHub(Adapter):
         if not here or here != _dict(to.get("repo")).get("id") or to.get("ref") != base:
             return None
         who = _dict(d.get("user"))
-        return Review(self._pr(d), _text(head.get("ref")), _text(d.get("title")), str(who.get("id", "")), _text(who.get("login")), _names(d.get("requested_reviewers")), _said(d.get("body")))
+        return Review(self._pr(d), _text(head.get("ref")), _text(d.get("title")), str(who.get("id", "")), _text(who.get("login")), _names(d.get("requested_reviewers")), _said(d.get("body")), turn=_text(d.get("updated_at")))
+
+    def answers(self, token, review):
+        url, out = f"{self._one(review.pr)}/reviews?per_page={self.PER_PAGE}&page=", {}
+        for d in self._pages(lambda page: f"{url}{page}", token, "reviews"):  # the oldest first
+            who, state = _dict(d.get("user")), d.get("state")
+            uid = str(who.get("id", ""))
+            if state == "DISMISSED":
+                out.pop(uid, None)
+            elif state in ("APPROVED", "CHANGES_REQUESTED") and uid:  # (who is asked again is among those asked again)
+                out[uid] = Answer(uid, _text(who.get("login")), state == "APPROVED", _own(d.get("body")), _time(d.get("submitted_at")) or 0, _text(d.get("commit_id")), uid in review.asked)
+        return list(out.values())
+
+    def answer(self, token, pr, me, good, note, commit):
+        status, body = self._write("POST", f"{self._one(pr)}/reviews", token, {"event": "APPROVE" if good else "REQUEST_CHANGES", "body": note if good else note or CHANGES, "commit_id": commit})
+        if status not in (200, 201):
+            raise HostError(_message(body) or f"GitHub didn't take the answer ({status})")
 
     def people(self, token):
         url = f"{self._repo()[1]}/collaborators?permission=push&per_page={self.PER_PAGE}&page="
@@ -652,7 +716,41 @@ class GitLab(Adapter):
         if not here or here != d.get("target_project_id") or d.get("target_branch") != base:
             return None
         who = _dict(d.get("author"))
-        return Review(self._pr(d), _text(d.get("source_branch")), _text(d.get("title")), str(who.get("id", "")), _text(who.get("name")) or _text(who.get("username")), _names(d.get("reviewers")), _said(d.get("description")))
+        return Review(self._pr(d), _text(d.get("source_branch")), _text(d.get("title")), str(who.get("id", "")), _text(who.get("name")) or _text(who.get("username")), _names(d.get("reviewers")), _said(d.get("description")), turn=_text(d.get("updated_at")))
+
+    def answers(self, token, review):
+        """From its comments: GitLab writes there too who approved and who was asked, and an approval
+        itself has no text."""
+        status, _, body = self._call(f"{self._one(review.pr)}/notes?sort=desc&order_by=created_at&per_page={self.PER_PAGE}", token)
+        if status != 200:
+            raise HostError(f"GitLab's comments on a merge request answered {status}")
+        found, out = _json(body), {}
+        for d in sorted((d for d in found if isinstance(d, dict)) if isinstance(found, list) else (), key=lambda d: d.get("id") or 0):
+            who, text = _dict(d.get("author")), d.get("body") if isinstance(d.get("body"), str) else ""
+            uid, said = str(who.get("id", "")), _answer_in(text)
+            if d.get("system"):
+                if text.startswith("requested review from "):
+                    for login in re.findall(r"@([\w.-]*\w)", text.split("removed review request")[0]):
+                        if login in out:
+                            out[login] = replace(out[login], again=True)
+                said = {"approved this merge request": (True, "", ""), "requested changes": (False, "", "")}.get(text)
+                if text == "unapproved this merge request":
+                    out.pop(_text(who.get("username")), None)
+            if said and uid:
+                out[_text(who.get("username"))] = Answer(uid, _text(who.get("name")) or _text(who.get("username")), said[0], said[1], _time(d.get("created_at")) or 0, said[2])
+        return list(out.values())
+
+    def answer(self, token, pr, me, good, note, commit):
+        # Not everybody may approve, and not a text that was changed meanwhile: the comment says it in any case.
+        self._write("POST", f"{self._one(pr)}/{'approve' if good else 'unapprove'}", token, {"sha": commit} if good else {})
+        status, body = self._write("POST", f"{self._one(pr)}/notes", token, {"body": _answer_text(good, note, commit)})
+        if status not in (200, 201):
+            raise HostError(_message(body) or f"GitLab didn't take the answer ({status})")
+
+    def ask_again(self, token, pr, person):
+        self.ask(token, pr, [], [person])
+        if refused := self.ask(token, pr, [person], []):
+            raise HostError(refused[person.id])
 
     def people(self, token):
         url = f"{self._project()}/members/all?per_page={self.PER_PAGE}&page="
@@ -777,7 +875,27 @@ class Gitea(Adapter):
         if not head.get("repo_id") or head.get("repo_id") != to.get("repo_id") or to.get("ref") != base:
             return None
         who = _dict(d.get("user"))
-        return Review(self._pr(d), _text(head.get("ref")), _text(d.get("title")), str(who.get("id", "")), _text(who.get("full_name")) or _text(who.get("login")), _names(d.get("requested_reviewers")), _said(d.get("body")))
+        return Review(self._pr(d), _text(head.get("ref")), _text(d.get("title")), str(who.get("id", "")), _text(who.get("full_name")) or _text(who.get("login")), _names(d.get("requested_reviewers")), _said(d.get("body")), turn=_text(d.get("updated_at")))
+
+    def answers(self, token, review):
+        url, out = f"{self._one(review.pr)}/reviews?limit={self.PER_PAGE}&page=", {}
+        found = self._pages(lambda page: f"{url}{page}", token, "reviews")
+        for d in sorted(found, key=lambda d: (_time(d.get("submitted_at")) or 0, d.get("id") or 0)):
+            who, state = _dict(d.get("user")), d.get("state")
+            uid, at = str(who.get("id", "")), _time(d.get("submitted_at")) or 0
+            if state == "REQUEST_REVIEW" and uid in out:
+                out[uid] = replace(out[uid], again=True)
+            elif state in ("APPROVED", "REQUEST_CHANGES") and uid:
+                if d.get("dismissed"):
+                    out.pop(uid, None)
+                else:
+                    out[uid] = Answer(uid, _text(who.get("full_name")) or _text(who.get("login")), state == "APPROVED", _own(d.get("body")), at, _text(d.get("commit_id")))
+        return list(out.values())
+
+    def answer(self, token, pr, me, good, note, commit):
+        status, body = self._write("POST", f"{self._one(pr)}/reviews", token, {"event": "APPROVED" if good else "REQUEST_CHANGES", "body": note if good else note or CHANGES, "commit_id": commit})
+        if status not in (200, 201):
+            raise HostError(_message(body) or f"Gitea didn't take the answer ({status})")
 
     def people(self, token):
         status, _, body = self._call(f"{self._repo()}/reviewers", token)
@@ -921,7 +1039,48 @@ class Azure(Adapter):
         if d.get("forkSource") or not ref.startswith("refs/heads/") or d.get("targetRefName") != f"refs/heads/{base}":
             return None
         who = _dict(d.get("createdBy"))
-        return Review(self._pr(d), ref.removeprefix("refs/heads/"), _text(d.get("title")), _text(who.get("id")).lower(), _text(who.get("displayName")), _names(d.get("reviewers")), _said(d.get("description")))
+        reviewers = d.get("reviewers") if isinstance(d.get("reviewers"), list) else []
+        votes = {_text(x.get("id")).lower(): (_text(x.get("displayName")), x["vote"]) for x in map(_dict, reviewers) if x.get("vote") and isinstance(x["vote"], int) and not x.get("isContainer")}  # (a group's vote is that of somebody in it)
+        return Review(self._pr(d), ref.removeprefix("refs/heads/"), _text(d.get("title")), _text(who.get("id")).lower(), _text(who.get("displayName")), _names(reviewers), _said(d.get("description")), turn=repr(sorted(votes.items())), votes=votes)
+
+    def answers(self, token, review):
+        """The votes count; what was said with one is in a comment."""
+        said = {}
+        if review.votes:
+            status, _, body = self._call(self._one(review.pr).replace("?", "/threads?", 1), token)
+            if status != 200:
+                raise HostError(f"Azure DevOps answered {status} to the comments on a pull request")
+            found = _dict(_json(body)).get("value")
+            for thread in map(_dict, found if isinstance(found, list) else []):
+                for c in map(_dict, thread["comments"] if isinstance(thread.get("comments"), list) else []):
+                    uid, at, text = _text(_dict(c.get("author")).get("id")).lower(), _time(c.get("publishedDate")) or 0, _answer_in(c.get("content"))
+                    if text and not c.get("isDeleted") and at >= said.get(uid, (0,))[0]:
+                        said[uid] = (at, *text)
+        out = []
+        for uid, (name, vote) in review.votes.items():
+            at, good, note, commit = said.get(uid, (0, vote > 0, "", ""))
+            out.append(Answer(uid, name, vote > 0, *((note, at, commit) if good == (vote > 0) else ())))
+        return out
+
+    def answer(self, token, pr, me, good, note, commit):
+        was = next((x for x in self._look(token, pr).get("reviewers") or [] if str(_dict(x).get("id")).lower() == me), {})
+        status, body = self._write("PUT", self._one(pr).replace("?", f"/reviewers/{quote(me)}?", 1), token,
+                                   {"id": me, "vote": 10 if good else -5, **({"isRequired": True} if was.get("isRequired") else {})})
+        if status not in (200, 201):
+            raise HostError(_message(body) or f"Azure DevOps didn't take the answer ({status})")
+        # Closed: where a policy wants every comment to be settled, the vote is what counts.
+        status, body = self._write("POST", self._one(pr).replace("?", "/threads?", 1), token,
+                                   {"comments": [{"parentCommentId": 0, "content": _answer_text(good, note, commit), "commentType": 1}], "status": 4})
+        if status not in (200, 201):
+            raise HostError(_message(body) or f"Azure DevOps took the vote, and not what you wrote with it ({status})")
+
+    def ask_again(self, token, pr, person):
+        if person.id not in _ids(self._look(token, pr).get("reviewers")):
+            self._ask(token, pr, person)
+            return
+        status, body = self._write("PATCH", self._one(pr).replace("?", "/reviewers?", 1), token, [{"id": person.id, "vote": 0}])
+        if status not in (200, 204):
+            raise HostError(_message(body) or f"Azure DevOps answered {status}")
 
     ALL_PEOPLE = False
 

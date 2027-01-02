@@ -27,6 +27,7 @@ ES modules that the server serves as they are, with no build step:
 | `publish.js` | new: the Publish window: changed pages and what changed in them, the summary, reviews, what was published, and Details (styles in `git.css`) |
 | `guest.js` | new: writing in somebody else's draft that is in review: the button's window there, and what is said when the review is over |
 | `askreview.js` | new: whom to ask for a review, and the note, in the Publish window |
+| `answer.js` | new: what somebody says about a draft in review (Looks good, Please change something), and who said what |
 | `relogin.js` | new: logging in without leaving the page: when the session is over, before publishing, or when asked for |
 | `account.js`, `account.css` | new: the account menu, for the site too, and the word before a session ends |
 | `people.js` | new: initials and colours for people |

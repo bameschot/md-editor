@@ -2391,12 +2391,18 @@ class PublishFlowUITest(TokenHostUI):
         # The host wants the review: it says so, and nothing is lost.
         self.host.require_review = True
         dlg.locator("#pubGo").click()
+        expect(dlg.locator("h2")).to_have_text("Publish before the review is done?")
+        dlg.locator(".dlg-actions .primary").click()
         expect(dlg).to_contain_text("It needs a review first")
+        expect(dlg).to_contain_text("GitHub publishes it once somebody else says that it looks good")
         expect(dlg).to_contain_text("approving review")
+        dlg.locator("#pubAskNow").click()
+        expect(dlg.locator("h2")).to_have_text("Who should look at it")
         p.keyboard.press("Escape")
         self.host.require_review = False
         p.locator("#gitBtn").click()
         dlg.locator("#pubGo").click()
+        dlg.locator("#pubSure").click()
         expect(dlg).to_contain_text("Everyone can see it now")
         self.assertIn("and another", self.main("ops/deploy.md"))
         self.assertEqual(len(self.host.prs), 1)

@@ -120,16 +120,18 @@ export function openBranches(h) {
 
 /* The bar above the pages while something else than your own work is open. `pages`: [{title, url}] that
    differ there from what is published. `back`: to your own work. `writing`: in the editor, without the note and the pages. */
-export function branchBar(on, { pages = [], back, writing }) {
-  const btn = el('button', { type: 'button', class: 'btn primary', text: `Back to ${homeOf(on)}` }), err = el('span', { class: 'br-bar-err', role: 'alert' });
+/* `finish`: says what you think of a draft in review. */
+export function branchBar(on, { pages = [], back, writing, finish }) {
+  const done = finish && on.kind === 'review' && !on.readonly;
+  const btn = el('button', { type: 'button', class: 'btn' + (done ? '' : ' primary'), 'aria-label': `Back to ${homeOf(on)}` }, 'Back', el('span', { class: 'br-long', text: ` to ${homeOf(on)}` })), err = el('span', { class: 'br-bar-err', role: 'alert' });
   btn.addEventListener('click', async () => {
     btn.disabled = true; err.textContent = '';
     try { await back(); } catch (e) { err.textContent = e.message || String(e); btn.disabled = false; }
   });
   return el('div', { class: 'br-bar' + (writing ? ' is-writing' : ''), role: 'region', 'aria-label': 'Open draft' }, icon(on.kind === 'review' ? 'review' : 'branch'),
-    el('p', { class: 'br-bar-text' }, el('strong', { text: nameOf(on) }), el('span', { text: on.kind === 'main' ? 'Without your changes.' : on.readonly ? 'To read only.' : `What you write here, comments too, goes to ${on.person || 'its author'}.` }),
+    el('p', { class: 'br-bar-text' }, el('strong', { text: nameOf(on) }), el('span', { text: on.kind === 'main' ? 'Without your changes.' : on.readonly ? 'To read only.' : `${writing ? 'What you write here, comments too,' : 'Select words to comment on them. What you write here'} goes to ${on.person || 'its author'}.` }),
       on.kind === 'review' ? el('a', { href: reviewPath(on.branch), text: 'About this review' }) : null,
       on.pr && /^https:\/\//.test(on.pr.url) ? el('a', { href: on.pr.url, target: '_blank', rel: 'noopener noreferrer', text: `Open on ${hostName(config)}` }) : null, err),
     pages.length ? el('details', { class: 'br-changed' }, el('summary', { text: `${plural(pages.length, 'page')} changed` }), el('ul', { onclick: e => { if (e.target.closest('a')) e.currentTarget.parentElement.open = false; } }, pages.map(p => el('li', {}, el('a', { href: p.url, text: p.title }))))) : null,
-    btn, on.note && !writing ? el('blockquote', { class: 'br-note', 'aria-label': 'Note with the request', text: on.note }) : null);
+    btn, done ? el('button', { type: 'button', class: 'btn primary br-finish', 'aria-label': 'Finish review', onclick: () => finish() }, 'Finish', el('span', { class: 'br-long', text: ' review' }), '…') : null, on.note && !writing ? el('blockquote', { class: 'br-note', 'aria-label': 'Note with the request', text: on.note }) : null);
 }

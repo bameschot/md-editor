@@ -52,5 +52,5 @@ The docs editor makes some choices for you, so that a documentation team doesn't
 | [Local checkouts](local-checkouts.md) | how local mode shares a checkout with you and your terminal |
 | [Git hosts and tokens](hosts.md) | GitHub, GitLab, Gitea/Forgejo, Azure DevOps, a server-hosted repository; token scopes and roles |
 | [Working together and offline](working-together.md) | presence, offline changes, and how they are merged |
-| [Reviewing a draft](reviewing.md) | the Reviews list, what changed in a page, and a link to a review |
+| [Reviewing a draft](reviewing.md) | the Reviews list, commenting while you read, saying whether it looks good, and what changed in a page |
 | [Opening another branch](branches.md) | the branch menu: finding and reading a draft in review, `main` or another branch |

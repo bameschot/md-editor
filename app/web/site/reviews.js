@@ -6,6 +6,7 @@
    page as text. */
 
 import { api, config } from '../editor/api.js';
+import { answerList } from '../editor/answer.js';
 import { copyLink, reviewPath } from '../editor/askreview.js';
 import { plural } from '../editor/compare.js';
 import { hostName } from '../hosts.js';
@@ -14,8 +15,9 @@ const WORDS = { added: 'New', edited: 'Edited', deleted: 'Deleted', moved: 'Move
 const whose = name => `${name}’s`;
 const isPage = f => /\.md$/i.test(f.path);
 const and = names => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+const talk = n => (n ? `${plural(n, 'open comment')}` : '');
 
-/* `s`: { el, fill, docEl, ago, name: the branch or '', open(review, path), read(commit, path): that page as it was, as an element } */
+/* `s`: { el, fill, docEl, ago, name: the branch or '', me: your account, finish(review): say what you think of it, publish(): the window of your own draft, open(review, path), read(commit, path): that page as it was, as an element } */
 export async function reviewsPage(s) {
   const { name } = s, address = location.href;
   const ask = fresh => api('GET', '/api/git/reviews?' + new URLSearchParams({ ...(name ? { branch: name } : {}), ...(fresh ? { fresh: 1 } : {}) }));
@@ -36,10 +38,12 @@ function show(s, d) {
   const badge = (text, cls) => el('span', { class: 'br-badge ' + cls, text });
   const badges = r => [r.branch === d.now ? badge('Open now', 'is-here') : null, r.waiting ? badge('Waiting for you', 'is-waiting') : null];
 
+  const said = a => badge(`${a.account === s.me ? 'You' : a.name}: ${a.good ? 'looks good' : 'change something'}${a.again || a.changed ? ', before it changed' : ''}`, a.again || a.changed ? 'is-old' : a.good ? 'is-good' : 'is-changes');
   if (name) { one(d.reviews[0]); return; }
   const item = r => el('li', { class: 'rv' },
     el('h3', {}, el('a', { href: reviewPath(r.branch), text: r.title }), r.branch === d.now ? badge('Open now', 'is-here') : null),
-    el('p', { class: 'rv-sub', text: [r.mine ? (r.asked.length ? `Asked: ${and(r.asked)}` : 'Nobody asked by name') : r.person, when(r)].filter(Boolean).join(' · ') }),
+    el('p', { class: 'rv-sub', text: [r.mine ? (r.asked.length ? `Waits for ${and(r.asked)}` : r.answers.length ? '' : 'Nobody asked by name') : r.person, when(r), talk(r.open)].filter(Boolean).join(' · ') }),
+    r.answers.length ? el('p', { class: 'rv-sub' }, r.answers.map(said)) : null,
     r.note ? el('p', { class: 'rv-note', text: r.note }) : null,
     el('p', { class: 'rv-sub', text: r.count ? r.pages.slice(0, 3).map(f => f.title).join(', ') + (r.count > 3 ? ` and ${r.count - 3} more` : '') : 'No changes' }));
   const group = (title, list, none) => (list.length || none ? el('section', {}, el('h2', {}, title, ' ', list.length ? el('span', { class: 'site-count', text: String(list.length) }) : null),
@@ -83,12 +87,14 @@ function show(s, d) {
     };
     const row = f => (isPage(f) && f.status === 'deleted' && r.since ? gone(f) : file(f));
     const file = f => el('li', {}, isPage(f) && f.status !== 'deleted' ? el('button', { type: 'button', class: 'rv-page', onclick: e => go(f.path, e.currentTarget) }, f.title) : el('span', { class: 'rv-page', text: f.title }),
-      el('span', { class: `br-badge is-${f.status}`, text: WORDS[f.status] || 'Edited' }), el('code', { text: f.from && f.from !== f.path ? `${f.from} → ${f.path}` : f.path }));
+      el('span', { class: `br-badge is-${f.status}`, text: WORDS[f.status] || 'Edited' }), f.open ? el('span', { class: 'rv-talk', text: talk(f.open) }) : null, el('code', { text: f.from && f.from !== f.path ? `${f.from} → ${f.path}` : f.path }));
     fill(docEl, el('h1', { text: r.title }), trouble,
       el('p', { class: 'rv-sub' }, el('span', { text: [r.mine ? 'Your draft' : `${r.person || 'Somebody'} asks for a review`, when(r)].join(' · ') }), pr(r), badges(r)),
-      r.asked.length ? el('p', { class: 'rv-sub', text: `Asked: ${and(r.asked)}` }) : null,
       r.note ? el('blockquote', { class: 'rv-note', text: r.note }) : null,
-      el('div', { class: 'rv-act' }, first || (r.id && !here) ? el('button', { type: 'button', class: 'btn primary', text: here ? 'Read it' : r.id ? 'Open this draft' : 'Back to your draft', onclick: e => go(first ? first.path : null, e.currentTarget) }) : null, copyLink(r.branch)),
+      answerList(r.asked, r.answers, { ago, yours: r.mine, me: s.me }),
+      el('div', { class: 'rv-act' }, first || (r.id && !here) ? el('button', { type: 'button', class: 'btn primary', text: here ? 'Read it' : r.id ? 'Open this draft' : 'Back to your draft', onclick: e => go(first ? first.path : null, e.currentTarget) }) : null,
+        r.mine ? (r.id ? null : el('button', { type: 'button', class: 'btn', text: 'Ask, or publish…', onclick: () => s.publish() }))
+          : el('button', { type: 'button', class: 'btn', id: 'rvFinish', text: r.answers.some(a => a.account === s.me && !a.again) ? 'Change your answer…' : 'Finish review…', onclick: () => s.finish(r) }), copyLink(r.branch)),
       err, here || !r.id ? null : el('p', { class: 'site-empty', text: 'What you are writing yourself waits until you come back to it.' }),
       el('h2', {}, 'What it changes ', el('span', { class: 'site-count', text: String(r.count) })),
       r.count ? el('ul', { class: 'rv-pages' }, r.pages.map(row)) : el('p', { class: 'site-empty', text: 'Nothing any more: all of it is published.' }),
