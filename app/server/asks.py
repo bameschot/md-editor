@@ -45,6 +45,11 @@ def message(ask: Ask) -> str:
     return "\n\n".join(x for x in (first, ask.note, "\n".join(last)) if x)
 
 
+def published(branch: str) -> str:
+    """The line in the commit on main that says which draft it was."""
+    return f"Reviewed-Draft: {branch}"
+
+
 def parse(text: str) -> Ask | None:
     """The request in a commit message, or None. Only the last paragraph counts, which the server
     writes: a note can say what it likes."""

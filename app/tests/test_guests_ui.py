@@ -32,9 +32,15 @@ class GuestsUITest(test_browser.BrowserTest):
         if edit:
             p.keyboard.press("e")
             p.wait_for_selector("html[data-ready]", state="attached")
-            expect(p.locator("#gitLabel")).to_have_text("Bo’s draft")
+            expect(p.locator("#gitLabel")).to_have_text("Nothing written yet")
+            self.markdown()
             expect(p.locator("#editor")).to_have_value(re.compile("^# FAQ"))
         return p
+
+    def markdown(self):
+        """Who never chose a view gets the page as it looks; these tests type Markdown."""
+        expect(self.page.locator("#visual")).to_be_visible()
+        self.page.locator('.seg [data-view="edit"]').click()
 
     def write(self, text):
         p = self.page
@@ -67,11 +73,16 @@ class GuestsUITest(test_browser.BrowserTest):
 
     def test_a_fix(self):
         p = self.begin(edit=False)
-        expect(p.locator(".br-bar")).to_contain_text("What you write here, comments too, goes to Bo.")
+        expect(p.locator(".br-bar:visible")).to_contain_text("What you write here, comments too, goes to Bo.")
         expect(p.locator(".site-pub")).to_be_hidden()
         p.locator(".site-edit").click()
         btn = p.locator("#gitBtn")
-        expect(btn).to_have_text("Bo’s draft")
+        expect(btn).to_have_text("Nothing written yet")
+        self.markdown()
+        # Whose draft it is stands above the text, with the way back.
+        bar = p.locator("#guestBar .br-bar")
+        expect(bar).to_contain_text("Bo’s draft: Write the FAQ")
+        expect(bar).to_contain_text("What you write here, comments too, goes to Bo.")
         expect(p.locator("#branchBtn")).to_have_text("Bo’s draft")
         btn.click()
         expect(p.locator("#guestDlg")).to_contain_text("You have not written anything here yet.")
@@ -97,8 +108,23 @@ class GuestsUITest(test_browser.BrowserTest):
         btn.click()
         dlg.locator("#guestBack").click()
         expect(dlg).to_have_count(0)
+        expect(bar).to_have_count(0)
         expect(p.locator("#gitLabel")).to_have_text("Publish · 1 page")
         self.assertEqual(self.r._guests(), [])
+
+    def test_the_bar_above_the_text(self):
+        p = self.begin()
+        bar = p.locator("#guestBar .br-bar")
+        bar.get_by_role("link", name="About this review").click()
+        self.heading("Write the FAQ")
+        expect(bar).to_be_hidden()
+        p.get_by_role("button", name="Read it").click()
+        self.heading("FAQ")
+        p.locator(".site-edit").click()
+        expect(p.locator("#editor")).to_be_visible()  # the view that was chosen stays
+        bar.get_by_role("button", name="Back to your draft").click()
+        expect(bar).to_have_count(0)
+        expect(p.locator("#gitLabel")).to_have_text("Publish · 1 page")
 
     def test_it_could_not_be_sent(self):
         p = self.begin()
@@ -128,7 +154,7 @@ class GuestsUITest(test_browser.BrowserTest):
         self.has("And this.")
         # Reading says it too, once.
         p.goto(self.base + "/docs/")
-        bar = p.locator(".br-bar")
+        bar = p.locator(".br-bar:visible")
         expect(bar).to_contain_text("It is in your own draft now: guide/faq.md.")
         bar.get_by_role("button", name="Close").click()
         p.reload()
@@ -155,7 +181,7 @@ class GuestsUITest(test_browser.BrowserTest):
         self.r.fetch()
         expect(p.locator("#toast, .toast").first).to_contain_text("Dee changed FAQ in Bo’s draft")
         expect(p.locator("#editor")).to_have_value(re.compile("From Dee."))
-        expect(p.locator("#gitBtn")).to_have_text("Bo’s draft")
+        expect(p.locator("#gitBtn")).to_have_text("Nothing written yet")
         # The same lines: Ann chooses, and hers goes after it.
         self.write(" Mine.")
         expect(p.locator("#gitBtn")).to_have_text("Goes to Bo")
@@ -178,7 +204,7 @@ class GuestsUITest(test_browser.BrowserTest):
         expect(p.locator(".site-doc")).to_contain_text("You are reading Bo’s draft, and this page is not in it. It may be in your own draft.")
         p.get_by_role("button", name="Back to your draft, and look there").click()
         self.heading("Mine")
-        expect(p.locator(".br-bar")).to_have_count(0)
+        expect(p.locator(".br-bar:visible")).to_have_count(0)
 
     def test_only_a_comment(self):
         """Who asks something is no author of the page, and the author hears that it was a comment."""
@@ -220,6 +246,8 @@ class GuestsUITest(test_browser.BrowserTest):
         p = self.page
         p.set_viewport_size({"width": 390, "height": 800})
         self.begin()
+        box = p.locator("#guestBar .br-bar").bounding_box()
+        self.assertLess(box["height"], 75, "two lines and the way back beside them")
         p.locator("#editor").click()
         p.keyboard.type("Hello. ")
         btn = p.locator("#gitBtn")

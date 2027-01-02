@@ -16,7 +16,7 @@ import threading
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 
-from . import gitdiff, util
+from . import asks, gitdiff, util
 from .asks import ASKED, WITHDRAWN, Asks
 from .gitrun import GitError
 from .hosts import BadToken, HostError, Review
@@ -50,6 +50,7 @@ class Branches:
         self._refs = (None, {})  # (the mirror's state, its branches)
         self._changed: OrderedDict = OrderedDict()  # (main, commit) -> the paths changed
         self._files: OrderedDict = OrderedDict()  # (main, commit) -> files()
+        self._ended: OrderedDict = OrderedDict()  # branch -> (when asked, state(), over())
         self._waits = (None, {})  # (state(), {account: the branches that wait for them})
         self.asks = Asks()
 
@@ -149,6 +150,48 @@ class Branches:
         refs = self._upstream()
         ask = self.asks.newest(self.git, {"git_dir": self.mirror.dir}, (refs.get(self.cfg.branch) or {}).get("tip"), refs[name]["tip"]) if name in refs else None
         return bool(ask) and ask.state == WITHDRAWN
+
+    def over(self, r, name: str) -> dict | None:
+        """What became of a draft that was in review, for who has the link to it: {how: "published" or
+        "withdrawn", title, person, at}. None for any other name, and so for a draft that was never sent."""
+        if len(name) > 250:
+            return None
+        key, now = self.state(), util.now()
+        with self._lock:
+            hit = self._ended.get(name)
+        if hit and hit[1] == key and now - hit[0] < ASK_EVERY:
+            return hit[2]
+        try:
+            found = self._over_there(r, name) if self.auth.adapter else self._over_here(name)
+        except HostError as e:  # (BadToken too: the next fetch deals with it)
+            log.warning("whether %s was merged could not be asked: %s", name, e)
+            return None
+        with self._lock:
+            self._ended[name] = (now, key, found)
+            while len(self._ended) > CHANGES_CACHE:
+                self._ended.popitem(last=False)
+        return found
+
+    def _over_there(self, r, name: str) -> dict | None:
+        live = self.auth.live_token(r.account)
+        review = self.auth.adapter.ended_pr(live[0], name, self.cfg.branch) if live else None
+        if not review:
+            return None
+        who = self._people().get(f"{self.cfg.kind}-{review.author_id}") or review.author
+        return {"how": "published" if review.pr.state == "merged" else "withdrawn", "title": review.title, "person": who, "at": review.ended}
+
+    def _over_here(self, name: str) -> dict | None:
+        refs, line = self._upstream(), asks.published(name)
+        if not DRAFT.fullmatch(name) or self.cfg.branch not in refs:
+            return None
+        if self.withdrawn(name):
+            return {"how": "withdrawn", "title": "", "person": refs[name]["name"], "at": refs[name]["at"]}
+        p = self._run(["log", "-n", "20", "-F", f"--grep={line}", "--format=%ct%x00%an%x00%s%x00%B%x01", refs[self.cfg.branch]["tip"], "--"], check=False)
+        for c in p.stdout.decode("utf-8", "replace").split("\x01") if p.returncode == 0 else []:
+            f = c.strip("\n").split("\0", 3)
+            if len(f) == 4 and line in f[3].split("\n"):  # (docs/…-2 begins the same)
+                return {"how": "published", "title": f[2][:200], "person": f[1][:200], "at": int(f[0] or 0)}
+        return None
 
     def news(self) -> None:
         """A pull request was opened, merged or closed from here: the list is asked for again."""
@@ -348,4 +391,5 @@ class Branches:
             out.append({"id": "" if x["branch"] == home else x["branch"], **{k: x[k] for k in ("branch", "title", "person", "at", "mine", "waiting", "pr", "note")},
                         "asked": [names.get(a) or n for a, n in self._asked(reviews[x["branch"]], x["tip"]).items() if names.get(a) or n],
                         "since": left.get("since"), "pages": left["files"][:MAX_PAGES if name else FEW_PAGES], "count": len(left["changes"])})
-        return {"reviews": out, "more": max(0, len(found) - MAX_REVIEWS), "error": error, "now": on["branch"] if on["away"] else ""}
+        return {"reviews": out, "more": max(0, len(found) - MAX_REVIEWS), "error": error, "now": on["branch"] if on["away"] else "",
+                **({"over": self.over(r, name)} if name and not out and not error else {})}

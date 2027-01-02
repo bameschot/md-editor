@@ -7,6 +7,7 @@ from unittest import mock
 
 from app.tests import test_asks, test_branches
 from app.tests.test_gitcore import EventReader, git, put
+from app.tests.test_publish import branches
 
 GUIDE = b"# Guide\n\nHello.\n"
 
@@ -56,7 +57,7 @@ class ReviewsTest(unittest.TestCase):
         self.app.gitsvc.branches.news()
         self.assertEqual([x["note"] for x in self.reviews(ann, sent)["reviews"]], ["Look at the <b>order</b>.\n\nWhy: it was old."])
         answers = [self.reviews(bo, x) for x in (secret, "docs/nobody/2026-01-01", "feature/old", "main")]
-        self.assertEqual(answers, [{"reviews": [], "more": 0, "error": "", "now": ""}] * 4)
+        self.assertEqual(answers, [{"reviews": [], "more": 0, "error": "", "now": "", "over": None}] * 4)
 
     def test_not_for_viewers(self):
         cy = self.login("cy")
@@ -182,5 +183,22 @@ class HostedReviewsTest(unittest.TestCase):
         self.assertEqual(self.app.gitsvc.repo(bo.account).status()["reviews"], 1)
         self.assertEqual(ann.get("/api/git/reviews?count=1")[2], {"waiting": 0})
         ann.post("/api/git/withdraw")
-        self.assertEqual(bo.get("/api/git/reviews?branch=" + branch)[2]["reviews"], [])
+        over = bo.get("/api/git/reviews?branch=" + branch)[2]
+        self.assertEqual((over["reviews"], over["over"]["how"], over["over"]["person"]), ([], "withdrawn", "Ann"))
+        # A draft that was never sent is as good as none, by its name too.
+        put(bo, "own.md", b"# Own\n")
+        r = self.app.gitsvc.repo(bo.account)
+        r.commit()
+        r.backup_push()
+        self.assertIn(r.current_branch(), branches(self.app.cfg.hosted_repo))
+        self.assertEqual(ann.get("/api/git/reviews?branch=" + r.current_branch())[2], ann.get("/api/git/reviews?branch=docs/x-12345678/2027-01-01")[2])
+        # Asked again and published: its commit says which draft it was, and only for one that was in review.
+        ann.post("/api/git/publish", {"title": "Guide", "review": {"people": [], "note": ""}})
+        self.assertEqual(ann.post("/api/git/publish", {"title": "", "description": ""})[0], 200)
+        over = bo.get("/api/git/reviews?branch=" + branch)[2]["over"]
+        self.assertEqual((over["how"], over["title"], over["person"]), ("published", "Guide", "Ann"))
+        self.assertIsNone(bo.get("/api/git/reviews?branch=" + branch + "-2")[2]["over"])
+        self.assertEqual(bo.post("/api/git/publish", {"title": "Own", "description": ""})[0], 200)
+        bodies = git("--git-dir", self.app.cfg.hosted_repo, "log", "-2", "--format=%B", "main")
+        self.assertEqual(bodies.count("Reviewed-Draft: "), 1)
         self.assertEqual(self.app.gitsvc.repo(bo.account).status()["reviews"], 0)

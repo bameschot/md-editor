@@ -4,18 +4,21 @@
    The server says what there is to choose (server/branches.py): somebody's draft that was not sent for
    review is not in it. Everything from there reaches the page as text. */
 
-import { api } from '../editor/api.js';
+import { api, config } from '../editor/api.js';
 import { reviewPath } from '../editor/askreview.js';
 import { el, icon, plural } from '../editor/compare.js';
+import { hostName } from '../hosts.js';
 
 const whose = name => `${name}’s`;
+const local = config.mode === 'local';   // your own checkout, where branches go by their names
 /* What is open, in words: {kind, title, person, branch}. */
 export function nameOf(on) {
   if (on.kind === 'review') return `${on.person ? whose(on.person) + ' draft' : 'A draft'}: ${on.title}`;
-  return on.kind === 'main' ? `${on.branch}, as everybody reads it` : on.kind === 'draft' ? `${on.title || 'Your draft'} (${on.branch})` : `The branch ${on.branch}`;
+  const draft = on.readonly ? 'An earlier draft of yours' : 'Your draft';
+  return on.kind === 'main' ? `${local ? on.branch : 'The published pages'}, as everybody reads ${local ? 'it' : 'them'}` : on.kind === 'draft' ? (local ? `${on.title || 'Your draft'} (${on.branch})` : on.title || draft) : `The branch ${on.branch}`;
 }
 /* The same short, for the button. */
-export const shortOf = on => (on.kind === 'review' ? `${on.person ? whose(on.person) + ' draft' : on.title}` : on.kind === 'draft' ? (on.readonly ? 'Earlier draft' : 'Your draft') : on.branch || 'No branch');
+export const shortOf = on => (on.kind === 'review' ? `${on.person ? whose(on.person) + ' draft' : on.title}` : on.kind === 'draft' ? (on.readonly ? 'Earlier draft' : 'Your draft') : on.kind === 'main' && !local ? 'Published' : on.branch || 'No branch');
 export const homeOf = on => (on.draft ? 'your draft' : 'your pages');
 
 const FILTERS = [['all', 'All', () => true], ['waiting', 'Waiting for me', b => b.waiting], ['mine', 'Mine', b => b.mine || b.id === '']];
@@ -26,17 +29,17 @@ export function openBranches(h) {
   if (open) return;
   let data = null, filter = 'all', at = -1, shown = [], busy = false, fresh = false, asked = '', timer = 0, seq = 0;
   const say = el('p', { class: 'br-say', role: 'status' }), err = el('p', { class: 'br-err', role: 'alert', hidden: true });
-  const list = el('ul', { class: 'br-list', id: 'brList', role: 'listbox', 'aria-label': 'Branches' });
-  const field = el('input', { type: 'search', class: 'br-search', placeholder: 'Person, title, branch or page', role: 'combobox', 'aria-label': 'Search the branches',
+  const list = el('ul', { class: 'br-list', id: 'brList', role: 'listbox', 'aria-label': local ? 'Branches' : 'Drafts' });
+  const field = el('input', { type: 'search', class: 'br-search', placeholder: local ? 'Person, title, branch or page' : 'Person, title or page', role: 'combobox', 'aria-label': local ? 'Search the branches' : 'Search the drafts',
     'aria-controls': 'brList', 'aria-expanded': 'true', 'aria-autocomplete': 'list', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go' });
   const chips = el('div', { class: 'seg br-filters', role: 'group', 'aria-label': 'Show' }, FILTERS.map(([id, text]) => el('button', { type: 'button', 'data-f': id, text, onclick: () => { filter = id; at = -1; render(); } })));
   const dlg = open = el('dialog', { class: 'br-dlg', 'aria-labelledby': 'brHead' },
-    el('div', { class: 'dlg-head' }, el('h2', { id: 'brHead', text: 'Open a branch' }), el('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', onclick: () => dlg.close() }, icon('x'))),
+    el('div', { class: 'dlg-head' }, el('h2', { id: 'brHead', text: local ? 'Open a branch' : 'Open a draft' }), el('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', onclick: () => dlg.close() }, icon('x'))),
     el('div', { class: 'br-top' }, field, chips), err, list, say);
 
   const words = () => field.value.toLowerCase().split(/\s+/).filter(Boolean);
   const textOf = b => `${b.branch} ${b.title} ${b.person} ${b.id === '' ? 'your draft' : ''}`.toLowerCase();
-  const title = b => (b.id === '' && b.kind === 'draft' ? b.title || 'Your draft' : b.kind === 'main' ? b.branch : b.title || b.branch);
+  const title = b => (b.id === '' && b.kind === 'draft' ? b.title || 'Your draft' : b.kind === 'main' ? (local ? b.branch : 'Published pages') : b.title || b.branch);
   // Which pages it is about; with a search, one that was looked for comes first.
   function pages(b, ws) {
     if (b.kind === 'main') return b.id === '' ? 'Your own pages: you have no draft' : 'As everybody reads it';
@@ -46,7 +49,7 @@ export function openBranches(h) {
   }
   function row(b, i, ws) {
     const here = b.id === data.now, badge = (text, cls = '') => el('span', { class: 'br-badge ' + cls, text });
-    const sub = [b.id === '' && b.kind === 'draft' ? null : b.person, title(b) !== b.branch ? b.branch : null, b.at && b.kind !== 'main' ? h.ago(b.at) : null].filter(Boolean);
+    const sub = [b.id === '' && b.kind === 'draft' ? null : b.person, local && title(b) !== b.branch ? b.branch : null, b.at && b.kind !== 'main' ? h.ago(b.at) : null].filter(Boolean);
     return el('li', { id: 'br-' + i, role: 'option', class: 'br-row' + (here ? ' is-here' : ''), 'aria-selected': String(i === at), onclick: () => choose(i), onpointermove: () => { if (at !== i) mark(i, false); } },
       el('span', { class: 'br-ic' }, icon(here ? 'check' : b.kind === 'main' ? 'read' : b.kind === 'branch' ? 'branch' : 'file')),
       el('span', { class: 'br-main' }, el('span', { class: 'br-title', text: title(b) }),
@@ -67,8 +70,8 @@ export function openBranches(h) {
     if (at < 0) at = shown.length ? Math.max(0, ws.length ? 0 : shown.findIndex(b => b.id !== data.now)) : -1;
     list.replaceChildren(...shown.map((b, i) => row(b, i, ws)));
     mark(at);
-    const none = filter === 'waiting' ? 'Nothing waits for your review.' : 'No branch has that in its name, title, person or pages.';
-    say.textContent = [shown.length ? '' : none, data.error ? 'The host could not say just now which drafts are in review.' : '', data.more ? `${plural(data.more, 'older branch', 'older branches')} not shown: search for one by its name.` : '',
+    const none = filter === 'waiting' ? 'Nothing waits for your review.' : local ? 'No branch has that in its name, title, person or pages.' : 'No draft has that in its title, person or pages.';
+    say.textContent = [shown.length ? '' : none, data.error ? 'The host could not say just now which drafts are in review.' : '', data.more ? `${plural(data.more, 'older one')} not shown: search for it.` : '',
       fresh ? '' : 'Looking for new ones…'].filter(Boolean).join(' ');
   }
   function mark(i, scroll = true) {
@@ -116,17 +119,17 @@ export function openBranches(h) {
 }
 
 /* The bar above the pages while something else than your own work is open. `pages`: [{title, url}] that
-   differ there from main. `back`: to your own work. */
-export function branchBar(on, { pages, back }) {
+   differ there from what is published. `back`: to your own work. `writing`: in the editor, without the note and the pages. */
+export function branchBar(on, { pages = [], back, writing }) {
   const btn = el('button', { type: 'button', class: 'btn primary', text: `Back to ${homeOf(on)}` }), err = el('span', { class: 'br-bar-err', role: 'alert' });
   btn.addEventListener('click', async () => {
     btn.disabled = true; err.textContent = '';
     try { await back(); } catch (e) { err.textContent = e.message || String(e); btn.disabled = false; }
   });
-  return el('div', { class: 'br-bar', role: 'region', 'aria-label': 'Open branch' }, icon('branch'),
+  return el('div', { class: 'br-bar' + (writing ? ' is-writing' : ''), role: 'region', 'aria-label': 'Open draft' }, icon(on.kind === 'review' ? 'review' : 'branch'),
     el('p', { class: 'br-bar-text' }, el('strong', { text: nameOf(on) }), el('span', { text: on.kind === 'main' ? 'Without your changes.' : on.readonly ? 'To read only.' : `What you write here, comments too, goes to ${on.person || 'its author'}.` }),
       on.kind === 'review' ? el('a', { href: reviewPath(on.branch), text: 'About this review' }) : null,
-      on.pr && /^https:\/\//.test(on.pr.url) ? el('a', { href: on.pr.url, target: '_blank', rel: 'noopener noreferrer', text: `Pull request #${on.pr.number}` }) : null, err),
+      on.pr && /^https:\/\//.test(on.pr.url) ? el('a', { href: on.pr.url, target: '_blank', rel: 'noopener noreferrer', text: `Open on ${hostName(config)}` }) : null, err),
     pages.length ? el('details', { class: 'br-changed' }, el('summary', { text: `${plural(pages.length, 'page')} changed` }), el('ul', { onclick: e => { if (e.target.closest('a')) e.currentTarget.parentElement.open = false; } }, pages.map(p => el('li', {}, el('a', { href: p.url, text: p.title }))))) : null,
-    btn, on.note ? el('blockquote', { class: 'br-note', 'aria-label': 'Note with the request', text: on.note }) : null);
+    btn, on.note && !writing ? el('blockquote', { class: 'br-note', 'aria-label': 'Note with the request', text: on.note }) : null);
 }

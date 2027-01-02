@@ -67,6 +67,7 @@ class Review:
     author: str
     asked: dict  # {id: name} of those who were asked to review it
     text: str = ""  # what its author wrote with it
+    ended: int = 0  # when it was merged or closed
 
 
 @dataclass
@@ -326,6 +327,27 @@ class Adapter:
         can have the name of somebody's draft here."""
         return [r for r in (self._review(d, base) for d in self._pages(lambda page: self._list_url(base, page), token, "pull requests")) if r]
 
+    def ended_pr(self, token: str, branch: str, base: str) -> Review | None:
+        """The newest pull request of a branch that was merged or closed."""
+        status, _, body = self._call(self._ended_url(branch, base), token)
+        if status != 200:
+            raise HostError(f"the host's list of closed pull requests answered {status}")
+        found = _json(body)
+        found = found.get("value") if isinstance(found, dict) else found
+        for d in found if isinstance(found, list) else []:
+            r = self._review(self._named(d), base) if isinstance(d, dict) else None
+            if r and r.pr.state != "open" and r.branch == branch:
+                r.ended = next((t for t in (_time(d.get(k)) for k in ("merged_at", "closed_at", "closedDate")) if t), 0)
+                return r
+        return None
+
+    def _ended_url(self, branch: str, base: str) -> str:
+        raise NotImplementedError
+
+    def _named(self, d: dict) -> dict:
+        """One of that list, with the name of its branch as the open ones have it."""
+        return d
+
     def _pages(self, url, token: str, what: str) -> list[dict]:
         """All of a list that comes in pages; `url`: the address of a page, by its number."""
         out = []
@@ -507,6 +529,10 @@ class GitHub(Adapter):
     def _list_url(self, base, page):
         return f"{self._repo()[1]}/pulls?state=open&base={quote(base, safe='')}&per_page={self.PER_PAGE}&page={page}"
 
+    def _ended_url(self, branch, base):
+        owner, repo = self._repo()
+        return f"{repo}/pulls?state=closed&head={quote(owner + ':' + branch, safe='')}&base={quote(base, safe='')}"
+
     def _review(self, d, base):
         head, to = _dict(d.get("head")), _dict(d.get("base"))
         here = _dict(head.get("repo")).get("id")
@@ -617,6 +643,9 @@ class GitLab(Adapter):
 
     def _list_url(self, base, page):
         return f"{self._project()}/merge_requests?state=opened&target_branch={quote(base, safe='')}&per_page={self.PER_PAGE}&page={page}"
+
+    def _ended_url(self, branch, base):
+        return f"{self._project()}/merge_requests?state=all&source_branch={quote(branch, safe='')}&target_branch={quote(base, safe='')}"
 
     def _review(self, d, base):
         here = d.get("source_project_id")
@@ -735,6 +764,13 @@ class Gitea(Adapter):
 
     def _list_url(self, base, page):
         return f"{self._repo()}/pulls?state=open&limit={self.PER_PAGE}&page={page}"
+
+    def _ended_url(self, branch, base):  # (it can't be asked for one branch: the latest ones will do)
+        return f"{self._repo()}/pulls?state=closed&sort=recentupdate&limit={self.PER_PAGE}"
+
+    def _named(self, d):
+        head = _dict(d.get("head"))  # (once the branch is gone, `ref` is refs/pull/<n>/head)
+        return {**d, "head": {**head, "ref": _text(head.get("label")) or head.get("ref")}}
 
     def _review(self, d, base):
         head, to = _dict(d.get("head")), _dict(d.get("base"))
@@ -875,6 +911,10 @@ class Azure(Adapter):
     def _list_url(self, base, page):
         return (f"{self._prs()}?searchCriteria.targetRefName={quote('refs/heads/' + base, safe='')}&searchCriteria.status=active"
                 f"&$top={self.PER_PAGE}&$skip={(page - 1) * self.PER_PAGE}&api-version=7.1")
+
+    def _ended_url(self, branch, base):
+        return (f"{self._prs()}?searchCriteria.sourceRefName={quote('refs/heads/' + branch, safe='')}&searchCriteria.targetRefName={quote('refs/heads/' + base, safe='')}"
+                "&searchCriteria.status=all&api-version=7.1")
 
     def _review(self, d, base):
         ref = _text(d.get("sourceRefName"))

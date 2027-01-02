@@ -107,6 +107,7 @@ async function loadNav() {
     pubBtn.hidden = !(nav.mine || asked) || !!(nav.on && nav.on.away);   // (somebody else's draft is theirs to publish)
     pubBtn.title = asked ? 'Your changes are in review: see how it stands, or publish them' : 'You have changes that only you see';
     fill(pubBtn, icon(asked ? 'review' : 'upload'), el('span', { text: asked ? 'In review' : 'Publish' }));
+    askBtn.hidden = pubBtn.hidden || asked || config.mode === 'local';
   }
   if (isEditor && nav.on) showOpened(nav.on);
   news.refresh();
@@ -127,7 +128,10 @@ const search = el('input', { type: 'search', class: 'site-search', placeholder: 
 const navToggle = el('button', { type: 'button', class: 'site-navbtn', 'aria-label': 'Show pages', 'aria-expanded': 'false', onclick: () => toggleNav() }, icon('sidebar'));
 const editBtn = isEditor ? el('button', { type: 'button', class: 'btn primary site-edit', title: 'Edit this page (E)', onclick: () => edit() }, icon('file'), 'Edit') : null;
 const pubBtn = isEditor ? el('button', { type: 'button', class: 'btn site-pub', hidden: true, title: 'You have changes that only you see', onclick: () => publishHere() }, icon('upload'), el('span', { text: 'Publish' })) : null;
+const askBtn = isEditor ? el('button', { type: 'button', class: 'btn site-ask', hidden: true, title: 'Let others look at your changes before everyone sees them', onclick: () => publishHere(true), text: 'Ask for a review' }) : null;
 const branchBtn = isEditor ? el('button', { type: 'button', class: 'br-btn', 'aria-haspopup': 'dialog', hidden: true }, icon('branch'), el('span')) : null;
+const guestBar = document.getElementById('guestBar') || el('div');
+guestBar.addEventListener('click', e => { const a = e.target.closest('a[href^="/"]'); if (a && !e.ctrlKey && !e.metaKey && !e.shiftKey) { e.preventDefault(); bridge.go(a.getAttribute('href')); } });
 const branchBtns = isEditor ? [branchBtn, document.getElementById('branchBtn')].filter(Boolean) : [];
 for (const b of branchBtns) b.addEventListener('click', () => openBranches({ ago, go: goTo }));
 // The drafts that wait for your review: in the list of pages, and in the top bars.
@@ -189,7 +193,7 @@ fill(root,
     el('div', { class: 'site-side-foot' }, synced, sideLinks, exportState, exportBtn)),
   el('div', { class: 'site-scrim', onclick: () => toggleNav(false) }),
   el('main', { class: 'site-main' },
-    el('header', { class: 'site-bar' }, navToggle, crumbs, el('span', { class: 'site-spacer' }), branchBtn, reviewBtn, followBtn, pubBtn, editBtn, roBtn, accBtn),
+    el('header', { class: 'site-bar' }, navToggle, crumbs, el('span', { class: 'site-spacer' }), branchBtn, reviewBtn, followBtn, askBtn, pubBtn, editBtn, roBtn, accBtn),
     barEl,
     welcome(),
     el('div', { class: 'site-body' },
@@ -205,16 +209,18 @@ function toggleNav(force) {
 /* ---------- another branch ---------- */
 // The mark of a page that differs from main.
 const own = () => canEdit() && !(opened && opened.away);   // what is open is your own work
-const dot = () => el('span', { class: 'draft-dot', title: own() ? 'Draft: your version, not published yet' : 'Changed in this branch' });
+const dot = () => el('span', { class: 'draft-dot', title: own() ? 'Draft: your version, not published yet' : 'Changed in this draft' });
 const same = (a, b) => !!a && a.branch === b.branch && a.away === b.away && a.readonly === b.readonly;
 function showOpened(on) {
-  const was = opened;
+  const was = opened, what = config.mode === 'local' ? 'branch' : 'draft', guest = !!on.away && !on.readonly;
   opened = on;
+  if (bridge.guest !== guest) { bridge.guest = guest; if (bridge.view) bridge.view(); }
+  fill(guestBar, guest ? branchBar(on, { back: () => goTo(''), writing: true }) : null);
   for (const b of branchBtns) {
     b.hidden = false;
     b.lastElementChild.textContent = shortOf(on);
-    b.title = `${nameOf(on)}. Open another branch`;
-    b.setAttribute('aria-label', `Branch: ${nameOf(on)}. Open another one`);
+    b.title = `${nameOf(on)}. Open another ${what}`;
+    b.setAttribute('aria-label', `${nameOf(on)}. Open another ${what}`);
     b.classList.toggle('is-away', !!on.away);
   }
   showEdit();
@@ -437,8 +443,8 @@ async function showPage(path, compared) {
   document.title = `${page.title} · ${repoName}`;
   setCrumbs(path);
   fill(metaEl, );
-  if (page.draft && !own()) metaEl.append(el('span', { class: 'site-draft', text: page.was && !page.was.from ? 'New page' : 'Changed' }), el('span', { text: `${page.was && !page.was.from ? 'Not on main yet.' : 'Not as it is on main.'}${page.updated ? ` Last changed by ${page.updated.name} ${ago(page.updated.at)}.` : ''}` }));
-  else if (page.draft) metaEl.append(el('span', { class: 'site-draft', text: 'Draft' }), el('span', { text: `${page.updated ? 'Your version' : 'Your new page'}, ${nav.on && nav.on.review ? 'in review and ' : ''}not published yet.${page.updated ? ` Main was last changed by ${page.updated.name} ${ago(page.updated.at)}.` : ''}` }));
+  if (page.draft && !own()) metaEl.append(el('span', { class: 'site-draft', text: page.was && !page.was.from ? 'New page' : 'Changed' }), el('span', { text: `${page.was && !page.was.from ? 'Not published yet.' : 'Not published like this yet.'}${page.updated ? ` Last changed by ${page.updated.name} ${ago(page.updated.at)}.` : ''}` }));
+  else if (page.draft) metaEl.append(el('span', { class: 'site-draft', text: 'Draft' }), el('span', { text: `${page.updated ? 'Your version' : 'Your new page'}, ${nav.on && nav.on.review ? 'in review and ' : ''}not published yet.${page.updated ? ` What everyone sees was last changed by ${page.updated.name} ${ago(page.updated.at)}.` : ''}` }));
   else if (page.updated) metaEl.append(el('span', { text: `Last changed by ${page.updated.name} ${ago(page.updated.at)}.` }));
   if (page.updated) metaEl.append(el('a', { href: urlOf(path) + '?history', class: 'site-hist-link', text: 'History' }));
   if (page.owners.length) metaEl.append(el('span', { class: 'site-owners', text: `Looked after by ${page.owners.join(', ')}.` }));
@@ -471,7 +477,7 @@ async function showChanged(page, compared) {
   const now = withoutComments(page.text), was = from ? await versionText(since, from).then(withoutComments, () => null) : '';
   if (location.href !== address) return;   // gone on meanwhile
   if (was === null) { noteEl.append(el('p', { class: 'site-note late', role: 'note', text: 'What changed on this page could not be read: nothing is marked.' })); return; }
-  const url = urlOf(page.path), cmp = comparison(was, now), all = places(was, now).length, found = compared ? [] : mark(docEl, was, now);
+  const url = urlOf(page.path), cmp = comparison(was, now, { plain: true }), all = places(was, now).length, found = compared ? [] : mark(docEl, was, now);
   const tab = (text, href, on) => el('a', { href, 'aria-pressed': String(on), class: 'site-v-tab', text });
   const where = el('span', { role: 'status' }), says = unseen(was, now) || (was === now ? (from === page.path ? 'Only the comments on this page changed.' : 'Only its place changed.') : '');
   articleEl.classList.toggle('is-marked-page', found.length > 0);
@@ -670,7 +676,7 @@ async function showReview() {
   }
   const name = norm(location.pathname).slice('/reviews/'.length);
   const d = await reviewsPage({ el, fill, docEl, ago, name, read: oldPage, open: async (r, path, here) => { if (here) go(urlAt(path)); else await goTo(r.id, path); } });
-  if (name) fill(crumbs, el('li', {}, el('a', { href: '/docs/', text: repoName })), el('li', {}, el('a', { href: '/reviews', text: 'Reviews' })), el('li', {}, el('span', { 'aria-current': 'page', text: d.reviews.length ? d.reviews[0].title : 'Not in review' })));
+  if (name) fill(crumbs, el('li', {}, el('a', { href: '/docs/', text: repoName })), el('li', {}, el('a', { href: '/reviews', text: 'Reviews' })), el('li', {}, el('span', { 'aria-current': 'page', text: d.reviews.length ? d.reviews[0].title : (d.over && d.over.title) || 'Not in review' })));
   if (name && d.reviews.length) document.title = `${d.reviews[0].title} · Reviews · ${repoName}`;
 }
 
@@ -878,17 +884,17 @@ bridge.home = () => goTo('');
 bridge.go = async url => { if (bridge.flush) await bridge.flush(); nav = null; go(url); };
 bridge.refresh = async () => { nav = null; await route(false); };
 // Publishing without going back to the editor first: its window, over the page.
-async function publishHere() {
-  pubBtn.disabled = true; pubBtn.setAttribute('aria-busy', 'true');
+async function publishHere(ask) {
+  askBtn.disabled = pubBtn.disabled = true; pubBtn.setAttribute('aria-busy', 'true');
   try {
     await loadEditor();
     await bridge.ready;
-    await bridge.publish();
+    await bridge.publish(ask);
   } catch (e) {
     console.warn('The editor could not be loaded:', e.message || e);
     metaEl.hidden = false;
     fill(metaEl, el('span', { role: 'alert', text: 'Publishing did not start. Check your connection, and reload this page.' }));
-  } finally { pubBtn.disabled = false; pubBtn.removeAttribute('aria-busy'); }
+  } finally { askBtn.disabled = pubBtn.disabled = false; pubBtn.removeAttribute('aria-busy'); }
 }
 
 // Keys while reading: the hidden editor never sees them (it is on the same page).

@@ -450,6 +450,11 @@ kbd{font:500 11px/1 var(--font-ui);color:var(--faint);border:1px solid var(--bor
 .ch-body .diff [data-line]{cursor:pointer}
 .ch-none,.ch-new{margin:0;padding:16px;color:var(--muted);font-size:13px;line-height:1.5}
 .ch-new{padding-bottom:0}
+/* (a page's lines as they read: compare.js) */
+.diff.is-read{font-family:var(--font-ui);font-size:13px}
+.diff.is-read .is-head{font-weight:700;font-size:1.1em}
+.diff.is-read .is-code{font-family:var(--font-mono);font-size:.9em}
+.diff.is-read .is-quote{color:var(--muted);font-style:italic}
 .diff mark{background:none;color:inherit;font-weight:700;border-radius:3px}
 .diff .add mark{background:color-mix(in srgb,var(--hl-ins) 30%,transparent)}
 .diff .del mark{background:color-mix(in srgb,var(--hl-del) 28%,transparent);text-decoration:line-through}

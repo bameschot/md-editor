@@ -52,7 +52,6 @@ class ReviewsUITest(test_browser.BrowserTest):
         expect(p).to_have_url(re.compile("/reviews/" + self.sent + "$"))
         self.heading("Write the FAQ")
         expect(p.locator(".rv-sub").first).to_contain_text("Bo asks for a review")
-        expect(p.locator(".rv-sub").first).to_contain_text("Pull request #1")
         expect(p.locator(".site-doc")).to_contain_text("Asked: Ann")
         expect(p.locator(".rv-pages li")).to_have_count(2)
         expect(p.locator(".rv-pages li").last).to_contain_text("FAQNewguide/faq.md")
@@ -60,7 +59,7 @@ class ReviewsUITest(test_browser.BrowserTest):
         self.assertFalse(self.r.opened()["readonly"], "an address opens nothing by itself")
         # Straight to the page that was clicked.
         p.locator(".rv-pages button", has_text="Docs").click()
-        expect(p.locator(".br-bar")).to_contain_text("Bo’s draft: Write the FAQ")
+        expect(p.locator(".br-bar:visible")).to_contain_text("Bo’s draft: Write the FAQ")
         self.heading("Docs")
         self.assertTrue(p.url.endswith("/docs/"), p.url)
         # What changed is marked: a sentence, a line that went, and a new one.
@@ -77,6 +76,7 @@ class ReviewsUITest(test_browser.BrowserTest):
         expect(p).to_have_url(re.compile(r"/docs/\?changes$"))
         expect(p.locator(".rv-tabs [role=status]")).to_have_text("3 changes")
         expect(p.locator(".site-diff mark")).to_have_text([" first"])
+        expect(p.locator(".site-diff .is-head").first).to_have_text("Docs")
         expect(p.locator(".site-diff .del")).to_have_count(2 + 1)
         p.get_by_role("link", name="The page").click()
         expect(marks).to_have_count(3)
@@ -85,12 +85,12 @@ class ReviewsUITest(test_browser.BrowserTest):
         expect(p.locator(".site-draft")).to_have_text("New page")
         expect(p.locator(".rv-tabs")).to_be_hidden()
         expect(p.locator(".rv-next")).to_contain_text("That was the last changed page.")
-        p.locator(".br-bar").get_by_role("link", name="About this review").click()
+        p.locator(".br-bar:visible").get_by_role("link", name="About this review").click()
         expect(p.locator(".site-doc")).to_contain_text("Open now")
         p.get_by_role("button", name="Read it").click()
         self.heading("Docs")
         p.get_by_role("button", name="Back to your draft").click()
-        expect(p.locator(".br-bar")).to_have_count(0)
+        expect(p.locator(".br-bar:visible")).to_have_count(0)
 
     def test_it_says_how_many_while_you_write(self):
         p = self.page
@@ -137,11 +137,22 @@ class ReviewsUITest(test_browser.BrowserTest):
         # Not any more.
         self.repo(self.bo).withdraw()
         p.reload()
-        self.heading("This draft is not in review")
+        self.heading("Write the FAQ")
+        expect(p.locator(".site-doc")).to_contain_text("It was taken back from review just now. Only Bo can open it now.")
+        expect(p.locator(".site-doc .btn")).to_have_count(0)
         p.get_by_role("link", name="What is in review").click()
         expect(p.locator(".site-doc")).to_contain_text("Nothing is in review.")
         p.goto(self.base + "/reviews/docs/nobody/2026-01-01")
         self.heading("This draft is not in review")
+        expect(p.locator(".site-doc")).to_contain_text("Ask who sent you the link.")
+        # Asked again, and published.
+        self.repo(self.bo).publish("Write the FAQ", "", {"people": [], "note": ""})
+        self.host.merge(2)
+        self.look()
+        self.app.gitsvc.branches.news()
+        p.goto(self.base + "/reviews/" + self.sent)
+        self.heading("Write the FAQ")
+        expect(p.locator(".site-doc")).to_contain_text("Bo’s draft was published just now: everyone can read it now.")
 
     def test_your_own(self):
         p = self.page
@@ -153,7 +164,7 @@ class ReviewsUITest(test_browser.BrowserTest):
         expect(p.locator(".rv-sub").first).to_contain_text("Your draft")
         p.locator(".rv-pages button").click()
         self.heading("Guide")
-        expect(p.locator(".br-bar")).to_have_count(0)
+        expect(p.locator(".br-bar:visible")).to_have_count(0)
         p.locator(".site-pub").click()
         expect(p.locator("#pubLink")).to_have_text("Copy link")
         p.keyboard.press("Escape")
@@ -190,6 +201,21 @@ class ReviewsUITest(test_browser.BrowserTest):
         p.get_by_role("button", name="Open this draft").click()
         expect(p.locator(".br-note")).to_contain_text("Can the old rules go?")
         expect(p.locator(".site-edit")).to_be_visible()
+
+    def test_how_a_change_reads(self):
+        """Without the signs of Markdown; as it is written where only those changed."""
+        read = """([was, now]) => import('/static/editor/compare.js').then(({ comparison }) =>
+            [...comparison(was, now, { plain: true }).box.querySelectorAll('.add, .del')].filter(x => !x.hidden).map(x => `${x.classList.contains('add') ? '+' : '-'}${x.textContent}`))"""
+        def rows(was, now):
+            return self.page.evaluate(read, [was, now])
+        self.assertEqual(rows("", "# Head *ing*\n\n- [x] done\n- a **b** [c](d.md)\n> [!NOTE]\n> q\n\n| a | b |\n|---|---|\n| 1 | `2*3*` |\n\n```js\n# no *head*\n```\n1. one \\* two\n")[:3], ["+Head ing", "+ ", "+☑ done"])
+        self.assertEqual(rows("", "- a **b** [c](d.md)\n> [!NOTE]\n> q\n\n| a | b |\n|---|---|\n| 1 | `2*3*` |\n\n```js\n# no *head*\n```\n1. one \\* two\n"),
+                         ["+• a b c", "+Note", "+q", "+ ", "+a  |  b", "+1  |  2*3*", "+ ", "+# no *head*", "+1. one * two"])
+        self.assertEqual(rows("A b c d.\n", "A **b** c d.\n"), ["-A b c d.", "+A **b** c d."])
+        self.assertEqual(rows("See [the page](a.md) now.\n", "See [the page](b.md) then.\n"), ["-See [the page](a.md) now.", "+See [the page](b.md) then."])
+        self.assertEqual(rows("x = 1\n", "```\nx = 1\n```\n"), ["+```", "+```"], "nothing that is in a change stays hidden")
+        self.assertEqual(rows("---\ntags: [a]\n---\n# T\n", "---\ntags: [a, b]\n---\n# T\n"), ["-tags: [a]", "+tags: [a, b]"])
+        self.assertEqual(rows("snake_case_name here\n", "snake_case_name there\n"), ["-snake_case_name here", "+snake_case_name there"])
 
     def test_what_is_marked(self):
         """Which lines count as new, changed or gone. Empty ones say nothing."""

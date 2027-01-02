@@ -52,7 +52,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from . import comments, gitdiff, util
-from .asks import ASKED, PUBLISHED, WITHDRAWN, Ask, People, message
+from .asks import ASKED, PUBLISHED, WITHDRAWN, Ask, People, message, published
 from .branches import Branches
 from .files import TMP_NAME, FileError
 from .gitrun import NO_SUBMODULES, GitError, lost_push_race
@@ -155,10 +155,13 @@ class Draft:
     empty: bool = False  # main already has all of it
     words: str = ""  # the description as it was written, without the list of pages
     helped: tuple = ()  # the others whose commits are in it: (name, address)
+    reviewed: bool = False  # it was in review, and no pull request says so
 
     def message(self) -> str:
-        """The text of its commit on main. The hosts count those who are named like this as its authors too."""
-        return "\n\n".join(x for x in (self.body, "\n".join(f"Co-authored-by: {name} <{at}>" for name, at in self.helped)) if x)
+        """The text of its commit on main. The hosts count those who are named like this as its authors too.
+        Which draft it was is for the link to its review (Branches.over)."""
+        last = [*(f"Co-authored-by: {name} <{at}>" for name, at in self.helped), *([published(self.branch)] if self.reviewed else [])]
+        return "\n\n".join(x for x in (self.body, "\n".join(last)) if x)
 
 
 class UserRepo:
@@ -1920,7 +1923,8 @@ class UserRepo:
             if not changes:
                 return Draft(branch, head, theirs, "", "", empty=True)
             title = title or self._suggest(changes, head, theirs)
-            return Draft(branch, head, theirs, title, "\n\n".join(x for x in (description, "Pages:\n" + self._change_list(changes)) if x), words=description, helped=self._helpers(theirs, head))
+            return Draft(branch, head, theirs, title, "\n\n".join(x for x in (description, "Pages:\n" + self._change_list(changes)) if x), words=description, helped=self._helpers(theirs, head),
+                         reviewed=bool(self.asked) and self.strategy() == "direct" and not self.local)
 
     def _helpers(self, theirs: str | None, head: str) -> tuple:
         """Who else wrote in a draft, more than comments: (name, address), the first one first."""

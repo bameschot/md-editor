@@ -8,6 +8,7 @@
      changed(p)        something was discarded, and this is the preview since */
 
 import { withoutComments } from './comments.js';
+import { config } from './api.js';
 import { comparison, el, icon, plural, unseen } from './compare.js';
 import { versionText, versionUrl } from './merge.js';
 
@@ -33,22 +34,27 @@ export async function changesIn(f, p) {
   if (!was && !now) return only(!before ? 'A new page, still empty.' : !after ? 'The page was empty.' : 'The page is empty.');
   if (was === now) return only(f.from ? 'Only its place changed.' : 'The text is the same.');
   if (unseen(was, now)) return only(unseen(was, now));
-  const cmp = comparison(was, now);
+  const cmp = comparison(was, now, { plain: isPage(f.path) });
   return { box: cmp.box, cmp };
 }
 
+/* What everyone sees, in the words of who never heard of a branch; in your own checkout it has its name. */
+const local = () => config.mode === 'local';
+export const mainName = base => (local() ? base : 'the published version');
+const asThere = base => (local() ? `as it is on ${base}` : 'as everyone sees it');
+
 /* What was done and how to take it back: the line under the pages, here and in the publish window. */
 export function discarded(f, name, base) {
-  return f.status === 'added' ? `${name} is removed.` : f.status === 'deleted' ? `${name} is back.` : `${name} is as it is on ${base} again.`;
+  return f.status === 'added' ? `${name} is removed.` : f.status === 'deleted' ? `${name} is back.` : `${name} is ${asThere(base)} again.`;
 }
-export const discardTitle = (f, base) => (f.status === 'added' ? 'Remove this new page' : f.status === 'deleted' ? 'Bring this page back' : `Make this page as it is on ${base} again`);
+export const discardTitle = (f, base) => (f.status === 'added' ? 'Remove this new page' : f.status === 'deleted' ? 'Bring this page back' : `Make this page ${asThere(base)} again`);
 
 let dlg = null, win = null;
 /* The draft is at another commit now, `head`: published, or changed from another window. True when this view is open. */
 export function allStale(head) { if (dlg) win.stale(head); return !!dlg; }
 export function openAll(p, h, path) {
   dlg?.close();
-  const base = () => (h.status() || {}).base || 'main';
+  const base = () => mainName((h.status() || {}).base || 'main');
   let sel = null, cmp = null, at = -1, busy = false, seq = 0;
   let ready = true, todo = 0;   // N and P pressed while a page is still being compared: done after it
   const btn = (text, onclick, attrs = {}) => el('button', { type: 'button', class: 'btn' + (attrs.primary ? ' primary' : ''), text, onclick, ...(attrs.id ? { id: attrs.id } : {}), ...(attrs.title ? { title: attrs.title } : {}) });
@@ -71,7 +77,7 @@ export function openAll(p, h, path) {
   function heads() {
     const n = p.files.length + (p.more_files || 0);
     head.textContent = n ? `${countOf(n, p.files.map(f => f.path))} changed` : p.pr || p.asked ? 'Nothing is left to review' : 'Everything is published';
-    sub.textContent = !n ? (p.pr ? `What is in pull request #${p.pr.number} no longer differs from ${base()}.` : `Nothing you wrote differs from ${base()}.`)
+    sub.textContent = !n ? `Nothing you wrote differs from ${base()}.`
       : p.behind ? `Compared with ${base()} as your draft knows it. Others published ${plural(p.behind, 'change')} since, which you don’t see here.`
         : `Compared with ${base()}, which is what everyone sees.`;
     find.hidden = n < 10 && !find.value;

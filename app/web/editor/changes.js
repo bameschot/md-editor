@@ -8,6 +8,7 @@
      caret()           the line being written, or null when nobody writes
      go(line, caret)   show that line in the editor; `caret`: and put the caret there
      all(path)         every changed page, in the large view; not there on a branch of your own
+     plain()           whether the text is shown without the signs of Markdown, and the changes too
      close() */
 
 import { comparison, el, icon, plural, unseen } from './compare.js';
@@ -59,11 +60,12 @@ export function createChanges(pane, h) {
     const path = h.path();
     if (!on || path === null || !base || base.path !== path) return;
     const text = h.text();
-    if (drawn && drawn.text === text && drawn.base === base) return;
+    const read = h.plain();
+    if (drawn && drawn.text === text && drawn.base === base && drawn.read === read) return;
     const t0 = performance.now(), again = drawn && drawn.base === base, top = body.scrollTop;
-    drawn = { text, base };
+    drawn = { text, base, read };
     const was = withoutComments(base.text || ''), words = withoutComments(text);
-    cmp = comparison(was, words);
+    cmp = comparison(was, words, { plain: read });
     prev.disabled = next.disabled = !cmp.changes;
     at = -1;
     if (!cmp.changes) {
@@ -108,7 +110,7 @@ export function createChanges(pane, h) {
     /* Shown or not, for the page that is open now. */
     set(yes, own) {
       all.hidden = alone = own;
-      if (on === yes) return;
+      if (on === yes) { if (on && drawn && drawn.read !== h.plain()) draw(); return; }
       on = yes;
       if (on) load(); else { clearTimeout(timer); clearTimeout(retry); timer = retry = 0; loading = failed = null; asked++; base = null; drawn = null; cmp = null; body.replaceChildren(); }
     },

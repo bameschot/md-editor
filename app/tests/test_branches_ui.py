@@ -90,18 +90,19 @@ class BranchMenuTest(test_browser.BrowserTest):
         p = self.page
         expect(p.locator(".site-bar .br-btn")).to_have_text("Your draft")
         self.menu()
-        expect(self.rows()).to_have_text(["Your draft", "main", "Write the FAQ", "feature/api"])
+        expect(self.rows()).to_have_text(["Your draft", "Published pages", "Write the FAQ", "feature/api"])
         faq = p.locator(".br-row", has_text="Write the FAQ")
-        for words in ("Bo", self.sent, "guide/faq.md", "Waiting for you"):
+        for words in ("Bo", "guide/faq.md", "Waiting for you"):
             expect(faq).to_contain_text(words)
+        expect(faq).not_to_contain_text(self.sent)
         expect(faq).not_to_contain_text("Read only")  # (everyone who writes can help with it)
         expect(p.locator(".br-row", has_text="feature/api")).to_contain_text("Read only")
         field = p.locator(".br-search")
         expect(field).to_be_focused()
-        for text, found in (("bo", ["Write the FAQ"]), ("FAQ", ["Write the FAQ"]), ("feature", ["feature/api"]), ("api.md", ["feature/api"]), ("guide/", ["Write the FAQ"]), ("your draft", ["Your draft"]), ("nowhere", [])):
+        for text, found in (("bo", ["Write the FAQ"]), ("FAQ", ["Write the FAQ"]), ("feature", ["feature/api"]), (self.sent, ["Write the FAQ"]), ("main", ["Published pages"]), ("api.md", ["feature/api"]), ("guide/", ["Write the FAQ"]), ("your draft", ["Your draft"]), ("nowhere", [])):
             field.fill(text)
             expect(self.rows()).to_have_text(found)
-        expect(p.locator(".br-say")).to_contain_text("No branch has that")
+        expect(p.locator(".br-say")).to_contain_text("No draft has that")
         p.keyboard.press("Escape")
         expect(field).to_have_value("")
         p.get_by_role("button", name="Waiting for me · 1").click()
@@ -111,13 +112,13 @@ class BranchMenuTest(test_browser.BrowserTest):
         p.get_by_role("button", name="All", exact=True).click()
         # With the keys alone.
         field.focus()
-        expect(p.locator('.br-row[aria-selected="true"] .br-title')).to_have_text("main")  # the first that isn't open now
+        expect(p.locator('.br-row[aria-selected="true"] .br-title')).to_have_text("Published pages")  # the first that isn't open now
         p.keyboard.press("ArrowUp")
         p.keyboard.press("ArrowUp")
         expect(p.locator('.br-row[aria-selected="true"] .br-title')).to_have_text("feature/api")
         self.assertEqual(field.get_attribute("aria-activedescendant"), p.locator('.br-row[aria-selected="true"]').get_attribute("id"))
         p.keyboard.press("Enter")
-        expect(p.locator(".br-bar")).to_contain_text("The branch feature/api")
+        expect(p.locator(".br-bar:visible")).to_contain_text("The branch feature/api")
         expect(p.locator(".site-bar .br-btn")).to_have_text("feature/api")
         self.heading("Docs")  # the page that was open isn't in there
 
@@ -125,7 +126,7 @@ class BranchMenuTest(test_browser.BrowserTest):
         p = self.page
         self.heading("Guide")
         self.go("Write the FAQ")
-        bar = p.locator(".br-bar")
+        bar = p.locator(".br-bar:visible")
         expect(bar).to_contain_text("Bo’s draft: Write the FAQ")
         self.heading("guide")  # (a folder there)
         expect(bar).to_contain_text("What you write here, comments too, goes to Bo.")
@@ -135,7 +136,7 @@ class BranchMenuTest(test_browser.BrowserTest):
         bar.locator("summary").click()
         bar.locator("li a", has_text="FAQ").click()
         self.heading("FAQ")
-        expect(p.locator(".site-meta")).to_contain_text("New pageNot on main yet.")
+        expect(p.locator(".site-meta")).to_contain_text("New pageNot published yet.")
         expect(p.locator(".site-meta")).to_contain_text("Last changed by Bo")
         p.locator(".site-doc h1").click()  # (the list closes)
         expect(bar.locator("details")).not_to_have_attribute("open", "")
@@ -157,12 +158,12 @@ class BranchMenuTest(test_browser.BrowserTest):
         test_browser.type_page(p, "# Guide\n\nHello, typed just now.\n")
         self.go("feature/api")
         expect(p.locator("body")).to_have_class(re.compile("mode-site"))
-        expect(p.locator(".br-bar")).to_contain_text("feature/api")
+        expect(p.locator(".br-bar:visible")).to_contain_text("feature/api")
         self.assertEqual(git("show", f"{self.r.draft()}:guide.md", cwd=self.r.work), "# Guide\n\nHello, typed just now.")
         p.locator(".site-tree a", has_text="API").click()
         self.heading("API")
-        p.locator(".br-bar .btn").click()
-        expect(p.locator(".br-bar")).to_have_count(0)
+        p.locator(".br-bar:visible .btn").click()
+        expect(p.locator(".br-bar:visible")).to_have_count(0)
         p.goto(self.base + "/docs/guide")
         p.locator(".site-edit").click()
         expect(p.locator("#docName")).to_have_text("Guide")
@@ -173,8 +174,8 @@ class BranchMenuTest(test_browser.BrowserTest):
         p.locator(".site-edit").click()
         expect(p.locator("#docName")).to_have_text("Guide")
         self.go("feature/api")
-        p.locator(".br-bar .btn").click()
-        expect(p.locator(".br-bar")).to_have_count(0)
+        p.locator(".br-bar:visible .btn").click()
+        expect(p.locator(".br-bar:visible")).to_have_count(0)
         p.locator(".site-tree a", has_text="Guide").click()
         p.locator(".site-edit").click()
         expect(p.locator("#docName")).to_have_text("Guide")
@@ -193,10 +194,10 @@ class BranchMenuTest(test_browser.BrowserTest):
         test_browser.type_page(other, "# Guide\n\nTyped in the other window.\n")
         self.go("Write the FAQ")
         for w in (other, site):
-            expect(w.locator(".br-bar")).to_contain_text("Write the FAQ")
+            expect(w.locator(".br-bar:visible")).to_contain_text("Write the FAQ")
             expect(w.locator("body")).to_have_class(re.compile("mode-site"))
         p.bring_to_front()
-        p.locator(".br-bar .btn").click()
+        p.locator(".br-bar:visible .btn").click()
         for w in (p, other, site):
             expect(w.locator(".site-bar .br-btn")).to_have_text("Your draft")
         for _ in range(100):  # what was typed there is in the draft, now if not before
@@ -209,17 +210,17 @@ class BranchMenuTest(test_browser.BrowserTest):
         self.go("feature/api")
         w = self.window("/docs/api?edit")
         self.heading("API", w)
-        expect(w.locator(".br-bar")).to_be_visible()
+        expect(w.locator(".br-bar:visible")).to_be_visible()
         self.assertNotIn("edit", w.url)
         # The editor has started and waits: that is in nobody's way.
-        w.locator(".br-bar .btn").click()
-        expect(w.locator(".br-bar")).to_have_count(0)
+        w.locator(".br-bar:visible .btn").click()
+        expect(w.locator(".br-bar:visible")).to_have_count(0)
         w.goto(self.base + "/docs/guide?edit")
         expect(w.locator("#docName")).to_have_text("Guide")
         self.go("feature/api")
         w.reload()
-        expect(w.locator(".br-bar")).to_be_visible()
-        self.page.locator(".br-bar .btn").click()  # from the other window
+        expect(w.locator(".br-bar:visible")).to_be_visible()
+        self.page.locator(".br-bar:visible .btn").click()  # from the other window
         expect(w.locator(".site-edit")).to_be_visible()
         w.goto(self.base + "/docs/guide")
         w.locator(".site-edit").click()
@@ -230,23 +231,23 @@ class BranchMenuTest(test_browser.BrowserTest):
         p.locator(".site-edit").click()
         expect(p.locator("#docName")).to_have_text("Guide")
         self.go("Write the FAQ")
-        expect(p.locator(".br-bar")).to_contain_text("Write the FAQ")
+        expect(p.locator(".br-bar:visible")).to_contain_text("Write the FAQ")
         self.host.merge(1)
         git("--git-dir", self.bare, "update-ref", "-d", f"refs/heads/{self.sent}")
         self.look()
         self.fetch(self.r)
         expect(p.locator(".br-bar.is-over")).to_contain_text("Bo’s draft “Write the FAQ” was published, and your own pages are open again.")
         expect(p.locator(".site-edit")).to_be_visible()
-        p.locator(".br-bar .btn").click()
-        expect(p.locator(".br-bar")).to_have_count(0)
+        p.locator(".br-bar:visible .btn").click()
+        expect(p.locator(".br-bar:visible")).to_have_count(0)
 
     def test_added_to_while_you_read_it(self):
         p = self.page
         p.locator(".site-edit").click()
         expect(p.locator("#docName")).to_have_text("Guide")
         self.go("Write the FAQ")
-        p.locator(".br-bar summary").click()
-        p.locator(".br-bar li a").click()
+        p.locator(".br-bar:visible summary").click()
+        p.locator(".br-bar:visible li a").click()
         self.heading("FAQ")
         self.push(self.sent, {"guide/faq.md": FAQ + b"\nAnd answered.\n"}, start=self.sent)
         self.fetch(self.r)
@@ -267,7 +268,7 @@ class BranchMenuTest(test_browser.BrowserTest):
         p = self.page
         p.set_viewport_size({"width": 375, "height": 700})
         self.go("Write the FAQ")
-        expect(p.locator(".br-bar")).to_be_visible()
+        expect(p.locator(".br-bar:visible")).to_be_visible()
         self.assertLessEqual(p.evaluate("document.documentElement.scrollWidth"), 375)
         self.menu()
         self.assertLessEqual(p.evaluate("document.querySelector('.br-list').scrollWidth - document.querySelector('.br-list').clientWidth"), 0)
@@ -311,7 +312,7 @@ class LocalMenuTest(test_browser.BrowserTest):
         p.locator(".br-row", has_text="api").click()
         expect(heading).to_have_text("Home of the API")
         expect(button).to_have_text("api")
-        expect(p.locator(".br-bar")).to_have_count(0)
+        expect(p.locator(".br-bar:visible")).to_have_count(0)
         # In the editor: it stays there, and has the other branch's page.
         p.locator(".site-edit").click()
         expect(p.locator("#docName")).to_have_text("Home of the API")

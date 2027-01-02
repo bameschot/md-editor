@@ -8,7 +8,9 @@ export const bridge = {
   activePath: null,   // () -> the open document's repo path, or null
   theme: null,        // { get, set }: 'auto', 'light' or 'dark'
   flush: null,        // async () -> what is typed is saved
-  publish: null,      // () -> the publish window, over whichever of the two is shown
+  publish: null,      // (ask) -> the publish window, over whichever of the two is shown; `ask`: at whom to ask for a review
+  guest: false,       // somebody else's draft is open to write in (set by the site)
+  view: null,         // () -> the editor shows the view that goes with that
   showSite: null,     // (repo path | null) -> back to the site (set by the site)
   edit: null,         // async (repo path) -> that page in the editor (set by the site)
   refresh: null,      // () -> the site shows what is there now (set by the site)

@@ -49,7 +49,7 @@ class FakeGitHub:
     def _json(self, pr):
         uid, login = pr.get("by", (0, ""))
         return {"number": pr["number"], "body": pr.get("body"), "html_url": f"https://github.test/acme/docs/pull/{pr['number']}", "state": pr["state"], "title": pr.get("title"),
-                "merged": pr["merged"], "head": {"ref": pr["head"], "sha": pr.get("merged_sha") or self._sha(pr["head"]), "repo": {"id": pr.get("from", 1)}},
+                "merged": pr["merged"], "closed_at": None if pr["state"] == "open" else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "head": {"ref": pr["head"], "sha": pr.get("merged_sha") or self._sha(pr["head"]), "repo": {"id": pr.get("from", 1)}},
                 "base": {"ref": pr.get("base", "main"), "repo": {"id": 1}}, "user": {"id": uid, "login": login},
                 "requested_reviewers": [{"id": x} for x in pr.get("asked", [])]}
 
@@ -73,7 +73,8 @@ class FakeGitHub:
             self.listed += not head
             if self.down:
                 return 502, {}, b""
-            found = [self._json(p) for p in self.prs.values() if p["state"] == "open" and (not head or p["head"] == head.group(1).replace("%2F", "/"))]
+            want = "closed" if "state=closed" in url else "open"
+            found = [self._json(p) for p in reversed(self.prs.values()) if p["state"] == want and (not head or p["head"] == head.group(1).replace("%2F", "/"))]
             return 200, {}, json.dumps(found).encode()
         if "/repos/" in url:
             return 200, {}, json.dumps({"permissions": {"push": role == "editor", "pull": True}}).encode()

@@ -4,15 +4,16 @@
    Everything from the server reaches the page as text (textContent), never as HTML. */
 
 import { api, forgetListing, ownChange, sameAgain, streamDown, streamHeard } from './backend.js';
-import { comeBack, leavePage, loggedOut, session } from './api.js';
+import { comeBack, config, leavePage, loggedOut, session } from './api.js';
+import { hostName } from '../hosts.js';
 import { openMerge } from './merge.js';
 import { bridge } from './bridge.js';
-import { allStale, countOf, openAll } from './allchanges.js';
+import { allStale, countOf, mainName, openAll } from './allchanges.js';
 import { el, plural } from './compare.js';
 import { versionText } from './merge.js';
 import { closeGuest, openGuest, overText, refreshGuest, whoseDraft } from './guest.js';
 import { ended } from './offline.js';
-import { closePublish, openDone, openPublish, publishAgain, publishError, publishOpen, publishStale, refreshDetails } from './publish.js';
+import { closePublish, openDone, openPublish, publishAgain, publishAsk, publishError, publishOpen, publishStale, refreshDetails } from './publish.js';
 import { loginAgain, withLogin } from './relogin.js';
 
 const $ = s => document.querySelector(s);
@@ -26,6 +27,7 @@ export const isChanged = path => marked.has(path);
 /* Somebody else's draft that is open to help with (status.on), or null. */
 const guestOf = s => (s && s.on && s.on.away && !s.on.readonly ? s.on : null);
 export const helping = () => guestOf(status);
+export const canAsk = () => !!status && !helping() && !status.own && !status.pr && !status.asked && !!status.changed && config.mode !== 'local';
 const draftName = () => (helping() ? whoseDraft(helping()) : 'your draft');
 /* What a page is compared with: {path, from, since, text}, text null for a new page. `had`: an earlier
    answer, which comes back when it still holds. */
@@ -82,16 +84,16 @@ function render() {
     done: ['Published', '', 'check'],
     goes: [guest && guest.person ? `Goes to ${guest.person}` : 'Not sent yet', '', 'upload'],
     sent: ['All sent', '', 'check'],
-    guest: [guest && guest.person ? `${guest.person}’s draft` : 'Their draft', '', 'review'],
+    guest: ['Nothing written yet', '', 'review'],
   }[what];
   label.replaceChildren(text, ...(count ? [el('span', { class: 'git-n', text: ` · ${count}` })] : []));
   btn.querySelector('use').setAttribute('href', '#i-' + ic);
   btn.className = 'git-btn is-' + what + (busy ? ' is-busy' : err ? ' is-error' : behind ? ' is-behind' : '');
-  const parts = [{ review: `${s.pr ? `Pull request #${s.pr.number}` : 'Your draft'} waits for a review${s.asked && s.asked.people.length ? ` by ${s.asked.people.join(', ')}` : ''}`, own: `On ${s.branch}, a branch of your own`,
+  const parts = [{ review: `Your draft waits for a review${s.asked && s.asked.people.length ? ` by ${s.asked.people.join(', ')}` : ''}`, own: `On ${s.branch}, a branch of your own`,
     publish: `${countOf(s.changed, s.paths)} changed: only you see that until you publish`, done: 'Nothing waits to be published',
     goes: `What you write here goes to ${draftName()} by itself`, sent: `${guest && guest.person ? guest.person : 'The author'} has everything you wrote here`,
     guest: `You are in ${draftName()}: what you write here goes there` }[what]];
-  if (behind) parts.push(`${s.base} has ${plural(behind, 'new commit')}`);
+  if (behind) parts.push(config.mode === 'local' ? `${s.base} has ${plural(behind, 'new commit')}` : 'others published meanwhile');
   if (err) parts.push('something needs a look');
   btn.title = parts.join(' · ');
   btn.setAttribute('aria-label', `${text}${count ? ', ' + count : ''}. ${parts.join(', ')}`);
@@ -112,11 +114,10 @@ $('#gitBarClose').addEventListener('click', hideBar);
 function showUpstream(info) {
   upstream = info;
   if (!info || !info.behind || helping()) { if (!bar.classList.contains('is-error')) hideBar(); render(); return; }
-  const files = info.files.length + (info.more_files || 0);
-  const who = info.authors && info.authors.length ? ` by ${info.authors.join(', ')}` : '';
+  const files = info.files.length + (info.more_files || 0), names = (info.authors || []).join(', ');
   const open = deps.activePath && deps.activePath();
   const mine = open && info.files.includes(open) ? ' The page you have open is one of them.' : '';
-  showBar(`${info.branch} changed upstream: ${plural(files, 'file')}${who}.${mine}`, [['Update now', update, true]]);
+  showBar((config.mode === 'local' ? `${info.branch} changed upstream: ${plural(files, 'file')}${names && ` by ${names}`}.` : `${names || 'Others'} published ${countOf(files, info.files)} meanwhile.`) + mine, [['Update now', update, true]]);
   render();
 }
 
@@ -151,6 +152,7 @@ function commitNow() {
     return true;
   });
 }
+const updated = base => (config.mode === 'local' ? `Updated from ${base}` : 'What others published is in your draft now');
 function update() {
   return run('Updating…', async () => {
     await deps.flush();
@@ -160,7 +162,7 @@ function update() {
       setStatus(r.status);
       hideBar();
       deps.rescan();
-      if (!publishOpen()) deps.toast(r.merged ? (helping() ? 'What others added is here now' : `Updated from ${r.status.base}`) : r.reason === 'already up to date' ? 'Already up to date' : r.reason);
+      if (!publishOpen()) deps.toast(r.merged ? (helping() ? 'What others added is here now' : updated(r.status.base)) : r.reason === 'already up to date' ? 'Already up to date' : r.reason);
       return true;
     } catch (e) {
       if (!(e.data && e.data.conflicts && e.data.conflicts.length)) throw e;
@@ -181,9 +183,9 @@ async function preview() {
   setStatus(p.status);
   return p;
 }
-export function publish() {
+export function publish(ask) {
   if (helping()) return openGuest(guestHandlers);
-  return run('One moment…', async () => { openPublish(status && status.own ? null : await preview(), handlers); });
+  return run('One moment…', async () => { openPublish(status && status.own ? null : await preview(), handlers); if (ask) publishAsk(); });
 }
 /* Every changed page, in the large view. */
 export function allChanges(path) {
@@ -265,7 +267,7 @@ async function resolve() {
   const data = conflicts;
   const n = data.conflicts.length;
   showBar(data.shared ? `${data.upstream} changed ${n === 1 ? 'a file' : n + ' files'} of ${draftName()} in the same places as you did. Nothing was changed yet.`
-    : `${n === 1 ? '1 file' : n + ' files'} changed both in your draft and on ${data.upstream}. Nothing was changed yet.`, [['Resolve', resolve, true]], true);
+    : `${n === 1 ? '1 file' : n + ' files'} changed both in your draft and ${config.mode === 'local' ? 'on ' : 'in '}${mainName(data.upstream)}. Nothing was changed yet.`, [['Resolve', resolve, true]], true);
   try {
     const dlg = await openMerge(data, {
       toast: deps.toast,
@@ -276,7 +278,7 @@ async function resolve() {
         deps.rescan();
         const again = resumeWith;
         resumeWith = null;
-        if (!again) { deps.toast(data.shared ? `What ${data.upstream} changed is in ${draftName()} now` : `Updated from ${data.upstream}`); return; }
+        if (!again) { deps.toast(data.shared ? `What ${data.upstream} changed is in ${draftName()} now` : updated(data.upstream)); return; }
         run('Publishing…', async () => { const done = await sendPublish(...again); if (done) openDone(done, again[1], handlers); });
       },
     });
@@ -339,8 +341,8 @@ function connect() {
   es.addEventListener('published', e => {
     const d = JSON.parse(e.data);
     deps.toast(d.pr.state === 'merged'
-      ? `Your changes were approved (#${d.pr.number}): everyone can see them now${d.kept_draft ? '. What you wrote since is still yours alone' : ''}`
-      : `Pull request #${d.pr.number} was closed without merging. Your changes are still here.`);
+      ? `Your changes were published on ${hostName(config)}: everyone can see them now${d.kept_draft ? '. What you wrote since is still yours alone' : ''}`
+      : `Your request for a review was closed on ${hostName(config)}, and nothing was published. Your changes are still here.`);
     publishAgain();
   });
   es.addEventListener('token', () => {

@@ -84,29 +84,78 @@ function partners(out, put, room) {
   return found;
 }
 
+/* A page's lines as they read, without the signs of Markdown: {text, cls}, text null for a line that
+   shows nothing itself. `code`: what codeLines() says of it. */
+const inline = t => t.split(/(`+[^`]+`+)/).map((s, i) => (i % 2 ? s.replace(/^`+|`+$/g, '') : s
+  .replace(/!\[([^\]]*)\]\([^)]*\)/g, (_, alt) => (alt ? `Picture: ${alt}` : 'Picture')).replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\[\[([^\]|]+)(?:\|([^\]]*))?\]\]/g, (_, a, b) => b || a)
+  .replace(/(\*\*|__|~~)(?=\S)(.+?)\1/g, '$2').replace(/(^|[^\w*\\])([*_])(?=\S)([^*_]+?)\2(?!\w)/g, '$1$3').replace(/\\([!-/:-@[-`{-~])/g, '$1'))).join('');
+function asRead(line, code) {
+  if (code) return code === 2 ? { text: null } : { text: line, cls: 'is-code' };
+  let m = /^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(line);
+  if (m) return { text: inline(m[1]), cls: 'is-head' };
+  if (/^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(line)) return { text: '―――' };
+  if (/^\s*\|?[ \t]*:?-{2,}:?[ \t]*(?:\|[ \t]*:?-{2,}:?[ \t]*)*\|?[ \t]*$/.test(line) && line.includes('|')) return { text: null };
+  m = /^((?:\s*>[ \t]?)+)(.*)$/.exec(line);
+  if (m) {
+    const kind = /^\[!(\w+)\][-+]?[ \t]*(.*)$/.exec(m[2]);
+    return { text: kind ? kind[2] || kind[1][0].toUpperCase() + kind[1].slice(1).toLowerCase() : inline(m[2]), cls: 'is-quote' };
+  }
+  m = /^(\s*)(?:[-*+]|(\d+[.)]))[ \t]+(?:\[([ xX])\][ \t]+)?(.*)$/.exec(line);
+  if (m) return { text: `${m[1]}${m[3] ? (m[3] === ' ' ? '☐' : '☑') : m[2] || '•'} ${inline(m[4])}` };
+  if (/^\s*\|.*\|\s*$/.test(line)) return { text: inline(line.trim().slice(1, -1)).split('|').map(c => c.trim()).join('  |  ') };
+  return { text: inline(line) };
+}
+// For every line: 0, 1 inside a block of code or the details at the top, 2 for a line that only opens or closes one.
+function codeLines(all) {
+  const is = new Uint8Array(all.length);
+  let fence = '', i = 0;
+  if (all[0] === '---') { const end = all.indexOf('---', 1); if (end > 0) { is.fill(1, 1, end); is[0] = is[end] = 2; i = end + 1; } }
+  for (; i < all.length; i++) {
+    const m = /^\s*(`{3,}|~{3,})(.*)$/.exec(all[i]);
+    if (!fence) { if (m && !(m[1][0] === '`' && m[2].includes('`'))) { fence = m[1]; is[i] = 2; } } else if (m && m[1].startsWith(fence) && !m[2].trim()) { fence = ''; is[i] = 2; } else is[i] = 1;
+  }
+  return is;
+}
+const links = t => (t.match(/\]\([^)]*\)/g) || []).join();
+/* Gives each row what it is shown as, `said` and `cls`. Where only the signs or a link's address changed, the lines stay as they are written. */
+function dress(rows, was, now) {
+  const a = codeLines(was), b = codeLines(now), changes = new Map();
+  for (const r of rows) {
+    if (r.gap) continue;
+    const { text, cls } = asRead(r.text, r.op === '-' ? a[r.old] : b[r.line]);
+    r.said = text; r.cls = cls;
+    if (r.change !== undefined) { if (!changes.has(r.change)) changes.set(r.change, []); changes.get(r.change).push(r); }
+  }
+  const raw = r => { r.said = r.text; r.cls = 'is-code'; };
+  for (const some of changes.values()) {
+    for (const r of some) if (r.pair && (r.said === r.pair.said || links(r.text) !== links(r.pair.text))) { raw(r); raw(r.pair); }
+    if (some.every(r => r.said === null)) some.forEach(raw);
+  }
+}
+
 /* What to show, as rows: {op: '=', '-' or '+', text, line, change, pair} or {gap}. `line` is the line
-   of the new text it stands at, `change` the number of the change it belongs to, `pair` the row with
+   of the new text it stands at, `old` that of one that went, `change` the number of the change it belongs to, `pair` the row with
    the other version of the same line. */
 function rowsOf(was, now) {
   const d = diffLines(lines(plain(was)), lines(plain(now))), rows = [], near = new Uint8Array(d.length);
   d.forEach((x, i) => { if (x[0] !== '=') for (let k = Math.max(0, i - NEAR); k <= Math.min(d.length - 1, i + NEAR); k++) near[k] = 1; });
-  let line = 0, changes = 0, gap = 0, hid = '', added = 0, removed = 0;
+  let line = 0, old = 0, changes = 0, gap = 0, hid = '', added = 0, removed = 0;
   const room = { left: MAX_LIKE };
   const skipped = () => { if (gap === 1) rows.push({ op: '=', text: hid, line: line - 1 }); else if (gap) rows.push({ gap }); gap = 0; };
   for (let i = 0; i < d.length;) {
-    if (!near[i]) { gap++; hid = d[i][1]; i++; line++; continue; }
+    if (!near[i]) { gap++; hid = d[i][1]; i++; line++; old++; continue; }
     skipped();
-    if (d[i][0] === '=') { rows.push({ op: '=', text: d[i][1], line: line++ }); i++; continue; }
+    if (d[i][0] === '=') { rows.push({ op: '=', text: d[i][1], line: line++ }); i++; old++; continue; }
     const out = [], put = [];
     while (i < d.length && d[i][0] !== '=') { (d[i][0] === '-' ? out : put).push(d[i][1]); i++; }
     const change = changes++;
-    const gone = out.map(text => ({ op: '-', text, change, line }));
+    const gone = out.map((text, k) => ({ op: '-', text, change, line, old: old + k }));
     const came = put.map((text, k) => ({ op: '+', text, change, line: line + k }));
     for (const [i, k] of partners(out, put, room)) gone[i].pair = came[k];
     // A line that went stands where its other version is, or after the one before it.
     gone.forEach((r, i) => { r.line = r.pair ? r.pair.line : i ? gone[i - 1].line : line; });
     rows.push(...gone, ...came);
-    line += put.length; added += put.length; removed += out.length;
+    line += put.length; old += out.length; added += put.length; removed += out.length;
   }
   skipped();
   return { rows, changes, added, removed };
@@ -114,9 +163,11 @@ function rowsOf(was, now) {
 
 /* -> {box, changes, added, removed, at(n), near(line)}: the element to show, how many changes there
    are, the first row of change n, and the change at or next to a line of the new text, or null. Rows
-   that are not there yet are made when one of them is asked for. */
-export function comparison(was, now, limit = MAX_ROWS) {
-  const { rows, changes, added, removed } = rowsOf(was, now), box = el('div', { class: 'diff' });
+   that are not there yet are made when one of them is asked for. `plain`: a page's lines as they read,
+   without the signs of Markdown. */
+export function comparison(was, now, { plain: read = false, limit = MAX_ROWS } = {}) {
+  const { rows, changes, added, removed } = rowsOf(was, now), box = el('div', { class: 'diff' + (read ? ' is-read' : '') });
+  if (read) dress(rows, lines(plain(was)), lines(plain(now)));
   const starts = [];
   rows.forEach((r, i) => { if (r.change !== undefined && starts[r.change] === undefined) starts[r.change] = i; });
   const CLS = { '-': 'del', '+': 'add' };
@@ -127,8 +178,9 @@ export function comparison(was, now, limit = MAX_ROWS) {
     for (; made < to && made < rows.length; made++) {
       const r = rows[made];
       if (r.gap) { some.append(el('div', { class: 'gap', text: `⋯ ${plural(r.gap, 'unchanged line')}` })); continue; }
-      if (r.pair) { const w = words(r.text, r.pair.text); if (w) [r.kids, r.pair.kids] = w; }
-      some.append(el('div', { class: CLS[r.op], 'data-line': r.line, 'data-change': r.change }, r.kids || r.text || ' '));
+      const text = r.said === undefined ? r.text : r.said;
+      if (r.pair && text && r.pair.said !== null) { const w = words(text, r.pair.said === undefined ? r.pair.text : r.pair.said); if (w) [r.kids, r.pair.kids] = w; }
+      some.append(el('div', { class: [CLS[r.op], r.cls].filter(Boolean).join(' ') || null, hidden: text === null, 'data-line': r.line, 'data-change': r.change }, r.kids || text || ' '));
     }
     more.remove();
     box.append(some);

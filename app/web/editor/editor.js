@@ -4,7 +4,7 @@ import { MD } from './md.js';
 import { MM } from './mm.js';
 import { session, store, root, logout, config, standalone, filesKnown, filesMark, forgetListing, enterWork, workChanges, keep } from './backend.js';
 import { accountMenu } from './account.js';
-import { allChanges, discardPage, helping, isChanged, publish, startGit } from './git.js';
+import { allChanges, canAsk, discardPage, helping, isChanged, publish, startGit } from './git.js';
 import { createChanges } from './changes.js';
 import { createComments } from './commentpane.js';
 import { locate as locatePlace, nameOf, placeOf, readPage, rowOf, sourceOf, startsOf, trimmed } from './anchors.js';
@@ -5762,6 +5762,7 @@ const COMMANDS = () => [
   active && { label: 'Comment', icon: 'comment', hint: combo('mod', 'alt', 'M'), run: () => setTimeout(commentHere) },
   active && { label: commentsOn ? 'Hide comments' : 'Comments on this page', icon: 'comment', run: () => setComments(!commentsOn) },
   hasGit && !ownBranch && !helping() && { label: 'All changed pages', icon: 'diff', run: () => allChanges(active && active._path) },
+  canAsk() && { label: 'Ask for a review', icon: 'review', run: () => publish(true) },
   { label: 'Link graph', icon: 'graph', hint: combo('mod', 'alt', 'G'), run: openGraph },
   active && { label: active.goal ? 'Change word goal…' : 'Set word goal…', icon: 'target', run: setGoal },
   active && { label: 'View: Visual', icon: 'file', run: () => setView('visual') },
@@ -7407,15 +7408,17 @@ let commentsOn = false;                          // the Comments pane (commentpa
 const sideOn = () => changesOn || commentsOn;
 const sideOff = () => { if (changesOn) setChanges(false); else if (commentsOn) setComments(false); };
 let focusOn = false, focusFrom = 'edit', focusView = 'edit';     // focus mode shows the editor, or the preview when started from Preview
-const narrowView = () => (settings.mobileView === 'split' ? 'edit' : settings.mobileView) || (settings.view === 'visual' ? 'visual' : 'edit');
+// In somebody's draft, for who never chose a view: as the page looks, not split.
+const chosenView = () => (bridge.guest && !settings.chose && settings.view === 'split' ? 'visual' : settings.view || 'split');
+const narrowView = () => (settings.mobileView === 'split' ? 'edit' : settings.mobileView) || (chosenView() === 'visual' ? 'visual' : 'edit');
 // Changes stands beside the text: from Preview that is the view written in last, and Preview comes back after it.
 let textView = null;
 const besideView = () => (/^(?:visual|edit|split)$/.test(textView || settings.lastView) ? textView || settings.lastView : 'split');
-const wideView = () => (sideOn() && settings.view === 'preview' ? besideView() : settings.view || 'split');
+const wideView = () => (sideOn() && settings.view === 'preview' ? besideView() : chosenView());
 const effView = () => (focusOn ? focusView : narrowMQ.matches ? narrowView() : wideView());
 // A window made narrow or wide (a phone that is turned) stays in the Visual view, or out of it.
 function keepVisual() {
-  const was = app.dataset.view, key = narrowMQ.matches ? 'mobileView' : 'view', to = narrowMQ.matches ? narrowView() : settings.view;
+  const was = app.dataset.view, key = narrowMQ.matches ? 'mobileView' : 'view', to = narrowMQ.matches ? narrowView() : chosenView();
   if (focusOn || !active || was === 'preview' || (was === 'visual') === (to === 'visual')) return;
   settings[key] = was === 'visual' ? was : narrowMQ.matches ? 'edit' : 'split';
   saveSettings();
@@ -7447,6 +7450,7 @@ function setView(v) {
   if (narrowMQ.matches || v === 'split' || v === 'preview') { changesOn = commentsOn = false; if (!narrowMQ.matches) settings.changes = false; }   // the preview has their place
   rememberView();
   if (narrowMQ.matches) settings.mobileView = v; else settings.view = v;
+  settings.chose = true;
   saveSettings();
   if (v === 'preview') renderPreview();
   applyView();
@@ -7457,6 +7461,7 @@ function setView(v) {
 const changes = createChanges($('#changesPane'), {
   path: () => (active && !active.deleted ? active._path || '' : null),
   text: () => active.content,
+  plain: () => effView() === 'visual',
   caret: () => (effView() === 'visual' ? vis.has(document.activeElement) : document.activeElement === editor) && !narrowMQ.matches ? presentLine() : null,
   go: (line, caret) => {
     if (narrowMQ.matches) { if (!caret) return; setChanges(false); }
@@ -9127,6 +9132,7 @@ $('#moreBtn').addEventListener('click', e => {
     hasGit && { label: changesOn ? 'Hide changes' : 'Changes in this page', icon: 'diff', action: () => setChanges(!changesOn) },
     { label: commentsOn ? 'Hide comments' : cmOpen ? `Comments (${cmOpen} open)` : 'Comments', icon: 'comment', action: () => setComments(!commentsOn) },
     hasGit && !ownBranch && !helping() && { label: 'All changed pages', icon: 'diff', action: () => allChanges(active._path) },
+    canAsk() && { label: 'Ask for a review', icon: 'review', action: () => publish(true) },
     { label: 'Link graph', icon: 'graph', hint: combo('mod', 'alt', 'G'), action: openGraph },
     hasRemote(active) && { label: remoteOk(active) ? 'Block remote images' : 'Load remote images', icon: 'image', action: () => setRemote(active, !remoteOk(active)) },
     hasImages(active) && { label: 'Collapse all images', icon: 'image', action: () => imgcAll(true) },
@@ -10157,6 +10163,7 @@ bridge.openPath = path => {
   return !!d;
 };
 bridge.publish = publish;
+bridge.view = () => { if (active) applyView(); };
 bridge.activePath = () => (active && !active.deleted && active._path) || null;
 $('#doneBtn').addEventListener('click', async () => {
   await saveAll();

@@ -11,6 +11,7 @@ import { plural } from '../editor/compare.js';
 import { hostName } from '../hosts.js';
 
 const WORDS = { added: 'New', edited: 'Edited', deleted: 'Deleted', moved: 'Moved', copied: 'Copied' };
+const whose = name => `${name}’s`;
 const isPage = f => /\.md$/i.test(f.path);
 const and = names => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 
@@ -29,9 +30,9 @@ export async function reviewsPage(s) {
 
 function show(s, d) {
   const { el, fill, docEl, ago, name } = s;
-  const trouble = d.error ? el('p', { class: 'site-note late', role: 'note', text: 'The host could not say just now which drafts are in review. This is how it was before.' }) : null;
+  const trouble = d.error ? el('p', { class: 'site-note late', role: 'note', text: 'It could not be checked just now which drafts are in review. This is how it was before.' }) : null;
   const when = r => `changed ${ago(r.at)}`;
-  const pr = r => (!r.pr ? null : !/^https:\/\//.test(r.pr.url) ? el('span', { text: `Pull request #${r.pr.number}` }) : el('a', { href: r.pr.url, target: '_blank', rel: 'noopener noreferrer', text: `Pull request #${r.pr.number} on ${hostName(config)}` }));
+  const pr = r => (r.pr && /^https:\/\//.test(r.pr.url) ? el('a', { href: r.pr.url, target: '_blank', rel: 'noopener noreferrer', text: `Open on ${hostName(config)}` }) : null);
   const badge = (text, cls) => el('span', { class: 'br-badge ' + cls, text });
   const badges = r => [r.branch === d.now ? badge('Open now', 'is-here') : null, r.waiting ? badge('Waiting for you', 'is-waiting') : null];
 
@@ -47,12 +48,19 @@ function show(s, d) {
   fill(docEl, el('h1', { text: 'Reviews' }), trouble,
     d.reviews.length ? [group('Waiting for you', waits, 'Nothing waits for you.'), group('Others in review', rest), group('Yours', yours)]
       : trouble ? null : el('p', { class: 'site-empty', text: 'Nothing is in review. A draft is listed here once somebody presses Ask for review in its Publish window.' }),
-    d.more ? el('p', { class: 'site-empty', text: `${plural(d.more, 'older one')} not shown: find them in the branch menu.` }) : null);
+    d.more ? el('p', { class: 'site-empty', text: `${plural(d.more, 'older one')} not shown: find them with the button that says which draft is open.` }) : null);
 
   function one(r) {
+    if (!r && d.over) {
+      const o = d.over, who = o.person || 'its author', at = o.at ? ` ${ago(o.at)}` : '';
+      fill(docEl, el('h1', { text: o.title || 'This review is over' }), trouble,
+        el('p', { text: o.how === 'published' ? `${o.person ? `${whose(o.person)} draft` : 'This draft'} was published${at}: everyone can read it now.` : `It was taken back from review${at}. Only ${who} can open it now.` }),
+        el('p', { class: 'rv-act' }, o.how === 'published' ? el('a', { href: '/changes', text: 'What’s new' }) : null, el('a', { href: '/reviews', text: 'What is in review' })));
+      return;
+    }
     if (!r) {
       fill(docEl, el('h1', { text: 'This draft is not in review' }), trouble,
-        el('p', { text: 'It was published, its author took it back, or the address is not right.' }), el('p', {}, el('a', { href: '/reviews', text: 'What is in review' })));
+        el('p', { text: 'The address may not be right, or nobody has asked for a review of it yet. Ask who sent you the link.' }), el('p', {}, el('a', { href: '/reviews', text: 'What is in review' })));
       return;
     }
     const here = r.branch === d.now || (!r.id && !d.now), err = el('p', { class: 'br-err', role: 'alert', hidden: true }), first = r.pages.find(f => isPage(f) && f.status !== 'deleted');
@@ -83,7 +91,7 @@ function show(s, d) {
       el('div', { class: 'rv-act' }, first || (r.id && !here) ? el('button', { type: 'button', class: 'btn primary', text: here ? 'Read it' : r.id ? 'Open this draft' : 'Back to your draft', onclick: e => go(first ? first.path : null, e.currentTarget) }) : null, copyLink(r.branch)),
       err, here || !r.id ? null : el('p', { class: 'site-empty', text: 'What you are writing yourself waits until you come back to it.' }),
       el('h2', {}, 'What it changes ', el('span', { class: 'site-count', text: String(r.count) })),
-      r.count ? el('ul', { class: 'rv-pages' }, r.pages.map(row)) : el('p', { class: 'site-empty', text: 'Nothing any more: all of it is on main.' }),
+      r.count ? el('ul', { class: 'rv-pages' }, r.pages.map(row)) : el('p', { class: 'site-empty', text: 'Nothing any more: all of it is published.' }),
       r.count > r.pages.length ? el('p', { class: 'site-empty', text: `and ${r.count - r.pages.length} more` }) : null);
   }
 }

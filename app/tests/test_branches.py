@@ -502,7 +502,7 @@ class LocalBranchesTest(unittest.TestCase):
 class OpenRequestsTest(unittest.TestCase):
     """The list of open pull requests, as each host gives it."""
 
-    def ask(self, kind, upstream, api, answers):
+    def ask(self, kind, upstream, api, answers, ended=None):
         asked = []
 
         def get(url, headers):
@@ -512,6 +512,9 @@ class OpenRequestsTest(unittest.TestCase):
                     return 200, {}, json.dumps(body).encode()
             return 404, {}, b""
 
+        if ended:
+            r = hosts.ADAPTERS[kind](api, upstream, get, None).ended_pr("tok", ended, "main")
+            return r and (r.branch, r.title, r.author, r.pr.state, r.ended), asked
         found = hosts.ADAPTERS[kind](api, upstream, get, None).open_prs("tok", "main")
         return [(r.branch, r.title, r.author_id, r.author, list(r.asked), r.pr.number, r.pr.state, r.pr.url) for r in found], asked
 
@@ -551,6 +554,26 @@ class OpenRequestsTest(unittest.TestCase):
         found, asked = self.ask("azure", "https://dev.azure.com/o/p/_git/r", "https://dev.azure.com", {"/pullrequests?": {"value": [pr(1), pr(2, forkSource={"repository": {"id": "x"}})]}})
         self.assertEqual(found, [("b/1", "T1", who.lower(), "Ann", [who.lower()], "1", "open", "https://dev.azure.com/o/p/_git/r/pullrequest/1")])
         self.assertIn("searchCriteria.targetRefName=refs%2Fheads%2Fmain", asked[0])
+
+    def test_what_became_of_one(self):
+        """The newest pull request of a branch that isn't open any more."""
+        at, when = "2027-01-04T10:12:00", 1799057520
+        gh = {"number": 3, "state": "closed", "title": "T", "user": {"id": 5, "login": "ann"}, "head": {"ref": "b", "repo": {"id": 1}}, "base": {"ref": "main", "repo": {"id": 1}}, "merged_at": at + "Z", "closed_at": at + "Z"}
+        args = "github", "https://github.com/o/r.git", "https://api.github.com"
+        found, asked = self.ask(*args, {"?": [{**gh, "head": {"ref": "b", "repo": {"id": 9}}}, gh]}, "b")
+        self.assertEqual((found, asked), (("b", "T", "ann", "merged", when), ["https://api.github.com/repos/o/r/pulls?state=closed&head=o%3Ab&base=main"]))
+        self.assertEqual(self.ask(*args, {"?": [{**gh, "merged_at": None}]}, "b")[0][3], "closed")
+        self.assertIsNone(self.ask(*args, {"?": []}, "b")[0])
+        gl = {"iid": 3, "state": "opened", "title": "T", "author": {"id": 5, "name": "Ann"}, "source_branch": "b", "target_branch": "main", "source_project_id": 3, "target_project_id": 3}
+        found, asked = self.ask("gitlab", "https://gitlab.com/g/p.git", "https://gitlab.com/api/v4", {"?": [gl, {**gl, "state": "merged", "merged_at": "2027-01-04T12:12:00.123+02:00", "closed_at": None}]}, "b")
+        self.assertEqual((found, "state=all&source_branch=b&target_branch=main" in asked[0]), (("b", "T", "Ann", "merged", when), True))
+        # Once the branch is gone, only the label has its name.
+        gt = {"number": 3, "state": "closed", "title": "T", "user": {"id": 5, "login": "ann"}, "merged": True, "merged_at": at + "Z", "head": {"ref": "refs/pull/3/head", "label": "docs/a/1", "repo_id": 3}, "base": {"ref": "main", "repo_id": 3}}
+        other = {**gt, "head": {**gt["head"], "label": "docs/a/2"}}
+        self.assertEqual(self.ask("gitea", "https://git.example/o/r.git", "https://git.example/api/v1", {"state=closed": [other, gt]}, "docs/a/1")[0], ("docs/a/1", "T", "ann", "merged", when))
+        az = {"pullRequestId": 3, "status": "abandoned", "title": "T", "createdBy": {"id": "x", "displayName": "Ann"}, "sourceRefName": "refs/heads/b", "targetRefName": "refs/heads/main", "closedDate": at + ".1234567Z"}
+        found, asked = self.ask("azure", "https://dev.azure.com/o/p/_git/r", "https://dev.azure.com", {"?": {"value": [az]}}, "b")
+        self.assertEqual((found, "sourceRefName=refs%2Fheads%2Fb&" in asked[0]), (("b", "T", "Ann", "closed", when), True))
 
     def test_an_answer_that_makes_no_sense(self):
         for kind, up in (("github", "https://github.com/o/r.git"), ("gitlab", "https://gitlab.com/o/r.git"), ("gitea", "https://git.example/o/r.git")):

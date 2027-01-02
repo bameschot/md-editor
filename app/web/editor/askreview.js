@@ -86,7 +86,7 @@ export function refused(people, host) {
 export const reviewPath = branch => '/reviews/' + branch.split('/').map(encodeURIComponent).join('/');
 export function copyLink(branch, attrs = {}) {
   const url = location.origin + reviewPath(branch), text = 'Copy link';
-  const label = el('span', { 'aria-live': 'polite', text }), btn = el('button', { type: 'button', class: 'btn', title: 'For those who should look at it: it has the note and the pages', ...attrs }, icon('link'), label);
+  const label = el('span', { 'aria-live': 'polite', text }), btn = el('button', { type: 'button', title: 'For those who should look at it: it has the note and the pages', class: 'btn', ...attrs }, icon('link'), label);
   btn.addEventListener('click', async () => {
     if (await copyText(url)) { label.textContent = 'Copied'; setTimeout(() => { label.textContent = text; }, 1500); } else {   // (a page without https: to copy by hand)
       const field = el('input', { class: 'pub-field', readonly: true, value: url, 'aria-label': 'Link to this review' });

@@ -249,7 +249,7 @@ class HostedAskTest(unittest.TestCase):
         self.assertEqual((st, d["published"], d["status"]["asked"]), (200, True, None), d)
         msg = git("--git-dir", self.cfg.hosted_repo, "log", "-1", "--format=%B", "main")
         self.assertTrue(msg.startswith("Write the guide"), msg)
-        self.assertNotIn("Review", msg)
+        self.assertEqual((msg.count("Review"), msg.split("\n")[-1].split(": ")[0]), (1, "Reviewed-Draft"), "no request, only which draft it was")
         self.assertEqual(branches(self.cfg.hosted_repo), ["main"])
         self.repo(bo).fetch(force=True)
         self.assertEqual(self.repo(bo).opened()["kind"], "main")

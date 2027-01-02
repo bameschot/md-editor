@@ -11,7 +11,7 @@
    brings the texts itself (`texts`), its own wording (`title`, `sub`, `finish`) and `submit`.
 
    Texts from the server reach the page through renderMarkdown (MD.parse escapes) or textContent. */
-import { api } from './api.js';
+import { api, config } from './api.js';
 import { withoutComments } from './comments.js';
 import { mergeBlocks } from './diff.js';
 import { renderMarkdown } from './render.js';
@@ -87,6 +87,10 @@ class ChoiceFile {   // pictures, and pages one side deleted
 /* ---------- The dialog ---------- */
 let dlg = null;
 
+// The other side, in words: somebody in the same draft, what is published ("main" in your own checkout), or the server.
+const isPublished = d => !d.shared && !d.title && config.mode !== 'local';
+const sideOf = d => (d.shared ? `From ${d.upstream}` : isPublished(d) ? 'Published' : `On ${d.upstream}`);
+const theirsOf = d => (isPublished(d) ? 'Use the published version' : `Use ${d.upstream}'s`);
 export async function openMerge(data, { onDone, toast }) {
   const files = [];
   for (const f of data.files) {
@@ -105,8 +109,8 @@ export async function openMerge(data, { onDone, toast }) {
   const left = el('span', { class: 'mg-left' });
   dlg.append(
     el('header', { class: 'mg-head' },
-      el('div', {}, el('h2', { id: 'mergeTitle', text: data.title || (data.shared ? `What ${data.upstream} changed in ${data.of ? `${data.of}’s` : 'your'} draft` : `Update from ${data.upstream}`) }),
-        el('p', { class: 'mg-sub', text: data.sub || `${data.shared ? `${data.upstream} changed ${plural(files.length, 'file')} in the same places as you did` : `${plural(files.length, 'file')} changed both in your draft and on ${data.upstream}`}. Choose what each should say. Nothing changes until you finish.` })),
+      el('div', {}, el('h2', { id: 'mergeTitle', text: data.title || (data.shared ? `What ${data.upstream} changed in ${data.of ? `${data.of}’s` : 'your'} draft` : config.mode === 'local' ? `Update from ${data.upstream}` : 'What others published') }),
+        el('p', { class: 'mg-sub', text: data.sub || `${data.shared ? `${data.upstream} changed ${plural(files.length, 'file')} in the same places as you did` : `${plural(files.length, 'file')} changed both in your draft and ${config.mode === 'local' ? `on ${data.upstream}` : 'in the published version'}`}. Choose what each should say. Nothing changes until you finish.` })),
       el('div', { class: 'mg-actions' }, left,
         el('button', { type: 'button', class: 'btn', text: 'Not now', onclick: () => dlg.close() }), finish)),
     el('div', { class: 'mg-body' }, el('nav', { class: 'mg-side', 'aria-label': 'Files to resolve' }, list), pane));
@@ -143,7 +147,7 @@ export async function openMerge(data, { onDone, toast }) {
   }
 
   function showText(f) {
-    const d = f.data, path = f.info.path, who = d.upstream, at = d.shared ? `From ${who}` : `On ${who}`;
+    const d = f.data, path = f.info.path, who = d.upstream, at = sideOf(d);
     const out = [];
     if (f.edited != null) {
       out.push(editor(f.edited, t => { f.edited = t; }, () => { f.edited = null; refresh(); showFile(); }, 'Your edit of the whole page'));
@@ -163,7 +167,7 @@ export async function openMerge(data, { onDone, toast }) {
       }
       const k = c.conflict;
       if (c.choice != null) {
-        const chosen = c.choice === 'ours' ? 'Yours' : c.choice === 'theirs' ? `From ${who}` : c.choice === 'both' ? 'Both, yours first' : 'Your edit';
+        const chosen = c.choice === 'ours' ? 'Yours' : c.choice === 'theirs' ? (isPublished(d) ? 'The published version' : `From ${who}`) : c.choice === 'both' ? 'Both, yours first' : 'Your edit';
         const text = c.choice === 'ours' ? k.ours.join('') : c.choice === 'theirs' ? k.theirs.join('') : c.choice === 'both' ? k.ours.join('') + k.theirs.join('') : c.edited;
         const body = el('div', { class: 'md mg-md' });
         if (text.trim()) renderMarkdown(body, text, { imageUrl: imageUrlFor(c.choice === 'theirs' ? d.theirs : d.ours, path) });
@@ -192,13 +196,13 @@ export async function openMerge(data, { onDone, toast }) {
         el('div', { class: 'mg-cols' }, side('mg-ours', 'Yours', k.ours.join(''), d.ours, path), side('mg-theirs', at, k.theirs.join(''), d.theirs, path), baseCol),
         el('div', { class: 'mg-picks' },
           el('button', { type: 'button', class: 'btn', text: 'Use yours', onclick: pick('ours') }),
-          el('button', { type: 'button', class: 'btn', text: `Use ${who}'s`, onclick: pick('theirs') }),
+          el('button', { type: 'button', class: 'btn', text: theirsOf(d), onclick: pick('theirs') }),
           el('button', { type: 'button', class: 'btn', text: 'Use both', onclick: pick('both') }),
           el('button', { type: 'button', class: 'btn', text: 'Edit…', onclick: edit }),
           el('span', { class: 'mg-spacer' }), baseTog));
       out.push(section);
     });
-    if (!f.choices) out.unshift(el('p', { class: 'mg-note', text: `Your changes and ${who}'s fit together in this page: nothing to choose. This is the result.` }));
+    if (!f.choices) out.unshift(el('p', { class: 'mg-note', text: `Your changes and ${isPublished(d) ? 'the published ones' : `${who}'s`} fit together in this page: nothing to choose. This is the result.` }));
     fill(pane, header(f), ...out);
   }
 
@@ -231,7 +235,7 @@ export async function openMerge(data, { onDone, toast }) {
   }
 
   function showChoice(f) {
-    const d = data, path = f.info.path, who = d.upstream, pic = !f.info.text, by = d.shared ? `by ${who}` : `on ${who}`;
+    const d = data, path = f.info.path, who = d.upstream, pic = !f.info.text, by = d.shared ? `by ${who}` : isPublished(d) ? 'in the published version' : `on ${who}`;
     const col = (cls, label, commit, has) => {
       const body = el('div', { class: 'mg-md' });
       if (!has) body.append(el('p', { class: 'mg-none', text: commit === d.ours ? 'You deleted it.' : `Deleted ${by}.` }));
@@ -245,14 +249,14 @@ export async function openMerge(data, { onDone, toast }) {
     const set = c => () => { f.choice = c; refresh(); showFile(); };
     const picks = [];
     if (f.info.ours) picks.push(el('button', { type: 'button', class: 'btn' + (f.choice === 'ours' ? ' primary' : ''), text: f.info.theirs ? 'Use yours' : 'Keep it', onclick: set('ours') }));
-    if (f.info.theirs) picks.push(el('button', { type: 'button', class: 'btn' + (f.choice === 'theirs' ? ' primary' : ''), text: f.info.ours ? `Use ${who}'s` : 'Keep it', onclick: set('theirs') }));
+    if (f.info.theirs) picks.push(el('button', { type: 'button', class: 'btn' + (f.choice === 'theirs' ? ' primary' : ''), text: f.info.ours ? theirsOf(d) : 'Keep it', onclick: set('theirs') }));
     if (!f.info.ours || !f.info.theirs) picks.push(el('button', { type: 'button', class: 'btn' + (f.choice === 'delete' ? ' primary' : ''), text: 'Delete it', onclick: set('delete') }));
     const note = !f.info.ours ? `You deleted this ${pic ? 'picture' : 'page'}, and it was changed ${by}.`
       : !f.info.theirs ? `This ${pic ? 'picture' : 'page'} was deleted ${by}, and you changed it.`
       : `This picture changed on both sides. Pictures can't be combined: choose one.`;
     fill(pane, header(f), el('p', { class: 'mg-note', text: note }),
       el('section', { class: 'mg-conflict' + (f.choice ? ' is-chosen' : '') },
-        el('div', { class: 'mg-cols' }, col('mg-ours', 'Yours', d.ours, f.info.ours), col('mg-theirs', d.shared ? `From ${who}` : `On ${who}`, d.theirs, f.info.theirs)),
+        el('div', { class: 'mg-cols' }, col('mg-ours', 'Yours', d.ours, f.info.ours), col('mg-theirs', sideOf(d), d.theirs, f.info.theirs)),
         el('div', { class: 'mg-picks' }, picks)));
   }
 
