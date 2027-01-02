@@ -181,7 +181,7 @@ class HostedReviewsTest(unittest.TestCase):
         self.assertEqual((r["title"], r["person"], r["note"], r["waiting"], r["asked"], r["pr"]), ("Guide", "Ann", "Is it\n\nright?", True, ["Bo"], None))
         self.assertEqual([p["path"] for p in r["pages"]], ["guide.md"])
         self.assertEqual(self.app.gitsvc.repo(bo.account).status()["reviews"], 1)
-        self.assertEqual(ann.get("/api/git/reviews?count=1")[2], {"waiting": 0, "answers": []})
+        self.assertEqual(ann.get("/api/git/reviews?count=1")[2], {"waiting": 0, "answers": [], "stuck": []})
         ann.post("/api/git/withdraw")
         over = bo.get("/api/git/reviews?branch=" + branch)[2]
         self.assertEqual((over["reviews"], over["over"]["how"], over["over"]["person"]), ([], "withdrawn", "Ann"))

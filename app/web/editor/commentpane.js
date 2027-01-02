@@ -302,7 +302,8 @@ export function createComments(pane, h) {
       const to = renamed(text);
       if (to !== text) { leaving = true; h.write(to); read(); leaving = false; }      // (the page may close before that is saved: what is noted stays)
     },
-    unsent: () => unsent() || [...left.keys()].some(h.there),
+    /* The page with words that weren't sent, this one first; or null. */
+    unsent: () => (path !== null && unsent() ? path : [...left.keys()].find(h.there) ?? null),
     rename: () => h.rename().then(n => { if (!n) return; name = n; if (on) draw(); }),
     /* Of the open comments, the place of the first one for which fn(page, place) is so. */
     near: fn => (timer || !page ? null : open().map(t => at.get(t.id)).find(f => f && f.e && fn(page, f)) || null),

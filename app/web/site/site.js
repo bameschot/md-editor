@@ -28,7 +28,8 @@ import { dateOf, healthPage, overdue } from './health.js';
 import { branchBar, homeOf, nameOf, openBranches, shortOf } from './branches.js';
 import { mark, places } from './marks.js';
 import { reviewsPage } from './reviews.js';
-import { overText, whoseDraft } from '../editor/guest.js';
+import { overText, stuckText, whoseDraft } from '../editor/guest.js';
+import { hostName } from '../hosts.js';
 
 const root = document.getElementById('site');
 const hasEditor = !!document.getElementById('app');   // the editor's page; viewers get the site alone
@@ -152,7 +153,7 @@ bridge.reviews = n => {
 function countReviews() { if (hasReviews) api('GET', '/api/git/reviews?count=1').then(d => {
   bridge.reviews(d.waiting);
   const mine = !!opened && opened.review && !opened.away;
-  standing = d.answers; showStanding(mine);
+  standing = d.answers; showStanding(mine); showStuck(d.stuck);
   // (while writing, the editor says it)
   const text = mine && document.body.classList.contains('mode-site') && !document.querySelector('dialog[open]') && newAnswers(opened.branch, standing, session.user.account);
   if (text) toast(text, { label: 'Show', fn: () => publishHere() });
@@ -171,7 +172,11 @@ async function finish(r) {
   const branch = r ? r.branch : opened.branch;
   try {
     if (bridge.flush) await bridge.flush();
-    if (talk) await talk.flush();
+    const half = document.body.classList.contains('mode-edit') && bridge.unsent && bridge.unsent();
+    if (half) { toast(half); return; }
+    if (talk) await talk.flush(!document.body.classList.contains('mode-edit'));
+    if (isEditor && await waitingCount()) { await loadEditor(); await bridge.ready; }   // (only it can send them)
+    if (bridge.unsaved && await bridge.unsaved()) { toast('Something you wrote is not saved yet. Check your connection, and try again.'); return; }
     r = (await api('GET', '/api/git/reviews?' + new URLSearchParams({ branch }))).reviews[0];
     if (!r) { toast('This draft is not in review any more'); return; }
   } catch (e) { toast(e.message || String(e)); return; }
@@ -190,9 +195,16 @@ let talk = null, loading = null, talkOf = null;
 async function talkAbout(page) {
   talkOf = page && hasReviews && canEdit() && (opened.away || page.draft) ? page : null;
   if (!talk && !talkOf) return;
-  try { await (loading ||= import('./talk.js').then(m => { talk = m.setupTalk({ body: root.querySelector('.site-body'), docEl, scroller: root.querySelector('.site-main'), btn: talkBtn, opts: parseOpts, toast, refresh: () => bridge.refresh() }); })); } catch (e) { loading = null; console.warn('Comments could not be loaded:', e.message || e); return; }
+  try { await (loading ||= import('./talk.js').then(m => { talk = m.setupTalk({ body: root.querySelector('.site-body'), docEl, scroller: root.querySelector('.site-main'), btn: talkBtn, opts: parseOpts, toast, refresh: () => bridge.refresh(), keep: keepPage }); })); } catch (e) { loading = null; console.warn('Comments could not be loaded:', e.message || e); return; }
   const on = opened && opened.away ? opened : null;
   talk.page(talkOf, on ? on.branch : '', !!on);
+}
+// It waits in this browser with what was typed in the editor, which sends it.
+async function keepPage(path, text, of, from) {
+  const { called, enqueue } = await import('../editor/offline.js');
+  if (of && opened && opened.branch === of) called(of, whoseDraft(opened));
+  await enqueue(path, new Blob([text], { type: 'text/markdown' }), of, from);
+  loadEditor().catch(() => {});
 }
 // That page to read, with its comments.
 bridge.talk = async path => { nav = null; history.pushState(null, '', urlOf(path)); await route(); if (talk) talk.open(); };
@@ -209,6 +221,7 @@ async function showReviews() {
   if (document.body.classList.contains('mode-edit')) { if (bridge.flush) await bridge.flush(); nav = null; }   // as Back to reading
   go('/reviews');
 }
+const stuckEl = el('div', { class: 'br-bars' });   // something for somebody's draft didn't get there
 const barEl = el('div', { class: 'br-bars' });   // another branch is open, or was until now
 const followBtn = el('button', { type: 'button', class: 'btn site-follow', hidden: true, onclick: () => { news.toggle(followable()); showFollow(); } }, icon('bell'), el('span'));
 const newsCount = el('span', { class: 'site-news-count', hidden: true });
@@ -251,7 +264,7 @@ fill(root,
   el('div', { class: 'site-scrim', onclick: () => toggleNav(false) }),
   el('main', { class: 'site-main' },
     el('header', { class: 'site-bar' }, navToggle, crumbs, el('span', { class: 'site-spacer' }), branchBtn, reviewBtn, followBtn, askBtn, talkBtn, pubBtn, editBtn, roBtn, accBtn),
-    barEl,
+    barEl, stuckEl,
     welcome(),
     el('div', { class: 'site-body' },
       articleEl,
@@ -331,18 +344,41 @@ bridge.opened = (on, head) => {
 };
 // `path`: the page to go to there, else the one that is on the screen.
 async function goTo(id, path = null, stayAt = null) {
+  const editing = document.body.classList.contains('mode-edit');
+  // A comment that was begun would be left behind.
+  const half = editing && bridge.unsent && bridge.unsent();
+  if (half) throw new Error(half);
   going = true;
+  const slow = setTimeout(() => toast(id ? 'Opening it…' : 'Opening your own pages…'), 700);
   try {
+    if (bridge.hold) bridge.hold(true);       // what is typed from here on would be in neither
     if (bridge.flush) await bridge.flush();   // what is typed goes with your own work
+    if (talk) await talk.flush(!editing);
     const { status } = await api('POST', '/api/git/open', { json: { branch: id } });
     if (others) others.postMessage(0);
-    const editing = document.body.classList.contains('mode-edit');
     if (editing && bridge.activePath) path = bridge.activePath();
     if (stayAt) { nav = null; await route(); }
     else if (!editing) { if (path) history.pushState(null, '', urlAt(path)); await stay(); }
     else if (status.on.away) { history.pushState(null, '', path ? urlAt(path) : '/docs/'); await stay(); }
-    else { nav = null; await loadNav(); }
-  } finally { going = false; }
+    else { nav = null; if (bridge.taken) await bridge.taken(); await loadNav(); }
+  } finally { going = false; clearTimeout(slow); if (bridge.hold) bridge.hold(false); }
+}
+bridge.openWork = async id => {
+  const r = (await api('GET', '/api/git/reviews?' + new URLSearchParams({ branch: id }))).reviews[0];
+  await goTo(id, r && r.pages.length ? (r.pages.find(p => p.status !== 'deleted') || r.pages[0]).path : null);
+  await edit();
+};
+/* Something written in a draft of somebody else that was left, and isn't there: said until it is, or closed. */
+let stuckShut = '';
+function showStuck(list) {
+  const d = (list || [])[0], key = d ? `${d.branch} ${d.why}` : '';
+  if (!d || key === stuckShut) { if (!d) stuckShut = ''; fill(stuckEl); return; }
+  if (stuckEl.dataset.key === key && stuckEl.firstChild) return;
+  stuckEl.dataset.key = key;
+  const err = el('span', { class: 'br-bar-err', role: 'alert' });
+  fill(stuckEl, el('div', { class: 'br-bar is-over', role: 'status' }, icon('upload'), el('p', { class: 'br-bar-text' }, el('span', { text: stuckText(d, hostName(config)) }), err),
+    el('button', { type: 'button', class: 'btn', text: 'Open it', onclick: async e => { const b = e.currentTarget; b.disabled = true; try { await bridge.openWork(d.branch); fill(stuckEl); } catch (x) { err.textContent = x.message || String(x); } finally { b.disabled = false; } } }),
+    el('button', { type: 'button', class: 'btn', text: 'Close', onclick: () => { stuckShut = key; fill(stuckEl); } })));
 }
 
 /* ---------- the nav tree ---------- */
@@ -976,6 +1012,9 @@ addEventListener('keydown', e => {
   if (e.key === 'Escape' && root.classList.contains('nav-open')) toggleNav(false);
   e.stopImmediatePropagation();
 }, true);
+// What a window that was closed had kept is sent by another one: that is the editor's job, here too.
+const sendKept = () => { if (isEditor && !editor) waitingCount().then(n => { if (n) loadEditor().catch(() => {}); }); };
+addEventListener('focus', sendKept);
 addEventListener('focus', () => {   // pick up what changed while away (other people's work, own drafts)
   if (!document.body.classList.contains('mode-site') || !nav || Date.now() - (nav.at || 0) < 60000) return;
   nav = null;
@@ -985,6 +1024,6 @@ addEventListener('focus', () => {   // pick up what changed while away (other pe
 if (isEditor) {
   settingsNow().then(s => { if (!editor) reading.show(s.theme); }).catch(() => {});
   // Changes made offline before are sent now, whether or not the editor is opened: that is its job.
-  waitingCount().then(n => { if (n) loadEditor().catch(() => {}); });
+  sendKept();
 }
 route();

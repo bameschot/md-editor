@@ -148,14 +148,25 @@ class TalkUITest(test_browser.BrowserTest):
         p.locator(".br-bar:visible").get_by_role("button", name="Finish review").click()
         expect(p.locator("#toast")).to_contain_text("You wrote a comment that is not sent yet")
         p.locator(".site-talk textarea").last.press("ControlOrMeta+Enter")
+        # It waits in the browser, and goes by itself.
+        expect(p.locator("#toast")).to_contain_text("Your comment can’t be saved just now. It is kept in this browser until it can.")
+        p.unroute("**/api/fs/file?*")
+        p.evaluate("dispatchEvent(new Event('focus'))")
+        self.saved("UTC: Lost?")
+        # What the server refuses is said, and can be tried again.
+        p.route("**/api/fs/file?*", lambda r: r.fulfill(status=413, body='{"error": "the page is too large"}', content_type="application/json"))
+        self.select("twice")
+        p.keyboard.press("ControlOrMeta+Alt+m")
+        p.keyboard.type("Refused?")
+        p.keyboard.press("ControlOrMeta+Enter")
         toast = p.locator("#toast")
-        expect(toast).to_contain_text("Your comment is not saved")
+        expect(toast).to_contain_text("is not saved: the page is too large")
         p.unroute("**/api/fs/file?*")
         toast.get_by_role("button", name="Try again").click()
-        self.saved("UTC: Lost?")
+        self.saved("UTC: Refused?")
         p.locator(".br-bar:visible").get_by_role("button", name="Finish review").click()
         expect(p.locator("#answerDlg")).to_be_visible()
-        self.problems[:] = [x for x in self.problems if "ERR_FAILED" not in x]  # (the one that was made to fail)
+        self.problems[:] = [x for x in self.problems if "ERR_FAILED" not in x and "status of 413" not in x]  # (the one that was made to fail)
 
     def test_where_there_is_none(self):
         p = self.page

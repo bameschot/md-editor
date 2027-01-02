@@ -34,7 +34,9 @@ Then read, [comment](#commenting-while-you-read), [change the text](#commenting-
 You don't have to open the editor for it:
 
 1. Select the words you mean. A **Comment** button appears beside them; **Ctrl+Alt+M** (⌥⌘M on a Mac) does the same.
-2. Write your comment in the pane beside the page and press **Ctrl+Enter** or **Comment**. It is saved at once.
+2. Write your comment in the pane beside the page and press **Ctrl+Enter** or **Comment**. It is saved at once. When that isn't possible, without a connection for instance, a message says so, and the comment is kept in your browser until it is.
+
+A comment that you began and didn't send stays where you wrote it: **Back to your draft** and **Finish review** ask you to send it or throw it away first.
 
 **Comments** at the top right shows and hides the pane, and has the number of open comments. When there are some, the pane is open from the start, where the window has room for it. Commented words are marked in the page: click them to go to what was said. Replying and resolving work [as in the editor](../using/comments.md#reading-and-replying).
 
@@ -76,6 +78,18 @@ To change the text of a draft in review, press **Edit** on a page. A bar above t
 
 Your own draft waits meanwhile, and pages that are only in it are not found until you are back; the message there takes you to them. **Back to your draft** is in the bar above the pages and in the window of that button.
 
+### When what you wrote isn't there yet
+
+What you write goes to the author by itself, also after you went back to your own draft. Sometimes it can't, and a bar above your pages and in the editor says so until it is solved:
+
+| The bar says | What to do |
+|---|---|
+| somebody changed the draft in the same places as you did | **Open it**, press **Resolve**, and choose what each place should say |
+| it takes a login at the host | **Log in again**, and it is sent |
+| it could not be sent | nothing: it is kept and tried again. **Open it** shows what you wrote |
+
+You can't finish your review before the first is settled.
+
 ### When the draft is published or taken back
 
 You return to your own pages, and a message says so, also while you are writing. What you wrote there last may not have been sent yet:
@@ -85,7 +99,7 @@ You return to your own pages, and a message says so, also while you are writing.
 | published | moves into your own draft, for you to publish |
 | taken back from review | still goes to its author. If that isn't possible, it moves into your own draft |
 
-When your own draft says something else in the same lines, the newest words stand, and the message names the page so that you can look it over. The other words are in your draft's commits, under **History** of that page. Text that you typed without a connection, or in another window, goes the same way as soon as it can.
+When your own draft says something else in the same lines, the newest words stand, and the message names the page so that you can look it over. The other words are in your draft's commits, under **History** of that page. Text that you typed without a connection, or in another window, goes the same way as soon as it can: a message says which pages it was. So does text that reached the draft just after it was published.
 
 ## What changed in a page
 

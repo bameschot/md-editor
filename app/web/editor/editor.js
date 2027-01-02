@@ -2,7 +2,7 @@
 import { esc } from './util.js';
 import { MD } from './md.js';
 import { MM } from './mm.js';
-import { session, store, root, logout, config, standalone, filesKnown, filesMark, forgetListing, enterWork, workChanges, keep } from './backend.js';
+import { session, store, root, logout, config, standalone, filesKnown, filesMark, forgetListing, enterWork, workChanges, workNow, keep } from './backend.js';
 import { accountMenu } from './account.js';
 import { allChanges, canAsk, discardPage, helping, isChanged, publish, startGit } from './git.js';
 import { createChanges } from './changes.js';
@@ -13,7 +13,7 @@ import { bridge } from './bridge.js';
 import { diff3, diffLines, follower } from './diff.js';
 import { api, sessions } from './api.js';
 import { avatarsHtml, othersOn, setActive as presenceActive, startPresence, whoText } from './presence.js';
-import { settle, startOffline, waiting } from './offline.js';
+import { count as unsaved, settle, startOffline, sync as sendKept, waiting } from './offline.js';
 import { mergePage } from './together.js';
 import { exportPage as exportPageOf, navList } from './htmlexport.js';
 import { makeZip } from './zip.js';
@@ -146,7 +146,15 @@ const narrowMQ = matchMedia('(max-width: 760px)');
    closed tabs can be reopened (tabClosed). Saved in settings.tabs, per workspace through wsStash(). */
 let tabs = [], tabPreview = null, tabClosed = [], tabFlash = null, tabHtml = '', tabSet = new Set(), tabShown = '', tabRaf = 0;
 const tabDoc = id => docs.find(d => d.id === id && !d.deleted);
-function tabsSave() { settings.tabs = { ids: tabs.slice(), preview: tabPreview }; saveSettings(); }
+function tabsSave() { settings.tabs = { ids: tabs.slice(), preview: tabPreview, ...(workNow() ? { work: workNow() } : {}) }; saveSettings(); }
+// Your own tabs wait while another branch is open (settings.ownTabs): most of their pages may not be in it.
+function tabsLeave() { const t = settings.tabs; if (t && Array.isArray(t.ids) && !t.work) settings.ownTabs = { ids: t.ids, preview: t.preview, active: settings.activeId }; }
+function tabsBack() {
+  const t = settings.ownTabs;
+  if (workNow() || !t) return null;
+  delete settings.ownTabs;
+  return t;
+}
 function tabsPrune() {
   const n = tabs.length;
   if (n) { const live = new Set(docs.filter(d => !d.deleted).map(d => d.id)); tabs = tabs.filter(id => live.has(id)); }
@@ -210,7 +218,9 @@ function stepTab(dir) {
 // Open tabs, and the active one, as the app starts or enters a workspace (settings.tabs; before tabs
 // existed: the last document).
 function tabsStart() {
-  const t = settings.tabs;
+  if (workNow()) tabsLeave();
+  const back = tabsBack(), t = back || settings.tabs;
+  if (back) settings.activeId = back.active;
   if (t && Array.isArray(t.ids)) {
     tabs = t.ids.filter(id => tabDoc(id));
     tabPreview = tabs.includes(t.preview) ? t.preview : null;
@@ -3837,30 +3847,34 @@ const IDB = (() => {
    Kept: everything from the last 24 h, then the latest per day for 30 days, max 50. */
 const HIST_IDLE = 30000, HIST_GAP = 5 * 60e3, HIST_DAYS = 30, HIST_MAX = 50, HIST_BIG = 200;
 const histRange = id => IDBKeyRange.bound([id, 0], [id, Infinity]);
-const histLast = new Map();          // docId -> newest snapshot (or null), cached
+const histLast = new Map();          // docId and whose work -> newest snapshot (or null), cached
+// A page of the same name in another branch is another text: its snapshots are its own (`work`: none for your own draft).
+const histWork = () => (FS && FS.id === HOME_WS.id ? workNow() : ''), histKey = (id, work) => id + '\0' + work;
 let histTimer = 0, histTimerDoc = null;
-async function histList(id) {
-  try { return (await IDB.getAll('history', histRange(id))).sort((a, b) => b.ts - a.ts); } catch { return []; }
+async function histList(id, work = histWork()) {
+  try { return (await IDB.getAll('history', histRange(id))).filter(r => (r.work || '') === work).sort((a, b) => b.ts - a.ts); } catch { return []; }
 }
-async function histLatest(id) {
-  if (!histLast.has(id)) histLast.set(id, (await histList(id))[0] || null);
-  return histLast.get(id);
+async function histLatest(id, work) {
+  const key = histKey(id, work);
+  if (!histLast.has(key)) histLast.set(key, (await histList(id, work))[0] || null);
+  return histLast.get(key);
 }
 async function snapshot(id, content, kind) {
+  const work = histWork();
   try {
-    const last = await histLatest(id), now = Date.now();
+    const last = await histLatest(id, work), now = Date.now();
     if (last && last.content === content) return;
     if (!content.trim() && (!last || kind === 'auto')) return;          // nothing worth keeping
     // Consecutive auto snapshots within HIST_GAP collapse into the newest one.
     if (kind === 'auto' && last && last.kind === 'auto' && now - last.ts < HIST_GAP) await IDB.del('history', [id, last.ts]);
-    const rec = { docId: id, ts: now, content, kind };
+    const rec = { docId: id, ts: now, content, kind, ...(work ? { work } : {}) };
     await IDB.put('history', rec);
-    histLast.set(id, rec);
-    await histPrune(id);
+    histLast.set(histKey(id, work), rec);
+    await histPrune(id, work);
   } catch {}
 }
-async function histPrune(id) {
-  const all = await histList(id), now = Date.now(), keep = [], seenDays = new Set(), drop = [];
+async function histPrune(id, work) {
+  const all = await histList(id, work), now = Date.now(), keep = [], seenDays = new Set(), drop = [];
   for (const r of all) {
     const age = now - r.ts, day = new Date(r.ts).toDateString();
     if (age > HIST_DAYS * 864e5) drop.push(r);
@@ -3872,7 +3886,7 @@ async function histPrune(id) {
   if (drop.length) await IDB.delMany('history', drop.map(r => [r.docId, r.ts]));
 }
 async function histRemove(ids) {
-  for (const id of ids) { histLast.delete(id); try { await IDB.del('history', histRange(id)); } catch {} }
+  for (const id of ids) { for (const k of [...histLast.keys()]) if (k.startsWith(id + '\0')) histLast.delete(k); try { await IDB.del('history', histRange(id)); } catch {} }
 }
 // Called on every edit with the text from before it.
 function histOnChange(doc, before) {
@@ -3926,6 +3940,9 @@ async function openHistory() {
     try {
       const { versions } = await api('GET', '/api/site/history?path=' + encodeURIComponent(active._path));
       histItems = versions.map(v => ({ ...v, ts: v.at * 1000, content: null }));
+      // With what somebody else had written where yours was kept (fsTogether): it may never have been a commit.
+      const others = (await histList(active.id)).filter(r => r.kind === 'disk').map(r => ({ ...r, content: withoutComments(r.content) })).filter(r => r.content !== histNow(r.content));
+      if (others.length) histItems = [...histItems, ...others].sort((a, b) => b.ts - a.ts);
     } catch (e) { toast('Could not read the history: ' + (e.message || e)); }
   }
   histSel = 0;
@@ -3939,7 +3956,7 @@ function histNow(was) {
   const t = active ? withoutComments(active.content) : '';
   return active && t !== active.content && t.trimEnd() === was.trimEnd() ? was : t;
 }
-const KIND_LABEL = { open: 'Opened', big: 'Before a large change', restore: 'Before restore', disk: 'Changed on disk' };
+const KIND_LABEL = { open: 'Opened', big: 'Before a large change', restore: 'Before restore', disk: standalone ? 'Changed on disk' : 'Written elsewhere' };
 const wordsOf = t => (t.match(/[\p{L}\p{N}][\p{L}\p{N}'’_-]*/gu) || []).length;
 function renderHistList() {
   if (!histItems.length) {
@@ -3950,7 +3967,7 @@ function renderHistList() {
   $('#histList').innerHTML = histItems.map((r, i) => {
     const d = new Date(r.ts);
     const when = relTime(r.ts) + (Date.now() - r.ts >= 3600e3 && d.toDateString() !== new Date().toDateString() ? ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
-    if (!r.commit) {   // a snapshot kept in this browser (standalone)
+    if (!r.commit) {   // a snapshot kept in this browser
       const cur = histNow(r.content), delta = r.content.length - cur.length;
       const meta = r.content === cur ? 'Same as current' : `${wordsOf(r.content).toLocaleString()} words · ${delta === 0 ? 'same length' : (delta > 0 ? '+' : '−') + Math.abs(delta).toLocaleString() + ' chars vs now'}`;
       return `<li><button type="button" class="hist-item" role="option" data-i="${i}" aria-selected="${i === histSel}" title="${esc(d.toLocaleString())}">` +
@@ -9409,6 +9426,24 @@ async function fsRemove(path) {
   try { await (await fsDir(pDir(path))).removeEntry(pBase(path), { recursive: true }); }
   catch (e) { if (e.name !== 'NotFoundError') throw e; }
 }
+// A page is as it was read in one branch (`_work`), and another may be open by now (enterWork() in fsScan()). Until it is read
+// again, what is typed in it is for the one it was read in: it is kept for that one (backend.js), and never written here.
+const elsewhere = d => d._work !== undefined && !!FS && FS.id === HOME_WS.id && d._work !== workNow();
+const fsOut = d => (d._crlf ? d.content.replace(/\n/g, '\r\n') : d.content);
+function fsKeep(d) {
+  if (d === active && effView() === 'visual' && !edComposing) { visPart.flush(); vis.flush(); }
+  if (d.content === d._disk) return null;
+  d._disk = d.content;                                                   // (the page shows it until it is read again)
+  return keep(d._path, fsOut(d), d._work);
+}
+// The same for a page that was begun a moment ago: under the name it would have been saved with.
+function fsPlace(d) {
+  const dirOf = id => { const f = id && folderById(id); return f ? f._path || pJoin(dirOf(parentOf(f)), fsSafe(f.name, 'Folder')) : ''; };
+  const dir = dirOf(folderOf(d)), [stem, ext] = pSplit(d.file || fsDocName(d), false), taken = new Set(docs.filter(x => x._path).map(x => x._path.toLowerCase()));
+  let n = 1, p;
+  do p = pJoin(dir, n === 1 ? stem + ext : `${stem}-${n}${ext}`); while (taken.has(p.toLowerCase()) && n++ < 1000);
+  d._path = p; d.file = pBase(p); d._work = workNow();
+}
 // Everything below a folder that moved moves with it.
 function fsRebase(from, to) {
   const pre = from + '/';
@@ -9465,6 +9500,7 @@ async function fsSync() {
   let wait = false;
   for (const d of [...docs]) {
     if (ws !== FS) return;
+    if (elsewhere(d)) { await fsKeep(d); continue; }
     let dir = '';
     if (d.deleted && !d.trashedWith) dir = FS_TRASH;
     else {
@@ -9484,7 +9520,7 @@ async function fsSync() {
     }
     if (d.content === d._disk) continue;
     const text = d.content;
-    try { d._mtime = await fsWrite(d._path, d._crlf ? text.replace(/\n/g, '\r\n') : text); d._disk = text; }
+    try { d._mtime = await fsWrite(d._path, fsOut(d)); d._disk = text; d._work = workNow(); }
     catch (e) {
       if (typeof e.theirs !== 'string') throw e;
       await fsTyped(d);
@@ -9516,9 +9552,18 @@ function fsSaveMeta() {
     pinned: f.pinned || undefined, pinnedAt: f.pinnedAt || undefined, pinRank: f.pinRank || undefined };
   for (const d of docs) if (d._path) items[d._path] = { id: d.id, created: d.created, pinned: d.pinned || undefined, pinnedAt: d.pinnedAt || undefined, pinRank: d.pinRank || undefined,
     goal: d.goal || undefined, goalAt: d.goalAt || undefined, deletedAt: d.deleted ? d.deletedAt : undefined, folder: d.deleted && !d.trashedWith ? d.folder : undefined };
+  // Pages that are only in the branch that isn't open now keep their id, pin and word goal until it is again: `at` says
+  // which one that is, `left` since when. (Another's draft is forgotten after a while, your own work never.)
+  const was = readJSON(wsMetaKey(FS.id), {}) || {}, here = histWork(), now = Date.now();
+  let away = false;
+  for (const [p, it] of Object.entries(was.items || {})) {
+    const at = it.at ?? was.work ?? '', left = it.left || now;
+    if (items[p] || at === here || (at && now - left > 30 * 864e5)) continue;
+    items[p] = { ...it, at, left }; away = true;
+  }
   // Images in browser storage that these files use, so imageGC() keeps them.
-  const imgs = [...new Set(docs.flatMap(imageIdsOf))];
-  writeJSON(wsMetaKey(FS.id), { items, imgs });
+  const imgs = [...new Set([...docs.flatMap(imageIdsOf), ...(away && Array.isArray(was.imgs) ? was.imgs : [])])];
+  writeJSON(wsMetaKey(FS.id), { items, imgs, ...(here ? { work: here } : {}) });
 }
 
 /* ---------- Disk -> model ---------- */
@@ -9562,20 +9607,28 @@ async function fsScan(initial) {
   if (!ws || !ws.ready) return;
   const disk = await fsWalk(ws.root);
   if (ws !== FS) return;
-  // Another branch is open now: what was typed and not saved yet is kept for the one it was typed in.
+  // Another branch is open now: what was typed and not saved yet is kept for the one it was typed in, a page begun a moment
+  // ago too. All of this at once: what is typed from here on belongs to the page as it was read (elsewhere()).
+  let keeps = [], went = false, back = null;
   if (workChanges()) {
     if (active) await fsTyped(active);
-    for (const d of docs) {
-      if (!d._path || d.content === d._disk) continue;
-      const text = d.content;
-      d.content = d._disk;
-      if (d === active) fsReloadEditor();
-      await keep(d._path, d._crlf ? text.replace(/\n/g, '\r\n') : text);
-    }
     if (ws !== FS) return;
+    went = true;
+    histFlush();
+    for (const d of docs) {
+      if (!d._path) { if (!d.content.trim() || d.deleted) continue; fsPlace(d); }
+      if (d._work === undefined) d._work = workNow();
+      keeps.push(fsKeep(d));
+    }
+    if (!workNow()) tabsLeave();
     // Those with something kept, for the one or for the other, are read again whatever their time is.
     const held = () => { for (const d of docs) if (d._path && waiting(d._path)) d._mtime = undefined; };
     held(); enterWork(); held();
+    for (const d of docs) { const e = disk.get(d._path); if (e && !e.dir && e.mtime === d._mtime) d._work = workNow(); }      // (the same in both)
+    await Promise.all(keeps);
+    keeps = [];
+    if (ws !== FS) return;
+    back = tabsBack();
   } else enterWork();
   const meta = (readJSON(wsMetaKey(ws.id), {}) || {}).items || {};
   const byPath = new Map([...folders, ...docs].filter(x => x._path).map(x => [x._path, x]));
@@ -9585,7 +9638,7 @@ async function fsScan(initial) {
   for (const [p, x] of byPath) {
     const e = disk.get(p);
     if (e && e.dir === !isDocItem(x)) continue;
-    byPath.delete(p); ws.onDisk.delete(x.id); x._path = undefined; changed = true;
+    byPath.delete(p); ws.onDisk.delete(x.id); if (!isDocItem(x) || !elsewhere(x)) x._path = undefined; changed = true;
     if (isDocItem(x)) goneDocs.push(x); else folders = folders.filter(f => f !== x);
   }
   // New: folders (parents first), then files. A file whose text matches a vanished one is that
@@ -9607,12 +9660,12 @@ async function fsScan(initial) {
   if (ws !== FS) return;
   const ids = new Set([...docs, ...folders].map(x => x.id));   // idFree() per file is a scan of every document
   // A path that a document took while the texts were read is that document's: never add a second one.
-  const claimed = new Set(docs.filter(d => d._path).map(d => d._path));
+  const claimed = new Set(docs.filter(d => d._path && !goneDocs.includes(d)).map(d => d._path));
   for (const [k, p] of freshFiles.entries()) {
     if (claimed.has(p)) continue;
     const e = disk.get(p), { text, crlf } = texts[k];
     const m = meta[p] || {}, inTrash = p.startsWith(FS_TRASH + '/'), top = trashTop(p);
-    let d = goneDocs.find(g => g._disk === text);
+    let d = goneDocs.find(g => g._disk === text && !elsewhere(g));
     if (d) goneDocs.splice(goneDocs.indexOf(d), 1);
     else {
       d = makeDoc(text, null);
@@ -9624,15 +9677,10 @@ async function fsScan(initial) {
     }
     d.deleted = inTrash; d.deletedAt = inTrash ? m.deletedAt || now : 0; d.trashedWith = top ? top.id : null;
     d.folder = inTrash && !top ? (typeof m.folder === 'string' ? m.folder : null) : (byPath.get(pDir(p)) || {}).id || null;
-    d.file = pBase(p); d._path = p; d._disk = text; d._crlf = crlf; d._mtime = e.mtime;
+    d.file = pBase(p); d._path = p; d._disk = text; d._crlf = crlf; d._mtime = e.mtime; d._work = workNow();
     byPath.set(p, d); ws.onDisk.set(d.id, p); changed = true;
   }
   for (const f of folders) if (f._path) ws.onDisk.set(f.id, f._path);
-  for (const g of goneDocs) {
-    if (g.content !== g._disk) { g._disk = undefined; continue; }      // unsaved edits: it is written again
-    docs = docs.filter(x => x !== g);
-    if (g === active) activeGone = true;
-  }
   // Changed by another program: take the new text, unless this copy has edits not yet written.
   const edited = [];
   for (const [p, x] of byPath) {
@@ -9641,9 +9689,25 @@ async function fsScan(initial) {
   }
   if (await fsTakeChanges(ws, edited)) changed = true;
   if (ws !== FS) return;
-  if (initial || !changed) return;
-  if (activeGone) tabGone();
-  else { renderList(); renderHeader(); }
+  // (From here on at once: what is typed in a page that goes must not end up nowhere.)
+  for (const g of goneDocs) {
+    if (elsewhere(g)) { keeps.push(fsKeep(g)); g._path = undefined; }
+    else if (g.content !== g._disk) { g._disk = undefined; continue; }  // unsaved edits: it is written again
+    docs = docs.filter(x => x !== g);
+    if (g === active) activeGone = true;
+  }
+  if (back) {
+    tabs = [...new Set([...back.ids, ...tabs])].filter(tabDoc);
+    if (tabDoc(back.preview)) tabPreview = back.preview;
+  }
+  if (initial || !(changed || back)) return;
+  if (activeGone) {
+    // (the page that comes up instead isn't the one that is being typed in)
+    if (went && document.activeElement && document.activeElement.closest('.main')) document.activeElement.blur();
+    if (back && tabDoc(back.active)) openDoc(back.active, { tab: 'keep' });
+    else { tabGone(); const some = went && !active && sortedDocs()[0]; if (some) openDoc(some.id); }
+  } else { if (back) tabsSave(); renderList(); renderHeader(); }
+  await Promise.all(keeps);
 }
 // Takes over files another program changed ({x: document, file, mtime}); true if a document changed.
 async function fsTakeChanges(ws, list) {
@@ -9654,6 +9718,7 @@ async function fsTakeChanges(ws, list) {
     const { text, crlf } = texts[k];
     if (text !== x._disk) await fsTyped(x);
     if (ws !== FS) return changed;
+    if (elsewhere(x)) { const kept = fsKeep(x); x._work = workNow(); if (kept) await kept; if (ws !== FS) return changed; }
     x._mtime = mtime; x._crlf = crlf;
     if (text === x._disk || !docs.includes(x)) continue;
     if (x.content === x._disk) {
@@ -9718,6 +9783,7 @@ async function fsScanTimed(initial) {
 }
 function fsScanDue() {
   if (!FS || !FS.ready || fsScanning) return false;
+  if (docs.some(elsewhere)) return Date.now() - fsScanAt >= FS_POLL;     // (going over to another branch was interrupted)
   // On the server, its event stream says when the files change (another page, an update): while it is
   // heard, and nothing changed since the last scan began, there is next to nothing to look for. The
   // full scan is the safety net, as with an observer.
@@ -10157,6 +10223,27 @@ const saveAll = async () => {
   await written();
 };
 bridge.flush = saveAll;
+// Another branch is about to be opened from here: nothing is typed until it is there.
+const held = e => {
+  const t = e.target instanceof Element ? e.target : null;
+  if (!t || !t.closest('.main') || t.closest('#guestBar') || (e.type === 'keydown' && (e.ctrlKey || e.metaKey || e.key === 'F5') && /^(r|F5)$/i.test(e.key))) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+};
+bridge.hold = on => {
+  document.body.classList.toggle('is-held', on);
+  for (const k of ['keydown', 'beforeinput', 'paste', 'cut', 'drop', 'pointerdown', 'click']) (on ? addEventListener : removeEventListener)(k, held, true);
+};
+bridge.taken = () => { forgetListing(); return fsRun(() => fsScanTimed(false)); };
+// A comment that is written and not sent: it is shown, where that is, and what to say about it.
+bridge.unsent = () => {
+  const id = comments.unsent();
+  if (!id) return '';
+  if (!active || active.id !== id) openDoc(id);
+  setComments(true);
+  return 'You wrote a comment that is not sent yet. Send it or throw it away first.';
+};
+// How many changes are only in this browser still, after trying to send them.
+bridge.unsaved = async () => { await sendKept().catch(() => {}); return unsaved(); };
 bridge.openPath = path => {
   const d = docs.find(x => x._path === path && !x.deleted);
   if (d) openDoc(d.id);

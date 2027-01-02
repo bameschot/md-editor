@@ -1,9 +1,11 @@
 /* Comments while reading: the same pane as in the editor (commentpane.js) beside the page of a draft, and a
    button at words that are selected. A comment is saved in the page's file at once, onto the version that is
-   shown; had that changed meanwhile, the server puts the two together.
+   shown; had that changed meanwhile, the server puts the two together. One that can't be saved now, without a
+   connection or because another branch was opened, waits in this browser as what is typed in the editor does (offline.js).
 
    `s`: { body: what the page and the pane stand in, docEl, scroller, btn: the button in the bar, opts(path): how MD
-          parses a page here, toast(text, action), refresh(): show the page as it is there now } */
+          parses a page here, toast(text, action), refresh(): show the page as it is there now, keep(path, text, work, from):
+          has a page wait in this browser until it can be saved; from: {blob, text} it was made from } */
 
 import { createComments } from '../editor/commentpane.js';
 import { locate, nameOf, readPage, trimmed } from '../editor/anchors.js';
@@ -18,7 +20,8 @@ const mac = /Mac|iP(hone|ad|od)/.test(navigator.platform);
 
 export function setupTalk(s) {
   const { docEl, scroller, btn } = s;
-  let cur = null, on = false, shut = false, live = null, n = 0;   // cur: {id, path, work, blob, text, crlf}
+  // cur: {id, path, title, work, blob, text, crlf, sent: the text that is saved, or waits; was: versions that this one came after; kept: it waits}
+  let cur = null, on = false, shut = false, live = null, n = 0, there = '';   // there: whose work is open
   const pane = el('section', { class: 'site-talk pane-comments', 'aria-label': 'Comments', hidden: true });
   s.body.append(pane);
   const name = session.user.name || session.user.login;
@@ -44,20 +47,21 @@ export function setupTalk(s) {
   }
 
   /* ---------- saving ---------- */
-  // One after the other, each onto what the one before it left there. What could not be saved stays, and goes with the next one.
-  let queue = Promise.resolve(), unsaved = 0, failed = false;
+  // One after the other, each onto what the one before it left there. What the server refuses stays, and goes with the next one.
+  let queue = Promise.resolve();
+  const open = new Set();   // pages with something that isn't saved
   function write(next) {
     cur.text = next;
-    unsaved++;
     send(cur);
   }
-  const send = at => (queue = queue.then(async () => {
+  const ended = (at, text) => (at.crlf ? text.replace(/\n/g, '\r\n') : text);
+  const send = at => { open.add(at); return (queue = queue.then(async () => {
     const text = at.text;
-    if (text === at.sent) { unsaved = 0; return; }
-    const count = unsaved;
+    if (text === at.sent) { open.delete(at); return; }
     try {
-      const d = await api('PUT', '/api/fs/file?' + new URLSearchParams({ path: at.path, base: at.blob, merge: '1' }), { body: at.crlf ? text.replace(/\n/g, '\r\n') : text, type: 'application/octet-stream', work: at.work });
-      failed = false; unsaved -= count;
+      const d = await api('PUT', '/api/fs/file?' + new URLSearchParams({ path: at.path, base: at.blob, merge: '1' }), { body: ended(at, text), type: 'application/octet-stream', work: at.work });
+      at.kept = false; at.was.add(at.blob);
+      if (at.text === text) open.delete(at);
       dispatchEvent(new Event('docs-editor:work'));   // (the editor, where it was open, reads the page again)
       if (d.merged && at.text !== text) return;   // (the next one is on its way, and made from what this one was: it is put together the same way)
       at.blob = d.blob; at.sent = text;
@@ -67,17 +71,25 @@ export function setupTalk(s) {
       if (at !== cur) return;
       if (withoutComments(got) !== withoutComments(text)) await s.refresh(); else comments.update();
     } catch (e) {
-      failed = true;
-      s.toast(`Your comment is not saved: ${e.status === 409 ? 'this page is not there any more, or another draft is open' : e.message || e}`, { label: 'Try again', fn: () => send(at) });
+      if (!e.status || e.status >= 500 || (e.status === 409 && e.data && typeof e.data.work === 'string')) {
+        try {
+          await s.keep(at.path, ended(at, text), at.work, { blob: at.blob, text: ended(at, at.sent) });
+          at.sent = text; at.kept = true;
+          if (at.text === text) open.delete(at);
+          s.toast(at.work === there ? 'Your comment can’t be saved just now. It is kept in this browser until it can.' : 'Your comment wasn’t saved before another draft was opened. It is kept in this browser until that one is open again.');
+          return;
+        } catch { /* then it is only here */ }
+      }
+      s.toast(`Your comment on “${at.title}” is not saved: ${e.message || e}`, { label: 'Try again', fn: () => send(at) });
     }
-  }));
-  addEventListener('online', () => { if (failed && cur) send(cur); });
-  addEventListener('beforeunload', e => { if (unsaved || comments.unsent()) e.preventDefault(); });
+  })); };
+  addEventListener('online', () => { for (const at of open) send(at); });
+  addEventListener('beforeunload', e => { if (open.size || comments.unsent()) e.preventDefault(); });
 
   /* ---------- the pane ---------- */
   const comments = createComments(pane, {
     path: () => (cur ? cur.id : null),
-    there: () => true,
+    there: id => id.startsWith(there + '\0'),
     text: () => (cur ? cur.text : ''),
     note() {}, noted: () => ({}),
     parsed() { const root = document.implementation.createHTMLDocument('').createElement('article'); root.innerHTML = MD.parse(cur.text, s.opts()).html; return root; },
@@ -191,11 +203,13 @@ export function setupTalk(s) {
        `helping`: it is somebody else's: what was said there is beside it at once. */
     page(page, work, helping) {
       hideAt();
-      const id = page && page.blob ? work + '\0' + page.path : null;
+      there = work;
+      const id = page && page.blob ? work + '\0' + page.path : null, had = id && (cur && cur.id === id ? cur : [...open].find(x => x.id === id));
       if (!id) cur = null;
-      else if (!cur || cur.id !== id || !(unsaved || failed)) {       // (else it is older than what is written here)
+      else if (had && (open.has(had) || had.was.has(page.blob) || (had.kept && had.blob === page.blob))) cur = had;      // (what came is older than what is written here)
+      else {
         const text = page.text.replace(/\r\n/g, '\n');
-        cur = { id, path: page.path, work, blob: page.blob, text, sent: text, crlf: /\r\n/.test(page.text) };
+        cur = { id, path: page.path, title: page.title || page.path, work, blob: page.blob, text, sent: text, crlf: /\r\n/.test(page.text), was: new Set() };
       }
       if (!cur) set(false);
       live = null;
@@ -208,12 +222,16 @@ export function setupTalk(s) {
     start: here,
     can: () => !!cur,
     inside: t => !!t.closest && !!t.closest('.site-talk,.site-menu'),
-    /* Everything that was sent is saved; an error says what isn't. */
-    async flush() {
-      if (failed && cur) send(cur);
+    /* Everything that was sent is saved, or waits in this browser; an error says what isn't. `half`: and nothing is written that wasn't sent. */
+    async flush(half = true) {
+      for (const at of open) send(at);
       await queue;
-      if (failed) throw new Error('A comment is not saved yet. Check your connection, and try again.');
-      if (comments.unsent()) { set(true); throw new Error('You wrote a comment that is not sent yet. Send it or throw it away first.'); }
+      const [at] = open;
+      if (at) throw new Error(`Your comment on “${at.title}” is not saved yet. Try again, or delete it there.`);
+      const id = half && comments.unsent();
+      if (!id) return;
+      if (cur && cur.id === id) { set(true); throw new Error('You wrote a comment that is not sent yet. Send it or throw it away first.'); }
+      throw new Error(`You wrote a comment in ${id.slice(id.indexOf('\0') + 1)} that is not sent yet. Send it or throw it away first.`);
     },
   };
 }

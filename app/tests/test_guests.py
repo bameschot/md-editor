@@ -337,6 +337,107 @@ class GuestsTest(unittest.TestCase):
         self.fetch(self.repo(ann))
         self.assertIn(b"More.", self.text(self.repo(ann)))
 
+    def test_back_again_at_once(self):
+        """Left and opened again before the host was asked anew: what was just sent is there, and what was
+        deleted stays away."""
+        ann, bo, sent, r = self.begin()
+        two = PAGE.replace(b"Two.", b"Two, by Bo.")
+        write(bo, "guide.md", two, X_Work=sent)
+        write(bo, "more.md", b"# More\n", X_Work=sent)
+        self.open(bo, "")
+        # Who reads it sees it already.
+        self.assertEqual(sorted(p["path"] for p in bo.get("/api/git/reviews?branch=" + sent)[2]["reviews"][0]["pages"]), ["guide.md", "more.md"])
+        self.open(bo, sent)
+        self.assertEqual(self.text(r), two)
+        self.assertEqual(bo.post("/api/fs/move", {"from": "more.md", "to": ".trash/more.md"})[0], 200)
+        self.open(bo, "")
+        # The same where the mirror couldn't be told.
+        with mock.patch.object(type(self.app.mirror), "take"):
+            self.open(bo, sent)
+            self.assertEqual(self.files(r), ["README.md", "guide.md"])
+            write(bo, "guide.md", two + b"\nAnd on.\n", X_Work=sent)
+            self.open(bo, "")
+            self.assertEqual(r._guests(), [sent])
+            self.open(bo, sent)
+            self.assertIn(b"And on.", self.text(r))
+            self.open(bo, "")
+        self.look()
+        self.fetch(r)
+        self.assertEqual((r._guests(), r.ref_exists(f"refs/heads/{sent}")), ([], False))
+        self.assertIn("And on.", show(self.bare, sent, "guide.md"))
+
+    def test_left_with_a_conflict(self):
+        """It can't be sent, and doesn't get there by itself: that is said, also when it was left."""
+        ann, bo, sent, r = self.begin()
+        write(bo, "guide.md", PAGE.replace(b"Two.", b"Two, by Bo."), X_Work=sent)
+        r.commit()
+        put(ann, "guide.md", PAGE.replace(b"Two.", b"Two, by Ann."))
+        self.send(self.repo(ann))
+        self.look()
+        st, _, d = bo.post("/api/git/answer", {"branch": sent, "good": True, "note": ""})
+        self.assertEqual(st, 409)
+        self.assertIn("Ann changed this draft in the same places as you did", d["error"])
+        self.open(bo, "")
+        stuck, = r.status()["stuck"]
+        self.assertEqual((stuck["branch"], stuck["person"], stuck["title"], stuck["why"], stuck["who"]), (sent, "Ann", "Guide", "clash", ["Ann"]))
+        self.assertEqual(r._to_send(), [])  # as long as nothing changed there
+        st, _, d = bo.post("/api/git/answer", {"branch": sent, "good": True, "note": ""})
+        self.assertIn("Ann changed this draft", d["error"])
+        # Opened again, it is the open draft's to say.
+        s = self.open(bo, sent)["status"]
+        self.assertEqual((s["stuck"], s["clash"]), ([], {"authors": ["Ann"]}))
+        self.open(bo, "")
+        # Ann takes her words back: now it goes.
+        put(ann, "guide.md", PAGE + b"\nMore.\n")
+        self.send(self.repo(ann))
+        self.look()
+        self.fetch(r)
+        r._note(sent, backup=None)
+        self.assertEqual(r._to_send(), [sent])
+        self.assertTrue(r.backup_push())
+        self.assertEqual(r.status()["stuck"], [])
+        self.assertIn("Two, by Bo.", show(self.bare, sent, "guide.md"))
+
+    def test_left_without_a_login(self):
+        ann, bo, sent, r = self.begin()
+        write(bo, "guide.md", PAGE + b"\nMore.\n", X_Work=sent)
+        with mock.patch.object(UserRepo, "_remote", lambda s: None):
+            self.open(bo, "")
+            self.assertEqual([x["why"] for x in r.status()["stuck"]], ["login"])
+        self.assertEqual(r.status()["stuck"], [])
+        with mock.patch.object(UserRepo, "_push_branch", return_value="could not connect"):
+            self.assertFalse(r.backup_push())
+        self.assertEqual([(x["why"], x["error"]) for x in r.status()["stuck"]], [("error", "could not connect")])
+
+    def test_the_record_is_lost(self):
+        """What was sent isn't known any more: nothing passes for sent."""
+        ann, bo, sent, r = self.begin()
+        two = PAGE.replace(b"Two.", b"Two, by Bo.")
+        write(bo, "guide.md", two, X_Work=sent)
+        with mock.patch.object(UserRepo, "_remote", lambda s: None):
+            self.open(bo, "")
+        r.drafts[sent].pop("had")
+        with mock.patch.object(UserRepo, "_remote", lambda s: None):
+            self.open(bo, sent)
+            self.assertEqual(self.text(r), two)
+            r.drafts[sent].pop("had")
+            self.over(sent)
+            self.fetch(r)
+        self.assertIn("guide.md", r.ended["moved"])
+        self.assertIn(b"Two, by Bo.", self.text(r))
+
+    def test_too_late_for_what_was_published(self):
+        """Sent after the host merged it: it is in no published page, and the author may be done with the draft."""
+        ann, bo, sent, r = self.begin()
+        self.assertTrue(self.host.merge(1))  # (its branch stays)
+        self.look()
+        self.fetch(self.repo(ann))
+        write(bo, "guide.md", PAGE.replace(b"Two.", b"Two, by Bo."), X_Work=sent)
+        self.assertTrue(self.send(r))
+        self.fetch(r)
+        self.assertEqual((r.ended["how"], r.ended["moved"], r.ended["check"]), ("published", ["guide.md"], []))
+        self.assertEqual(self.text(r), PAGE.replace(b"Two.", b"Two, by Bo."))
+
     def test_over_after_it_was_left(self):
         ann, bo, sent, r = self.begin()
         put(bo, "guide.md", PAGE + b"\nToo late.\n")

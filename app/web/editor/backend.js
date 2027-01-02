@@ -138,13 +138,14 @@ async function tree() {
 let workThere = null;
 export function enterWork() {
   if (workThere === null || workThere === work.now) return false;
-  const first = work.now === null;
+  const was = work.now;
   work.now = workThere;
-  offline.workChanged();
-  return !first;
+  offline.workChanged(was);
+  return was !== null;
 }
 export const workChanges = () => workThere !== null && work.now !== null && workThere !== work.now;
-export const keep = (path, text) => offline.enqueue(path, new Blob([text], { type: 'text/markdown' }), true);
+export const workNow = () => work.now || '';
+export const keep = (path, text, of) => offline.enqueue(path, new Blob([text], { type: 'text/markdown' }), of);
 export function forgetListing() {
   listAt = 0; changedMark = ++mark;
   if (listing) listing.stale = true;
@@ -232,6 +233,7 @@ class Writable {
   }
   async close() {
     const h = this.h, body = new Blob(this.parts);
+    this.of = work.now || '';
     // Behind a change that is still waiting, or with no connection: into the queue (it keeps order).
     if (offline.waiting(h.path) || offline.isOffline() || loggedOut()) return this.queue(body);
     // A page is written onto the version it was made from, as far as this page knows it. Is there another one by now, the
@@ -256,7 +258,7 @@ class Writable {
     if (d.merged) throw Object.assign(new Error('The page changed meanwhile'), { theirs: d.text, base: await body.text() });   // it didn't close after all
   }
   async queue(body) {
-    await offline.enqueue(this.h.path, body);
+    await offline.enqueue(this.h.path, body, this.of);
     noteEntry(this.h.path, { d: false, s: body.size, m: Date.now() });
   }
   async abort() { this.parts = []; }

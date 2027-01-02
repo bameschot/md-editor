@@ -14,6 +14,14 @@ export function overText(d) {
     d.check.length ? `Look over ${some(d.check, d.check.length)}: your own draft said something else in the same places.` : ''].filter(Boolean).join(' ');
 }
 
+/* `d`: {branch, person, title, why, who, error}: what was written there isn't there (server: UserRepo.stuck) */
+export function stuckText(d, host) {
+  const there = whoseDraft(d);
+  return d.why === 'clash' ? `${d.who.join(' and ') || 'Somebody'} changed ${d.title ? `“${d.title}”` : 'a draft you helped with'} in the same places as you did. What you wrote there isn’t in it yet: open it and choose what it should say.`
+    : d.why === 'login' ? `What you wrote in ${there} is kept here, and isn’t sent yet: that takes a login at ${host}.`
+      : `What you wrote in ${there} could not be sent${d.error ? `: ${d.error}` : ''}. It is kept here, and tried again.`;
+}
+
 let dlg = null;
 /* `h`: { status(), send(): sends what was written now, back(): to your own pages, finish(): say what you think of it, review(path) } */
 export function openGuest(h) {

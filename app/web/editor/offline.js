@@ -14,7 +14,7 @@
    when anything is still waiting. Its text is stored unencrypted in this browser (S12).
    Everything shown reaches the page through textContent. */
 
-import { call, httpError, work } from './api.js';
+import { call, config, httpError, work } from './api.js';
 import { withoutComments } from './comments.js';
 import { openMerge } from './merge.js';
 import { db, STORE } from './queuedb.js';
@@ -23,13 +23,14 @@ import { mergePage, withTheirComments } from './together.js';
 const isMd = p => /\.md$/i.test(p);
 const enc = p => '/api/fs/file?path=' + encodeURIComponent(p);
 
-// By path, and for another branch than your own draft by branch and path: { path, work, data: Blob, base: blob id | 'none' |
-// null, baseText, at, conflict }. Only those of the branch that is open are sent; the others wait until theirs is.
+// By path, and for another branch than your own draft by branch and path: { path, work, of: that in words, data: Blob, base:
+// blob id | 'none' | null, baseText, at, win: the window it is in, conflict }. Only those of the branch that is open are sent; the others wait until theirs is.
 const queue = new Map();
 const keyOf = (path, at = work.now || '') => (at ? at + '\0' + path : path);
 const here = it => it.work === (work.now || '');
 const ready = () => [...queue.values()].filter(here);
-const known = new Map();   // path -> { blob, text }: what the server last said the file is
+let known = new Map(), past = null;   // path -> { blob, text }: what the server last said the file is; past: { work, known } of the branch before
+const knownIn = at => (at === (work.now || '') ? known : past && past.work === at ? past.known : null);
 let deps = { toast: () => {}, rescan: () => {} };
 let offline = !navigator.onLine, syncing = null, retryTimer = 0, retryDelay = 5000, failed = false, lastError = '';
 
@@ -43,7 +44,8 @@ async function tx(mode, fn) {
   });
 }
 // (The store's key is called `path`, from when there was only that.)
-const put = (it, data) => tx('readwrite', s => s.put({ ...it, data, path: keyOf(it.path, it.work), name: it.path }));
+const WIN = Math.random().toString(36).slice(2) + Date.now().toString(36);
+const put = (it, data) => tx('readwrite', s => s.put({ ...it, win: WIN, data, path: keyOf(it.path, it.work), name: it.path }));
 // (Safari keeps no Blob in a private window: the bytes, then, unless it was typed into or sent meanwhile.)
 const save = it => put(it, it.data).catch(async e => {
   const was = it.data, bytes = await was.arrayBuffer();
@@ -51,13 +53,37 @@ const save = it => put(it, it.data).catch(async e => {
   await put(it, bytes).catch(() => { throw e; });
 });
 const drop = it => tx('readwrite', s => s.delete(keyOf(it.path, it.work)));
-async function load() {
+async function stored() {
+  const out = [];
   for (const it of (await tx('readonly', s => s.getAll())) || []) {
     if (it && it.data instanceof ArrayBuffer) it.data = new Blob([it.data]);
     if (!it || typeof it.path !== 'string' || !(it.data instanceof Blob)) continue;
     const { name, ...rest } = it;
-    queue.set(it.path, { ...rest, path: typeof name === 'string' ? name : it.path, work: typeof it.work === 'string' ? it.work : '' });
+    out.push([it.path, { ...rest, path: typeof name === 'string' ? name : it.path, work: typeof it.work === 'string' ? it.work : '' }]);
   }
+  return out;
+}
+async function load() { for (const [key, it] of await stored()) queue.set(key, it); }
+/* What a window kept that was closed since: this one sends it, now or when its branch is open again. While a window is
+   there it holds a lock, and looks after its own. (One that was typed into here meanwhile goes first.) */
+const LOCK = 'docs-editor:window:';
+if (navigator.locks) navigator.locks.request(LOCK + WIN, () => new Promise(() => {})).catch(() => {});
+let adopting = null;
+const adopt = () => (adopting ||= takeOver().catch(() => {}).finally(() => { adopting = null; }));
+async function takeOver() {
+  if (!navigator.locks || offline) return;
+  const all = (await stored()).filter(([key, it]) => it.win && it.win !== WIN && !queue.has(key));
+  if (!all.length) return;
+  const there = new Set((await navigator.locks.query()).held.map(l => l.name));
+  for (const [key, it] of all) {
+    if (there.has(LOCK + it.win)) continue;
+    const now = await tx('readonly', s => s.get(key));
+    if (!now || now.win !== it.win || now.at !== it.at || queue.has(key)) continue;   // (sent by now, or looked after by another window)
+    if (here(it)) { if (await push(it) === 'conflict' && !queue.has(key)) queue.set(key, it); else deps.rescan(); }   // (not into the queue first: the page here doesn't have it, and typing in it would be all there is)
+    else { queue.set(key, it); await save(it); }
+  }
+  render();
+  if (ready().some(it => it.conflict) && !document.querySelector('.merge-dlg')) resolve();
 }
 try {
   await load();
@@ -87,43 +113,71 @@ export function moveKnown(from, to) {
     known.set(q, { blob: k.blob, text: isMd(q) ? k.text : null });
   }
 }
-export async function enqueue(path, data, past = false) {   // `past`: for a branch that isn't open any more
-  const key = keyOf(path);
+/* `of`: for whose work, when that isn't what is open now. `from`: the version it was made from, where this module doesn't know it. */
+export async function enqueue(path, data, of = work.now || '', from = null) {
+  const key = keyOf(path, of), away = of !== (work.now || '');
   let it = queue.get(key);
   if (!it) {
-    const k = known.get(path);
+    const k = from || knownIn(of)?.get(path);
     // Pictures go over whatever is there; pages only onto the version they were made from.
-    it = { path, work: work.now || '', base: isMd(path) ? (k ? k.blob : 'none') : null, baseText: k && k.text != null ? k.text : '', at: Date.now(), conflict: null };
+    it = { path, work: of, of: names.get(of) || '', base: isMd(path) ? (k ? k.blob : 'none') : null, baseText: k && k.text != null ? k.text : '', at: Date.now(), conflict: null };
   }
   it.data = data;
   queue.set(key, it);
-  if (past) bringHome();
+  if (away) bringHome();
   await save(it).catch(e => console.warn('Could not keep the change in this browser:', e.message));
   render();
-  if (!past) later();
+  if (!away) later(); else lookOver();
 }
-// Another branch is open: what waits for that one can go.
-export function workChanged() { bringHome(); render(); if (ready().length) sync(); }
-/* Drafts of others that this person helped with, and that were published (server: status.over). What was typed there and
-   did not get to the server any more goes into their own draft, as a change made offline does. */
-let over = [], late = false;   // (late: some of it waits, and your draft may not have that page as it was published)
+// What a branch is in words ("Bo’s draft"), for what is said about what waits for it.
+const names = new Map();
+export const called = (branch, name) => names.set(branch, name);
+// Another branch is open: what waits for that one can go. `was`: the one before.
+export function workChanged(was) {
+  if (was !== null) past = { work: was, known: new Map(known) };
+  over.delete(work.now); published.delete(work.now);   // (in review again)
+  bringHome(); render();
+  if (ready().length) sync();
+  adopt(); lookOver();
+}
+/* Drafts of others that this person helped with, and that are over: those that were published while they were there (server:
+   status.over), and those that the server says are not in review any more, because they were taken back or ended later. What
+   was typed there and did not get to the server any more goes into their own draft, as a change made offline does. */
+const over = new Set(), published = new Set();
+let late = false, lookedAt = 0;   // (late: some of it waits, and your draft may not have that page as it was published)
 export function ended(branches) {
-  if (branches.length === over.length && branches.every(b => over.includes(b))) return;
-  over = branches;
+  for (const b of branches) { over.add(b); published.add(b); }
+  if (bringHome()) { render(); if (ready().length) sync(); }
+  lookOver();
+}
+async function lookOver() {
+  const ask = [...new Set([...queue.values()].filter(it => it.work && !here(it) && !over.has(it.work)).map(it => it.work))];
+  if (!ask.length || config.mode === 'local' || offline || Date.now() - lookedAt < 20000) return;
+  lookedAt = Date.now();
+  for (const b of ask) {
+    try {
+      const r = await call('GET', '/api/git/reviews?branch=' + encodeURIComponent(b), { now: true }), d = r.ok ? await r.json() : null;
+      if (d && !d.error && !d.reviews.length) { over.add(b); if (!d.over || d.over.how === 'published') published.add(b); }
+    } catch { return; }
+  }
   if (bringHome()) { render(); if (ready().length) sync(); }
 }
 function bringHome() {
-  let n = 0;
+  const came = [], from = new Set();
   for (const [key, it] of [...queue]) {
     const to = keyOf(it.path, '');
-    if (!it.work || it.work === (work.now || '') || !over.includes(it.work) || queue.has(to)) continue;
+    if (!it.work || here(it) || !over.has(it.work) || queue.has(to)) continue;
     queue.delete(key); tx('readwrite', s => s.delete(key)).catch(() => {});
-    it.work = ''; n++;
+    if (published.has(it.work)) late = true;
+    from.add(nameOf(it)); came.push(it.path);
+    it.work = ''; it.came = true;
     queue.set(to, it); save(it).catch(() => {});
   }
-  if (n) late = true;
-  return n;
+  if (!came.length) return 0;
+  deps.toast(`What you wrote in ${listed([...from])} last, and wasn’t saved there, goes into your own draft: ${listed(came)}.`);
+  return came.length;
 }
+const listed = all => all.slice(0, 3).join(', ') + (all.length > 3 ? ` and ${all.length - 3} more` : '');
 // A file deleted, or a folder of them: nothing waiting for it is sent any more.
 export function forget(path) {
   for (const it of ready()) if (it.path === path || it.path.startsWith(path + '/')) { queue.delete(keyOf(it.path)); drop(it).catch(() => {}); }
@@ -175,7 +229,7 @@ async function run() {
 }
 // One entry: 'ok', or 'conflict' (it stays, marked). A network error is thrown.
 async function push(it) {
-  const gone = async () => { queue.delete(keyOf(it.path, it.work)); await drop(it); };
+  const gone = async () => { const key = keyOf(it.path, it.work), now = queue.get(key); if (now && now !== it) return; queue.delete(key); await drop(it); };
   for (let tries = 0; tries < 3; tries++) {
     const data = it.data;
     const r = await call('PUT', enc(it.path) + (it.base ? '&base=' + encodeURIComponent(it.base) : ''), { body: data, type: 'application/octet-stream', work: it.work });
@@ -190,6 +244,7 @@ async function push(it) {
     }
     if (r.status === 409 && typeof d.work === 'string') { dispatchEvent(new Event('docs-editor:work')); return 'kept'; }   // another branch is open there: it waits for its own
     if (r.status === 409 && isMd(it.path) && 'blob' in d) {
+      if (it.came && d.blob === 'none') { it.base = 'none'; it.came = false; await save(it); continue; }   // (a page that your draft doesn't have: all of it)
       const ours = await data.text(), theirs = d.text ?? '';
       if (theirs === ours) { noteKnown(it.path, d.blob, theirs); await gone(); return 'ok'; }
       const both = mergePage(it.baseText || '', ours, theirs);
@@ -248,7 +303,7 @@ async function resolve() {
 
 /* ---------- The badge ---------- */
 const badge = document.getElementById('netBadge');
-const nameOf = at => at || 'your own draft';
+const nameOf = it => (it.work ? it.of || names.get(it.work) || it.work : 'your own draft');
 function render(busy = false) {
   if (!badge) return;
   const n = count(), open = ready().filter(it => it.conflict).length, others = [...queue.values()].filter(it => !here(it));
@@ -259,7 +314,7 @@ function render(busy = false) {
   else if (offline) { text = n ? `Offline · ${changes} waiting` : 'Offline'; title = 'Edits are kept in this browser and saved to the server when the connection is back.'; kind = 'is-offline'; }
   else if (n) { text = `${changes} waiting`; title = 'Not saved to the server yet. Click to try now.'; kind = 'is-offline'; }
   else if (others.length) {
-    text = `${others.length === 1 ? '1 change' : `${others.length} changes`} kept for ${others.every(it => it.work === others[0].work) ? nameOf(others[0].work) : 'other branches'}`;
+    text = `${others.length === 1 ? '1 change' : `${others.length} changes`} kept for ${others.every(it => it.work === others[0].work) ? nameOf(others[0]) : 'other branches'}`;
     title = 'Written there, and not saved when another branch was opened. Saved as soon as that one is open again. Click to see what it is.'; kind = 'is-offline';
   }
   badge.hidden = !text;
@@ -272,8 +327,8 @@ badge?.addEventListener('click', () => { if (ready().some(it => it.conflict)) re
 function tellKept() {
   const its = [...queue.values()].filter(it => !here(it));
   if (!its.length) return;
-  const pages = its.slice(0, 3).map(it => it.path).join(', ') + (its.length > 3 ? ` and ${its.length - 3} more` : '');
-  deps.toast(`Kept in this browser until ${[...new Set(its.map(it => nameOf(it.work)))].join(', ')} is open again: ${pages}`, { label: 'Throw away…', fn: async () => {
+  const pages = listed(its.map(it => it.path));
+  deps.toast(`Kept in this browser until ${[...new Set(its.map(nameOf))].join(', ')} is open again: ${pages}`, { label: 'Throw away…', fn: async () => {
     if (!confirm(`Throw away what was written in ${pages}? This can't be undone.`)) return;
     for (const it of its) { queue.delete(keyOf(it.path, it.work)); await drop(it).catch(() => {}); }
     render();
@@ -282,12 +337,14 @@ function tellKept() {
 
 addEventListener('offline', () => { offline = true; render(); });
 addEventListener('online', () => { offline = false; render(); sync(); });
-addEventListener('focus', () => { if (count() && failed) sync(); });
+addEventListener('focus', () => { if (count() && failed) sync(); adopt(); });
+setInterval(() => { if (document.visibilityState === 'visible') { adopt(); lookOver(); } }, 20000);
 
 export function startOffline(d) {
   deps = d;
   render();
   if (count()) sync();
+  lookOver();
   addEventListener('docs-editor:back', () => sync());   // logged in again: what was kept meanwhile goes now
   addEventListener('docs-editor:home', () => { if (count()) sync(); });   // back in your own work, the same
 }

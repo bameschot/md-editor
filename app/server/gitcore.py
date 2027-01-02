@@ -239,7 +239,8 @@ class UserRepo:
     # login, and `refused`: why the host didn't ask them}]), `was` (the same, when it was taken back: to begin
     # the next with) and `had`, the newest commit of the branch upstream that is surely in it here too.
     # Without that one nothing was pushed from here yet: a branch of that name upstream is another's.
-    # Somebody else's draft that this person helps with has `guest`: {person, title, pr} (see guest()).
+    # Somebody else's draft that this person helps with has `guest`: {person, title, pr} (see guest()), and
+    # `stuck`: {who, tip} while what was written there can't be sent, because they changed the same lines.
 
     def _read_drafts(self, st: dict) -> dict:
         if isinstance(st.get("drafts"), dict):
@@ -663,7 +664,7 @@ class UserRepo:
                 self.clash = (branch, tip, who)
             raise
         self.clash = None
-        self._note(branch, had=tip)
+        self._note(branch, had=tip, stuck=None)
         self._save()
         files = _split_z(self.g(["diff", "--name-only", "-z", head, "HEAD"]).stdout)
         talk = gitdiff.talk(self.g, head, self.head(), files[:MAX_LISTED]) if files else []  # (only commented on)
@@ -697,7 +698,9 @@ class UserRepo:
         p = self.g(["push", "-q", "--no-verify", *only, url, f"{commit}:refs/heads/{branch}"], check=False, **auth)
         err = p.stderr.decode("utf-8", "replace").strip()
         if p.returncode == 0:
-            self._note(branch, had=commit)
+            self._note(branch, had=commit, stuck=None)
+            if not self.local and not self.publishing and (self._know(branch).get("guest") or self._know(branch).get("pr") or self._know(branch).get("asked")):
+                self.svc.mirror.take(self.work, branch, commit)  # who reads it here sees it now, and not after the next fetch
             return ""
         if lost_push_race(err):
             raise Raced("somebody else is adding to this draft right now: try again in a moment")
@@ -790,8 +793,9 @@ class UserRepo:
         """The copy to a branch of others (under the lock): on no branch to read it, on one of its name to
         help with it."""
         if self._away["guest"]:
-            own, had = self._commit_of(name), self._know(name).get("had")
-            waits = own and had and own != had  # something written here before, that couldn't be sent yet
+            own, had = self._commit_of(name), self._had(name)
+            # Something written here before, that couldn't be sent yet, or that upstream wasn't asked about since.
+            waits = bool(own) and not self.ok(["merge-base", "--is-ancestor", own, tip]) and (own != had or self.ok(["merge-base", "--is-ancestor", tip, own]))
             if self.g(["switch", "-q", name] if waits else ["switch", "-q", "--no-track", "-C", name, tip], check=False).returncode == 0:
                 self._note(name, guest={k: self._away[k] for k in ("person", "title", "pr")}, had=had if waits else tip)
                 return
@@ -849,9 +853,36 @@ class UserRepo:
 
     # ---- helping with somebody's draft ---------------------------------------------------------------
 
+    def _had(self, branch: str) -> str | None:
+        """The newest commit of somebody's draft that is surely upstream and in the one here. Is that not known
+        any more (the record was lost), then where the two parted: nothing that was written here passes for sent."""
+        had = self._know(branch).get("had")
+        if had or not (own := self._commit_of(branch)):
+            return had
+        for ref in (f"refs/remotes/origin/{branch}", f"refs/remotes/origin/{self.base_branch()}"):
+            if self.ref_exists(ref) and (had := self.out(["merge-base", own, ref], check=False)):
+                self._note(branch, had=had)
+                return had
+        return None
+
     def _unsent(self, branch: str) -> bool:
         head = self._tip()[4].get(branch)
-        return bool(head) and head != self._know(branch).get("had")
+        return bool(head) and head != self._had(branch)
+
+    def stuck(self) -> list[dict]:
+        """The drafts of others, left by now, that don't have what was written there, and won't by themselves:
+        {branch, person, title, why: "clash", "login" or "error", who, error}."""
+        out = []
+        for b in self._guests():
+            if b == self.on or not self._unsent(b):
+                continue
+            know = self._know(b)
+            clash, last = know.get("stuck"), know.get("backup") or {}
+            why = "clash" if clash else "login" if not self._remote() else "error" if last.get("ok") is False else ""
+            if why:
+                out.append({"branch": b, "person": know["guest"].get("person", ""), "title": know["guest"].get("title", ""), "why": why,
+                            "who": (clash or {}).get("who", []), "error": last.get("error", "")})
+        return out
 
     def _send(self, branch: str) -> bool:
         """What was written in somebody's draft to its branch upstream, with what others added merged in.
@@ -861,7 +892,7 @@ class UserRepo:
             return False
         ref, err = f"refs/heads/{branch}", ""
         for last in (False, False, True):
-            head, had = self._commit_of(branch), self._know(branch).get("had")
+            head, had = self._commit_of(branch), self._had(branch)
             if not head or head == had:
                 return True
             try:
@@ -872,6 +903,7 @@ class UserRepo:
                 if last or self._bring(True, check=False) is None:
                     break
                 if not self.ref_exists(f"refs/remotes/origin/{branch}") or not self._with_theirs(branch):
+                    self.svc.publish_status(self)
                     return False  # it is over, or the same lines changed
         self._note(branch, backup={"at": util.now(), "branch": branch, "pushed": self._know(branch).get("had"), "ok": not err, "error": err.splitlines()[-1][:300] if err else ""}, wrote=not err or self._know(branch).get("wrote"))
         with self.lock:
@@ -903,22 +935,29 @@ class UserRepo:
             if not self.ok(["merge-base", "--is-ancestor", tip, head]):
                 tree, conflicts, _ = self._merge_tree(head, tip)
                 if conflicts:
+                    who = self.out(["log", "--no-merges", "--format=%an", f"{head}..{tip}"]).splitlines()
+                    self._note(branch, stuck={"who": list(dict.fromkeys(who))[:10], "tip": tip})
+                    self._save()
                     return False
                 new = self.out(["commit-tree", tree, "-p", head, "-p", tip, "-m", f"Merge what others added to {branch}"], env=self.env())
                 self.g(["update-ref", f"refs/heads/{branch}", new, head])
-            self._note(branch, had=tip)
+            self._note(branch, had=tip, stuck=None)
             self._save()
             return True
 
     def _leave(self, branch: str) -> None:
         """Somebody's draft was left: what was written there goes off now, or else with the next backup."""
+        with self.lock:
+            if self.clash and self.clash[0] == branch:  # not the open draft's any more
+                self._note(branch, stuck={"who": self.clash[2], "tip": self.clash[1]})
+                self.clash = None
         if self._unsent(branch) and self.busy.acquire(timeout=5):
             try:
                 self._send(branch)
             finally:
                 self.busy.release()
         with self.lock:
-            if not self._unsent(branch) and (self.guest() or {}).get("branch") != branch:
+            if not self._unsent(branch) and (self.guest() or {}).get("branch") != branch and self.svc.mirror.has(branch, self._commit_of(branch)):
                 self._forget_guest(branch)
                 self._save()
 
@@ -934,36 +973,53 @@ class UserRepo:
                 self._note(branch, guest={k: there[k] for k in ("person", "title", "pr")})
                 if self._away and self._away["branch"] == branch:
                     self._away = {**self._away, **{k: there[k] for k in SAID}}
+                elif not self._unsent(branch) and self.svc.mirror.has(branch, self._commit_of(branch)):
+                    self._forget_guest(branch)  # left, and all of it is there
             return
         if self.svc.branches.unsure(self, branch):
             return
-        how = self._how_over(branch)
+        how, last = self._how_over(branch)
         if how:
-            self._guest_over(branch, how)
+            self._guest_over(branch, how, last)
 
-    def _how_over(self, branch: str) -> str:
-        """"published", "withdrawn", or "" as long as the host can't say."""
+    def _how_over(self, branch: str) -> tuple[str, str | None]:
+        """("published", "withdrawn", or "" as long as the host can't say; the draft's commit that was published,
+        where the host says it)."""
         pr = self._know(branch)["guest"].get("pr")
         if not pr:
-            return "withdrawn" if self.svc.branches.withdrawn(branch) else "published"
+            return ("withdrawn" if self.svc.branches.withdrawn(branch) else "published"), None
         live, adapter = self.svc.auth.live_token(self.account), self.svc.auth.adapter
         try:
-            state = adapter.pr_state(live[0], PullRequest(str(pr["number"]), pr.get("url", ""), "open")).state if live and adapter else ""
+            now = adapter.pr_state(live[0], PullRequest(str(pr["number"]), pr.get("url", ""), "open")) if live and adapter else None
         except HostError:
-            return ""
+            return "", None
+        state = now.state if now else ""
         if state == "open" and not self.ref_exists(f"refs/remotes/origin/{branch}"):
-            return "withdrawn"  # somebody deleted the branch: nothing more can go there
-        return {"merged": "published", "closed": "withdrawn"}.get(state, "")
+            return "withdrawn", None  # somebody deleted the branch: nothing more can go there
+        return {"merged": "published", "closed": "withdrawn"}.get(state, ""), now.head if state == "merged" else None
 
-    def _guest_over(self, branch: str, how: str) -> None:
+    def _too_late(self, had: str | None, last: str | None) -> str | None:
+        """Something this person wrote that was sent, and isn't in what was published (`last`): merged on the host
+        a moment before. The commit from which on it is missing."""
+        if not had or not last or not self._commit_of_ref(last) or self.ok(["merge-base", "--is-ancestor", had, last]):
+            return None
+        mine = (self.identity or FALLBACK_IDENTITY)[1]
+        if mine not in self.out(["log", "--no-merges", "--format=%ae", f"{last}..{had}"]).splitlines():
+            return None
+        return self.out(["merge-base", had, last], check=False) or None
+
+    def _guest_over(self, branch: str, how: str, last: str | None = None) -> None:
         """A draft that this person helped with was published or taken back: they are in their own work
         again. Everything that was sent is the author's to go on with. What wasn't yet goes after it when
-        the draft was only taken back, and else into this person's own."""
+        the draft was only taken back, and else into this person's own. So does what came too late for what was
+        published (`last`): the author may be done with that draft."""
         with self.lock:
             said, here = self._know(branch)["guest"], (self.guest() or {}).get("branch") == branch
             if here:
                 self.commit()
-            head, had = self._commit_of(branch), self._know(branch).get("had")
+            head, had = self._commit_of(branch), self._had(branch)
+            if since := self._too_late(had, last):
+                had = since
             rest = head if head and had and head != had else None
             if here:
                 self._go_home()
@@ -1063,7 +1119,8 @@ class UserRepo:
 
     def _to_send(self) -> list[str]:
         """The drafts of others where something was written that they don't have yet."""
-        return [b for b in self._guests() if self._unsent(b) and util.now() - (self._know(b).get("backup") or {}).get("at", 0) >= BACKUP_EVERY and not (self.clash and self.clash[0] == b)]
+        return [b for b in self._guests() if self._unsent(b) and util.now() - (self._know(b).get("backup") or {}).get("at", 0) >= BACKUP_EVERY
+                and not (self.clash and self.clash[0] == b) and not ((stuck := self._know(b).get("stuck")) and stuck["tip"] == self._commit_of_ref(f"refs/remotes/origin/{b}"))]
 
     def _backup_due(self) -> bool:
         branch, head = self._tip()[1:3]
@@ -1878,6 +1935,9 @@ class UserRepo:
             if here:
                 self.commit()
             if self._unsent(branch) and not self._send(branch):
+                if who := self._know(branch).get("stuck", {}).get("who") or (self.clash and self.clash[0] == branch and self.clash[2]):
+                    raise GitCoreError(f"{' and '.join(who)} changed this draft in the same places as you did, so what you wrote isn't there yet. "
+                                       "Edit the draft, press Resolve at the top, and finish your review after that.", 409)
                 raise GitCoreError("what you wrote in this draft could not be sent yet: try again in a moment", 502)
             commit = self._commit_of(branch) if here else seen if self.svc.branches.holds(branch, seen) else there["tip"]
             if there["pr"]:
@@ -2371,6 +2431,7 @@ class UserRepo:
             "last_commit": self.last_commit,
             "backup": self.backup or None,
             "clash": {"authors": self.clash[2]} if self.clash and self.clash[0] == branch else None,
+            "stuck": self.stuck(),  # what was written in drafts of others, and isn't there
             "fetched_at": self.fetched_at or None,
             "fetch_error": self.fetch_error,
             "token": self.token_state,

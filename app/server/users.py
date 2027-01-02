@@ -214,6 +214,19 @@ class Mirror:
             self.lock.release()
         return True
 
+    def take(self, work: str, branch: str, commit: str) -> None:
+        """A commit that upstream just took from a working copy: here too, without asking for it. Never over
+        something newer, or something else: then the next fetch has it."""
+        with self.lock:
+            try:
+                self.git.run(["fetch", "-q", "--no-tags", work, f"{commit}:refs/heads/{branch}"], git_dir=self.dir, check=False)
+            finally:
+                self._changed()
+
+    def has(self, branch: str, commit: str | None) -> bool:
+        """Whether that branch has this commit, as far as is known here."""
+        return bool(commit) and self.git.run(["merge-base", "--is-ancestor", commit, f"refs/heads/{branch}"], git_dir=self.dir, check=False).returncode == 0
+
     def _changed(self) -> None:
         """The mirror was changed (or may have been): under its lock, after the change."""
         self.moved = max(self.moved + 1, time.monotonic_ns())

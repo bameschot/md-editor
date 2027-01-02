@@ -788,7 +788,7 @@ class App:
         said the same way for a draft that wasn't sent; `fresh=1`: upstream is asked first; `count=1`: only how many wait for this person, and what was said about their own draft."""
         r, name = self._repo(req), req.arg("branch") or ""
         if req.arg("count") == "1":
-            return self._git(lambda: Response.json({"waiting": 0 if r.local else (self.gitsvc.branches.reviews(r.account), self.gitsvc.branches.waiting(r))[1], "answers": r.answers()}))
+            return self._git(lambda: Response.json({"waiting": 0 if r.local else (self.gitsvc.branches.reviews(r.account), self.gitsvc.branches.waiting(r))[1], "answers": r.answers(), "stuck": r.stuck()}))
         return self._git(lambda: Response.json(self.gitsvc.branches.in_review(r, name, req.arg("fresh") == "1")))
 
     def api_git_open(self, req):

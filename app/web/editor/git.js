@@ -11,9 +11,9 @@ import { bridge } from './bridge.js';
 import { allStale, countOf, mainName, openAll } from './allchanges.js';
 import { el, plural } from './compare.js';
 import { versionText } from './merge.js';
-import { closeGuest, openGuest, overText, refreshGuest, whoseDraft } from './guest.js';
+import { closeGuest, openGuest, overText, refreshGuest, stuckText, whoseDraft } from './guest.js';
 import { answered, newAnswers, openAnswer, stands, verdict } from './answer.js';
-import { ended } from './offline.js';
+import { called, ended } from './offline.js';
 import { closePublish, openDone, openPublish, publishAgain, publishAsk, publishError, publishOpen, publishStale, refreshDetails } from './publish.js';
 import { loginAgain, withLogin } from './relogin.js';
 
@@ -46,7 +46,8 @@ function setStatus(s) {
   if (bridge.opened && s.on) bridge.opened(s.on, s.head);
   // Another branch is open, to read: what is here stays as it is until you are back.
   const was = away;
-  if (s.over && s.over.length) ended(s.over);
+  if (guestOf(s)) called(s.on.branch, whoseDraft(s.on));
+  if (s.over) ended(s.over);
   if (!guestOf(s)) closeGuest();
   away = !!(s.on && s.on.readonly);
   if (!away && !guestOf(s)) heard(s);
@@ -67,9 +68,13 @@ function setStatus(s) {
   if (who && clashed !== who && !conflicts) showBar(`${who} changed ${draftName()} in the same places as you did. Nothing was changed here yet.`, [['Resolve', update, true]], true);
   else if (!who && clashed && !conflicts) hideBar();
   clashed = who || '';
+  // The same in a draft that was left: said once, where nothing else is to be said.
+  const d = (s.stuck || [])[0], what = d ? `${d.branch} ${d.why}` : '';
+  if (d && what !== stuck && bar.hidden) { showBar(stuckSaid = stuckText(d, hostName(config)), [d.why === 'login' && !guestOf(s) ? ['Log in again', () => renewLogin(), true] : ['Open it', () => run('One moment…', () => bridge.openWork(d.branch)), true]], true); stuck = what; }
+  else if (!d && stuck) { if ($('#gitBarMsg').textContent === stuckSaid) hideBar(); stuck = ''; }
   render();
 }
-let clashed = '';
+let clashed = '', stuck = '', stuckSaid = '';
 
 /* ---------- What was answered about your draft ---------- */
 function heard(s) {

@@ -40,7 +40,9 @@ Opening a branch puts your working copy on it, as `git switch` does. What you we
 - **Everything follows**: navigation, search, history, documentation health and the HTML download are of that branch. What's new stays about `main`.
 - **A draft in review is there to help with.** **Edit** is there, and what you write goes to its author: see [Commenting and fixing](reviewing.md#commenting-and-fixing). You can [comment while you read](reviewing.md#commenting-while-you-read), and **Finish review** tells the author [whether it looks good](reviewing.md#finishing-your-review). Publishing it is up to them.
 - **Everything else is to read only**: `main`, other branches and your earlier drafts. There is no **Edit** or **Publish** until you are back.
-- **All your windows go along**, since they share one working copy. A window in which you were writing changes to reading. If something typed there was not saved yet, it is kept and saved when you are back.
+- **All your windows go along**, since they share one working copy. A window in which you were writing changes to reading. If something typed there was not saved yet, a page you had only just begun included, it is kept for the draft you wrote it in and saved when that is open again. A badge in the editor's top bar says so: *1 change kept for your own draft*. That also holds when you close that window: another one of this browser saves it.
+- **While a draft is being opened, you can't type** in that window, for the moment it takes.
+- **Pins, word goals and open tabs** of pages that are only in your own draft are there again when you are back.
 - **It keeps up.** What is added to the branch on the host shows within about a minute while you use the site.
 
 **Back to your draft** in the bar (or **Your draft** in the list) takes you back to your own pages. Your open tabs are still there.

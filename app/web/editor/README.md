@@ -141,6 +141,12 @@ Run from the repo root, it would overwrite these files, so it is a record now: c
   the screen, and an open box if its part is still as it was. While a word is being composed the page can't be drawn
   again: what is typed is merged into the new text line by line (`change()` in `editor.js`). Where both changed the
   same lines the typed ones stay, and the others go to the version history.
+- **Another branch is opened.** All windows share one working copy, so another window or the site can open another branch
+  under a page that is being typed in. `fsScan()` takes it over in one go: what isn't saved is kept for the branch it was
+  typed in (`keep()`, `offline.js`), and only then does `enterWork()` change what this window writes to. Each page has the
+  branch its text was read in (`_work`); until it is read again, `elsewhere()` keeps it from being written here. Kept
+  text has the branch and the window it is from. It goes when that branch is open again, into your own draft when that
+  branch is over (`bringHome()`), and another window sends it when its own was closed (Web Locks say which are there).
 - **Page details.** `frontmatter.js` rewrites only the lines of the field that changed, so comments, unknown keys
   and quotes stay. It quotes values so that the editor and the server, which reads YAML more simply
   (`mdindex.py`), both take them for the same text. Values with more structure are shown as kept, not edited.

@@ -18,6 +18,8 @@
 
 .git-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:7px 10px 7px 14px;background:var(--accent-soft);border-bottom:1px solid var(--border);color:var(--text);font-size:13px;flex:none}
 .git-bar[hidden]{display:none}
+/* Another branch is being opened: nothing can be typed until it is there. */
+.is-held .main > :not(#guestBar){opacity:.55;cursor:progress;transition:opacity .15s .25s}
 .git-bar.is-error{background:color-mix(in srgb,var(--danger) 10%,transparent)}
 .git-bar > .ic{color:var(--accent-text);width:16px;height:16px}
 .git-bar.is-error > .ic{color:var(--danger)}
