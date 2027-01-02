@@ -16,7 +16,7 @@ The button at the top of the editor says how things are:
 | **In review** | you asked others to look at your changes, and they aren't published yet |
 | **Published** | nothing of yours is waiting |
 
-It is there from your first change; you don't have to commit anything. While you read, the same **Publish** is at the top of the page when you have changes.
+It is there from your first change; you don't have to commit anything. While you read, the same button is at the top of the page when you have changes: **Publish**, or **In review**.
 
 ## The window
 
@@ -26,6 +26,8 @@ Press it, and a window shows:
 - **Discard** beside each page. It makes the page as it is on `main` again: an edited page gets its old text, a new one is removed, a deleted one comes back, a moved one returns to its place with the links to it. **Undo** takes that back, until you close the window. The menu of a page in the list has **Discard changes** too;
 - **Open in a large view**, for [all changes at once](#looking-at-your-changes);
 - **What did you change?**, suggested from the pages: it becomes the commit message on `main`. Under it there is room for why you made the change.
+
+What you fill in is kept when you close the window without sending it, until you close the browser tab.
 
 Then choose:
 
@@ -66,7 +68,7 @@ flowchart LR
    - **Your own checkout:** one squash commit is pushed to your checkout's remote with your git credentials, and your local `main` follows. Without a remote, your local `main` moves to it. See [Local checkouts](local-checkouts.md).
 3. **The draft branch is deleted**, in your working copy and on the host, and you are back on `main`. Your next edit starts a new draft.
 
-The commit on `main` has your summary as its message, your description and the list of pages below it, and you as its author. Others who [wrote in your draft](#when-others-change-your-draft) are named too: the window says who, the commit has a `Co-authored-by` line for each, and **What's new** and **History** show their names.
+The commit on `main` has your summary as its message, your description and the list of pages below it, and you as its author. Others who [wrote in your draft](#when-others-change-your-draft), more than comments, are named too: the window says who, the commit has a `Co-authored-by` line for each, and **What's new** and **History** show their names.
 
 When several people publish at the same moment, the server takes them one after the other, so each draft is merged with the newest `main` once and goes through; nobody is asked to try again. If `main` or your draft branch moved on the host meanwhile (someone pushed from outside the editor), that is merged in again and publishing tries again. Anything you typed while publishing stays in a draft, for next time.
 
@@ -79,6 +81,8 @@ Press **Ask for review** when somebody should look at your changes before everyo
 1. **Who should look at it?** Type part of a name and press **Enter**, or tick people in the list: up to 15. You can also ask nobody by name; everyone who writes can look at it then, and comment on it or fix things.
 2. **A note for them**, if you like: what to look at, or by when. It doesn't go to `main` with your changes.
 3. Press **Ask for review**.
+
+A name that you typed has to be chosen before the request goes out: the window says so when you forget it.
 
 Those you asked see it under **Reviews**, with the number that waits for them, and can [read it there](reviewing.md). **Copy link** gives you an address to send them.
 
@@ -107,7 +111,7 @@ The Publish button says **In review**. Its window has the people you asked, your
 - **Copy link**: the address of this review, to send to somebody.
 - **Change request**: ask others, or no longer ask somebody, or change the note. Reviewers that somebody added on the host stay.
 - **Take it back from review**: your draft is only yours again. A pull request is closed, not merged. You keep what you wrote, and the next request begins with the same people and words, in a new pull request.
-- **Publish now**: everyone sees it at once. With a pull request that merges it, if the host allows that without a review. On a repository hosted by this server, this is how a reviewed draft gets published: you do it when the others are happy with it.
+- **Publish now**: everyone sees it at once. With a pull request that merges it, if the host allows that without a review. On a repository hosted by this server, this is how a reviewed draft gets published: you do it when the others are happy with it. When comments are still open on the pages, the window says how many, and asks before it publishes.
 
 A pull request also stays open when you press **Publish now** and the host requires approvals or checks before merging. You can ask people for it from the same window.
 
@@ -122,7 +126,7 @@ Meanwhile:
 
 While your draft is in review, the others can [comment and fix things in it](reviewing.md#commenting-and-fixing) right here. Your draft is also a branch on the host, so they can add to it there: with an accepted suggestion, an edit in the host's own editor, or a commit from their own computer. The editor takes that in:
 
-- A message says who changed which page in your draft. Their commits stay theirs; the editor merges them with yours.
+- A message says who changed which page in your draft, or commented on it. Their commits stay theirs; the editor merges them with yours.
 - Changes of both to different parts of a page are put together, and so are [comments](../using/comments.md) of both.
 - When you both changed the same lines, nothing changes at either side yet. A banner names them, and **Resolve** opens the [conflict view](updates-and-conflicts.md#the-conflict-view).
 - The editor never overwrites the branch on the host: publishing, too, takes in what is there first.

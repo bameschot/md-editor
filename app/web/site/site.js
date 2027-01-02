@@ -24,8 +24,8 @@ import { versionText } from '../editor/merge.js';
 import { waitingCount } from '../editor/queuedb.js';
 import { setupNews } from './news.js';
 import { dateOf, healthPage, overdue } from './health.js';
-import { branchBar, nameOf, openBranches, shortOf } from './branches.js';
-import { mark } from './marks.js';
+import { branchBar, homeOf, nameOf, openBranches, shortOf } from './branches.js';
+import { mark, places } from './marks.js';
 import { reviewsPage } from './reviews.js';
 import { overText, whoseDraft } from '../editor/guest.js';
 
@@ -102,7 +102,12 @@ async function loadNav() {
   walk(nav.tree);
   const home = Object.keys(nav.pages).find(p => /^(readme|index)\.md$/i.test(p));
   if (home && !order.includes(home)) order.unshift(home);
-  if (pubBtn) pubBtn.hidden = !nav.mine || !!(nav.on && nav.on.away);   // (somebody else's draft is theirs to publish)
+  if (pubBtn) {
+    const asked = !!(nav.on && nav.on.review);
+    pubBtn.hidden = !(nav.mine || asked) || !!(nav.on && nav.on.away);   // (somebody else's draft is theirs to publish)
+    pubBtn.title = asked ? 'Your changes are in review: see how it stands, or publish them' : 'You have changes that only you see';
+    fill(pubBtn, icon(asked ? 'review' : 'upload'), el('span', { text: asked ? 'In review' : 'Publish' }));
+  }
   if (isEditor && nav.on) showOpened(nav.on);
   news.refresh();
   countReviews();
@@ -212,7 +217,7 @@ function showOpened(on) {
     b.setAttribute('aria-label', `Branch: ${nameOf(on)}. Open another one`);
     b.classList.toggle('is-away', !!on.away);
   }
-  editBtn.hidden = !!on.readonly;
+  showEdit();
   editBtn.title = on.away ? `Edit this page in ${whoseDraft(on)} (E)` : 'Edit this page (E)';
   const over = (...text) => fill(barEl, el('div', { class: 'br-bar is-over', role: 'status' }, icon('branch'), el('p', { class: 'br-bar-text' }, text),
     el('button', { type: 'button', class: 'btn', text: 'Close', onclick: () => { if (on.ended) sawEnd(on.ended); fill(barEl); } })));
@@ -222,6 +227,9 @@ function showOpened(on) {
   else if (on.away) fill(barEl, branchBar(on, { pages: order.filter(p => nav.pages[p].draft).map(p => ({ title: nav.pages[p].title, url: urlOf(p) })), back: () => goTo('') }));
   else if (!same(was, on)) fill(barEl);
 }
+// (About a draft there is nothing to write on the page that is about it: its pages are written in when it is open.)
+const aboutReview = () => /^\/reviews(\/|$)/.test(location.pathname);
+function showEdit() { if (editBtn) editBtn.hidden = !canEdit() || aboutReview(); }
 // What was said about the end of a draft you helped with is said once in this browser.
 const SAW = 'docs-editor:ended:' + (session.user ? session.user.account : '');
 const sawEnd = d => { try { localStorage.setItem(SAW, String(d.at)); } catch { /* said again, then */ } };
@@ -258,7 +266,7 @@ bridge.opened = (on, head) => {
   else showOpened(on);   // your own work has a draft now, or none any more
 };
 // `path`: the page to go to there, else the one that is on the screen.
-async function goTo(id, path = null) {
+async function goTo(id, path = null, stayAt = null) {
   going = true;
   try {
     if (bridge.flush) await bridge.flush();   // what is typed goes with your own work
@@ -266,7 +274,8 @@ async function goTo(id, path = null) {
     if (others) others.postMessage(0);
     const editing = document.body.classList.contains('mode-edit');
     if (editing && bridge.activePath) path = bridge.activePath();
-    if (!editing) { if (path) history.pushState(null, '', urlAt(path)); await stay(); }
+    if (stayAt) { nav = null; await route(); }
+    else if (!editing) { if (path) history.pushState(null, '', urlAt(path)); await stay(); }
     else if (status.on.away) { history.pushState(null, '', path ? urlAt(path) : '/docs/'); await stay(); }
     else { nav = null; await loadNav(); }
   } finally { going = false; }
@@ -429,7 +438,7 @@ async function showPage(path, compared) {
   setCrumbs(path);
   fill(metaEl, );
   if (page.draft && !own()) metaEl.append(el('span', { class: 'site-draft', text: page.was && !page.was.from ? 'New page' : 'Changed' }), el('span', { text: `${page.was && !page.was.from ? 'Not on main yet.' : 'Not as it is on main.'}${page.updated ? ` Last changed by ${page.updated.name} ${ago(page.updated.at)}.` : ''}` }));
-  else if (page.draft) metaEl.append(el('span', { class: 'site-draft', text: 'Draft' }), el('span', { text: page.updated ? `Your version, not published yet. Main was last changed by ${page.updated.name} ${ago(page.updated.at)}.` : 'Your new page, not published yet.' }));
+  else if (page.draft) metaEl.append(el('span', { class: 'site-draft', text: 'Draft' }), el('span', { text: `${page.updated ? 'Your version' : 'Your new page'}, ${nav.on && nav.on.review ? 'in review and ' : ''}not published yet.${page.updated ? ` Main was last changed by ${page.updated.name} ${ago(page.updated.at)}.` : ''}` }));
   else if (page.updated) metaEl.append(el('span', { text: `Last changed by ${page.updated.name} ${ago(page.updated.at)}.` }));
   if (page.updated) metaEl.append(el('a', { href: urlOf(path) + '?history', class: 'site-hist-link', text: 'History' }));
   if (page.owners.length) metaEl.append(el('span', { class: 'site-owners', text: `Looked after by ${page.owners.join(', ')}.` }));
@@ -462,19 +471,20 @@ async function showChanged(page, compared) {
   const now = withoutComments(page.text), was = from ? await versionText(since, from).then(withoutComments, () => null) : '';
   if (location.href !== address) return;   // gone on meanwhile
   if (was === null) { noteEl.append(el('p', { class: 'site-note late', role: 'note', text: 'What changed on this page could not be read: nothing is marked.' })); return; }
-  const url = urlOf(page.path), cmp = comparison(was, now), found = compared ? [] : mark(docEl, was, now);
+  const url = urlOf(page.path), cmp = comparison(was, now), all = places(was, now).length, found = compared ? [] : mark(docEl, was, now);
   const tab = (text, href, on) => el('a', { href, 'aria-pressed': String(on), class: 'site-v-tab', text });
   const where = el('span', { role: 'status' }), says = unseen(was, now) || (was === now ? (from === page.path ? 'Only the comments on this page changed.' : 'Only its place changed.') : '');
   articleEl.classList.toggle('is-marked-page', found.length > 0);
   let at = -1;
   const step = () => {
-    if (at >= 0 && found[at]) found[at].classList.remove('is-at');
+    for (const x of found[at] || []) x.classList.remove('is-at');
     at = (at + 1) % found.length;
-    found[at].classList.add('is-at');
-    found[at].scrollIntoView({ block: 'center' });
+    for (const x of found[at]) x.classList.add('is-at');
+    found[at][0].scrollIntoView({ block: 'center' });
     where.textContent = `${at + 1} of ${found.length}`;
   };
-  where.textContent = says || (compared ? plural(cmp.changes, 'change') : found.length ? `${plural(found.length, 'place')} marked below` : 'Changed in the page’s details only.');
+  const more = all - found.length;
+  where.textContent = says || (compared ? plural(all || cmp.changes, 'change') : found.length ? `${plural(found.length, 'change')} marked below${more > 0 ? `, and ${more} in the page’s details` : ''}` : 'Changed in the page’s details only.');
   changesEl.hidden = false;
   fill(changesEl,
     el('div', { class: 'seg', role: 'group', 'aria-label': 'Show' }, tab('The page', url, !compared), tab('What changed', url + '?changes', compared)), where,
@@ -606,7 +616,9 @@ function showMissing(gone) {
   document.title = `Not found · ${repoName}`;
   setCrumbs('', true);
   metaEl.hidden = true; tocEl.hidden = true; fill(footEl, );
-  fill(docEl, el('h1', { text: 'No page at this address' }), el('p', {}, gone ? `It was deleted by ${gone.name} ${ago(gone.at)}. ` : 'It may not be published yet. ', el('a', { href: '/docs/', text: 'Go to the start page' }), ' or search for it.'));
+  fill(docEl, el('h1', { text: 'No page at this address' }), el('p', {}, gone ? `It was deleted by ${gone.name} ${ago(gone.at)}. ` : opened && opened.away ? `You are reading ${whoseDraft(opened)}, and this page is not in it. It may be in ${opened.draft ? 'your own draft' : 'the published pages'}. ` : 'It may not be published yet. ',
+    el('a', { href: '/docs/', text: 'Go to the start page' }), ' or search for it.'),
+    opened && opened.away ? el('p', {}, el('button', { type: 'button', class: 'btn', text: `Back to ${homeOf(opened)}, and look there`, onclick: e => { const b = e.currentTarget; b.disabled = true; goTo('', null, location.pathname).catch(x => { b.disabled = false; b.after(el('span', { role: 'alert', text: ` ${x.message || x}` })); }); } })) : null);
 }
 
 /* ---------- old addresses, news and health ---------- */
@@ -643,6 +655,13 @@ async function showListing(title, fillIn) {
   await fillIn();
 }
 
+// A page as it was at a commit, to read: one that somebody's draft deletes is in no branch they could open.
+async function oldPage(commit, path) {
+  const box = el('div', { class: 'md site-v-doc rv-old' });
+  renderMarkdown(box, withoutComments(await versionText(commit, path)), { imageUrl: rel => { const p = resolvePath(path, rel); return p == null ? null : `/api/site/version?path=${encodeURIComponent(p)}&commit=${commit}`; } });
+  for (const a of box.querySelectorAll('a[href]')) if (!/^[a-z][\w+.-]*:|^\/\//i.test(a.getAttribute('href'))) a.removeAttribute('href');
+  return box;
+}
 // What is in review, or the one in the address.
 async function showReview() {
   if (!hasReviews) {
@@ -650,7 +669,7 @@ async function showReview() {
     return;
   }
   const name = norm(location.pathname).slice('/reviews/'.length);
-  const d = await reviewsPage({ el, fill, docEl, ago, name, open: async (r, path, here) => { if (here) go(urlAt(path)); else await goTo(r.id, path); } });
+  const d = await reviewsPage({ el, fill, docEl, ago, name, read: oldPage, open: async (r, path, here) => { if (here) go(urlAt(path)); else await goTo(r.id, path); } });
   if (name) fill(crumbs, el('li', {}, el('a', { href: '/docs/', text: repoName })), el('li', {}, el('a', { href: '/reviews', text: 'Reviews' })), el('li', {}, el('span', { 'aria-current': 'page', text: d.reviews.length ? d.reviews[0].title : 'Not in review' })));
   if (name && d.reviews.length) document.title = `${d.reviews[0].title} · Reviews · ${repoName}`;
 }
@@ -665,7 +684,7 @@ async function showAddress(scroll = true) {
     setMode('edit');   // at once, not the site first
     loadEditor().catch(() => {});   // edit() says so
     if (!nav) { try { await loadNav(); } catch { /* the editor opens without a page */ } }   // the URL's page is looked up in it
-    if (!canEdit()) { u.searchParams.delete('edit'); history.replaceState(null, '', u.pathname + u.search + u.hash); return showAddress(scroll); }
+    if (!canEdit() || aboutReview()) { u.searchParams.delete('edit'); history.replaceState(null, '', u.pathname + u.search + u.hash); return showAddress(scroll); }
     let path = pathForUrl(u.pathname);
     if (!path && nav && norm(u.pathname).startsWith('/docs/')) path = (await movedTo(norm(u.pathname).slice(6))).path || null;
     await edit(path && nav.pages[path] ? path : null, false);
@@ -673,6 +692,7 @@ async function showAddress(scroll = true) {
   }
   setMode('site');
   toggleNav(false);
+  showEdit();
   articleEl.classList.remove('is-draft', 'is-marked-page');
   fill(noteEl);
   changesEl.hidden = true; fill(changesEl);
@@ -816,7 +836,7 @@ const loadEditor = () => (editor ||= kept.then(() => import('../editor/editor.js
 const wantsEdit = () => new URL(location.href).searchParams.has('edit');
 let opening = false;
 async function edit(path, push = true) {
-  if (!isEditor || opening) return;
+  if (!isEditor || opening || (path === undefined && aboutReview())) return;
   if (!canEdit()) { const b = barEl.querySelector('button'); if (b) b.focus(); return; }   // the bar says why, and this is the way back
   opening = true;
   let pushed = false;

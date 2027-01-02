@@ -41,6 +41,10 @@ export function ago(t) {
   return new Date(t * 1000).toLocaleString();
 }
 const FIRST = 8;      // pages listed before "Show all"
+// What was filled in and not sent yet, of the draft it is about: a window that was closed by mistake has it again.
+const KEPT = 'docs-editor:publish';
+const keptOf = branch => { try { const k = JSON.parse(sessionStorage.getItem(KEPT)); return k && k.branch === branch ? k : null; } catch { return null; } };
+const keep = k => { try { if (k) sessionStorage.setItem(KEPT, JSON.stringify(k)); else sessionStorage.removeItem(KEPT); } catch { /* no storage */ } };
 
 export function prLink(pr, text) {
   return pr && pr.url && pr.url.startsWith('https://')
@@ -74,7 +78,7 @@ export function publishAgain() { if (dlg && !win.isDone()) win.again(); }
 
 function build(h) {
   const base = () => (h.status() || {}).base || 'main';
-  let mine = null, p = null, working = false, finished = false, leaving = false, typed = false, all = false, step = false, kept = null, shown = new Set(), last = null;
+  let mine = null, p = null, working = false, finished = false, leaving = false, typed = false, all = false, step = false, kept = null, form = null, shown = new Set(), last = null;
   const head = el('h2', { id: 'pubHead' });
   const body = el('div', { class: 'dlg-body' }), foot = el('div', { class: 'dlg-actions' });
   const err = el('p', { class: 'pub-error', role: 'alert', hidden: true });
@@ -156,6 +160,8 @@ function build(h) {
     foot.replaceChildren(...acts.filter(Boolean));
     if (!finished) details();
   }
+  const comments = () => (p.files.length ? h.comments(p.files) : 0);
+  const talkNote = () => { const n = comments(); return n ? note(`${plural(n, 'open comment')} on ${p.files.length === 1 ? 'this page' : 'these pages'}: read and answer ${n === 1 ? 'it' : 'them'} before you publish.`) : null; };
   const note = (...kids) => el('p', { class: 'pub-note' }, kids);
   const sub = text => el('p', { class: 'pub-sub', text });
   // Who else wrote in it: on the host and in the history they count as its authors too.
@@ -163,7 +169,9 @@ function build(h) {
 
   function show(q) {
     const first = !p && !finished;
-    p = q; finished = step = false;
+    p = q; finished = step = false; form = null;
+    const had = first && p && keptOf(p.branch);
+    if (had) { ({ kept, typed } = had); if (typed) title.value = had.title; desc.value = had.desc; }
     const s = h.status() || {}, b = base();
     if (!p) {
       put(`You are on ${s.branch}`, [sub('This is a branch you chose yourself. What you write here is saved and committed to it; publish it with git, as you are used to.')], [btn('Close', close, { primary: true })]);
@@ -175,12 +183,13 @@ function build(h) {
         helpedNote(),
         askedList(p.asked, host),
         note(p.pr ? 'You can go on writing: what you change until then goes into the same pull request.' : 'You can go on writing: what you change until then can be read there too.'),
+        talkNote(),
         p.files.length ? list() : sub(`Nothing in it differs from ${b} any more.`),
         el('p', { class: 'pub-hint' }, el('button', { type: 'button', class: 'pub-large', id: 'pubBack', onclick: takeBack, text: 'Take it back from review' }))], [
         copyLink(p.branch, { id: 'pubLink' }),
         btn('Close', close),
         btn(p.asked && p.asked.people.length ? 'Change request' : 'Ask somebody', () => choose(), { id: 'pubChange' }),
-        btn('Publish now', e => go(e.currentTarget, false), { id: 'pubGo', primary: !p.pr, title: p.pr ? 'Without waiting for the review, when the host allows it' : undefined }),
+        btn('Publish now', e => (comments() ? sure() : go(e.currentTarget, false)), { id: 'pubGo', primary: !p.pr, title: p.pr ? 'Without waiting for the review, when the host allows it' : undefined }),
         p.pr && p.pr.url && p.pr.url.startsWith('https://') ? el('a', { class: 'btn primary', href: p.pr.url, target: '_blank', rel: 'noopener noreferrer', text: `Open on ${host}` }) : null]);
     } else if (!p.files.length) {
       put('Everything is published', [sub(`Nothing you wrote differs from ${b}, which is what everyone sees. Change a page, and it is listed here.`)], [btn('Close', close, { primary: true })]);
@@ -196,7 +205,7 @@ function build(h) {
         p.behind ? note(`Other people published meanwhile (${plural(p.behind, 'change')}): ${p.behind === 1 ? 'that is' : 'those are'} put together with yours first.`) : null,
         el('label', { class: 'pub-label', for: 'pubTitle', text: 'What did you change?' }), title,
         el('label', { class: 'pub-label', for: 'pubDesc' }, 'More about it ', el('span', { class: 'pub-opt', text: '(optional)' })), desc,
-        ask ? el('p', { class: 'pub-hint', text: p.strategy === 'pr' ? 'Publish now shows it to everyone at once. Ask for review opens a pull request, and it is published when somebody approves it.'
+        ask ? el('p', { class: 'pub-hint', text: p.strategy === 'pr' ? 'Publish now shows it to everyone at once. Ask for review opens a pull request first, so that others can look at it; it is published when that is merged.'
           : 'Publish now shows it to everyone at once. Ask for review shows it to the others who write first, and you publish it after that.' }) : null], [
         btn('Cancel', close),
         ask ? btn('Ask for review…', () => named() && choose(), { id: 'pubAsk', primary: p.review }) : null,
@@ -212,14 +221,26 @@ function build(h) {
   }
   /* Whom to ask, and a note for them: the next step after Ask for review, and what Change shows. */
   function choose() {
-    const changing = inReview(), form = askForm(kept || p.asked || p.was, h.people), n = p.files.length + (p.more_files || 0);
-    const send = btn(changing ? 'Change request' : 'Ask for review', e => go(e.currentTarget, form.value()), { id: 'pubSend', primary: true });
+    const changing = inReview();
+    form = askForm(kept || p.asked || p.was, h.people);
+    const n = p.files.length + (p.more_files || 0);
+    const send = btn(changing ? 'Change request' : 'Ask for review', e => { const left = form.typed(); if (left) { fail(`“${left}” is not chosen yet: press a name in the list, or empty that field.`); form.focus(); } else go(e.currentTarget, form.value()); }, { id: 'pubSend', primary: true });
     step = true;
     put(changing ? 'Change the request' : 'Ask for a review', [
       changing ? null : sub(`“${title.value.trim()}”, ${countOf(n, p.files.map(f => f.path))}`), form.box,
       el('p', { class: 'pub-hint', text: p.strategy === 'pr' ? `They are asked on ${hostName(config)} too, and see the note at the top of the pull request.` : 'Everyone who writes can open your draft then, comment on it and mend it, and sees the note with it.' })], [
-      btn('Back', () => { kept = form.state(); back(); }), send]);
+      btn('Back', () => { kept = form.state(); form = null; back(); }), send]);
     form.focus();
+  }
+  // Somebody asked something, and it isn't answered.
+  function sure() {
+    const n = comments();
+    step = true;
+    put('Publish with open comments?', [
+      sub(`${plural(n, 'comment')} ${n === 1 ? 'is' : 'are'} still open. Publishing shows your changes to everyone as they are now.`),
+      sub(`The ${n === 1 ? 'comment stays' : 'comments stay'} with the pages for everyone who writes. Readers don’t see ${n === 1 ? 'it' : 'them'}.`)], [
+      btn('Back', back), btn('Publish anyway', e => go(e.currentTarget, false), { id: 'pubSure', primary: true })]);
+    foot.querySelector('button').focus();
   }
   const back = () => work(foot, '', async () => { await again(); foot.querySelector('.primary')?.focus(); });
   function takeBack() {
@@ -244,11 +265,12 @@ function build(h) {
       const r = await h.send(inReview() ? { title: '', description: '', review } : { title: title.value.trim(), description: desc.value, review }, p.files);
       if (!r) return;
       if (r.review) kept = null;
+      form = null; typed = false; keep(null);
       if (dlg === mine) done(r, p.files, changed);
       else h.toast(r.published ? 'Published: everyone can see it now' : r.review ? `Your changes are sent for review${r.pr ? ` (#${r.pr.number})` : ''}` : r.reason || 'Nothing to publish');
     });
   }
-  title.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); foot.querySelector('.primary')?.click(); } });
+  title.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); desc.focus(); } });   // (never published by a key meant for the field)
   async function again() { const q = await h.preview(); if (dlg === mine) show(q); }
 
   function done(r, files, changed) {
@@ -320,7 +342,11 @@ function build(h) {
   document.body.append(dlg);
   mine = dlg;
   const clock = setInterval(() => { if (!working) details(); }, 30000);   // keeps "… minutes ago" current
-  dlg.addEventListener('close', () => { clearInterval(clock); mine.remove(); dlg = null; win = null; if (!leaving) h.closed(); });
+  dlg.addEventListener('close', () => {
+    if (form) kept = form.state();
+    if (p && !finished && (typed || desc.value.trim() || (kept && (kept.people.length || kept.note)))) keep({ branch: p.branch, title: title.value, desc: desc.value, typed, kept });
+    clearInterval(clock); mine.remove(); dlg = null; win = null; if (!leaving) h.closed();
+  });
   win = { show, done, fail, again: () => work(foot, '', again), stale: now => { if (!working && !step && p && p.head !== now) work(foot, '', again); }, details: () => { if (!working) details(); }, isDone: () => finished };
   dlg.showModal();
 }

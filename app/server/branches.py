@@ -184,8 +184,8 @@ class Branches:
         if review:
             author = f"{self.cfg.kind}-{review.author_id}"
             asked = self._asked(review, ref["tip"])
-            if ask := self.asked(ref["tip"]):
-                out["note"] = ask.note
+            ask = self.asked(ref["tip"])
+            out["note"] = review.text or (ask.note if ask else "")
             names = self._people()
             out.update(kind="review", title=review.title or name, person=names.get(author) or review.author or ref["name"], mine=own or author == r.account,
                        waiting=r.account in asked and not own, pr=review.pr and {"number": review.pr.number, "url": review.pr.url})
@@ -347,5 +347,5 @@ class Branches:
                 left = {"files": [], "changes": []}
             out.append({"id": "" if x["branch"] == home else x["branch"], **{k: x[k] for k in ("branch", "title", "person", "at", "mine", "waiting", "pr", "note")},
                         "asked": [names.get(a) or n for a, n in self._asked(reviews[x["branch"]], x["tip"]).items() if names.get(a) or n],
-                        "pages": left["files"][:MAX_PAGES if name else FEW_PAGES], "count": len(left["changes"])})
+                        "since": left.get("since"), "pages": left["files"][:MAX_PAGES if name else FEW_PAGES], "count": len(left["changes"])})
         return {"reviews": out, "more": max(0, len(found) - MAX_REVIEWS), "error": error, "now": on["branch"] if on["away"] else ""}

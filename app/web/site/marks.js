@@ -34,7 +34,8 @@ function room(x) {
   return box;
 }
 
-/* Marks them in `doc`, the page rendered from `now` -> the elements with a mark, from the top. */
+/* Marks them in `doc`, the page rendered from `now` -> for each change that is somewhere on the page its
+   elements, from the top. */
 export function mark(doc, was, now) {
   const blocks = [...doc.children].filter(x => x.hasAttribute('data-line')).map(x => ({ el: x, line: +x.dataset.line }));
   if (!blocks.length) return [];
@@ -43,21 +44,21 @@ export function mark(doc, was, now) {
     b.end = i + 1 < blocks.length ? blocks[i + 1].line : text.length;
     while (b.end > b.line + 1 && !(text[b.end - 1] || '').trim()) b.end--;
   });
-  const put = (b, kind) => kinds.set(b.el, !kinds.has(b.el) || kinds.get(b.el) === kind ? kind : 'changed');
+  const stops = [], put = (b, kind) => kinds.set(b.el, !kinds.has(b.el) || kinds.get(b.el) === kind ? kind : 'changed');
   for (const p of places(was, now)) {
+    const own = [];
+    stops.push(own);
     if (p.kind !== 'gone') {
       // A block that only partly is new is a changed one.
-      for (const b of blocks) if (b.line < p.to && p.from < b.end) put(b, p.kind === 'new' && p.from <= b.line && p.to >= b.end ? 'new' : 'changed');
+      for (const b of blocks) if (b.line < p.to && p.from < b.end) { put(b, p.kind === 'new' && p.from <= b.line && p.to >= b.end ? 'new' : 'changed'); own.push(b); }
       continue;
     }
     const inside = blocks.find(b => b.line < p.from && p.from < b.end), after = blocks.find(b => b.line >= p.from);
+    own.push(inside || after || blocks.at(-1));
     if (inside) put(inside, 'changed');
     else if (after) { if (!kinds.has(after.el)) kinds.set(after.el, 'gone'); }
     else if (!kinds.has(blocks.at(-1).el)) kinds.set(blocks.at(-1).el, 'gone-after');
   }
-  return blocks.filter(b => kinds.has(b.el)).map(b => {
-    const x = room(b.el);
-    x.classList.add('is-marked', 'is-' + kinds.get(b.el));
-    return x;
-  });
+  for (const b of blocks) if (kinds.has(b.el)) { b.box = room(b.el); b.box.classList.add('is-marked', 'is-' + kinds.get(b.el)); }
+  return stops.filter(own => own.length).map(own => own.map(b => b.box));
 }

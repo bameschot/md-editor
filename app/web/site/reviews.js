@@ -14,7 +14,7 @@ const WORDS = { added: 'New', edited: 'Edited', deleted: 'Deleted', moved: 'Move
 const isPage = f => /\.md$/i.test(f.path);
 const and = names => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 
-/* `s`: { el, fill, docEl, ago, name: the branch or '', open(review, path), has: (path) -> in the open branch } */
+/* `s`: { el, fill, docEl, ago, name: the branch or '', open(review, path), read(commit, path): that page as it was, as an element } */
 export async function reviewsPage(s) {
   const { name } = s, address = location.href;
   const ask = fresh => api('GET', '/api/git/reviews?' + new URLSearchParams({ ...(name ? { branch: name } : {}), ...(fresh ? { fresh: 1 } : {}) }));
@@ -62,7 +62,19 @@ function show(s, d) {
       busy = true; err.hidden = true; b.setAttribute('aria-busy', 'true');
       try { await s.open(r, path, here); } catch (e) { err.textContent = e.message || String(e); err.hidden = false; } finally { busy = false; b.removeAttribute('aria-busy'); }
     };
-    const row = f => el('li', {}, isPage(f) && f.status !== 'deleted' ? el('button', { type: 'button', class: 'rv-page', onclick: e => go(f.path, e.currentTarget) }, f.title) : el('span', { class: 'rv-page', text: f.title }),
+    // A page that goes away is in no draft to open: as it is now, here.
+    const gone = f => {
+      const out = el('div', { hidden: true }), b = el('button', { type: 'button', class: 'rv-page', 'aria-expanded': 'false', title: 'Read what is deleted', text: f.title });
+      b.addEventListener('click', async () => {
+        out.hidden = !out.hidden; b.setAttribute('aria-expanded', String(!out.hidden));
+        if (out.hidden || out.firstChild) return;
+        out.append(el('p', { class: 'site-empty', text: 'One moment…' }));
+        try { out.replaceChildren(await s.read(r.since, f.path)); } catch (e) { out.replaceChildren(); out.hidden = true; b.setAttribute('aria-expanded', 'false'); err.textContent = e.message || String(e); err.hidden = false; }
+      });
+      return el('li', {}, b, el('span', { class: 'br-badge is-deleted', text: WORDS.deleted }), el('code', { text: f.path }), out);
+    };
+    const row = f => (isPage(f) && f.status === 'deleted' && r.since ? gone(f) : file(f));
+    const file = f => el('li', {}, isPage(f) && f.status !== 'deleted' ? el('button', { type: 'button', class: 'rv-page', onclick: e => go(f.path, e.currentTarget) }, f.title) : el('span', { class: 'rv-page', text: f.title }),
       el('span', { class: `br-badge is-${f.status}`, text: WORDS[f.status] || 'Edited' }), el('code', { text: f.from && f.from !== f.path ? `${f.from} → ${f.path}` : f.path }));
     fill(docEl, el('h1', { text: r.title }), trouble,
       el('p', { class: 'rv-sub' }, el('span', { text: [r.mine ? 'Your draft' : `${r.person || 'Somebody'} asks for a review`, when(r)].join(' · ') }), pr(r), badges(r)),

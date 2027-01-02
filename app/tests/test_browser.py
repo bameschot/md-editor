@@ -2339,12 +2339,15 @@ class PublishFlowUITest(TokenHostUI):
         p.route("**/api/git/publish", lambda r: held.append(r))
         p.get_by_role("button", name="Back to reading").click()
         p.locator(".site-pub").click()
-        # Keys for reading do nothing behind the window; Enter in the summary publishes.
+        # Keys for reading do nothing behind the window, and Enter in the summary publishes nothing.
         dlg.get_by_role("button", name="Discard the changes in Deploying").focus()
         p.keyboard.press("e")
         expect(p.locator("body")).to_have_class(re.compile("mode-site"))
         p.locator("#pubTitle").focus()
         p.keyboard.press("Enter")
+        expect(dlg.locator("#pubDesc")).to_be_focused()
+        self.assertEqual(held, [])
+        dlg.locator("#pubGo").click()
         expect(dlg.locator("#pubGo")).to_have_text("Publishing…")
         expect(dlg.locator("#pubAsk")).to_be_disabled()
         p.keyboard.press("Escape")

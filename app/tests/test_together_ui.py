@@ -121,7 +121,7 @@ class TogetherUITest(test_browser.BrowserTest):
             r.fetch()
 
         bo("Three.", "Three, by Bo.")
-        expect(self.page.locator(".toast", has_text="Bo changed guide.md in your draft")).to_be_visible()
+        expect(self.page.locator(".toast", has_text="Bo changed Guide in your draft")).to_be_visible()
         self.saved("One, by Ann.", "Three, by Bo.")
         test_browser.type_page(self.page, self.file().replace("Two.", "Two, by Ann."))
         self.saved("Two, by Ann.")

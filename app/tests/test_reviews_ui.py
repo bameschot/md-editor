@@ -1,5 +1,6 @@
 """The Reviews list in the browser: how many wait, the list, a link to one, and what changed in its pages."""
 
+import os
 import re
 import unittest
 
@@ -63,7 +64,7 @@ class ReviewsUITest(test_browser.BrowserTest):
         self.heading("Docs")
         self.assertTrue(p.url.endswith("/docs/"), p.url)
         # What changed is marked: a sentence, a line that went, and a new one.
-        expect(p.locator(".rv-tabs")).to_contain_text("3 places marked below")
+        expect(p.locator(".rv-tabs")).to_contain_text("3 changes marked below")
         marks = p.locator(".site-doc .is-marked")
         expect(marks).to_have_text(["Start with the guide first.", "Then run it again.", "Ask somebody."])
         self.assertEqual([next(c for c in m.get_attribute("class").split() if c not in ("is-marked",)) for m in marks.all()], ["is-changed", "is-gone", "is-new"])
@@ -74,6 +75,7 @@ class ReviewsUITest(test_browser.BrowserTest):
         # By the words.
         p.get_by_role("link", name="What changed").click()
         expect(p).to_have_url(re.compile(r"/docs/\?changes$"))
+        expect(p.locator(".rv-tabs [role=status]")).to_have_text("3 changes")
         expect(p.locator(".site-diff mark")).to_have_text([" first"])
         expect(p.locator(".site-diff .del")).to_have_count(2 + 1)
         p.get_by_role("link", name="The page").click()
@@ -154,6 +156,40 @@ class ReviewsUITest(test_browser.BrowserTest):
         expect(p.locator(".br-bar")).to_have_count(0)
         p.locator(".site-pub").click()
         expect(p.locator("#pubLink")).to_have_text("Copy link")
+        p.keyboard.press("Escape")
+        # Reading says so too.
+        expect(p.locator(".site-pub")).to_have_text("In review")
+        expect(p.locator(".site-meta")).to_contain_text("Your new page, in review and not published yet.")
+
+    def test_the_note_and_what_is_deleted(self):
+        """What the author wrote with the request on the host, and a page that the draft takes away."""
+        self.push("main", {"old.md": b"# Old rules\n\nNo bikes inside.\n"})
+        r = self.repo(self.bo)
+        r.fetch(force=True)
+        r.update()
+        os.remove(os.path.join(r.work, "old.md"))
+        r.commit()
+        r.publish("", "", {"people": [], "note": "Can the old rules go?\n\nI think so."})
+        self.look()
+        p = self.page
+        p.goto(self.base + "/reviews")
+        expect(p.locator(".rv .rv-note")).to_have_text("Can the old rules go?\n\nI think so.")
+        p.locator(".rv h3 a").click()
+        expect(p.locator("blockquote.rv-note")).to_have_text("Can the old rules go?\n\nI think so.")
+        gone = p.locator(".rv-pages li", has_text="Old rules")
+        gone.get_by_role("button", name="Old rules").click()
+        expect(gone.locator(".rv-old")).to_contain_text("No bikes inside.")
+        gone.get_by_role("button", name="Old rules").click()
+        expect(gone.locator(".rv-old")).to_be_hidden()
+        # There is nothing to edit on the page about a review, with the key neither.
+        expect(p.locator(".site-edit")).to_be_hidden()
+        p.keyboard.press("e")
+        p.goto(p.url + "?edit")
+        expect(p.locator("body")).to_have_class(re.compile("mode-site"))
+        self.heading("Write the FAQ")
+        p.get_by_role("button", name="Open this draft").click()
+        expect(p.locator(".br-note")).to_contain_text("Can the old rules go?")
+        expect(p.locator(".site-edit")).to_be_visible()
 
     def test_what_is_marked(self):
         """Which lines count as new, changed or gone. Empty ones say nothing."""
@@ -167,9 +203,10 @@ class ReviewsUITest(test_browser.BrowserTest):
           const { mark } = await import('/static/site/marks.js'), { MD } = await import('/static/editor/md.js');
           const doc = document.querySelector('.site-doc'), text = '# T\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```js\nlet a;\n```\n\n> [!NOTE]\n> Mind.\n\n- one\n';
           doc.innerHTML = MD.parse(text).html;
-          return mark(doc, '# T\n', text).map(x => [getComputedStyle(x).overflow, getComputedStyle(x, '::before').width, x.classList.contains('is-new')]);
+          const all = mark(doc, '# T\n', text);
+          return [all.length, ...all.flat().map(x => [getComputedStyle(x).overflow, getComputedStyle(x, '::before').width, x.classList.contains('is-new')])];
         }""")
-        self.assertEqual(seen, [["visible", "4px", True]] * 4)
+        self.assertEqual(seen, [1] + [["visible", "4px", True]] * 4, "one change, as under What changed")
         self.assertEqual(marked, [[], ["2 2 gone"], ["2 4 new"], ["1 2 changed"], ["1 1 gone"], [], []])
 
     def test_on_a_phone(self):

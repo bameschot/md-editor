@@ -374,7 +374,7 @@ class UserRepo:
             return {k: away.get(k) for k in SAID} | {"away": True, "readonly": not away.get("guest"), "draft": bool(away["home"])}
         own, pr = self.on_bundle(branch), self.pr
         return {"branch": branch or "", "kind": "draft" if own else "main" if branch == self.base_branch() else "branch", "title": (pr or self.asked or {}).get("title") or "",
-                "person": "", "pr": pr and {"number": pr["number"], "url": pr.get("url", "")}, "note": "", "away": False, "readonly": False, "draft": own, "ended": self.ended}
+                "person": "", "pr": pr and {"number": pr["number"], "url": pr.get("url", "")}, "note": "", "away": False, "readonly": False, "draft": own, "review": own and self.in_review(), "ended": self.ended}
 
     def view_commit(self) -> str | None:
         """What there is to read, when it isn't your own work."""
@@ -663,8 +663,12 @@ class UserRepo:
         self._note(branch, had=tip)
         self._save()
         files = _split_z(self.g(["diff", "--name-only", "-z", head, "HEAD"]).stdout)
+        talk = gitdiff.talk(self.g, head, self.head(), files[:MAX_LISTED]) if files else []  # (only commented on)
+        files = [f for f in files if f not in talk]
+        first = (files or talk)[:1]
         self.svc.events.publish(self.account, "files", {})
-        self.svc.events.publish(self.account, "draft", {"authors": who, "of": (self.guest() or {}).get("person", ""), "files": files[:MAX_LISTED], "more_files": max(0, len(files) - MAX_LISTED)})
+        self.svc.events.publish(self.account, "draft", {"authors": who, "of": (self.guest() or {}).get("person", ""), "files": files[:MAX_LISTED], "more_files": max(0, len(files) - MAX_LISTED), "talk": talk,
+                                                             "title": gitdiff.titles(self.g, [("HEAD", first[0])])[0] if first else ""})
         return True
 
     def catch_up(self) -> None:
@@ -866,7 +870,7 @@ class UserRepo:
                     break
                 if not self.ref_exists(f"refs/remotes/origin/{branch}") or not self._with_theirs(branch):
                     return False  # it is over, or the same lines changed
-        self._note(branch, backup={"at": util.now(), "branch": branch, "pushed": self._know(branch).get("had"), "ok": not err, "error": err.splitlines()[-1][:300] if err else ""})
+        self._note(branch, backup={"at": util.now(), "branch": branch, "pushed": self._know(branch).get("had"), "ok": not err, "error": err.splitlines()[-1][:300] if err else ""}, wrote=not err or self._know(branch).get("wrote"))
         with self.lock:
             self._save()
         if err and self._auth_failed(err):
@@ -1919,15 +1923,9 @@ class UserRepo:
             return Draft(branch, head, theirs, title, "\n\n".join(x for x in (description, "Pages:\n" + self._change_list(changes)) if x), words=description, helped=self._helpers(theirs, head))
 
     def _helpers(self, theirs: str | None, head: str) -> tuple:
-        """Who else wrote in a draft: (name, address), the first one first."""
+        """Who else wrote in a draft, more than comments: (name, address), the first one first."""
         own = {self.identity[1].lower()} if self.identity else {m[1].lower() for m in [re.search(r"<([^<>]*)>", self.out(["var", "GIT_AUTHOR_IDENT"], check=False))] if m}
-        out = {}
-        for line in self.out(["log", "--no-merges", "--reverse", "-n", "2000", "--format=%aN%x00%aE", head, *([f"^{theirs}"] if theirs else [])]).splitlines():
-            name, _, at = line.partition("\0")
-            name, at = (" ".join("".join(c for c in x if c.isprintable() and c not in "<>").split())[:200] for x in (name, at))
-            if name and at and at.lower() not in own:
-                out.setdefault(at.lower(), (name, at))
-        return tuple(out.values())[:20]
+        return tuple(gitdiff.wrote(self.g, [head, *([f"^{theirs}"] if theirs else [])], own)[:20])
 
     def _nothing_new(self, draft) -> dict:
         self._drop_backup(draft.branch)
@@ -2277,6 +2275,7 @@ class UserRepo:
             "ahead": ahead,
             "behind": 0 if guest else behind,  # (the author's to take in)
             "unsent": guest and (pending > 0 or head != self._know(branch).get("had")),  # something the author doesn't have yet
+            "wrote": guest and bool(self._know(branch).get("wrote")),  # something the author has
             "over": self.over,  # drafts of others that were published while this person helped with them
             "remote": self.has_origin(),
             "last_commit": self.last_commit,

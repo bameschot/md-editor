@@ -10,7 +10,8 @@ const face = name => { const a = el('span', { class: 'ask-face', 'aria-hidden': 
 const and = names => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 
 /* The form. `have`: { people: [{account}], note } to begin with. `load()`: -> {people, error}.
-   Returns { box, value() -> {people: accounts, note} to send, state() -> as `have`, focus() }. */
+   Returns { box, value() -> {people: accounts, note} to send, state() -> as `have`, focus(),
+   typed() -> a name that was typed, and nobody chosen for it }. */
 export function askForm(have, load) {
   const chosen = new Map(), before = new Map(((have && have.people) || []).map(p => [p.account, p]));
   let all = null;
@@ -63,7 +64,7 @@ export function askForm(have, load) {
   const box = el('div', { class: 'ask' },
     el('label', { class: 'pub-label', for: 'askFind' }, 'Who should look at it? ', el('span', { class: 'pub-opt', text: '(optional)' })), chips, find, list, say,
     el('label', { class: 'pub-label', for: 'askNote' }, 'A note for them ', el('span', { class: 'pub-opt', text: '(optional)' })), note);
-  return { box, value: () => ({ people: [...chosen.keys()], note: note.value }), state: () => ({ people: all ? [...chosen.values()] : [...before.values()], note: note.value }), focus: () => find.focus() };
+  return { box, value: () => ({ people: [...chosen.keys()], note: note.value }), state: () => ({ people: all ? [...chosen.values()] : [...before.values()], note: note.value }), focus: () => find.focus(), typed: () => find.value.trim() };
 }
 
 /* Who was asked, and the note. `host`: its name. */

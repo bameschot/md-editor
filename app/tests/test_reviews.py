@@ -51,6 +51,10 @@ class ReviewsTest(unittest.TestCase):
         self.assertNotIn(secret, json.dumps(mine))
         # One alone, and the same answer for a draft that wasn't sent, a plain branch, main and nothing.
         self.assertEqual([x["title"] for x in self.reviews(ann, sent)["reviews"]], ["Write the FAQ"])
+        # What Bo wrote with it, without the list of pages that is put under it there.
+        self.host.prs[1]["body"] = "<!-- a template -->\r\nLook at the <b>order</b>.\r\n\r\nWhy: it was old.\n\nPages:\n- faq.md (added)"
+        self.app.gitsvc.branches.news()
+        self.assertEqual([x["note"] for x in self.reviews(ann, sent)["reviews"]], ["Look at the <b>order</b>.\n\nWhy: it was old."])
         answers = [self.reviews(bo, x) for x in (secret, "docs/nobody/2026-01-01", "feature/old", "main")]
         self.assertEqual(answers, [{"reviews": [], "more": 0, "error": "", "now": ""}] * 4)
 

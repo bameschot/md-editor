@@ -4,7 +4,7 @@ the drafts in review (branches.py). `run(args, **kw)` runs git in the repository
 import posixpath
 import re
 
-from . import mdindex
+from . import comments, mdindex
 
 WORDS = {"A": "added", "D": "deleted", "R": "moved", "C": "copied"}
 
@@ -54,6 +54,40 @@ def titles(run, pages: list) -> list[str]:
             text = texts.get((c, p), b"")[:200_000].decode("utf-8", "replace")
             out.append(mdindex.parse(p, text).title if text else mdindex.title_from_name(p) if p.lower().endswith(".md") else posixpath.basename(p))
     return out
+
+
+RAW = re.compile(r":\d+ \d+ ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) [A-Z]")  # a file's blobs before and after, in git's --raw
+
+
+def _talk(run, pairs: list) -> list[bool]:
+    """Of each (blob before, blob after), whether only the comments on the page are others."""
+    texts = blobs(run, [b for x in pairs for b in x])
+    return [b"<!-- comments" in was + now and len({comments.without(b.decode("utf-8", "replace")).rstrip() for b in (was, now)}) == 1
+            for was, now in zip(texts[::2], texts[1::2], strict=True)]
+
+
+def talk(run, base: str, head: str, paths=()) -> list[str]:
+    """Of what changed between two commits (of `paths`), the pages where that is only what was said in the comments."""
+    found = _split(run(["diff", "--raw", "--no-abbrev", "--no-renames", "-z", base, head, *(["--", *paths] if paths else [])]).stdout)
+    pages = [(m.groups(), p) for m, p in zip(map(RAW.match, found[::2]), found[1::2], strict=True) if m and p.lower().endswith(".md")]
+    return [p for (_, p), yes in zip(pages, _talk(run, [x for x, _ in pages]), strict=True) if yes]
+
+
+def wrote(run, args: list, not_by: set) -> list[tuple[str, str]]:
+    """Who wrote the commits of git log `args`: [(name, address)], the first one first, without those at the
+    addresses `not_by`, and without who only commented on pages (or approved of them)."""
+    out, last = {}, {}
+    for c in run(["log", "--no-merges", "--reverse", "-n", "2000", "--format=%x01%aN%x00%aE%x00", "--raw", "--no-abbrev", "--no-renames", "-z", *args]).stdout.decode("utf-8", "replace").split("\x01")[1:]:
+        name, at, *rest = c.split("\0")
+        name, at = (" ".join("".join(x for x in s if x.isprintable() and x not in "<>").split())[:200] for s in (name, at))
+        key = at.lower()
+        if not name or not key or key in not_by:
+            continue
+        last.setdefault(key, len(last))
+        pairs = [m.groups() for m in map(RAW.search, rest) if m]
+        if key not in out and pairs and not all(_talk(run, pairs)):
+            out[key] = (name, at)
+    return [out[k] for k in sorted(out, key=last.get)]
 
 
 def blobs(run, names: list) -> list[bytes]:

@@ -306,3 +306,5 @@ button.rv-page{color:var(--accent-text);text-decoration:underline;text-underline
   .site-notes{padding:0 20px}
   .site-follow span{display:none}
 }
+.md .rv-pages li>div:not([hidden]){flex:1 0 100%;min-width:0}
+.rv-old{margin:10px 0 6px;padding:4px 20px 14px;border:1px solid var(--border);border-radius:10px;max-height:60vh;overflow:auto}

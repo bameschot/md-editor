@@ -104,6 +104,30 @@ class GuestsTest(unittest.TestCase):
         self.assertTrue(said.endswith("\n\nCo-authored-by: Bo <bo@example.com>"), said)
         self.assertNotIn("Ann", said)
 
+    def test_who_only_commented(self):
+        """No credit for a question, and the author's page says that it was one."""
+        ann, bo, sent, r = self.begin()
+        said = PAGE + b"\n<!-- comments\n[k3fa] on \"Two.\"\nBo, 2027-01-04 10:12 UTC: Is it?\n-->\n"
+        self.assertFalse(r.status()["wrote"])
+        put(bo, "guide.md", said)
+        self.assertTrue(self.send(r))
+        self.assertTrue(r.status()["wrote"])
+        a = self.repo(ann)
+        ev = EventReader(self.run_.port, ann.cookie)
+        ev.next("status")
+        self.fetch(a)
+        d = ev.next("draft")[1]
+        self.assertEqual((d["authors"], d["files"], d["talk"], d["title"]), (["Bo"], [], ["guide.md"], "Guide"))
+        self.assertEqual(ann.post("/api/git/publish/preview", {})[2]["helped"], [])
+        # Then a word too.
+        put(bo, "guide.md", said.replace(b"Three.", b"Three, by Bo."))
+        self.assertTrue(self.send(r))
+        self.fetch(a)
+        d = ev.next("draft")[1]
+        ev.close()
+        self.assertEqual((d["files"], d["talk"]), (["guide.md"], []))
+        self.assertEqual(ann.post("/api/git/publish/preview", {})[2]["helped"], ["Bo"])
+
     def test_only_the_author_publishes(self):
         _, bo, sent, r = self.begin()
         put(bo, "guide.md", PAGE + b"\nMore.\n")

@@ -36,7 +36,7 @@ The list of pull requests is asked from the host about once a minute while someb
 
 Opening a branch puts your working copy on it, as `git switch` does. What you were writing is committed to your draft first, and the draft waits. It goes on being backed up.
 
-- **A bar above the pages** says what is open, with a link to the pull request where there is one, **About this review**, and the list of pages that were changed. In a repository hosted by this server it also has the note that came with the request. Those pages are also marked in the navigation, and [what changed is marked in them](reviewing.md#what-changed-in-a-page).
+- **A bar above the pages** says what is open, with a link to the pull request where there is one, **About this review**, and the list of pages that were changed. It also has the note that came with the request. Those pages are also marked in the navigation, and [what changed is marked in them](reviewing.md#what-changed-in-a-page).
 - **Everything follows**: navigation, search, history, documentation health and the HTML download are of that branch. What's new stays about `main`.
 - **A draft in review is there to help with.** **Edit** is there, and what you write goes to its author: see [Commenting and fixing](reviewing.md#commenting-and-fixing). Publishing it is up to them.
 - **Everything else is to read only**: `main`, other branches and your earlier drafts. There is no **Edit** or **Publish** until you are back.

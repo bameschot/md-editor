@@ -74,7 +74,7 @@ function render() {
   btn.hidden = false;
   const s = status, guest = helping(), behind = !guest && ((upstream && upstream.behind) || s.behind);
   const err = s.token === 'rejected' || !!s.fetch_error || (s.backup && s.backup.ok === false);
-  const what = guest ? (s.unsent ? 'goes' : 'sent') : s.pr || s.asked ? 'review' : s.own ? 'own' : s.changed ? 'publish' : 'done';
+  const what = guest ? (s.unsent ? 'goes' : s.wrote ? 'sent' : 'guest') : s.pr || s.asked ? 'review' : s.own ? 'own' : s.changed ? 'publish' : 'done';
   const [text, count, ic] = busy ? [busy, '', 'upload'] : {
     review: ['In review', '', 'check'],
     own: [s.branch || 'No branch', '', 'branch'],
@@ -82,13 +82,15 @@ function render() {
     done: ['Published', '', 'check'],
     goes: [guest && guest.person ? `Goes to ${guest.person}` : 'Not sent yet', '', 'upload'],
     sent: ['All sent', '', 'check'],
+    guest: [guest && guest.person ? `${guest.person}’s draft` : 'Their draft', '', 'review'],
   }[what];
   label.replaceChildren(text, ...(count ? [el('span', { class: 'git-n', text: ` · ${count}` })] : []));
   btn.querySelector('use').setAttribute('href', '#i-' + ic);
   btn.className = 'git-btn is-' + what + (busy ? ' is-busy' : err ? ' is-error' : behind ? ' is-behind' : '');
   const parts = [{ review: `${s.pr ? `Pull request #${s.pr.number}` : 'Your draft'} waits for a review${s.asked && s.asked.people.length ? ` by ${s.asked.people.join(', ')}` : ''}`, own: `On ${s.branch}, a branch of your own`,
     publish: `${countOf(s.changed, s.paths)} changed: only you see that until you publish`, done: 'Nothing waits to be published',
-    goes: `What you write here goes to ${draftName()} by itself`, sent: `${guest && guest.person ? guest.person : 'The author'} has everything you wrote here` }[what]];
+    goes: `What you write here goes to ${draftName()} by itself`, sent: `${guest && guest.person ? guest.person : 'The author'} has everything you wrote here`,
+    guest: `You are in ${draftName()}: what you write here goes there` }[what]];
   if (behind) parts.push(`${s.base} has ${plural(behind, 'new commit')}`);
   if (err) parts.push('something needs a look');
   btn.title = parts.join(' · ');
@@ -326,8 +328,10 @@ function connect() {
   es.addEventListener('files', () => { forgetListing(); deps.rescan(); });
   // Somebody else changed this draft, on the host or with git, and it is in here now.
   es.addEventListener('draft', e => {
-    const d = JSON.parse(e.data), n = d.files.length + d.more_files, who = d.authors.join(' and ');
-    if (n) deps.toast(who ? `${who} changed ${n === 1 ? d.files[0] : `${n} files`} in ${d.of ? (d.authors.length === 1 && who === d.of ? 'this draft' : `${d.of}’s draft`) : 'your draft'}` : `${d.of ? `${d.of}’s` : 'Your'} draft was updated on the host: ${n === 1 ? d.files[0] : `${n} files`} changed`);
+    const d = JSON.parse(e.data), talk = (d.talk || []).length, n = d.files.length + d.more_files, who = d.authors.join(' and ');
+    const what = n === 1 ? d.title || d.files[0] : plural(n, 'page'), there = d.of ? (d.authors.length === 1 && who === d.of ? 'this draft' : `${d.of}’s draft`) : 'your draft';
+    if (n) deps.toast(who ? `${who} changed ${what} in ${there}${talk ? ', and commented' : ''}` : `${d.of ? `${d.of}’s` : 'Your'} draft was updated on the host: ${what} changed`);
+    else if (talk) deps.toast(`${who || 'Somebody'} commented on ${talk === 1 ? d.title || d.talk[0] : plural(talk, 'page')} in ${there}`);
   });
   // A draft that this person helped with was published or taken back: their own pages are open again.
   es.addEventListener('guest', e => deps.toast(overText(JSON.parse(e.data))));

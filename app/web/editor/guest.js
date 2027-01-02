@@ -31,7 +31,7 @@ export function openGuest(h) {
   function show() {
     const s = h.status(), b = s.backup, who = on.person || 'the author';
     state.textContent = s.clash ? `${s.clash.authors.join(' and ') || 'Somebody'} changed the same places. What you wrote is sent once you have chosen what they should say.`
-      : !s.unsent ? `Everything you wrote here was sent to ${who}.`
+      : !s.unsent ? (s.wrote ? `Everything you wrote here was sent to ${who}.` : 'You have not written anything here yet.')
         : b && b.ok === false ? `It could not be sent: ${b.error || 'unknown error'}. It is kept here, and tried again.` : `What you wrote last is sent to ${who} within two minutes.`;
     send.hidden = !s.unsent || !!s.clash;
   }

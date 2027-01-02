@@ -7,7 +7,7 @@ from unittest import mock
 
 from app.server.gitcore import UserRepo
 from app.tests import test_branches_ui, test_browser
-from app.tests.test_gitcore import git
+from app.tests.test_gitcore import git, put
 from app.tests.test_publish import branches, show
 
 try:
@@ -32,7 +32,7 @@ class GuestsUITest(test_browser.BrowserTest):
         if edit:
             p.keyboard.press("e")
             p.wait_for_selector("html[data-ready]", state="attached")
-            expect(p.locator("#gitLabel")).to_have_text("All sent")
+            expect(p.locator("#gitLabel")).to_have_text("Bo’s draft")
             expect(p.locator("#editor")).to_have_value(re.compile("^# FAQ"))
         return p
 
@@ -71,8 +71,11 @@ class GuestsUITest(test_browser.BrowserTest):
         expect(p.locator(".site-pub")).to_be_hidden()
         p.locator(".site-edit").click()
         btn = p.locator("#gitBtn")
-        expect(btn).to_have_text("All sent")
+        expect(btn).to_have_text("Bo’s draft")
         expect(p.locator("#branchBtn")).to_have_text("Bo’s draft")
+        btn.click()
+        expect(p.locator("#guestDlg")).to_contain_text("You have not written anything here yet.")
+        p.keyboard.press("Escape")
         self.write("\n\nA better answer.")
         expect(btn).to_have_text("Goes to Bo")
         btn.click()
@@ -83,6 +86,7 @@ class GuestsUITest(test_browser.BrowserTest):
         expect(dlg).to_contain_text("Everything you wrote here was sent to Bo.")
         expect(dlg.get_by_role("button", name="Send it now")).to_be_hidden()
         self.assertIn("A better answer.", self.theirs())
+        expect(btn).to_have_text("All sent")
         self.assertEqual(git("--git-dir", self.bare, "log", "-1", "--format=%an", self.sent), "Ann")
         # Nothing there can be published or discarded from here.
         p.keyboard.press("Escape")
@@ -149,9 +153,9 @@ class GuestsUITest(test_browser.BrowserTest):
         self.push(self.sent, {"guide/faq.md": b"# FAQ\n\nFrom Dee.\n"}, start=self.sent)
         self.app.mirror.last_try = 0
         self.r.fetch()
-        expect(p.locator("#toast, .toast").first).to_contain_text("Dee changed guide/faq.md in Bo’s draft")
+        expect(p.locator("#toast, .toast").first).to_contain_text("Dee changed FAQ in Bo’s draft")
         expect(p.locator("#editor")).to_have_value(re.compile("From Dee."))
-        expect(p.locator("#gitBtn")).to_have_text("All sent")
+        expect(p.locator("#gitBtn")).to_have_text("Bo’s draft")
         # The same lines: Ann chooses, and hers goes after it.
         self.write(" Mine.")
         expect(p.locator("#gitBtn")).to_have_text("Goes to Bo")
@@ -163,6 +167,54 @@ class GuestsUITest(test_browser.BrowserTest):
         expect(p.locator("#gitBarMsg")).to_contain_text("Dee changed Bo’s draft in the same places as you did.")
         p.locator("#gitBarActions button").click()
         expect(p.locator("#mergeTitle")).to_have_text("What Dee changed in Bo’s draft")
+
+    def test_your_own_page_while_you_are_there(self):
+        """A page that isn't in Bo's draft is not lost: the message says where it is, and leads there."""
+        put(self.ann, "mine.md", b"# Mine\n")
+        self.r.commit()
+        p = self.begin(edit=False)
+        p.goto(self.base + "/docs/mine")
+        self.heading("No page at this address")
+        expect(p.locator(".site-doc")).to_contain_text("You are reading Bo’s draft, and this page is not in it. It may be in your own draft.")
+        p.get_by_role("button", name="Back to your draft, and look there").click()
+        self.heading("Mine")
+        expect(p.locator(".br-bar")).to_have_count(0)
+
+    def test_only_a_comment(self):
+        """Who asks something is no author of the page, and the author hears that it was a comment."""
+        b = self.repo(self.bo)
+        w = self.window_of_bo()
+        expect(w.locator(".site-doc h1")).to_have_text("FAQ")
+        w.keyboard.press("e")
+        w.wait_for_selector("html[data-ready]", state="attached")
+        self.begin(edit=False)
+        with open(os.path.join(self.r.work, "guide", "faq.md"), "rb") as f:
+            page = f.read()
+        said = page + b"\n<!-- comments\n[k3fa] on the page\nAnn, 2027-01-04 10:12 UTC: Is this right?\n-->\n"
+        put(self.ann, "guide/faq.md", said)
+        self.r.commit()
+        self.assertTrue(self.r.send_now())
+        self.app.mirror.last_try = 0
+        b.fetch()
+        expect(w.locator("#toast, .toast").first).to_contain_text("Ann commented on FAQ in your draft")
+        self.assertEqual(b.publish_preview()["helped"], [])
+        w.locator("#gitBtn").click()
+        dlg = w.locator(".pub-dlg")
+        expect(dlg).to_contain_text("1 open comment on this page: read and answer it before you publish.")
+        dlg.locator("#pubGo").click()
+        expect(dlg.locator("h2")).to_have_text("Publish with open comments?")
+        expect(dlg.get_by_role("button", name="Back", exact=True)).to_be_focused()
+        dlg.get_by_role("button", name="Back", exact=True).click()
+        expect(dlg.locator("h2")).to_have_text("In review")
+
+    def window_of_bo(self):
+        was, self.ctx = self.ctx, self.browser.new_context()
+        self.addCleanup(self.ctx.close)
+        name, value = self.bo.cookie.split("=", 1)
+        self.ctx.add_cookies([{"name": name, "value": value, "url": self.base}])
+        p = self.window("/docs/guide/faq")
+        self.ctx = was
+        return p
 
     def test_on_a_phone(self):
         p = self.page

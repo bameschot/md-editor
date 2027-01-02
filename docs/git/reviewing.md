@@ -22,7 +22,7 @@ A draft waits for you until it is published or taken back. On a git host it also
 
 ## Opening one
 
-Click a title. You see who asks, their note, and which pages are new, edited, moved or deleted. Then:
+Click a title. You see who asks, their note, and which pages are new, edited, moved or deleted. Click a deleted page to read what would go. Then:
 
 - **Open this draft** goes to the first page that changed, or click one of the pages.
 - **Back to your draft**, in the bar at the top, takes you back. What you were writing waits until then. See [Reading it, and coming back](branches.md#reading-it-and-coming-back).
@@ -34,11 +34,11 @@ Then say what you think: with [comments in the page](../using/comments.md), by [
 With a draft in review open, press **Edit** on a page. You write in it as in your own: comments, a typing error, a new paragraph, another page.
 
 - **It goes to the author by itself**, within about two minutes, as commits under your own name. They see who changed which page, next to what they write themselves.
-- **The button at the top** says where it stands: **Goes to Ann** while something of yours is on its way, **All sent** after that. Press it to read more, or for **Send it now**.
+- **The button at the top** says where it stands: **Ann's draft** before you write anything, **Goes to Ann** while something of yours is on its way, **All sent** after that. Press it to read more, or for **Send it now**.
 - **The same lines changed by two people** open the [conflict view](updates-and-conflicts.md#the-conflict-view), for whoever comes second.
-- **Only the author publishes**, discards pages and takes the draft back from review. You are named as an author too when it is published.
+- **Only the author publishes**, discards pages and takes the draft back from review. When you changed something in a page, and not only commented, you are named as an author too when it is published.
 
-Your own draft waits meanwhile. **Back to your draft** is in the bar above the pages and in the window of that button.
+Your own draft waits meanwhile, and pages that are only in it are not found until you are back; the message there takes you to them. **Back to your draft** is in the bar above the pages and in the window of that button.
 
 ### When the draft is published or taken back
 
@@ -61,7 +61,7 @@ Beside the text of a changed page:
 | an amber line | this was changed |
 | a red dash | something was here, and is gone |
 
-**Next change**, or **N**, goes from one to the next. **What changed** shows the same by the words: what went and what came. At the bottom of the page is the next changed page.
+**Next change**, or **N**, goes from one to the next. Above the page it says how many there are. **What changed** shows the same by the words: what went and what came. At the bottom of the page is the next changed page.
 
 A new page has no marks, since all of it is new. A list or a table is marked as a whole.
 

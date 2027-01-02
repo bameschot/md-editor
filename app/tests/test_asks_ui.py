@@ -74,6 +74,36 @@ class AskOnAHostTest(test_browser.BrowserTest):
         st, _, d = self.bo.get("/api/git/branches?fresh=1")
         self.assertEqual([b["title"] for b in d["branches"] if b["waiting"]], ["Write the guide"])
 
+    def test_nothing_goes_wrong_by_a_key(self):
+        """A name that was typed and not chosen, Enter in the title, and a window that was closed by mistake."""
+        p, dlg = self.ask()
+        p.keyboard.type("bo")
+        dlg.locator("#askNote").fill("Look at the order")
+        dlg.locator("#pubSend").click()
+        expect(dlg.locator(".pub-error")).to_contain_text("“bo” is not chosen yet")
+        expect(dlg.locator("#askFind")).to_be_focused()
+        self.assertEqual(len(self.host.prs), 1)
+        p.keyboard.press("Enter")
+        expect(dlg.locator(".ask-chip")).to_have_text(["BBo"])
+        dlg.get_by_role("button", name="Close", exact=True).click()
+        expect(dlg).to_have_count(0)
+        p.reload()
+        p.locator(".site-pub").click()
+        expect(dlg.locator("#pubTitle")).to_have_value("Write the guide")
+        dlg.locator("#pubTitle").press("Enter")
+        expect(dlg.locator("#pubDesc")).to_be_focused()
+        expect(dlg.locator("h2")).to_have_text("Publish your changes")
+        p.keyboard.type("It was old.")
+        p.keyboard.press("Escape")
+        p.locator(".site-pub").click()
+        expect(dlg.locator("#pubDesc")).to_have_value("It was old.")
+        dlg.locator("#pubAsk").click()
+        expect(dlg.locator(".ask-chip")).to_have_text(["BBo"])
+        expect(dlg.locator("#askNote")).to_have_value("Look at the order")
+        dlg.locator("#pubSend").click()
+        expect(dlg.locator(".pub-asked")).to_have_text("Bo is asked, and finds it under Reviews.")
+        self.assertEqual(p.evaluate("sessionStorage.getItem('docs-editor:publish')"), None)
+
     def test_change_it_and_take_it_back(self):
         self.host.wont = {"p3"}
         p, dlg = self.ask()
