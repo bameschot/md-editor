@@ -148,7 +148,7 @@ For Azure DevOps Services, at `dev.azure.com`.
 2. **Squash merging:** **Project settings → Repositories →** your repository **→ Policies → Branch policies → main**. If *Limit merge types* is on, *Squash merge* has to be ticked.
 3. **People:** in the repository's **Security**, *Contribute*, *Create branch* and *Contribute to pull requests* make an editor; the group **Contributors** has them. **Readers** are viewers.
 4. **Protecting `main`:** the other branch policies count as always. With required reviewers, the pull request waits for them.
-5. **If people use tokens**, the organisation's policies must allow personal access tokens. They need *Code (read and write)*, for this organisation only.
+5. **If people use tokens**, the organisation's policies must allow personal access tokens. They need *Code (read and write)*, for this organisation only. With *Project and Team (read)* as well, people can ask anybody in the project's teams for a review.
 
 ```toml
 [upstream]

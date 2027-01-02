@@ -55,6 +55,7 @@ Run them in `/srv/docs-editor/app-src`. With Docker: `docker compose run --rm do
 | `… doesn't accept this server's registration` | the client id, the client secret or the redirect address isn't what the host has; the log says which. Most often the secret has ended: put a new one into `client_secret_file` |
 | `redirect_uri` or `AADSTS50011`, on the host's own page | register the redirect address that `check-config` prints, letter for letter |
 | `let you in, but the repository's host doesn't accept the login`, `does it have the permission Code` | [the app's permissions](login-at-the-host.md#azure-devops-with-single-sign-on) in Entra ID are missing something, or nobody agreed to them yet |
+| on Azure DevOps, **Ask for review** doesn't find a colleague | the login can't read the project's teams: [give the app `vso.project`](login-at-the-host.md#azure-devops-with-single-sign-on), or tick *Project and Team (read)* on the token. The colleague also has to be in one of the project's teams |
 | `that login was not started in this browser` | it took longer than ten minutes, or was started in another window since: press the button again |
 | `the invite code is unknown, used or expired` | make a new one with `admin invite` |
 | `too many attempts; wait a minute` | wait. If many people share one address, such as an office, raise [`login_limit`](../reference/configuration.md#server). If it happens to everyone at once behind a proxy, the server sees all people as one address: check `X-Forwarded-For` in the proxy |

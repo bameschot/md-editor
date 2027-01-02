@@ -7,7 +7,7 @@ const TOKEN_HELP = {
   github: (repo) => `Choose this repository (${repo}) under “Only select repositories”, and give Contents and Pull requests read and write access.`,
   gitlab: () => 'It needs the scopes api and write_repository, and an expiry date.',
   gitea: () => 'It needs read and write access to repositories, read access to your user, and an expiry date.',
-  azure: () => 'It needs Code: Read & write, for this organisation only, and an expiry date.',
+  azure: () => 'It needs Code: Read & write, for this organisation only, and an expiry date. With Project and Team: Read as well, you can ask anybody in the project for a review.',
 };
 
 const root = document.getElementById('root');

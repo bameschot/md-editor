@@ -50,7 +50,7 @@ Use a token for just this repository where the host allows it, with an expiry.
 | GitHub | a fine-grained token for the repository with *Contents* and *Pull requests* read and write; or a classic token with `repo` | *Contents* and *Pull requests* read |
 | GitLab | `api` (to open and merge merge requests) | `read_api` and `read_repository` |
 | Gitea, Forgejo | `write:repository` and `read:user` | `read:repository` and `read:user` |
-| Azure DevOps | *Code (read and write)* | *Code (read)* |
+| Azure DevOps | *Code (read and write)*, and *Project and Team (read)* to ask [anybody in the project](publishing.md#who-can-be-asked) for a review | *Code (read)* |
 
 Where the host reports it, the docs editor warns about tokens with more rights than it needs and about tokens that never expire. An administrator can [refuse those](../security/accounts-and-login.md#which-tokens-are-taken).
 

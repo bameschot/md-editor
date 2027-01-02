@@ -393,7 +393,7 @@ class HostsAskTest(unittest.TestCase):
         a = self.adapter("azure", "https://dev.azure.com/org/pro/_git/re", "https://dev.azure.com", {
             "searchCriteria.status=all": {"value": [{"createdBy": who(bo), "reviewers": [who(cy, vote=10), team]}, {"createdBy": who(cy), "reviewers": None}]},
             "/pullrequests/7?": {"pullRequestId": 7, "description": "Pages", "reviewers": [who(cy, vote=10)]}})
-        self.assertEqual(a.people("t"), [bo, cy])
+        self.assertEqual(a.people("t"), [bo, cy], "the teams can't be read")
         self.assertEqual(a.ask("t", self.PR, [bo, cy], [dee]), {})
         pr, v = "/org/pro/_apis/git/repositories/re/pullrequests/7", "?api-version=7.1"
         self.assertEqual(self.sent, [("DELETE", f"{pr}/reviewers/{dee.id}{v}", None), ("PUT", f"{pr}/reviewers/{bo.id}{v}", {"id": bo.id, "vote": 0})], "Cy's vote stays")
@@ -402,6 +402,37 @@ class HostsAskTest(unittest.TestCase):
         a.close_pr("t", self.PR)
         self.assertEqual([(m, u) for m, u, _ in self.sent], [("PATCH", pr + v)] * 2)
         self.assertEqual((len(self.sent[0][2]["description"]), self.sent[1][2]), (4000, {"status": "abandoned"}))
+
+    def test_who_is_in_an_azure_project(self):
+        bo, cy, dee = (hosts.Person(f"{n}" * 8 + "-d9cb-469f-a165-70867728950e", f"{x.lower()}@example.com", x) for n, x in ((6, "Bo"), (7, "Cy"), (8, "Dee")))
+        who = {p.id: {"id": p.id.upper(), "displayName": p.name, "uniqueName": p.login} for p in (bo, cy, dee)}
+        teams, asked = [{"id": "t1", "name": "Docs"}, {"id": "t2", "name": "Ops"}], []
+        members = {"t1": [who[bo.id]] * 100 + [who[dee.id]], "t2": [who[bo.id], {**who[cy.id], "isContainer": True}, None]}
+
+        def get(url, headers):
+            self.assertIn("Basic ", headers["Authorization"])
+            path, _, query = url.removeprefix("https://dev.azure.com/org/").partition("?")
+            q = dict(x.split("=") for x in query.split("&"))
+            if path.endswith("/pullrequests"):
+                found = [{"createdBy": who[cy.id], "reviewers": [who[bo.id]]}]
+            elif headers["Authorization"] != a.auth("yes")["Authorization"]:
+                return 401, {}, b""
+            else:
+                asked.append(path)
+                rows = teams if path.endswith("/teams") else [{"identity": x, "isTeamAdmin": False} for x in members[path.split("/")[-2]]]
+                found = rows[int(q["$skip"]):][:int(q["$top"])]
+            return 200, {}, json.dumps({"count": len(found), "value": found}).encode()
+        a = hosts.Azure("https://dev.azure.com", "https://dev.azure.com/org/My%20Docs/_git/re", get)
+        self.assertEqual(a.people("no"), [cy, bo], "without the permission: those of the pull requests")
+        self.assertEqual(a.people("yes"), [bo, dee, cy])
+        base = "_apis/projects/My%20Docs/teams"
+        self.assertEqual(asked, [base, f"{base}/t1/members", f"{base}/t1/members", f"{base}/t2/members"])
+        self.assertEqual(a.people("no"), [bo, dee, cy], "what somebody else's login could read")
+        asked.clear()
+        teams[:] = [{"id": f"t{i}"} for i in range(1, 90)]
+        members.update({f"t{i}": [] for i in range(3, 90)})
+        a.people("yes")
+        self.assertEqual(len(asked), a.MAX_LOOKS)
 
 
 if __name__ == "__main__":

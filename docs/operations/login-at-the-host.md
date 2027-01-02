@@ -112,7 +112,7 @@ It needs an Azure DevOps organisation that is connected to your Entra ID tenant 
    - **Supported account types:** accounts in this organizational directory only.
    - **Redirect URI:** platform **Web**, and the redirect address above.
 2. From **Overview**, copy the **Application (client) ID** and the **Directory (tenant) ID**.
-3. **API permissions → Add a permission → Azure DevOps → Delegated permissions.** Choose `vso.code_write` (code, read and write, with pull requests) and `vso.profile` (who is logging in). Where only `user_impersonation` is offered, take that: it allows everything in Azure DevOps that the person may do.
+3. **API permissions → Add a permission → Azure DevOps → Delegated permissions.** Choose `vso.code_write` (code, read and write, with pull requests), `vso.profile` (who is logging in) and `vso.project` (projects and teams, read: who can be asked for a review). Where only `user_impersonation` is offered, take that: it allows everything in Azure DevOps that the person may do.
 4. **Grant admin consent** for your tenant, so that nobody is asked. Many companies let nobody but an administrator agree.
 5. **Certificates & secrets → New client secret.** Copy its **Value** (not the Secret ID), and note when it ends. Microsoft makes none without an end.
 
@@ -131,6 +131,8 @@ client_secret_expires = "2028-12-31"
 Do set `client_secret_expires`: [this is why](#before-the-client-secret-ends).
 
 The server must be able to reach `login.microsoftonline.com`, besides `dev.azure.com`.
+
+**An app you set up earlier** may lack `vso.project`. Add it in step 3 and repeat step 4. People have it once their login is renewed, within an hour and a half, or when they log in again. Until then, somebody who asks for a review only finds those who took part in recent pull requests or logged in here.
 
 ## GitLab
 

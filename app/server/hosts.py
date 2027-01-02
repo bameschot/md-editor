@@ -14,12 +14,15 @@ token is never sent to another address, and responses are capped in size.
 import base64
 import datetime
 import json
+import logging
 import re
 import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from urllib.parse import quote, unquote, urlencode, urlsplit
+
+log = logging.getLogger("docs-editor")
 
 TIMEOUT = 15
 MAX_RESPONSE = 1 << 20
@@ -871,9 +874,57 @@ class Azure(Adapter):
 
     ALL_PEOPLE = False
 
+    MAX_LOOKS = 20  # requests for one list of the project's people
+
     def people(self, token):
-        """Those who took part in the latest pull requests: who is in the project can't be asked with the
-        right Code only."""
+        """Who is in the project's teams, and who took part in the latest pull requests (somebody can be in
+        the project through a group, without a team). The teams take the right Project and Team (read);
+        without it the last list somebody could get is used, if any."""
+        try:
+            self._in_teams = self._teams(token)
+        except (HostError, ValueError) as e:  # (BadToken too: 401 is also what it says to a missing right)
+            log.info("the project's teams could not be read, so the list has who took part in pull requests: %s", e)
+        out = {p.id: p for p in self._in_teams}
+        for p in self._took_part(token):
+            out.setdefault(p.id, p)
+        return list(out.values())
+
+    _in_teams: list[Person] = []
+
+    @staticmethod
+    def _person(who) -> Person | None:
+        who = _dict(who)
+        uid, name = _text(who.get("id")).lower(), _text(who.get("displayName"))
+        ok = re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", uid) and name and not who.get("isContainer") and not who.get("inactive")  # (a container: a team or group)
+        return Person(uid, _text(who.get("uniqueName")), name) if ok else None
+
+    def _teams(self, token) -> list[Person]:
+        org, project, _ = self._parts()
+        base, looks = f"{self.api}/{quote(org)}/_apis/projects/{quote(project)}/teams", 0
+
+        def pages(url):
+            nonlocal looks
+            for page in range(self.MAX_LOOKS):
+                if looks >= self.MAX_LOOKS:
+                    return
+                looks += 1
+                status, _, body = self._call(f"{url}?$top={self.PER_PAGE}&$skip={page * self.PER_PAGE}&api-version=7.1", token)
+                if status != 200:  # (203, 302: a page to sign in)
+                    raise HostError(f"Azure DevOps answered {status} to who is in the project; does the login have the permission Project and Team (read)?")
+                found = _dict(_json(body)).get("value")
+                found = [x for x in found if isinstance(x, dict)] if isinstance(found, list) else []
+                yield from found
+                if len(found) < self.PER_PAGE:
+                    return
+        out = {}
+        for team in list(pages(base)):
+            if _text(team.get("id")):
+                for member in pages(f"{base}/{quote(team['id'], safe='')}/members"):
+                    if p := self._person(member.get("identity")):
+                        out[p.id] = p
+        return list(out.values())
+
+    def _took_part(self, token) -> list[Person]:
         status, _, body = self._call(f"{self._prs()}?searchCriteria.status=all&$top={self.PER_PAGE}&api-version=7.1", token)
         if status != 200:
             raise HostError(f"Azure DevOps pull request list answered {status}")
@@ -882,10 +933,8 @@ class Azure(Adapter):
         for d in found if isinstance(found, list) else []:
             reviewers = _dict(d).get("reviewers")
             for who in (_dict(d).get("createdBy"), *(reviewers if isinstance(reviewers, list) else [])):
-                who = _dict(who)
-                uid, name = _text(who.get("id")).lower(), _text(who.get("displayName"))
-                if re.fullmatch(r"[0-9a-f-]{36}", uid) and name and not who.get("isContainer"):  # (a team)
-                    out.setdefault(uid, Person(uid, _text(who.get("uniqueName")), name))
+                if p := self._person(who):
+                    out.setdefault(p.id, p)
         return list(out.values())
 
     CLOSED, WORDS, LONGEST = {"status": "abandoned"}, "description", 4000

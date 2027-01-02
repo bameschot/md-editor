@@ -95,7 +95,7 @@ Your note, and who was asked, can be read by everyone with access to the reposit
 ### Who can be asked
 
 - **GitHub, GitLab, Gitea/Forgejo**: everyone who may write to the repository, also those who never used this editor.
-- **Azure DevOps**: those who took part in the last 100 pull requests, and those who logged in here. The list of the whole project needs a right that this app doesn't ask for.
+- **Azure DevOps**: everyone in the project's teams, those who took part in the last 100 pull requests, and those who logged in here. The teams need the permission *Project and Team (read)*: an administrator gives it to [the app](../operations/login-at-the-host.md#azure-devops-with-single-sign-on), and with a token you tick it yourself. Without it, the list has the others.
 - **Hosted by this server**: everyone with an account.
 
 A host can refuse somebody. GitLab takes one reviewer for each merge request without a paid plan, for instance. Your changes are still sent for review, and the window says who wasn't asked there, and why. Those people do find it under **Reviews** here.
