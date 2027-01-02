@@ -39,14 +39,21 @@ async function tx(mode, fn) {
   return new Promise((res, rej) => {
     const t = d.transaction(STORE, mode), out = fn(t.objectStore(STORE));
     t.oncomplete = () => res(out && 'result' in out ? out.result : undefined);
-    t.onerror = () => rej(t.error);
+    t.onerror = t.onabort = () => rej(t.error || new Error('this browser refused it'));
   });
 }
 // (The store's key is called `path`, from when there was only that.)
-const save = it => tx('readwrite', s => s.put({ ...it, path: keyOf(it.path, it.work), name: it.path }));
+const put = (it, data) => tx('readwrite', s => s.put({ ...it, data, path: keyOf(it.path, it.work), name: it.path }));
+// (Safari keeps no Blob in a private window: the bytes, then, unless it was typed into or sent meanwhile.)
+const save = it => put(it, it.data).catch(async e => {
+  const was = it.data, bytes = await was.arrayBuffer();
+  if (it.data !== was || queue.get(keyOf(it.path, it.work)) !== it) return;
+  await put(it, bytes).catch(() => { throw e; });
+});
 const drop = it => tx('readwrite', s => s.delete(keyOf(it.path, it.work)));
 async function load() {
   for (const it of (await tx('readonly', s => s.getAll())) || []) {
+    if (it && it.data instanceof ArrayBuffer) it.data = new Blob([it.data]);
     if (!it || typeof it.path !== 'string' || !(it.data instanceof Blob)) continue;
     const { name, ...rest } = it;
     queue.set(it.path, { ...rest, path: typeof name === 'string' ? name : it.path, work: typeof it.work === 'string' ? it.work : '' });
@@ -90,12 +97,33 @@ export async function enqueue(path, data, past = false) {   // `past`: for a bra
   }
   it.data = data;
   queue.set(key, it);
+  if (past) bringHome();
   await save(it).catch(e => console.warn('Could not keep the change in this browser:', e.message));
   render();
   if (!past) later();
 }
 // Another branch is open: what waits for that one can go.
-export function workChanged() { render(); if (ready().length) sync(); }
+export function workChanged() { bringHome(); render(); if (ready().length) sync(); }
+/* Drafts of others that this person helped with, and that were published (server: status.over). What was typed there and
+   did not get to the server any more goes into their own draft, as a change made offline does. */
+let over = [], late = false;   // (late: some of it waits, and your draft may not have that page as it was published)
+export function ended(branches) {
+  if (branches.length === over.length && branches.every(b => over.includes(b))) return;
+  over = branches;
+  if (bringHome()) { render(); if (ready().length) sync(); }
+}
+function bringHome() {
+  let n = 0;
+  for (const [key, it] of [...queue]) {
+    const to = keyOf(it.path, '');
+    if (!it.work || it.work === (work.now || '') || !over.includes(it.work) || queue.has(to)) continue;
+    queue.delete(key); tx('readwrite', s => s.delete(key)).catch(() => {});
+    it.work = ''; n++;
+    queue.set(to, it); save(it).catch(() => {});
+  }
+  if (n) late = true;
+  return n;
+}
 // A file deleted, or a folder of them: nothing waiting for it is sent any more.
 export function forget(path) {
   for (const it of ready()) if (it.path === path || it.path.startsWith(path + '/')) { queue.delete(keyOf(it.path)); drop(it).catch(() => {}); }
@@ -118,6 +146,10 @@ async function run() {
   render(true);
   let conflicts = 0, saved = 0;
   try {
+    if (late) {   // written on what is on main now: that comes first, unless your draft says something else in the same places
+      await call('POST', '/api/git/update', { json: {} });   // (whatever it answers: what waits is never written over anything)
+      late = false;
+    }
     for (const it of ready().sort((a, b) => a.at - b.at)) {
       if (it.conflict) { conflicts++; continue; }
       const r = await push(it);

@@ -10,6 +10,8 @@ import { bridge } from './bridge.js';
 import { allStale, countOf, openAll } from './allchanges.js';
 import { el, plural } from './compare.js';
 import { versionText } from './merge.js';
+import { closeGuest, openGuest, overText, refreshGuest, whoseDraft } from './guest.js';
+import { ended } from './offline.js';
 import { closePublish, openDone, openPublish, publishAgain, publishError, publishOpen, publishStale, refreshDetails } from './publish.js';
 import { loginAgain, withLogin } from './relogin.js';
 
@@ -21,6 +23,10 @@ const btn = $('#gitBtn'), label = $('#gitLabel'), bar = $('#gitBar');
 // The pages that differ from main, for the button and for the marks in the page list.
 let marked = new Set();
 export const isChanged = path => marked.has(path);
+/* Somebody else's draft that is open to help with (status.on), or null. */
+const guestOf = s => (s && s.on && s.on.away && !s.on.readonly ? s.on : null);
+export const helping = () => guestOf(status);
+const draftName = () => (helping() ? whoseDraft(helping()) : 'your draft');
 /* What a page is compared with: {path, from, since, text}, text null for a new page. `had`: an earlier
    answer, which comes back when it still holds. */
 export async function published(path, had) {
@@ -37,6 +43,8 @@ function setStatus(s) {
   if (bridge.opened && s.on) bridge.opened(s.on, s.head);
   // Another branch is open, to read: what is here stays as it is until you are back.
   const was = away;
+  if (s.over && s.over.length) ended(s.over);
+  if (!guestOf(s)) closeGuest();
   away = !!(s.on && s.on.readonly);
   if (away) { hideBar(); render(); return; }
   if (was) { dispatchEvent(new Event('docs-editor:home')); deps.rescan(); }
@@ -52,7 +60,7 @@ function setStatus(s) {
   }
   // Somebody who works on this draft changed the same lines: nothing of theirs comes in, and nothing of yours goes there, until that is settled.
   const who = s.clash && (s.clash.authors.join(' and ') || 'Somebody');
-  if (who && clashed !== who && !conflicts) showBar(`${who} changed your draft in the same places as you did. Nothing was changed here yet.`, [['Resolve', update, true]], true);
+  if (who && clashed !== who && !conflicts) showBar(`${who} changed ${draftName()} in the same places as you did. Nothing was changed here yet.`, [['Resolve', update, true]], true);
   else if (!who && clashed && !conflicts) hideBar();
   clashed = who || '';
   render();
@@ -64,25 +72,28 @@ let clashed = '';
 function render() {
   if (!status) return;
   btn.hidden = false;
-  const s = status, behind = (upstream && upstream.behind) || s.behind;
+  const s = status, guest = helping(), behind = !guest && ((upstream && upstream.behind) || s.behind);
   const err = s.token === 'rejected' || !!s.fetch_error || (s.backup && s.backup.ok === false);
-  const what = s.pr || s.asked ? 'review' : s.own ? 'own' : s.changed ? 'publish' : 'done';
+  const what = guest ? (s.unsent ? 'goes' : 'sent') : s.pr || s.asked ? 'review' : s.own ? 'own' : s.changed ? 'publish' : 'done';
   const [text, count, ic] = busy ? [busy, '', 'upload'] : {
     review: ['In review', '', 'check'],
     own: [s.branch || 'No branch', '', 'branch'],
     publish: ['Publish', countOf(s.changed, s.paths), 'upload'],
     done: ['Published', '', 'check'],
+    goes: [guest && guest.person ? `Goes to ${guest.person}` : 'Not sent yet', '', 'upload'],
+    sent: ['All sent', '', 'check'],
   }[what];
   label.replaceChildren(text, ...(count ? [el('span', { class: 'git-n', text: ` · ${count}` })] : []));
   btn.querySelector('use').setAttribute('href', '#i-' + ic);
   btn.className = 'git-btn is-' + what + (busy ? ' is-busy' : err ? ' is-error' : behind ? ' is-behind' : '');
   const parts = [{ review: `${s.pr ? `Pull request #${s.pr.number}` : 'Your draft'} waits for a review${s.asked && s.asked.people.length ? ` by ${s.asked.people.join(', ')}` : ''}`, own: `On ${s.branch}, a branch of your own`,
-    publish: `${countOf(s.changed, s.paths)} changed: only you see that until you publish`, done: 'Nothing waits to be published' }[what]];
+    publish: `${countOf(s.changed, s.paths)} changed: only you see that until you publish`, done: 'Nothing waits to be published',
+    goes: `What you write here goes to ${draftName()} by itself`, sent: `${guest && guest.person ? guest.person : 'The author'} has everything you wrote here` }[what]];
   if (behind) parts.push(`${s.base} has ${plural(behind, 'new commit')}`);
   if (err) parts.push('something needs a look');
   btn.title = parts.join(' · ');
   btn.setAttribute('aria-label', `${text}${count ? ', ' + count : ''}. ${parts.join(', ')}`);
-  refreshDetails();
+  refreshDetails(); refreshGuest();
 }
 btn.addEventListener('click', () => publish());
 
@@ -98,7 +109,7 @@ $('#gitBarClose').addEventListener('click', hideBar);
 
 function showUpstream(info) {
   upstream = info;
-  if (!info || !info.behind) { if (!bar.classList.contains('is-error')) hideBar(); render(); return; }
+  if (!info || !info.behind || helping()) { if (!bar.classList.contains('is-error')) hideBar(); render(); return; }
   const files = info.files.length + (info.more_files || 0);
   const who = info.authors && info.authors.length ? ` by ${info.authors.join(', ')}` : '';
   const open = deps.activePath && deps.activePath();
@@ -147,7 +158,7 @@ function update() {
       setStatus(r.status);
       hideBar();
       deps.rescan();
-      if (!publishOpen()) deps.toast(r.merged ? `Updated from ${r.status.base}` : r.reason === 'already up to date' ? 'Already up to date' : r.reason);
+      if (!publishOpen()) deps.toast(r.merged ? (helping() ? 'What others added is here now' : `Updated from ${r.status.base}`) : r.reason === 'already up to date' ? 'Already up to date' : r.reason);
       return true;
     } catch (e) {
       if (!(e.data && e.data.conflicts && e.data.conflicts.length)) throw e;
@@ -169,12 +180,22 @@ async function preview() {
   return p;
 }
 export function publish() {
+  if (helping()) return openGuest(guestHandlers);
   return run('One moment…', async () => { openPublish(status && status.own ? null : await preview(), handlers); });
 }
 /* Every changed page, in the large view. */
 export function allChanges(path) {
   return run('One moment…', async () => { openAll(await preview(), { ...handlers, publish }, path); });
 }
+const guestHandlers = {
+  status: () => status, back: () => bridge.home(), review: url => bridge.go(url),
+  send: async () => {
+    await deps.flush();
+    const r = await api('POST', '/api/git/commit', { json: {} });
+    setStatus(r.status);
+    if (r.sent === false && !(r.status.backup && r.status.backup.ok === false)) throw new Error('It could not be sent just now. It is tried again in a minute.');
+  },
+};
 const reading = () => document.body.classList.contains('mode-site');
 const handlers = {
   send: sendPublish, preview, discard, undo,
@@ -241,7 +262,7 @@ let conflicts = null, resumeWith = null;
 async function resolve() {
   const data = conflicts;
   const n = data.conflicts.length;
-  showBar(data.shared ? `${data.upstream} changed ${n === 1 ? 'a file' : n + ' files'} of your draft in the same places as you did. Nothing was changed yet.`
+  showBar(data.shared ? `${data.upstream} changed ${n === 1 ? 'a file' : n + ' files'} of ${draftName()} in the same places as you did. Nothing was changed yet.`
     : `${n === 1 ? '1 file' : n + ' files'} changed both in your draft and on ${data.upstream}. Nothing was changed yet.`, [['Resolve', resolve, true]], true);
   try {
     const dlg = await openMerge(data, {
@@ -253,7 +274,7 @@ async function resolve() {
         deps.rescan();
         const again = resumeWith;
         resumeWith = null;
-        if (!again) { deps.toast(data.shared ? `Your draft has what ${data.upstream} changed` : `Updated from ${data.upstream}`); return; }
+        if (!again) { deps.toast(data.shared ? `What ${data.upstream} changed is in ${draftName()} now` : `Updated from ${data.upstream}`); return; }
         run('Publishing…', async () => { const done = await sendPublish(...again); if (done) openDone(done, again[1], handlers); });
       },
     });
@@ -290,7 +311,7 @@ function connect() {
     if (!ownChange(d.paths)) { others = true; forgetListing(); }   // the next save or lookup lists again
     if (status && typeof d.pending === 'number') {
       const paths = [...new Set([...(status.paths || []), ...d.paths])];
-      if (status.pending !== d.pending || status.changed !== d.changed) setStatus({ ...status, pending: d.pending, changed: d.changed, paths: d.changed === paths.length ? paths : status.paths });
+      if (status.pending !== d.pending || status.changed !== d.changed) setStatus({ ...status, pending: d.pending, unsent: !!status.unsent || (!!helping() && d.pending > 0), changed: d.changed, paths: d.changed === paths.length ? paths : status.paths });
       if (d.changed !== paths.length && d.changed <= 500) ask = true;   // not the pages this one knew of
     } else ask = true;
     if (!others && !ask) return;
@@ -306,8 +327,10 @@ function connect() {
   // Somebody else changed this draft, on the host or with git, and it is in here now.
   es.addEventListener('draft', e => {
     const d = JSON.parse(e.data), n = d.files.length + d.more_files, who = d.authors.join(' and ');
-    if (n) deps.toast(who ? `${who} changed ${n === 1 ? d.files[0] : `${n} files`} in your draft` : `Your draft was updated on the host: ${n === 1 ? d.files[0] : `${n} files`} changed`);
+    if (n) deps.toast(who ? `${who} changed ${n === 1 ? d.files[0] : `${n} files`} in ${d.of ? (d.authors.length === 1 && who === d.of ? 'this draft' : `${d.of}’s draft`) : 'your draft'}` : `${d.of ? `${d.of}’s` : 'Your'} draft was updated on the host: ${n === 1 ? d.files[0] : `${n} files`} changed`);
   });
+  // A draft that this person helped with was published or taken back: their own pages are open again.
+  es.addEventListener('guest', e => deps.toast(overText(JSON.parse(e.data))));
   // A pull request left for review was merged or closed on the host.
   es.addEventListener('published', e => {
     const d = JSON.parse(e.data);

@@ -13,5 +13,7 @@ export const bridge = {
   edit: null,         // async (repo path) -> that page in the editor (set by the site)
   refresh: null,      // () -> the site shows what is there now (set by the site)
   reviews: null,      // (how many drafts wait for you) -> the site's and the editor's Reviews button (set by the site)
+  home: null,         // async () -> your own work is open again, after another branch (set by the site)
+  go: null,           // async (address) -> that page of the site (set by the site)
   opened: null,       // (what the server says is open: status.on, its commit) -> the site follows (set by the site)
 };

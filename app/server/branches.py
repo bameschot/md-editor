@@ -17,7 +17,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 
 from . import gitdiff, util
-from .asks import ASKED, Asks
+from .asks import ASKED, WITHDRAWN, Asks
 from .gitrun import GitError
 from .hosts import BadToken, HostError, Review
 
@@ -144,6 +144,12 @@ class Branches:
         ask = self.asks.newest(self.git, {"git_dir": self.mirror.dir}, (self._upstream().get(self.cfg.branch) or {}).get("tip"), tip)
         return ask if ask and ask.state == ASKED else None
 
+    def withdrawn(self, name: str) -> bool:
+        """In a repository this server hosts: whether a draft was taken back from review, not published."""
+        refs = self._upstream()
+        ask = self.asks.newest(self.git, {"git_dir": self.mirror.dir}, (refs.get(self.cfg.branch) or {}).get("tip"), refs[name]["tip"]) if name in refs else None
+        return bool(ask) and ask.state == WITHDRAWN
+
     def news(self) -> None:
         """A pull request was opened, merged or closed from here: the list is asked for again."""
         self._reviews, self._looked = (0.0, *self._reviews[1:]), 0.0
@@ -183,6 +189,7 @@ class Branches:
             names = self._people()
             out.update(kind="review", title=review.title or name, person=names.get(author) or review.author or ref["name"], mine=own or author == r.account,
                        waiting=r.account in asked and not own, pr=review.pr and {"number": review.pr.number, "url": review.pr.url})
+            out.update(readonly=own, guest=not own)  # whoever may write can help with it (UserRepo.guest)
         elif own:
             out.update(kind="draft", title="An earlier draft of yours")
         elif DRAFT.fullmatch(name):
@@ -268,7 +275,7 @@ class Branches:
                 top[0].update(id="", readonly=False)
             found = [x for x in (self._entry(r, n, ref, reviews) for n, ref in refs.items() if n != self.cfg.branch and not (home and n == home["branch"])) if x]
             on = r.opened()
-            now = on["branch"] if on["readonly"] else ""
+            now = on["branch"] if on["away"] else ""
         words = [w for w in q.lower().split() if w][:10]
         found = [x for x in found if all(w in f"{x['branch']} {x['title']} {x['person']}".lower() for w in words)]
         found.sort(key=lambda x: (not x["waiting"], x["kind"] != "review", -x["at"]))
@@ -341,4 +348,4 @@ class Branches:
             out.append({"id": "" if x["branch"] == home else x["branch"], **{k: x[k] for k in ("branch", "title", "person", "at", "mine", "waiting", "pr", "note")},
                         "asked": [names.get(a) or n for a, n in self._asked(reviews[x["branch"]], x["tip"]).items() if names.get(a) or n],
                         "pages": left["files"][:MAX_PAGES if name else FEW_PAGES], "count": len(left["changes"])})
-        return {"reviews": out, "more": max(0, len(found) - MAX_REVIEWS), "error": error, "now": on["branch"] if on["readonly"] else ""}
+        return {"reviews": out, "more": max(0, len(found) - MAX_REVIEWS), "error": error, "now": on["branch"] if on["away"] else ""}

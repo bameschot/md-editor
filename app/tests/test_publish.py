@@ -113,12 +113,13 @@ class FakeGitHub:
         return 404, {}, b""
 
     def merge(self, number, message="Merged on the host"):
-        """Squash-merge as GitHub does: one new commit on main with the branch's tree."""
+        """Squash-merge as GitHub does: one new commit on main with both put together. False: a conflict."""
         pr = self.prs[number]
         head, main = self._sha(pr["head"]), self._sha("main")
-        if subprocess.run(["git", "--git-dir", self.bare, "merge-base", "--is-ancestor", main, head]).returncode != 0:
-            return False  # the fake only merges branches that already contain main
-        tree = git("--git-dir", self.bare, "rev-parse", f"{head}^{{tree}}")
+        both = subprocess.run(["git", "--git-dir", self.bare, "merge-tree", "--write-tree", main, head], capture_output=True, text=True)
+        if both.returncode != 0:
+            return False
+        tree = both.stdout.split()[0]
         squash = git("--git-dir", self.bare, "commit-tree", tree, "-p", main, "-m", message)
         git("--git-dir", self.bare, "update-ref", "refs/heads/main", squash, main)
         pr.update(state="closed", merged=True, merged_sha=head)

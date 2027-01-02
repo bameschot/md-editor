@@ -4,6 +4,7 @@
    (/api/state). The server keeps nothing about viewers, so theirs stays in this browser, under
    their account, for as long as they follow something. Followed: a page's path, a folder ("guide/"), or everything ("/"). */
 import { api, session } from '../editor/api.js';
+import { byWhom } from '../editor/compare.js';
 
 const KEY = 'site:news';
 const SHOWN = 8;             // pages of one change shown before "and … more"
@@ -78,7 +79,7 @@ export function setupNews({ el, fill, ago, urlOf, folderUrl, isEditor, nav, onCo
     const rest = pages.length - SHOWN, more = (rest > 0 ? rest : 0) + (only ? 0 : c.more);
     return el('li', { class: 'site-n' },
       el('p', { class: 'site-n-head' }, el('strong', { text: c.message }), visit.seen && c.at > visit.seen ? el('span', { class: 'site-n-new', text: 'New' }) : null),
-      el('p', { class: 'site-v-meta', text: `${c.name}, ${ago(c.at)}` }),
+      el('p', { class: 'site-v-meta', text: `${byWhom(c)}, ${ago(c.at)}` }),
       el('ul', { class: 'site-n-pages' }, pages.slice(0, SHOWN).map(item)),
       more ? el('details', {}, el('summary', { text: `and ${more} more` }),
         el('ul', { class: 'site-n-pages' }, pages.slice(SHOWN).map(item), !only && c.more ? el('li', { class: 'site-v-meta', text: `${c.more} pages are not listed.` }) : null)) : null);

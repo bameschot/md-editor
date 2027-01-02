@@ -21,7 +21,7 @@ import time
 from collections import OrderedDict
 from urllib.parse import quote
 
-from . import comments, mdindex
+from . import comments, gitdiff, mdindex
 from .files import IMAGE_TYPES, FileError, blob_id, check_path, ext_of, image_type
 from .gitrun import NO_SUBMODULES
 
@@ -458,12 +458,13 @@ class SiteService:
         folder, base = posixpath.split(path)
         return base.lower() in ("readme.md", "index.md") and (folder in d.links or (folder + "/") in d.links)
 
-    def updated(self, v: View, path: str) -> dict | None:
+    def updated(self, v: View, path: str, base: str | None = None) -> dict | None:
         """Who changed the page last on main (or the user's own branch for a draft); comments on it are
-        no change of it."""
-        if v.base is None:
+        no change of it. `base`: another commit of this copy to look from."""
+        base = base or v.base
+        if base is None:
             return None
-        key = (v.base, path)  # a commit's history never changes
+        key = (base, path)  # a commit's history never changes
         with self._lock:
             hit = self._updated.get(key)
             if hit:
@@ -474,7 +475,7 @@ class SiteService:
         loc = {"git_dir": src} if kind == "mirror" else ({"cwd": src.root})
         info = None
         for n in ("-1", "-20"):  # (to look for more than one is a longer walk, and hardly ever needed)
-            p = g.run(["log", n, "--format=%x1e%an%x00%at%x00%H%x00", "--raw", "--no-abbrev", "--no-renames", "-z", v.base, "--", path], check=False, **loc)
+            p = g.run(["log", n, "--format=%x1e%an%x00%at%x00%H%x00", "--raw", "--no-abbrev", "--no-renames", "-z", base, "--", path], check=False, **loc)
             found = [r.split("\0") for r in p.stdout.decode("utf-8", "replace").split("\x1e")[1:]]
             if p.returncode != 0 or not found or len(found[0]) < 3:
                 return None
@@ -598,16 +599,16 @@ class SiteService:
         g, loc, refs = self.repo_loc(v)
         if not refs:
             return []
-        out = g.run(["log", "--follow", "-n", "200", "--format=%x1e%H%x1f%an%x1f%at%x1f%s", "--name-only", "-z", *refs, "--", path],
+        out = g.run(["log", "--follow", "-n", "200", "--format=%x1e%H%x1f%an%x1f%at%x1f%s%x1f%(trailers:key=Co-authored-by,separator=%x0a)", "--name-only", "-z", *refs, "--", path],
                     check=False, **loc).stdout.decode("utf-8", "replace")
         items = []
         for rec in out.split("\x1e")[1:]:
             head, _, rest = rec.partition("\0")
             fields = head.split("\x1f")
-            if len(fields) != 4:
+            if len(fields) != 5:
                 continue
             names = [n for n in rest.strip("\n\0").split("\0") if n]
-            items.append({"commit": fields[0], "name": fields[1], "at": int(fields[2]), "message": fields[3][:300],
+            items.append({"commit": fields[0], "name": fields[1], "at": int(fields[2]), "message": fields[3][:300], "helped": gitdiff.helped(fields[4]),
                           "path": names[0].strip() if names else path})
         return items
 

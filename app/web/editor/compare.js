@@ -16,6 +16,8 @@ export function el(tag, attrs = {}, ...kids) {
   e.append(...kids.flat().filter(k => k != null && k !== false));
   return e;
 }
+/* Who made a change: {name, helped: the names of who wrote it with them}. */
+export const byWhom = c => c.name + (c.helped && c.helped.length ? ` with ${c.helped.length > 1 ? `${c.helped.slice(0, -1).join(', ')} and ` : ''}${c.helped.at(-1)}` : '');
 export const plural = (n, one, many = one + 's') => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
 export function icon(name) {
   const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), use = document.createElementNS(NS, 'use');

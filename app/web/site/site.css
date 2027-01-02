@@ -154,7 +154,8 @@ button.rv-page{color:var(--accent-text);text-decoration:underline;text-underline
 @media (max-width:1280px){.topbar .rv-btn{padding:0 7px}.topbar .rv-btn span{display:none}}
 @media print{.rv-btn,.rv-tabs,.rv-next,.md .is-marked::before{display:none!important}}
 @media (max-width:1280px){.topbar .br-btn{padding:0 7px}.topbar .br-btn span{display:none}}
-@media (max-width:860px){.br-btn{padding:0 7px}.br-btn span{display:none}.br-bar{padding:9px 12px}}
+@media (max-width:860px){.br-btn{flex:none;padding:0 7px}.br-btn span{display:none}.br-bar{padding:9px 12px}}
+@media (max-width:480px){.topbar:has(.br-btn.is-away) .rv-btn{display:none}}   /* (no room, and you are in one) */
 @media print{.br-btn,.br-bar{display:none!important}}
 
 /* Just registered. */

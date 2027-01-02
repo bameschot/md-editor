@@ -12,7 +12,7 @@
 
 import { comparison, el, icon, plural, unseen } from './compare.js';
 import { withoutComments } from './comments.js';
-import { published } from './git.js';
+import { helping, published } from './git.js';
 
 export function createChanges(pane, h) {
   let on = false, base = null, cmp = null, at = -1, timer = 0, took = 0, asked = 0, drawn = null, alone = false;
@@ -52,7 +52,7 @@ export function createChanges(pane, h) {
     h.go(+row.dataset.line, false);
   }
 
-  const unknown = () => (alone ? 'it is only on this branch' : 'nobody else sees it until you publish');
+  const unknown = () => (alone || helping() ? 'it is only on this branch' : 'nobody else sees it until you publish');
 
   function draw() {
     timer = 0;

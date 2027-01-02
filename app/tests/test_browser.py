@@ -928,6 +928,35 @@ class PresenceOfflineUITest(BrowserTest):
         ctx.close()
         self.assertEqual([m for m in self.problems if "ERR_INTERNET_DISCONNECTED" not in m and "status of 409" not in m], [])
 
+    def test_a_browser_that_keeps_no_blobs(self):
+        """Safari in a private window: what waits is kept as bytes, and sent by the next page."""
+        publish(self.run_, self.tmp.name, {"guide.md": GUIDE})
+        c, ctx, p = self.open_guide("ann")
+        p.evaluate("""() => { const put = IDBObjectStore.prototype.put;
+          IDBObjectStore.prototype.put = function (x) { if (x.data instanceof Blob) throw new DOMException('no', 'DataCloneError'); return put.call(this, x); }; }""")
+        ctx.set_offline(True)
+        type_page(p, GUIDE.decode().replace("Step one.", "Step one, kept as bytes."))
+        expect(p.locator("#netBadge")).to_have_text("Offline · 1 change waiting")
+        kept = p.evaluate("""async () => { const { db, STORE } = await import('/static/editor/queuedb.js'); const d = await db();
+          for (let i = 0; i < 100; i++) {
+            const all = await new Promise(r => { const q = d.transaction(STORE).objectStore(STORE).getAll(); q.onsuccess = () => r(q.result); });
+            if (all.length) return [all[0].data.constructor.name, new TextDecoder().decode(all[0].data)];
+            await new Promise(r => setTimeout(r, 50));
+          } }""")
+        self.assertEqual((kept[0], "Step one, kept as bytes." in kept[1]), ("ArrayBuffer", True))
+        self.assertNotIn("bytes", self.file("ann"))
+        p.close()
+        ctx.set_offline(False)
+        p = ctx.new_page()
+        p.goto(self.base + "/docs/guide?edit")
+        for _ in range(100):
+            if "bytes" in self.file("ann"):
+                break
+            p.wait_for_timeout(100)
+        self.assertIn("Step one, kept as bytes.", self.file("ann"))
+        ctx.close()
+        self.assertEqual([m for m in self.problems if "ERR_INTERNET_DISCONNECTED" not in m], [])
+
     def test_an_offline_edit_after_a_rename_is_no_conflict(self):
         publish(self.run_, self.tmp.name, {"guide.md": GUIDE})
         c, ctx, p = self.open_guide("ann")

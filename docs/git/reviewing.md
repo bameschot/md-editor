@@ -27,7 +27,29 @@ Click a title. You see who asks, their note, and which pages are new, edited, mo
 - **Open this draft** goes to the first page that changed, or click one of the pages.
 - **Back to your draft**, in the bar at the top, takes you back. What you were writing waits until then. See [Reading it, and coming back](branches.md#reading-it-and-coming-back).
 
-You can't write in it: tell the author what you think, or comment on the pull request on the host.
+Then say what you think: with [comments in the page](../using/comments.md), by [changing the text](#commenting-and-fixing) yourself, or on the pull request on the host.
+
+## Commenting and fixing
+
+With a draft in review open, press **Edit** on a page. You write in it as in your own: comments, a typing error, a new paragraph, another page.
+
+- **It goes to the author by itself**, within about two minutes, as commits under your own name. They see who changed which page, next to what they write themselves.
+- **The button at the top** says where it stands: **Goes to Ann** while something of yours is on its way, **All sent** after that. Press it to read more, or for **Send it now**.
+- **The same lines changed by two people** open the [conflict view](updates-and-conflicts.md#the-conflict-view), for whoever comes second.
+- **Only the author publishes**, discards pages and takes the draft back from review. You are named as an author too when it is published.
+
+Your own draft waits meanwhile. **Back to your draft** is in the bar above the pages and in the window of that button.
+
+### When the draft is published or taken back
+
+You return to your own pages, and a message says so, also while you are writing. What you wrote there last may not have been sent yet:
+
+| The draft was | What wasn't sent yet |
+|---|---|
+| published | moves into your own draft, for you to publish |
+| taken back from review | still goes to its author. If that isn't possible, it moves into your own draft |
+
+When your own draft says something else in the same lines, the newest words stand, and the message names the page so that you can look it over. The other words are in your draft's commits, under **History** of that page. Text that you typed without a connection, or in another window, goes the same way as soon as it can.
 
 ## What changed in a page
 
@@ -47,6 +69,6 @@ What is compared is the page as it was on `main` when the draft last took that i
 
 ## A link to a review
 
-**Copy link** is on the page of a review, and in the author's **In review** window. Who opens the link logs in if needed and sees what the review is about. Their own work stays as it is until they press **Open this draft**.
+**Copy link** is on the page of a review, and in the author's **In review** window. Who opens the link logs in if needed and sees what the review is about. Their own work stays as it is, and waits when they press **Open this draft**.
 
 The link works for editors, as long as the draft is in review. After that, and for a draft that was never sent, it says that it isn't in review.

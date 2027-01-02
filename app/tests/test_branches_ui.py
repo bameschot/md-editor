@@ -62,6 +62,7 @@ class BranchMenuTest(test_browser.BrowserTest):
         page.on("console", lambda m: m.type in ("error", "warning") and self.problems.append(m.text))
         page.on("pageerror", lambda e: self.problems.append(str(e)))
         page.add_init_script("document.addEventListener('securitypolicyviolation', e => console.error('CSP ' + e.violatedDirective))")
+        page.add_init_script("if (!('data' in DOMException.prototype)) Object.defineProperty(DOMException.prototype, 'data', { get() { return null; } })")  # (as in Firefox)
         page.goto(self.base + address)
         return page
 
@@ -91,8 +92,10 @@ class BranchMenuTest(test_browser.BrowserTest):
         self.menu()
         expect(self.rows()).to_have_text(["Your draft", "main", "Write the FAQ", "feature/api"])
         faq = p.locator(".br-row", has_text="Write the FAQ")
-        for words in ("Bo", self.sent, "guide/faq.md", "Waiting for you", "Read only"):
+        for words in ("Bo", self.sent, "guide/faq.md", "Waiting for you"):
             expect(faq).to_contain_text(words)
+        expect(faq).not_to_contain_text("Read only")  # (everyone who writes can help with it)
+        expect(p.locator(".br-row", has_text="feature/api")).to_contain_text("Read only")
         field = p.locator(".br-search")
         expect(field).to_be_focused()
         for text, found in (("bo", ["Write the FAQ"]), ("FAQ", ["Write the FAQ"]), ("feature", ["feature/api"]), ("api.md", ["feature/api"]), ("guide/", ["Write the FAQ"]), ("your draft", ["Your draft"]), ("nowhere", [])):
@@ -125,16 +128,16 @@ class BranchMenuTest(test_browser.BrowserTest):
         bar = p.locator(".br-bar")
         expect(bar).to_contain_text("Bo’s draft: Write the FAQ")
         self.heading("guide")  # (a folder there)
-        for hidden in (".site-edit", ".site-pub"):
-            expect(p.locator(hidden)).to_be_hidden()
+        expect(bar).to_contain_text("What you write here, comments too, goes to Bo.")
+        expect(p.locator(".site-pub")).to_be_hidden()
+        expect(p.locator(".site-edit")).to_be_visible()
         expect(p.locator('.site-tree a[href="/docs/guide"]')).to_have_count(0)
         bar.locator("summary").click()
         bar.locator("li a", has_text="FAQ").click()
         self.heading("FAQ")
         expect(p.locator(".site-meta")).to_contain_text("New pageNot on main yet.")
         expect(p.locator(".site-meta")).to_contain_text("Last changed by Bo")
-        p.keyboard.press("e")
-        expect(bar.get_by_role("button", name="Back to your draft")).to_be_focused()
+        p.locator(".site-doc h1").click()  # (the list closes)
         expect(bar.locator("details")).not_to_have_attribute("open", "")
         p.reload()  # it stays open
         self.heading("FAQ")
@@ -232,7 +235,7 @@ class BranchMenuTest(test_browser.BrowserTest):
         git("--git-dir", self.bare, "update-ref", "-d", f"refs/heads/{self.sent}")
         self.look()
         self.fetch(self.r)
-        expect(p.locator(".br-bar.is-over")).to_contain_text("is not open any more")
+        expect(p.locator(".br-bar.is-over")).to_contain_text("Bo’s draft “Write the FAQ” was published, and your own pages are open again.")
         expect(p.locator(".site-edit")).to_be_visible()
         p.locator(".br-bar .btn").click()
         expect(p.locator(".br-bar")).to_have_count(0)

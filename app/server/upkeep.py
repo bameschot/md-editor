@@ -11,7 +11,7 @@ import re
 import threading
 from collections import Counter, OrderedDict
 
-from . import mdindex
+from . import gitdiff, mdindex
 from .files import FileError, check_path
 
 ENTRIES = 50  # changes in one answer
@@ -185,7 +185,7 @@ class Upkeep:
                 continue
             if len(parents.split()) > 1 and body.strip():  # "Merge pull request #12 …": its title comes after
                 subject = body.strip().splitlines()[0]
-            read[-1] = ({"commit": commit, "name": name, "at": int(at), "message": subject[:300], "pages": pages[:MAX_PAGES], "more": max(0, len(pages) - MAX_PAGES)}, after)
+            read[-1] = ({"commit": commit, "name": name, "at": int(at), "message": subject[:300], "helped": gitdiff.helped(body), "pages": pages[:MAX_PAGES], "more": max(0, len(pages) - MAX_PAGES)}, after)
         out, after = [], None
         for c, parent in read:
             after = parent

@@ -4,7 +4,7 @@ import { MD } from './md.js';
 import { MM } from './mm.js';
 import { session, store, root, logout, config, standalone, filesKnown, filesMark, forgetListing, enterWork, workChanges, keep } from './backend.js';
 import { accountMenu } from './account.js';
-import { allChanges, discardPage, isChanged, publish, startGit } from './git.js';
+import { allChanges, discardPage, helping, isChanged, publish, startGit } from './git.js';
 import { createChanges } from './changes.js';
 import { createComments } from './commentpane.js';
 import { locate as locatePlace, nameOf, placeOf, readPage, rowOf, sourceOf, startsOf, trimmed } from './anchors.js';
@@ -829,7 +829,7 @@ function docRow(d, terms, depth, showPath, pinRow) {
     // Without a search the row is just the title, plus the file name when it is not the title's
     // (renamed on disk, or a clash suffix); the date and folder move to the tooltip.
     const compact = !terms.length, file = compact && docFileShown(d);
-    const mark = isChanged(d._path) ? '<span class="draft-dot" role="img" aria-label="Not published yet" title="Changed by you, not published yet"></span>' : '';
+    const mark = isChanged(d._path) ? '<span class="draft-dot" role="img" aria-label="Not published yet" title="' + (helping() ? 'Changed in this draft' : 'Changed by you, not published yet') + '"></span>' : '';
     return `<li class="doc${compact ? ' compact' : ''}${active && d.id === active.id ? ' active' : ''}${tabSet.has(d.id) ? ' tabbed' : ''}${sel ? ' selected' : ''}" data-id="${esc(d.id)}"${pinRow ? ' data-pinrow="1"' : ''}${depth ? ` style="--depth:${depth}"` : ''} draggable="${!selecting}">
       ${selecting ? '<span class="sel-box" aria-hidden="true"></span>' : ''}<button type="button" class="doc-main" data-act="open"${selecting ? ` aria-pressed="${sel}"` : active && d.id === active.id ? ' aria-current="true"' : ''}${compact ? ` title="${esc(titleFull(d) + (file ? ' (' + file + ')' : '') + '\n' + meta)}"` : ''}>
         ${compact ? `${svgIc('file', 'dic')}<span class="doc-text"><span class="doc-title">${d.pinned ? icon('pin-fill') : ''}${esc(title)}</span>${file ? `<span class="doc-file">${esc(file)}</span>` : ''}</span>${mark}${avatarsHtml(d._path, esc)}`
@@ -5761,7 +5761,7 @@ const COMMANDS = () => [
   active && hasGit && { label: changesOn ? 'Hide changes' : 'Changes in this page', icon: 'diff', run: () => setChanges(!changesOn) },
   active && { label: 'Comment', icon: 'comment', hint: combo('mod', 'alt', 'M'), run: () => setTimeout(commentHere) },
   active && { label: commentsOn ? 'Hide comments' : 'Comments on this page', icon: 'comment', run: () => setComments(!commentsOn) },
-  hasGit && !ownBranch && { label: 'All changed pages', icon: 'diff', run: () => allChanges(active && active._path) },
+  hasGit && !ownBranch && !helping() && { label: 'All changed pages', icon: 'diff', run: () => allChanges(active && active._path) },
   { label: 'Link graph', icon: 'graph', hint: combo('mod', 'alt', 'G'), run: openGraph },
   active && { label: active.goal ? 'Change word goal…' : 'Set word goal…', icon: 'target', run: setGoal },
   active && { label: 'View: Visual', icon: 'file', run: () => setView('visual') },
@@ -8685,7 +8685,7 @@ docList.addEventListener('click', e => {
     { label: 'Download .md', icon: 'download', action: () => download(fileNameOf(d, '.md'), d.content, 'text/markdown') },
     { label: 'Export as HTML', icon: 'file', action: () => exportHtml(d) },
     '-',
-    isChanged(d._path) && { label: 'Discard changes', icon: 'restore', action: () => discardPage(d._path, titleOf(d)) },
+    isChanged(d._path) && !helping() && { label: 'Discard changes', icon: 'restore', action: () => discardPage(d._path, titleOf(d)) },
     { label: 'Move to trash', icon: 'trash', danger: true, action: () => deleteDoc(id) },
   ]);
 });
@@ -9126,7 +9126,7 @@ $('#moreBtn').addEventListener('click', e => {
     { label: 'Version history', icon: 'history', action: openHistory },
     hasGit && { label: changesOn ? 'Hide changes' : 'Changes in this page', icon: 'diff', action: () => setChanges(!changesOn) },
     { label: commentsOn ? 'Hide comments' : cmOpen ? `Comments (${cmOpen} open)` : 'Comments', icon: 'comment', action: () => setComments(!commentsOn) },
-    hasGit && !ownBranch && { label: 'All changed pages', icon: 'diff', action: () => allChanges(active._path) },
+    hasGit && !ownBranch && !helping() && { label: 'All changed pages', icon: 'diff', action: () => allChanges(active._path) },
     { label: 'Link graph', icon: 'graph', hint: combo('mod', 'alt', 'G'), action: openGraph },
     hasRemote(active) && { label: remoteOk(active) ? 'Block remote images' : 'Load remote images', icon: 'image', action: () => setRemote(active, !remoteOk(active)) },
     hasImages(active) && { label: 'Collapse all images', icon: 'image', action: () => imgcAll(true) },
@@ -9151,7 +9151,7 @@ $('#moreBtn').addEventListener('click', e => {
     mdBoot.installPrompt && { label: 'Install app', icon: 'install', action: async () => { const p = mdBoot.installPrompt; mdBoot.installPrompt = null; p.prompt(); try { await p.userChoice; } catch {} } },
     standalone && { label: 'Install status', icon: 'install', action: showInstallStatus },
     '-',
-    isChanged(active._path) && { label: 'Discard changes', icon: 'restore', action: () => discardPage(active._path, titleOf(active)) },
+    isChanged(active._path) && !helping() && { label: 'Discard changes', icon: 'restore', action: () => discardPage(active._path, titleOf(active)) },
     { label: 'Move to trash', icon: 'trash', danger: true, action: () => deleteDoc(id) },
   ]);
 });

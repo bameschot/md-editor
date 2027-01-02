@@ -157,7 +157,8 @@ async function callJSON(method, path, opts) {
   try { data = await r.json(); } catch { /* empty */ }
   if (!r.ok) {
     const e = httpError(r.status, data.error);
-    e.status = r.status; e.data = data;
+    e.status = r.status;
+    Object.defineProperty(e, 'data', { value: data });   // (Firefox's errors have one of their own, that can't be assigned to)
     if (r.status === 409 && typeof data.work === 'string') dispatchEvent(new Event('docs-editor:work'));   // something else is open now: look
     throw e;
   }

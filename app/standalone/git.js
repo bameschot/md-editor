@@ -7,3 +7,4 @@ export function discardPage() {}
 export function allChanges() {}
 export const published = async path => ({ path, from: null, since: null, text: null });
 export const isChanged = () => false;
+export const helping = () => null;

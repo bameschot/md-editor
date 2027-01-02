@@ -13,7 +13,7 @@ On a server, the editor shows who else has a page open in the editor: their init
 - Changes show within 10 seconds (`presence_interval` in [the configuration](../reference/configuration.md#server)).
 - Someone not heard from for 75 seconds is gone.
 
-Presence is a heads-up, not a lock. Two people can edit the same page; whoever updates or publishes second resolves the overlap in the [conflict view](updates-and-conflicts.md#the-conflict-view).
+Presence is a heads-up, not a lock. To work on the same text before it is published, let one of you [ask for a review](publishing.md#reviews): the others [write in that draft](reviewing.md#commenting-and-fixing). Else each has a draft of their own. Two people can edit the same page; whoever updates or publishes second resolves the overlap in the [conflict view](updates-and-conflicts.md#the-conflict-view).
 
 Local mode has no presence: you're the only one there.
 

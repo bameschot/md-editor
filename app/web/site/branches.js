@@ -124,7 +124,7 @@ export function branchBar(on, { pages, back }) {
     try { await back(); } catch (e) { err.textContent = e.message || String(e); btn.disabled = false; }
   });
   return el('div', { class: 'br-bar', role: 'region', 'aria-label': 'Open branch' }, icon('branch'),
-    el('p', { class: 'br-bar-text' }, el('strong', { text: nameOf(on) }), el('span', { text: on.kind === 'main' ? 'Without your changes.' : 'To read only.' }),
+    el('p', { class: 'br-bar-text' }, el('strong', { text: nameOf(on) }), el('span', { text: on.kind === 'main' ? 'Without your changes.' : on.readonly ? 'To read only.' : `What you write here, comments too, goes to ${on.person || 'its author'}.` }),
       on.kind === 'review' ? el('a', { href: reviewPath(on.branch), text: 'About this review' }) : null,
       on.pr && /^https:\/\//.test(on.pr.url) ? el('a', { href: on.pr.url, target: '_blank', rel: 'noopener noreferrer', text: `Pull request #${on.pr.number}` }) : null, err),
     pages.length ? el('details', { class: 'br-changed' }, el('summary', { text: `${plural(pages.length, 'page')} changed` }), el('ul', { onclick: e => { if (e.target.closest('a')) e.currentTarget.parentElement.open = false; } }, pages.map(p => el('li', {}, el('a', { href: p.url, text: p.title }))))) : null,

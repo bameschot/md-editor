@@ -15,7 +15,7 @@ import { MD } from '../editor/md.js';
 import { diagrams, renderMarkdown } from '../editor/render.js';
 import { diffLines } from '../editor/diff.js';
 import { withoutComments } from '../editor/comments.js';
-import { comparison, plural, unseen } from '../editor/compare.js';
+import { byWhom, comparison, plural, unseen } from '../editor/compare.js';
 import { accountMenu, readOnlyNote } from '../editor/account.js';
 import { api, config, logoutNow, session } from '../editor/api.js';
 import { reviewPath } from '../editor/askreview.js';
@@ -27,6 +27,7 @@ import { dateOf, healthPage, overdue } from './health.js';
 import { branchBar, nameOf, openBranches, shortOf } from './branches.js';
 import { mark } from './marks.js';
 import { reviewsPage } from './reviews.js';
+import { overText, whoseDraft } from '../editor/guest.js';
 
 const root = document.getElementById('site');
 const hasEditor = !!document.getElementById('app');   // the editor's page; viewers get the site alone
@@ -101,7 +102,7 @@ async function loadNav() {
   walk(nav.tree);
   const home = Object.keys(nav.pages).find(p => /^(readme|index)\.md$/i.test(p));
   if (home && !order.includes(home)) order.unshift(home);
-  if (pubBtn) pubBtn.hidden = !nav.mine;
+  if (pubBtn) pubBtn.hidden = !nav.mine || !!(nav.on && nav.on.away);   // (somebody else's draft is theirs to publish)
   if (isEditor && nav.on) showOpened(nav.on);
   news.refresh();
   countReviews();
@@ -198,8 +199,9 @@ function toggleNav(force) {
 
 /* ---------- another branch ---------- */
 // The mark of a page that differs from main.
-const dot = () => el('span', { class: 'draft-dot', title: canEdit() ? 'Draft: your version, not published yet' : 'Changed in this branch' });
-const same = (a, b) => !!a && a.branch === b.branch && a.readonly === b.readonly;
+const own = () => canEdit() && !(opened && opened.away);   // what is open is your own work
+const dot = () => el('span', { class: 'draft-dot', title: own() ? 'Draft: your version, not published yet' : 'Changed in this branch' });
+const same = (a, b) => !!a && a.branch === b.branch && a.away === b.away && a.readonly === b.readonly;
 function showOpened(on) {
   const was = opened;
   opened = on;
@@ -208,16 +210,22 @@ function showOpened(on) {
     b.lastElementChild.textContent = shortOf(on);
     b.title = `${nameOf(on)}. Open another branch`;
     b.setAttribute('aria-label', `Branch: ${nameOf(on)}. Open another one`);
-    b.classList.toggle('is-away', !!on.readonly);
+    b.classList.toggle('is-away', !!on.away);
   }
   editBtn.hidden = !!on.readonly;
+  editBtn.title = on.away ? `Edit this page in ${whoseDraft(on)} (E)` : 'Edit this page (E)';
+  const over = (...text) => fill(barEl, el('div', { class: 'br-bar is-over', role: 'status' }, icon('branch'), el('p', { class: 'br-bar-text' }, text),
+    el('button', { type: 'button', class: 'btn', text: 'Close', onclick: () => { if (on.ended) sawEnd(on.ended); fill(barEl); } })));
   // (It was published, or is no longer for others to read.)
-  if (was && was.readonly && !on.readonly && !going) fill(barEl, el('div', { class: 'br-bar is-over', role: 'status' }, icon('branch'),
-    el('p', { class: 'br-bar-text' }, el('strong', { text: nameOf(was) }), el('span', { text: 'is not open any more: it was published, taken back, or you left it in another window. These are your own pages again.' })),
-    el('button', { type: 'button', class: 'btn', text: 'Close', onclick: () => fill(barEl) })));
-  else if (on.readonly) fill(barEl, branchBar(on, { pages: order.filter(p => nav.pages[p].draft).map(p => ({ title: nav.pages[p].title, url: urlOf(p) })), back: () => goTo('') }));
+  if (!on.away && on.ended && !sawEnd.has(on.ended)) over(el('span', { text: overText(on.ended) }));
+  else if (was && was.away && !on.away && !going) over(el('strong', { text: nameOf(was) }), el('span', { text: 'is not open any more: it was published, taken back, or you left it in another window. These are your own pages again.' }));
+  else if (on.away) fill(barEl, branchBar(on, { pages: order.filter(p => nav.pages[p].draft).map(p => ({ title: nav.pages[p].title, url: urlOf(p) })), back: () => goTo('') }));
   else if (!same(was, on)) fill(barEl);
 }
+// What was said about the end of a draft you helped with is said once in this browser.
+const SAW = 'docs-editor:ended:' + (session.user ? session.user.account : '');
+const sawEnd = d => { try { localStorage.setItem(SAW, String(d.at)); } catch { /* said again, then */ } };
+sawEnd.has = d => { if (Date.now() / 1000 - d.at > 7 * 86400) return true; try { return localStorage.getItem(SAW) === String(d.at); } catch { return false; } };
 const others = 'BroadcastChannel' in window && isEditor ? new BroadcastChannel('docs-editor:' + session.user.account) : null;
 if (others) others.onmessage = () => follow();
 // Another window went somewhere else, or the server did: all of them have the same one open.
@@ -236,17 +244,17 @@ async function stay() {
 // From writing to reading, where that page is not there to write in any more.
 async function leaveEditor() {
   const on = await api('GET', '/api/git/status').then(s => s.on, () => null);
-  if (on && on.readonly && document.body.classList.contains('mode-edit')) await bridge.showSite(bridge.activePath ? bridge.activePath() : null);
+  if (on && on.away && document.body.classList.contains('mode-edit')) await bridge.showSite(bridge.activePath ? bridge.activePath() : null);
   else if (on) { nav = null; await loadNav(); }
 }
 // What the server says while the editor is there to hear it.
 let openedAt = null;
 bridge.opened = (on, head) => {
   const was = openedAt;
-  openedAt = on.readonly ? head : null;
+  openedAt = on.away ? head : null;
   if (going || !opened) return;
-  if (same(opened, on)) { if (on.readonly && was && was !== head) follow().catch(() => {}); }   // somebody added to it
-  else if (opened.readonly || on.readonly || config.mode === 'local') follow().catch(() => {});
+  if (same(opened, on)) { if (on.away && was && was !== head && document.body.classList.contains('mode-site')) follow().catch(() => {}); }   // somebody added to it
+  else if (opened.away || on.away || config.mode === 'local') follow().catch(() => {});
   else showOpened(on);   // your own work has a draft now, or none any more
 };
 // `path`: the page to go to there, else the one that is on the screen.
@@ -259,7 +267,7 @@ async function goTo(id, path = null) {
     const editing = document.body.classList.contains('mode-edit');
     if (editing && bridge.activePath) path = bridge.activePath();
     if (!editing) { if (path) history.pushState(null, '', urlAt(path)); await stay(); }
-    else if (status.on.readonly) { history.pushState(null, '', path ? urlAt(path) : '/docs/'); await stay(); }
+    else if (status.on.away) { history.pushState(null, '', path ? urlAt(path) : '/docs/'); await stay(); }
     else { nav = null; await loadNav(); }
   } finally { going = false; }
 }
@@ -420,7 +428,7 @@ async function showPage(path, compared) {
   document.title = `${page.title} · ${repoName}`;
   setCrumbs(path);
   fill(metaEl, );
-  if (page.draft && !canEdit()) metaEl.append(el('span', { class: 'site-draft', text: page.was && !page.was.from ? 'New page' : 'Changed' }), el('span', { text: `${page.was && !page.was.from ? 'Not on main yet.' : 'Not as it is on main.'}${page.updated ? ` Last changed by ${page.updated.name} ${ago(page.updated.at)}.` : ''}` }));
+  if (page.draft && !own()) metaEl.append(el('span', { class: 'site-draft', text: page.was && !page.was.from ? 'New page' : 'Changed' }), el('span', { text: `${page.was && !page.was.from ? 'Not on main yet.' : 'Not as it is on main.'}${page.updated ? ` Last changed by ${page.updated.name} ${ago(page.updated.at)}.` : ''}` }));
   else if (page.draft) metaEl.append(el('span', { class: 'site-draft', text: 'Draft' }), el('span', { text: page.updated ? `Your version, not published yet. Main was last changed by ${page.updated.name} ${ago(page.updated.at)}.` : 'Your new page, not published yet.' }));
   else if (page.updated) metaEl.append(el('span', { text: `Last changed by ${page.updated.name} ${ago(page.updated.at)}.` }));
   if (page.updated) metaEl.append(el('a', { href: urlOf(path) + '?history', class: 'site-hist-link', text: 'History' }));
@@ -490,7 +498,7 @@ async function showHistory(path, commit, mode) {
   const list = el('ol', { class: 'site-versions' }, versions.map(x => el('li', {},
     el('a', { href: `${base}&v=${x.commit}`, 'aria-current': x === v ? 'true' : null },
       el('span', { class: 'site-v-msg', text: x.message }),
-      el('span', { class: 'site-v-meta', text: `${x.name}, ${ago(x.at)}` + (x.path !== path ? ` (as ${x.path})` : '') })))));
+      el('span', { class: 'site-v-meta', text: `${byWhom(x)}, ${ago(x.at)}` + (x.path !== path ? ` (as ${x.path})` : '') })))));
   const head = [el('h1', { text: `History of ${page.title}` }),
     el('p', { class: 'site-empty' }, el('a', { href: urlOf(path), text: 'Back to the page' }))];
   if (!v) { fill(docEl, ...head, el('p', { class: 'site-empty', text: 'No versions yet: this page has not been committed.' })); return; }
@@ -509,7 +517,7 @@ async function showHistory(path, commit, mode) {
   }
   fill(docEl, ...head, el('div', { class: 'site-history' }, list,
     el('section', { class: 'site-v' }, el('div', { class: 'site-v-head' },
-      el('p', {}, el('strong', { text: v.message }), el('br'), el('span', { class: 'site-v-meta', text: `${v.name}, ${new Date(v.at * 1000).toLocaleString()}` })), tabs), body)));
+      el('p', {}, el('strong', { text: v.message }), el('br'), el('span', { class: 'site-v-meta', text: `${byWhom(v)}, ${new Date(v.at * 1000).toLocaleString()}` })), tabs), body)));
 }
 // Line changes from a version to the current text, with a little context.
 function changes(oldText, newText) {
@@ -846,6 +854,8 @@ bridge.showSite = async path => {
 };
 
 bridge.edit = edit;
+bridge.home = () => goTo('');
+bridge.go = async url => { if (bridge.flush) await bridge.flush(); nav = null; go(url); };
 bridge.refresh = async () => { nav = null; await route(false); };
 // Publishing without going back to the editor first: its window, over the page.
 async function publishHere() {

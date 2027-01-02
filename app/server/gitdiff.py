@@ -2,6 +2,7 @@
 the drafts in review (branches.py). `run(args, **kw)` runs git in the repository it is about."""
 
 import posixpath
+import re
 
 from . import mdindex
 
@@ -32,6 +33,14 @@ def files(run, changes: list, base: str | None, head: str) -> list[dict]:
     names = titles(run, [(base if c == "D" and base else head, p[-1]) for c, p in changes])
     return [{"status": WORDS.get(c, "edited"), "path": p[-1], "from": p[0] if len(p) > 1 else None, "title": t}
             for (c, p), t in zip(changes, names, strict=True)]
+
+
+_HELPED = re.compile(r"(?im)^co-authored-by:[ \t]*([^<\n]*[^<\s])[ \t]*<")
+
+
+def helped(text: str) -> list[str]:
+    """The names of those who wrote a commit on main together with its author."""
+    return list(dict.fromkeys(name[:200] for name in _HELPED.findall(text)))[:20]
 
 
 def titles(run, pages: list) -> list[str]:

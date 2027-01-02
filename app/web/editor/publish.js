@@ -158,6 +158,8 @@ function build(h) {
   }
   const note = (...kids) => el('p', { class: 'pub-note' }, kids);
   const sub = text => el('p', { class: 'pub-sub', text });
+  // Who else wrote in it: on the host and in the history they count as its authors too.
+  const helpedNote = () => (p.helped && p.helped.length ? note(`${askedNames(p.helped.map(name => ({ name })))} helped with this, and ${p.helped.length === 1 ? 'is named as an author' : 'are named as authors'} too.`) : null);
 
   function show(q) {
     const first = !p && !finished;
@@ -169,7 +171,8 @@ function build(h) {
       const host = hostName(config);
       put('In review', [
         el('p', { class: 'pub-sub' }, p.pr ? `Your changes wait for a review as pull request #${p.pr.number}${p.pr.title ? `, “${p.pr.title}”` : ''}. Once it is approved and merged on ${host}, everyone sees them.`
-          : `Your changes wait for a review as “${p.asked.title}”. The others can open your draft and read it; publish it when they are happy with it.`),
+          : `Your changes wait for a review as “${p.asked.title}”. The others can open your draft, comment on it and mend it; publish it when they are happy with it.`),
+        helpedNote(),
         askedList(p.asked, host),
         note(p.pr ? 'You can go on writing: what you change until then goes into the same pull request.' : 'You can go on writing: what you change until then can be read there too.'),
         p.files.length ? list() : sub(`Nothing in it differs from ${b} any more.`),
@@ -189,6 +192,7 @@ function build(h) {
       put('Publish your changes', [
         list(),
         h.comments(p.files) ? note(`${plural(h.comments(p.files), 'open comment')} ${h.comments(p.files) === 1 ? 'stays' : 'stay'} with the pages, for everyone who writes. Readers don’t see them.`) : null,
+        helpedNote(),
         p.behind ? note(`Other people published meanwhile (${plural(p.behind, 'change')}): ${p.behind === 1 ? 'that is' : 'those are'} put together with yours first.`) : null,
         el('label', { class: 'pub-label', for: 'pubTitle', text: 'What did you change?' }), title,
         el('label', { class: 'pub-label', for: 'pubDesc' }, 'More about it ', el('span', { class: 'pub-opt', text: '(optional)' })), desc,
@@ -213,7 +217,7 @@ function build(h) {
     step = true;
     put(changing ? 'Change the request' : 'Ask for a review', [
       changing ? null : sub(`“${title.value.trim()}”, ${countOf(n, p.files.map(f => f.path))}`), form.box,
-      el('p', { class: 'pub-hint', text: p.strategy === 'pr' ? `They are asked on ${hostName(config)} too, and see the note at the top of the pull request.` : 'Everyone who writes can open your draft then, and sees the note with it.' })], [
+      el('p', { class: 'pub-hint', text: p.strategy === 'pr' ? `They are asked on ${hostName(config)} too, and see the note at the top of the pull request.` : 'Everyone who writes can open your draft then, comment on it and mend it, and sees the note with it.' })], [
       btn('Back', () => { kept = form.state(); back(); }), send]);
     form.focus();
   }
@@ -265,7 +269,7 @@ function build(h) {
       put('Waiting for a review', [
         el('div', { class: 'pub-done' }, el('span', { class: 'pub-tick is-wait' }, icon('check')), el('h3', { text: r.reason ? 'It needs a review first' : changed ? 'The request is changed' : 'Your changes are sent for review' }),
           el('p', { text: r.pr ? `They are in pull request #${r.pr.number}. Everyone sees them once it is approved and merged on ${host}; you can go on writing meanwhile.`
-            : 'The others who write can open your draft and read it. Publish it when they are happy with it; you can go on writing meanwhile.' }),
+            : 'The others who write can open your draft, comment on it and mend it. Publish it when they are happy with it; you can go on writing meanwhile.' }),
           r.reason || !who.length ? null : el('p', { class: 'pub-why pub-asked', text: `${askedNames(who)} ${who.length === 1 ? 'is' : 'are'} asked, and ${who.length === 1 ? 'finds' : 'find'} it under Reviews.` }),
           not.length ? el('p', { class: 'pub-why', text: refused(not, host) }) : null,
           r.reason ? el('p', { class: 'pub-why', text: `${host} said: ${r.reason}` }) : null)],

@@ -38,13 +38,14 @@ Opening a branch puts your working copy on it, as `git switch` does. What you we
 
 - **A bar above the pages** says what is open, with a link to the pull request where there is one, **About this review**, and the list of pages that were changed. In a repository hosted by this server it also has the note that came with the request. Those pages are also marked in the navigation, and [what changed is marked in them](reviewing.md#what-changed-in-a-page).
 - **Everything follows**: navigation, search, history, documentation health and the HTML download are of that branch. What's new stays about `main`.
-- **It is to read only.** There is no **Edit** or **Publish** until you are back.
+- **A draft in review is there to help with.** **Edit** is there, and what you write goes to its author: see [Commenting and fixing](reviewing.md#commenting-and-fixing). Publishing it is up to them.
+- **Everything else is to read only**: `main`, other branches and your earlier drafts. There is no **Edit** or **Publish** until you are back.
 - **All your windows go along**, since they share one working copy. A window in which you were writing changes to reading. If something typed there was not saved yet, it is kept and saved when you are back.
 - **It keeps up.** What is added to the branch on the host shows within about a minute while you use the site.
 
 **Back to your draft** in the bar (or **Your draft** in the list) takes you back to your own pages. Your open tabs are still there.
 
-When a draft is published or taken back from review while you read it, you are taken back to your own pages, and a message says so.
+When a draft is published or taken back from review while you have it open, you are taken back to your own pages, and a message says so. [What you wrote there](reviewing.md#when-the-draft-is-published-or-taken-back) isn't lost.
 
 ## In your own checkout
 

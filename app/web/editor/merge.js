@@ -105,7 +105,7 @@ export async function openMerge(data, { onDone, toast }) {
   const left = el('span', { class: 'mg-left' });
   dlg.append(
     el('header', { class: 'mg-head' },
-      el('div', {}, el('h2', { id: 'mergeTitle', text: data.title || (data.shared ? `What ${data.upstream} changed in your draft` : `Update from ${data.upstream}`) }),
+      el('div', {}, el('h2', { id: 'mergeTitle', text: data.title || (data.shared ? `What ${data.upstream} changed in ${data.of ? `${data.of}’s` : 'your'} draft` : `Update from ${data.upstream}`) }),
         el('p', { class: 'mg-sub', text: data.sub || `${data.shared ? `${data.upstream} changed ${plural(files.length, 'file')} in the same places as you did` : `${plural(files.length, 'file')} changed both in your draft and on ${data.upstream}`}. Choose what each should say. Nothing changes until you finish.` })),
       el('div', { class: 'mg-actions' }, left,
         el('button', { type: 'button', class: 'btn', text: 'Not now', onclick: () => dlg.close() }), finish)),

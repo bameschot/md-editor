@@ -801,7 +801,7 @@ class App:
 
     def api_git_commit(self, req):
         r = self._repo(req)
-        return self._git(lambda: Response.json({"commit": r.commit(), "status": r.status()}))
+        return self._git(lambda: Response.json({"commit": r.commit(), "sent": r.send_now() if r.guest() else None, "status": r.status()}))
 
     def api_git_fetch(self, req):
         r = self._repo(req)
@@ -916,6 +916,9 @@ class App:
             page["text"] = comments.without(page["text"])
         elif page["draft"] and v.source[0] == "mirror":  # another branch: what it is compared with
             page["was"] = self._git(lambda: self.gitsvc.branches.was(v.base, page["path"]))
+        elif page["draft"] and self.cfg.mode != "local" and (r := self.gitsvc.repo(req.session.account)) and r.guest():
+            page["was"] = self._git(lambda: r.published(page["path"]))
+            page["updated"] = self._git(lambda: self.site.updated(v, page["path"], r.head()))  # there, not on main
         return Response.json(page)
 
     @staticmethod
@@ -1051,7 +1054,7 @@ class App:
         r = self.gitsvc.repo(req.session.account)
         with tree.lock:
             # A branch that is only open to read is not for the editor: that has your own pages, until you are back.
-            if r and r.away():
+            if r and r.reading():
                 return Response.json({"entries": [], "away": True})
             return Response.json({"entries": self._fs(tree.tree, req.arg("texts") == "1"), "work": r.work_id() if r else ""})
 

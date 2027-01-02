@@ -66,7 +66,7 @@ flowchart LR
    - **Your own checkout:** one squash commit is pushed to your checkout's remote with your git credentials, and your local `main` follows. Without a remote, your local `main` moves to it. See [Local checkouts](local-checkouts.md).
 3. **The draft branch is deleted**, in your working copy and on the host, and you are back on `main`. Your next edit starts a new draft.
 
-The commit on `main` has your summary as its message, your description and the list of pages below it, and you as its author.
+The commit on `main` has your summary as its message, your description and the list of pages below it, and you as its author. Others who [wrote in your draft](#when-others-change-your-draft) are named too: the window says who, the commit has a `Co-authored-by` line for each, and **What's new** and **History** show their names.
 
 When several people publish at the same moment, the server takes them one after the other, so each draft is merged with the newest `main` once and goes through; nobody is asked to try again. If `main` or your draft branch moved on the host meanwhile (someone pushed from outside the editor), that is merged in again and publishing tries again. Anything you typed while publishing stays in a draft, for next time.
 
@@ -76,7 +76,7 @@ Press **Ask for review** when somebody should look at your changes before everyo
 
 ### Asking
 
-1. **Who should look at it?** Type part of a name and press **Enter**, or tick people in the list: up to 15. You can also ask nobody by name; everyone who writes can look at it then.
+1. **Who should look at it?** Type part of a name and press **Enter**, or tick people in the list: up to 15. You can also ask nobody by name; everyone who writes can look at it then, and comment on it or fix things.
 2. **A note for them**, if you like: what to look at, or by when. It doesn't go to `main` with your changes.
 3. Press **Ask for review**.
 
@@ -120,7 +120,7 @@ Meanwhile:
 
 ## When others change your draft
 
-Your draft is a branch on the host, so a reviewer can add to it there: with an accepted suggestion, an edit in the host's own editor, or a commit from their own computer. The editor takes that in:
+While your draft is in review, the others can [comment and fix things in it](reviewing.md#commenting-and-fixing) right here. Your draft is also a branch on the host, so they can add to it there: with an accepted suggestion, an edit in the host's own editor, or a commit from their own computer. The editor takes that in:
 
 - A message says who changed which page in your draft. Their commits stay theirs; the editor merges them with yours.
 - Changes of both to different parts of a page are put together, and so are [comments](../using/comments.md) of both.

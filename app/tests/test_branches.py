@@ -176,13 +176,14 @@ class BranchesTest(unittest.TestCase):
         ev = EventReader(self.run_.port, bo.cookie)
         ev.next("status")
         on = self.open(bo, sent)["status"]["on"]
-        self.assertEqual((on["branch"], on["kind"], on["title"], on["person"], on["readonly"], on["draft"]), (sent, "review", "Guide", "Ann", True, True))
+        self.assertEqual((on["branch"], on["kind"], on["title"], on["person"], on["readonly"], on["draft"]), (sent, "review", "Guide", "Ann", False, True))
+        self.assertTrue(on["away"])
         ev.next("files")
         ev.close()
         mine = r.draft()
         self.assertEqual(git("show", f"{mine}:faq.md", cwd=r.work), "# FAQ", "what was written is safe in the draft")
         nav = self.nav(bo)
-        self.assertEqual((nav["on"]["branch"], nav["mine"], nav["pages"]["guide.md"]["draft"], "faq.md" in nav["pages"]), (sent, False, True, False))
+        self.assertEqual((nav["on"]["branch"], nav["pages"]["guide.md"]["draft"], "faq.md" in nav["pages"]), (sent, True, False))
         page = bo.get("/api/site/page?path=guide.md")[2]
         self.assertEqual((page["text"], page["draft"], page["updated"]["name"]), (GUIDE.decode(), True, "Ann"))
         self.assertEqual(len(bo.get("/api/site/history?path=guide.md")[2]["versions"]), 1)
@@ -236,8 +237,9 @@ class BranchesTest(unittest.TestCase):
         self.assertEqual(git("rev-list", "--count", "main..HEAD", cwd=r.work), "1")
 
     def test_nothing_is_changed_there(self):
-        ann, bo = self.login(), self.login("bo")
-        sent = self.draft(ann, review="Guide")
+        """In a branch that isn't in review."""
+        bo, sent = self.login("bo"), "feature/api"
+        self.push(sent, {"guide.md": GUIDE})
         self.draft(bo, "faq.md", b"# FAQ\n")
         self.open(bo, sent)
         r = self.repo(bo)
@@ -260,8 +262,9 @@ class BranchesTest(unittest.TestCase):
         self.assertEqual(show(self.bare, sent, "guide.md").encode() + b"\n", GUIDE)
 
     def test_the_editor_is_not_given_other_pages(self):
-        ann, bo = self.login(), self.login("bo")
-        self.open(bo, self.draft(ann, review="Guide"))
+        bo = self.login("bo")
+        self.push("feature/api", {"api.md": b"# API\n"})
+        self.open(bo, "feature/api")
         self.assertEqual(bo.get("/api/fs/tree?texts=1")[2], {"entries": [], "away": True})
 
     def test_the_first_thing_somebody_does(self):
