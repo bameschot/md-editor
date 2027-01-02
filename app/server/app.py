@@ -13,7 +13,7 @@ import posixpath
 import re
 import threading
 import time
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from . import comments, config, mdindex, oauth, relink, util
 from .accounts import Accounts
@@ -727,11 +727,20 @@ class App:
         except WorkspaceError as e:
             raise HTTPError(e.status, str(e)) from None
         self.gitsvc.identify(s.account, s.info.get("login", ""), s.info.get("name", ""), s.info.get("email", ""))
+        # A change says which work it is for (UserRepo.work_id): one that comes late, from a page that was
+        # left open or was offline, never lands in another branch.
+        work = req.headers.get("X-Work") if req.method != "GET" else None
+        r = self.gitsvc.repo(s.account) if work is not None else None
+        if r:
+            tree.check = lambda: r.must_be(unquote(work))
         return tree
 
     def _repo(self, req):
         s = self._editor(req)
-        self._tree(req)  # makes the working copy on first use
+        tree = self._tree(req)  # makes the working copy on first use
+        if req.method != "GET" and "X-Work" in req.headers:
+            with tree.lock:
+                self._fs(tree.check)
         r = self.gitsvc.repo(s.account)
         if not r:
             raise HTTPError(409, "no working copy yet")
@@ -958,7 +967,7 @@ class App:
         try:
             return fn(*a)
         except FileError as e:
-            raise HTTPError(e.status, str(e)) from None
+            raise HTTPError(e.status, str(e), e.data) from None
         except PermissionError:
             raise HTTPError(403, "no permission on the server") from None
 
@@ -978,7 +987,9 @@ class App:
     def api_fs_tree(self, req):
         tree = self._tree(req)
         # The editor's first look brings the pages' texts too (texts=1), not a request for each.
-        return Response.json({"entries": self._fs(tree.tree, req.arg("texts") == "1")})
+        r = self.gitsvc.repo(req.session.account)
+        with tree.lock:
+            return Response.json({"entries": self._fs(tree.tree, req.arg("texts") == "1"), "work": r.work_id() if r else ""})
 
     def api_fs_read(self, req):
         tree = self._tree(req)
@@ -1016,13 +1027,15 @@ class App:
 
     def _write(self, req, tree, unused):
         account = req.session.account
-        base = req.arg("base")
+        base, more = req.arg("base"), {}
         if base is not None:
-            # A write queued offline (Q15): only onto the version it was made from ("none": onto
-            # no file). Otherwise 409 with the page as it is now, which the editor merges with.
+            # Only onto the version it was made from ("none": onto no file). Otherwise 409 with the page as
+            # it is now, which the editor merges with; or merged here (`merge`), when the page that sends
+            # it is closing and won't hear the answer.
             if base != "none" and not re.fullmatch(r"[0-9a-f]{40}", base):
                 raise HTTPError(400, "bad base")
             with tree.lock:
+                self._fs(tree.check)
                 try:
                     data, _, _ = tree.read(req.arg("path"))
                 except FileError as e:
@@ -1030,7 +1043,12 @@ class App:
                         raise HTTPError(e.status, str(e)) from None
                     data = None
                 now = "none" if data is None else blob_id(data)
-                if now != base:
+                if now != base and data is not None and req.arg("merge") == "1" and (req.arg("path") or "").lower().endswith(".md"):
+                    merged = self.gitsvc.repo(account).merge_page(req.arg("path"), base, req.body, data)
+                    if merged != req.body and len(merged) <= MAX_MD:
+                        self.quota.note(account, 2 * (len(merged) - len(req.body)))  # (the page and its version)
+                        req.body, more = merged, {"merged": True, "text": merged.decode("utf-8", "replace")}
+                elif now != base:
                     text = data.decode("utf-8", "replace") if data is not None and (req.arg("path") or "").lower().endswith(".md") else None
                     unused()
                     return Response.json({"error": "the page changed meanwhile", "blob": now, "text": text}, 409)
@@ -1053,7 +1071,7 @@ class App:
             if not local:
                 self.gitsvc.stored(account, req.arg("path"), blob_id(req.body))
         # The id the conditional write above compares with (git's SHA-1 blob id, whatever the repo's format).
-        return Response.json({"mtime": mtime, "blob": blob_id(req.body)})
+        return Response.json({"mtime": mtime, "blob": blob_id(req.body), **more})
 
     def api_presence(self, req):
         s = self._editor(req)

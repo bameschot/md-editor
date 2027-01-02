@@ -338,7 +338,10 @@ class Dashboard:
             since = _at(r.first_change)
         else:
             d = self._on_disk(account)
-            ident, login, last, backup, pr = d.get("identity"), d.get("login"), d.get("last_commit"), d.get("backup"), d.get("pr")
+            drafts = d.get("drafts") if isinstance(d.get("drafts"), dict) else {}
+            draft = drafts.get(d.get("branch")) if isinstance(d.get("branch"), str) else None
+            draft = draft if isinstance(draft, dict) else {}
+            ident, login, last, backup, pr = d.get("identity"), d.get("login"), d.get("last_commit"), draft.get("backup"), draft.get("pr")
             waiting = since = None  # not known: their copy was not looked at since the server started
         user = names.get(account) or {}
         return {

@@ -208,7 +208,7 @@ class RememberedTest(unittest.TestCase):
         r.fetch()   # in the background, with no event stream open
 
         def kinds():
-            resp = self.app.api_events(mock.Mock(session=next(s for s in self.app.sessions.all()), cookies={}, gone=lambda: True))
+            resp = self.app.api_events(mock.Mock(session=next(s for s in self.app.sessions.all()), method="GET", cookies={}, gone=lambda: True))
             out = [next(resp.stream) for _ in range(2)]
             with mock.patch("app.server.app.EVENT_CHECK", 0.01):
                 out += list(resp.stream)

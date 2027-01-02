@@ -54,7 +54,8 @@ You can keep using git in a terminal while the editor runs:
 
 - Commit, stash or discard your own changes as usual; the editor commits only its own files.
 - If you switch branches, the editor follows: it reads the files of the branch that is checked out, and commits to it as above.
-- Changes made to files from outside show up when you come back to the editor's window. Don't edit the same page in two places at once.
+- What you typed belongs to the branch you typed it in. When another one is checked out before it was saved, it is kept in the browser, and a badge in the top bar says so: *1 change kept for feature/x*. It is saved as soon as that branch is open again. Click the badge to see what it is, or to throw it away.
+- Changes made to files from outside show up when you come back to the editor's window. When you were writing in the same page, both are put together.
 - **Ctrl-C** in the editor's terminal commits whatever was still waiting before it stops, so nothing is left half-saved.
 
 > [!TIP]

@@ -563,8 +563,9 @@ class SiteService:
 
     def repo_loc(self, v: View) -> tuple:
         """(git, location kwargs, refs a commit must be reachable from). Viewers: main on the mirror.
-        Editors: their own branch and upstream main, in their working copy (never other people's
-        draft branches, though their objects may share the mirror's store)."""
+        Editors: their own branch, what others added to that one on the host, and upstream main, in
+        their working copy (never other people's draft branches, though their objects may share the
+        mirror's store)."""
         kind, src = v.source
         g = self.local_git if self.cfg.mode == "local" else self.git
         if kind == "mirror":
@@ -573,6 +574,10 @@ class SiteService:
         refs = []
         if g.run(["rev-parse", "--verify", "-q", "HEAD^{commit}"], check=False, **loc).returncode == 0:
             refs.append("HEAD")
+        branch = g.run(["symbolic-ref", "-q", "--short", "HEAD"], check=False, **loc).stdout.decode("utf-8", "replace").strip()
+        shared = f"refs/remotes/origin/{branch}"
+        if branch and shared != v.base and g.run(["rev-parse", "--verify", "-q", shared + "^{commit}"], check=False, **loc).returncode == 0:
+            refs.append(shared)
         if v.base:
             refs.append(v.base)
         return g, loc, refs

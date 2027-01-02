@@ -68,7 +68,7 @@ flowchart LR
 
 The commit on `main` has your summary as its message, your description and the list of pages below it, and you as its author.
 
-When several people publish at the same moment, the server takes them one after the other, so each draft is merged with the newest `main` once and goes through; nobody is asked to try again. If `main` moved on the host meanwhile (someone pushed from outside the editor), it is merged in again and publishing tries again. Anything you typed while publishing stays in a draft, for next time.
+When several people publish at the same moment, the server takes them one after the other, so each draft is merged with the newest `main` once and goes through; nobody is asked to try again. If `main` or your draft branch moved on the host meanwhile (someone pushed from outside the editor), that is merged in again and publishing tries again. Anything you typed while publishing stays in a draft, for next time.
 
 ## Reviews
 
@@ -76,8 +76,20 @@ When several people publish at the same moment, the server takes them one after 
 
 The Publish button then says **In review**, and its window has the link to the pull request, the pages in it, and **Publish now**, which merges it without waiting, if the host allows that. Meanwhile:
 
-- Edits you make in the meantime go into the same pull request.
-- Once it is merged on the host, the editor notices at its next check, deletes the draft branch and puts you back on `main`.
+- Edits you make go into the same pull request, within about a minute and a half.
+- What a reviewer changes in it comes back to you about as fast: see [When others change your draft](#when-others-change-your-draft).
+- Once it is merged on the host, the editor notices at its next check, deletes the draft branch and puts you back on `main`. When somebody added a commit to the branch after that, the branch stays on the host.
+
+## When others change your draft
+
+Your draft is a branch on the host, so a reviewer can add to it there: with an accepted suggestion, an edit in the host's own editor, or a commit from their own computer. The editor takes that in:
+
+- A message says who changed which page in your draft. Their commits stay theirs; the editor merges them with yours.
+- Changes of both to different parts of a page are put together, and so are [comments](../using/comments.md) of both.
+- When you both changed the same lines, nothing changes at either side yet. A banner names them, and **Resolve** opens the [conflict view](updates-and-conflicts.md#the-conflict-view).
+- The editor never overwrites the branch on the host: publishing, too, takes in what is there first.
+
+While a pull request is open, this happens about once a minute. Without one, it happens whenever your draft is backed up or published.
 
 ## Comments on the pages
 

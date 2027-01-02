@@ -6,6 +6,9 @@
   edits until they are published (phase 6).
 - Backup push: a bundle branch is pushed upstream at most once every BACKUP_EVERY seconds, with
   the user's own token (S5: the UI says these drafts are visible on the host).
+- The branch upstream is never overwritten: others may have added to it (a reviewer, on the host or
+  with git). What they added is merged in first (_take_in), and a push that is refused because they
+  were quicker is done again after that. While a draft is in review this goes at REVIEW_PACE.
 - Background fetch: while the user is active, upstream is fetched every fetch_interval seconds
   (refreshing the shared mirror first, with the user's token), host access is checked again (S4),
   and when the base branch moved, the user's pages get an `upstream` event.
@@ -42,7 +45,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from . import comments, util
-from .files import TMP_NAME
+from .files import TMP_NAME, FileError
 from .gitrun import NO_SUBMODULES, GitError, lost_push_race
 from .hosts import BadToken, Bearer, HostError, NeedsReview, NotMergeable, PullRequest
 from .locks import FileLock, lock_at
@@ -50,6 +53,8 @@ from .locks import FileLock, lock_at
 log = logging.getLogger("docs-editor")
 
 BACKUP_EVERY = 60
+REVIEW_COMMIT = 30  # while a draft is in review, changes are committed this soon (or after commit_interval, if that is less)
+REVIEW_PACE = 60  # and upstream is asked this often for what others added to it
 ACTIVE_FOR = 900
 TICK = 2
 TIP_FOR = 600  # seconds a copy's branch and head are remembered at most, should anything but this server change it
@@ -90,6 +95,10 @@ class GitCoreError(Exception):
         super().__init__(msg)
         self.status = status
         self.data = data or {}
+
+
+class Raced(GitCoreError):
+    """Somebody else pushed to the draft's branch first: take that in, and push again."""
 
 
 def branch_slug(login: str, account: str, unique: bool = True) -> str:
@@ -157,14 +166,17 @@ class UserRepo:
         self.identity = st.get("identity") if isinstance(st.get("identity"), list) else None
         self.login = st.get("login") or ""
         self.touched = set(p for p in st.get("touched", []) if isinstance(p, str))
-        self.backup = st.get("backup") if isinstance(st.get("backup"), dict) else {}
+        self.on = None  # the branch the copy was last seen on: whose record `backup` and `pr` are
+        self.drafts = self._read_drafts(st)
+        self.done = [x for x in st.get("done", []) if isinstance(x, str)] if isinstance(st.get("done"), list) else []  # drafts that ended, lately
+        self.clash = None  # (branch, its commit upstream, who): added there, where the same lines changed here
         self.upstream_seen = st.get("upstream_seen")
         self.last_commit = st.get("last_commit")
-        self.pr = st.get("pr") if isinstance(st.get("pr"), dict) else None  # a pull request left open for review
         self.review = st.get("review") is True  # the last choice in the publish dialog
         self.gc_at = st.get("gc_at") if isinstance(st.get("gc_at"), (int, float)) else util.now()
         self.first_change = 0.0
         self.fetched_at = 0.0
+        self.checked_at = 0.0  # when the host was last asked whether this person may be here
         self.fetched_refs = None  # what upstream looked like at the last fetch (see _mirror_refs)
         self.fetch_error = ""
         self.token_state = "ok"
@@ -192,10 +204,52 @@ class UserRepo:
 
     def _save(self):
         util.write_json(self.state_path, {
-            "identity": self.identity, "login": self.login, "touched": sorted(self.touched), "backup": self.backup,
-            "upstream_seen": self.upstream_seen, "last_commit": self.last_commit, "pr": self.pr, "review": self.review,
-            "gc_at": self.gc_at,
+            "identity": self.identity, "login": self.login, "touched": sorted(self.touched), "branch": self.on, "drafts": self.drafts,
+            "done": self.done, "upstream_seen": self.upstream_seen, "last_commit": self.last_commit, "review": self.review, "gc_at": self.gc_at,
         })
+
+    # ---- what is known about each draft ------------------------------------------------------
+    # By branch: `backup` (the last push: at, branch, pushed, ok, error), `pr` (a pull request left open
+    # for review) and `had`, the newest commit of the branch upstream that is surely in it here too.
+    # Without that one nothing was pushed from here yet: a branch of that name upstream is another's.
+
+    def _read_drafts(self, st: dict) -> dict:
+        if isinstance(st.get("drafts"), dict):
+            self.on = st.get("branch") if isinstance(st.get("branch"), str) else None
+            return {b: d for b, d in st["drafts"].items() if isinstance(d, dict)}
+        # As it was written before there was a record for each branch.
+        backup, pr = (st.get(k) if isinstance(st.get(k), dict) else {} for k in ("backup", "pr"))
+        self.on = pr.get("branch") or backup.get("branch")
+        if not self.on:
+            return {}
+        return {self.on: {k: v for k, v in (("backup", backup), ("pr", pr), ("had", backup.get("pushed"))) if v}}
+
+    def _know(self, branch: str | None) -> dict:
+        return self.drafts.get(branch) or {}
+
+    def _note(self, branch: str | None, **what) -> None:
+        if branch:
+            now = {**self._know(branch), **what}
+            self.drafts[branch] = {k: v for k, v in now.items() if v}
+
+    @property
+    def backup(self) -> dict:
+        return self._know(self.on).get("backup") or {}
+
+    @backup.setter
+    def backup(self, v) -> None:
+        self._note(self.on, backup=v)
+
+    @property
+    def pr(self) -> dict | None:
+        return self._know(self.on).get("pr")
+
+    @pr.setter
+    def pr(self, v) -> None:
+        self._note(self.on, pr=v)
+
+    def in_review(self) -> bool:
+        return bool(self.pr)
 
     # ---- housekeeping ------------------------------------------------------------------------
 
@@ -236,7 +290,20 @@ class UserRepo:
 
     def current_branch(self) -> str | None:
         p = self.g(["symbolic-ref", "-q", "--short", "HEAD"], check=False)
-        return p.stdout.decode().strip() or None
+        self.on = p.stdout.decode().strip() or None
+        return self.on
+
+    def work_id(self) -> str:
+        """Whose work the copy holds: "" on main and on your own drafts, which are one piece of work
+        that goes on through them, and else the branch. A page sends along what it has open."""
+        branch = self._tip()[0]
+        return "" if self.on_bundle(branch) or branch == self.base_branch() else branch or "no branch"
+
+    def must_be(self, work: str) -> None:
+        """Before a change that was made for `work` (under the lock)."""
+        now = self.work_id()
+        if now != work:
+            raise FileError(f"{f'the branch {now}' if now else 'your own draft'} is open now, and this was written in {work or 'your own draft'}", 409, {"work": now})
 
     def has_origin(self) -> bool:
         return not self.local or self.ok(["remote", "get-url", "origin"])
@@ -307,10 +374,16 @@ class UserRepo:
             if not self.looked:
                 if not self.first_change and self._pending_count():  # with something saved since: all goes in with that
                     self.first_change = util.now() - self.svc.cfg.commit_interval
+                self.current_branch()
                 self.looked = True
 
     def commit_due(self) -> bool:
-        return bool(self.first_change) and util.now() - self.first_change >= self.svc.cfg.commit_interval
+        most = self.svc.cfg.commit_interval
+        return bool(self.first_change) and util.now() - self.first_change >= (min(most, REVIEW_COMMIT) if self.in_review() else most)
+
+    def fetch_due(self) -> bool:
+        every = self.svc.fetch_every
+        return util.now() - self.fetched_at >= (min(every, REVIEW_PACE) if self.in_review() else every)
 
     def _pending_count(self) -> int:
         if self.local:
@@ -446,17 +519,94 @@ class UserRepo:
             self.g(["symbolic-ref", "HEAD", f"refs/heads/{name}"])
         else:
             self.g(["switch", "-q", "-c", name])  # carries the staged changes along
+        self.on = name
+        self.drafts = {b: d for b, d in self.drafts.items() if self.ref_exists(f"refs/heads/{b}")}
         return name
 
     def _new_bundle_name(self) -> str:
+        """Never the name of an earlier draft: what is left of that one upstream, or comes back with an
+        old fetch, would be taken for something added to this one."""
         base = self.bundle_prefix() + datetime.date.today().isoformat()
+        self.done = [x for x in self.done if x.startswith(base)]
         for n in range(1, 100):
             name = base if n == 1 else f"{base}-{n}"
             if not self.ok(["check-ref-format", "--branch", name]):
                 raise GitCoreError("no valid branch name for this login")
-            if not (self.ref_exists(f"refs/heads/{name}") or self.ref_exists(f"refs/remotes/origin/{name}")):
+            if name not in self.done and not (self.ref_exists(f"refs/heads/{name}") or self.ref_exists(f"refs/remotes/origin/{name}")):
                 return name
         raise GitCoreError("too many bundle branches today")
+
+    # ---- a draft that others add to ------------------------------------------------------------
+
+    def _news(self, branch: str | None) -> str | None:
+        """The draft's branch upstream, as last fetched, when somebody added to it."""
+        if not self.on_bundle(branch) or not self._know(branch).get("had"):
+            return None
+        p = self.g(["rev-parse", "--verify", "-q", f"refs/remotes/origin/{branch}^{{commit}}"], check=False)
+        tip = p.stdout.decode().strip()
+        return tip if tip and not self.ok(["merge-base", "--is-ancestor", tip, "HEAD"]) else None
+
+    def _take_in(self, branch: str | None, publishing: bool = False) -> bool:
+        """Merge in what others added to the draft (under the lock, everything committed). 409 with the
+        conflicts when the same lines changed here: nothing changed then."""
+        tip = self._news(branch)
+        if not tip:
+            self.clash = None
+            return False
+        head, base = self.head(), f"refs/remotes/origin/{self.base_branch()}"
+        who = self.out(["log", "--no-merges", "--format=%an", f"{head}..{tip}", *(["--not", base] if self.ref_exists(base) else [])]).splitlines()
+        who = list(dict.fromkeys(who))[:10]
+        try:
+            self._merge_in(head, tip, publishing, shared=who)
+        except GitCoreError as e:
+            if e.data.get("conflicts"):
+                self.clash = (branch, tip, who)
+            raise
+        self.clash = None
+        self._note(branch, had=tip)
+        self._save()
+        files = _split_z(self.g(["diff", "--name-only", "-z", head, "HEAD"]).stdout)
+        self.svc.events.publish(self.account, "files", {})
+        self.svc.events.publish(self.account, "draft", {"authors": who, "files": files[:MAX_LISTED], "more_files": max(0, len(files) - MAX_LISTED)})
+        return True
+
+    def catch_up(self) -> None:
+        """The same in the background. Where the same lines changed it waits for the person (status()
+        says so, and update() asks)."""
+        with self.lock:
+            branch = self.current_branch()
+            tip = None if self.publishing else self._news(branch)
+            if not tip:
+                return
+            self.commit()
+            try:
+                self._take_in(branch)
+            except GitCoreError as e:
+                if not e.data.get("conflicts"):
+                    raise
+
+    def _push_branch(self, branch: str, commit: str, url: str, auth: dict) -> str:
+        """Push a draft's commit to its branch upstream: what git said when it failed, or "". Raised:
+        Raced, when somebody added to it. A first push that finds the name taken (this account's copy
+        was made anew, or you have another computer) gives the draft another name."""
+        p = self.g(["push", "-q", "--no-verify", url, f"{commit}:refs/heads/{branch}"], check=False, **auth)
+        err = p.stderr.decode("utf-8", "replace").strip()
+        if p.returncode == 0:
+            self._note(branch, had=commit)
+            return ""
+        if lost_push_race(err):
+            raise Raced("somebody else is adding to this draft right now: try again in a moment")
+        return err or "push failed"
+
+    def _rename_draft(self, branch: str) -> str:
+        with self.lock:
+            self.done.append(branch)
+            name = self._new_bundle_name()
+            self.g(["branch", "-q", "-m", branch, name])
+            self.drafts[name] = self.drafts.pop(branch, {})
+            self.on = name
+            self._save()
+            return name
 
     # ---- remote work -------------------------------------------------------------------------
 
@@ -490,7 +640,9 @@ class UserRepo:
         if util.now() - self.backup.get("at", 0) < BACKUP_EVERY:
             return False
         branch, head = self._tip()
-        return self.on_bundle(branch) and bool(head) and head != self.backup.get("pushed")
+        if self.clash and self.clash[0] == branch:  # it would be refused until that is settled
+            return False
+        return self.on_bundle(branch) and bool(head) and head != (self._know(branch).get("backup") or {}).get("pushed")
 
     def backup_push(self) -> bool:
         branch = self.current_branch()
@@ -499,18 +651,31 @@ class UserRepo:
         remote = self._remote()
         if not remote:
             return False
-        url, auth = remote
-        head = self.head()
-        p = self.g(["push", "-q", "--no-verify", url, f"refs/heads/{branch}:refs/heads/{branch}"], check=False, **auth)
-        err = p.stderr.decode("utf-8", "replace").strip()
-        self.backup = {"at": util.now(), "branch": branch, "pushed": head if p.returncode == 0 else self.backup.get("pushed"),
-                       "ok": p.returncode == 0, "error": "" if p.returncode == 0 else (err.splitlines() or ["push failed"])[-1][:300]}
+        for last in (False, True):
+            head = self.head()
+            try:
+                err = self._push_branch(branch, head, *remote)
+                break
+            except Raced as e:
+                err = str(e)
+                if last:
+                    break
+                if not self._know(branch).get("had"):
+                    branch = self._rename_draft(branch)
+                    continue
+                if self._bring(True, check=False):
+                    self.catch_up()
+                if self.clash:  # waits for the person, who is asked in the editor: until then there is nothing wrong
+                    return False
+        was = self._know(branch).get("backup") or {}
+        self._note(branch, backup={"at": util.now(), "branch": branch, "pushed": was.get("pushed") if err else head,
+                                   "ok": not err, "error": err.splitlines()[-1][:300] if err else ""})
         with self.lock:
             self._save()
-        if p.returncode != 0 and self._auth_failed(err):
+        if err and self._auth_failed(err):
             self._token_rejected()
         self.svc.publish_status(self)
-        return p.returncode == 0
+        return not err
 
     @staticmethod
     def _auth_failed(err: str) -> bool:
@@ -536,15 +701,19 @@ class UserRepo:
         `force`: refresh the shared mirror even if another user's fetch just did (an explicit request).
         Without it (the background fetch, every editor's every fetch_interval), a copy whose branches
         did not move upstream is left alone, and the answer is None. Access is checked either way."""
-        got = self._bring(force)
+        check = force or util.now() - self.checked_at >= self.svc.fetch_every
+        got = self._bring(force, check)
         if got is None:
             return None
+        if check:
+            self.checked_at = self.fetched_at
         fetched, refs = got
         if self.pr and not self._landing and not self.local and self.svc.cfg.token_host:
             self._check_pr()
         if not fetched:
             self.svc.publish_status(self)  # when it was last looked at
             return None
+        self.catch_up()
         info = self.upstream_info()
         up = info.get("sha") if info else None
         if up and up != self.upstream_seen and info["behind"]:
@@ -628,41 +797,50 @@ class UserRepo:
             if self.token_state != "ok":
                 raise GitCoreError("could not reach upstream: your access token is missing or was rejected", 502)
         with self.lock:
+            taken = self._take_in(self.current_branch())
             up = self.upstream_ref()
-            if not up:
+            if not up and not taken:
                 return {"merged": False, "reason": "no upstream branch yet"}
             head = self.head()
-            if head and int(self.out(["rev-list", "--count", f"HEAD..{up}"]) or 0) == 0:
-                return {"merged": False, "reason": "already up to date"}
-            theirs = self.out(["rev-parse", up])
-            self._merge_in(head, theirs)
+            if not up or head and int(self.out(["rev-list", "--count", f"HEAD..{up}"]) or 0) == 0:
+                if not taken:
+                    return {"merged": False, "reason": "already up to date"}
+            else:
+                self._merge_in(head, self.out(["rev-parse", up]))
         self.svc.events.publish(self.account, "files", {})
         self.svc.publish_status(self)
         return {"merged": True}
 
-    def _merge_in(self, head: str | None, theirs: str, publishing: bool = False) -> None:
-        """Merge `theirs` into the working branch (under the lock); 409 with the conflicts, untouched."""
+    def _merge_in(self, head: str | None, theirs: str, publishing: bool = False, shared: list | None = None) -> None:
+        """Merge `theirs` into the working branch (under the lock); 409 with the conflicts, untouched.
+        It is main, or the draft's own branch upstream (`shared`: who added to it)."""
+        branch = self.current_branch() or "HEAD"
+        msg = f"Merge {self.base_branch()} into {branch}" if shared is None else f"Merge what {' and '.join(shared) or 'others'} added to {branch}"
         if head:
             tree, conflicts, settled = self._merge_tree(head, theirs)
             if conflicts:
-                info = self._conflict_info(head, theirs, conflicts)
+                info = self._conflict_info(head, theirs, conflicts, shared)
                 if publishing:
                     info["publishing"] = True
                 raise GitCoreError("the same lines changed here and upstream", 409, info)
             if settled:
-                self._go_to(self.out(["commit-tree", tree, "-p", head, "-p", theirs, "-m", f"Merge {self.base_branch()} into {self.current_branch() or 'HEAD'}"], env=self.env()))
-                self.upstream_seen = theirs
-                self._save()
+                self._go_to(self.out(["commit-tree", tree, "-p", head, "-p", theirs, "-m", msg], env=self.env()))
+                self._merged(theirs, shared)
                 return
-        branch = self.current_branch() or "HEAD"
-        p = self.g(["-c", "commit.gpgsign=false", "merge", "-q", "--no-verify", "--no-edit", "-m", f"Merge {self.base_branch()} into {branch}", theirs],
-                   check=False, env=self.env())
+        p = self.g(["-c", "commit.gpgsign=false", "merge", "-q", "--no-verify", "--no-edit", "-m", msg, theirs], check=False, env=self.env())
         if p.returncode != 0:
             if self.ok(["rev-parse", "-q", "--verify", "MERGE_HEAD"]):
                 self.g(["merge", "--abort"], check=False)
             err = p.stderr.decode("utf-8", "replace").strip()
             raise GitCoreError("the update could not be merged: " + ((err.splitlines() or ["merge failed"])[-1][:300]))
-        self.upstream_seen = theirs
+        self._merged(theirs, shared)
+
+    def _merged(self, theirs: str, shared: list | None) -> None:
+        if shared is None:
+            self.upstream_seen = theirs
+        else:
+            self.clash = None
+            self._note(self.on, had=theirs)
         self._save()
 
     # ---- conflicts -----------------------------------------------------------------------------
@@ -699,11 +877,24 @@ class UserRepo:
         except UnicodeDecodeError:
             return None
 
-    def _settle(self, path: str, st: dict) -> str | None:
+    def merge_page(self, path: str, base: str, ours: bytes, theirs: bytes) -> bytes:
+        """A page that was being written while it changed here, when nobody is there any more to ask: both,
+        and where the same lines changed, `ours`. `base`: the version (a blob) that it was made from."""
+        try:
+            st = {n: ("100644", x if isinstance(x, str) else self.out(["hash-object", "-w", "--stdin"], stdin=x)) for n, x in ((1, base), (2, ours), (3, theirs))}
+            text = self._settle(path, st, always=True)
+        except GitError:  # the version it was made from is not known here
+            text = None
+        if text is None:
+            return ours
+        text = text.replace("\r\n", "\n")
+        return (text.replace("\n", "\r\n") if b"\r\n" in ours else text).encode("utf-8")
+
+    def _settle(self, path: str, st: dict, always: bool = False) -> str | None:
         """A page that only conflicts because both sides commented on it: its text, with the comments of
-        both. None when the text itself conflicts."""
+        both. None when the text itself conflicts (`always`: ours has the word then)."""
         texts = self._sides(st) if path.lower().endswith(".md") and 120000 not in {int(m) for m, _ in st.values()} else None
-        if not texts or not any("<!-- comments" in t for t in texts):
+        if not texts or not (always or any("<!-- comments" in t for t in texts)):
             return None
         (b, was), (o, mine), (t, other) = ((text.rstrip() + "\n", threads) for text, threads in map(comments.split, texts))
         if o == t or t == b:
@@ -712,7 +903,7 @@ class UserRepo:
             text = t
         else:
             blobs = [self._store(x) for x in (o, b, t)]
-            p = self.g(["merge-file", "-p", "-q", "--object-id", *blobs], check=False)
+            p = self.g(["merge-file", "-p", "-q", *(["--ours"] if always else []), "--object-id", *blobs], check=False)
             if p.returncode != 0:  # the same lines, or a git that can't do it this way: for the person to settle
                 return None
             text = p.stdout.decode("utf-8")
@@ -742,15 +933,17 @@ class UserRepo:
             conflicts = {p: st for p, st in conflicts.items() if p not in settled}
         return tree, conflicts, bool(settled)
 
-    def _conflict_info(self, ours: str, theirs: str, conflicts: dict) -> dict:
-        """What the resolution view needs: the three commits and, per path, which sides have it."""
+    def _conflict_info(self, ours: str, theirs: str, conflicts: dict, shared: list | None = None) -> dict:
+        """What the resolution view needs: the three commits and, per path, which sides have it.
+        `upstream`: what the other side is called, and `shared` that it is not main."""
         base = self.out(["merge-base", ours, theirs])
         files = []
         for path in sorted(conflicts):  # all of them: resolve() needs a choice for each
             st = conflicts[path]
             files.append({"path": path, "base": 1 in st, "ours": 2 in st, "theirs": 3 in st, "text": path.lower().endswith(".md")})
         return {"conflicts": [f["path"] for f in files], "files": files, "ours": ours, "theirs": theirs, "base": base,
-                "branch": self.current_branch() or "", "upstream": self.base_branch()}
+                "branch": self.current_branch() or "", "upstream": self.base_branch() if shared is None else " and ".join(shared) or "the host",
+                "shared": shared is not None}
 
     def resolve(self, ours: str, theirs: str, choices: dict) -> dict:
         """Finish an update whose conflicts the user resolved. `choices`: {path: {"content": text} |
@@ -758,7 +951,7 @@ class UserRepo:
         commit is built from the merged tree with those files replaced (in a separate index), and
         the branch moves to it (fast-forward), so the working copy never holds conflict markers.
         If the branch or upstream moved meanwhile in a way that matters, 409 with the new conflicts."""
-        from .files import MAX_MD, FileError, check_path
+        from .files import MAX_MD, check_path
 
         # Object ids only (never options or rev expressions); and see below: theirs must be upstream
         # as it is, and ours one of this copy's own commits.
@@ -769,9 +962,11 @@ class UserRepo:
         with self.lock:
             up = self.upstream_ref()
             head = self.head()
-            if not up or not head:
+            branch = self.current_branch() or "HEAD"
+            shared = self.clash[2] if self.clash and self.clash[1] == theirs and self._news(branch) == theirs else None
+            if not (up or shared is not None) or not head:
                 raise GitCoreError("nothing to resolve", 409)
-            if self.out(["rev-parse", up]) != theirs or not self.ok(["merge-base", "--is-ancestor", ours, "HEAD"]):
+            if (shared is None and self.out(["rev-parse", up]) != theirs) or not self.ok(["merge-base", "--is-ancestor", ours, "HEAD"]):
                 raise GitCoreError("upstream changed again: look at the conflicts once more", 409, self._fresh(head))
             tree, conflicts, _ = self._merge_tree(head, theirs)
             if set(conflicts) != set(choices):
@@ -810,13 +1005,13 @@ class UserRepo:
                     text = comments.joined(comments.without(text), threads) if threads else text
                     blobs[path] = ("100644", self._store(text))
             final = self._with_files(tree, blobs)
-            branch = self.current_branch() or "HEAD"
-            msg = f"Merge {self.base_branch()} into {branch}\n\nResolved: " + ", ".join(sorted(choices)[:MAX_LISTED])
+            what = f"{self.base_branch()} into" if shared is None else f"what {' and '.join(shared) or 'others'} added to"
+            msg = f"Merge {what} {branch}\n\nResolved: " + ", ".join(sorted(choices)[:MAX_LISTED])
             commit = self.out(["commit-tree", final, "-p", head, "-p", theirs, "-m", msg], env=self.env())
             p = self.g(["merge", "--ff-only", "-q", commit], check=False)
             if p.returncode != 0:
                 raise GitCoreError("the working copy changed while merging: try again", 409, self._fresh(self.head()))
-            self.upstream_seen = theirs
+            self._merged(theirs, shared)
             self.last_commit = {"sha": commit, "message": msg.split("\n", 1)[0], "at": util.now(), "branch": branch}
             self._save()
         self.svc.events.publish(self.account, "files", {})
@@ -824,10 +1019,16 @@ class UserRepo:
         return {"merged": True}
 
     def _fresh(self, head) -> dict:
-        up = self.upstream_ref()
-        theirs = self.out(["rev-parse", up])
-        _, conflicts, _ = self._merge_tree(head, theirs)
-        return self._conflict_info(head, theirs, conflicts) if conflicts else {"conflicts": []}
+        news = self._news(self.current_branch())
+        for theirs, shared in ((news, self.clash[2] if self.clash else []), (self.upstream_ref(), None)):
+            if theirs:
+                theirs = self.out(["rev-parse", theirs])
+                _, conflicts, _ = self._merge_tree(head, theirs)
+                if conflicts:
+                    if shared is not None:
+                        self.clash = (self.on, theirs, shared)
+                    return self._conflict_info(head, theirs, conflicts, shared)
+        return {"conflicts": []}
 
     # ---- publish -------------------------------------------------------------------------------
 
@@ -984,8 +1185,6 @@ class UserRepo:
 
     def _tidy(self, tree, gone: list) -> None:
         """The folders these pages were the last ones in go with them: git knows no empty folders."""
-        from .files import FileError
-
         for p in gone:
             while (p := posixpath.dirname(p)):
                 try:
@@ -1096,13 +1295,22 @@ class UserRepo:
             self.fetch(force=True)  # also: is this person still allowed to
             self._main_known()
             self._landing = True
-            draft = self._draft(title, description)
-            if draft.empty:
-                return self._nothing_new(draft)
-            if self.strategy() == "pr":
-                pr = self._open_pr(draft)
-                if review:
-                    return {"published": False, "review": True, "pr": self.pr}
+            for attempt in range(PUBLISH_TRIES):
+                draft = self._draft(title, description)
+                if draft.empty:
+                    return self._nothing_new(draft)
+                if self.strategy() != "pr":
+                    break
+                try:
+                    pr = self._open_pr(draft)
+                    break
+                except Raced:
+                    if attempt == PUBLISH_TRIES - 1:
+                        raise
+                    self._bring(True, check=False)
+                    self._main_known()
+            if pr and review:
+                return {"published": False, "review": True, "pr": self.pr}
         if not svc.publish_lock.acquire(timeout=PUBLISH_WAIT):
             raise GitCoreError("many people are publishing right now: try again in a moment", 409)
         try:
@@ -1144,6 +1352,8 @@ class UserRepo:
             branch, head = self.current_branch(), self.head()
             if not self.on_bundle(branch) or not head:
                 raise GitCoreError("there is no draft to publish", 409)
+            if self._take_in(branch, publishing=True):
+                head = self.head()
             target = self._target()
             theirs = self.out(["rev-parse", target]) if target else None
             if self.local and theirs:
@@ -1186,11 +1396,14 @@ class UserRepo:
         return {**out, "kept_draft": self._finish(draft.branch, draft.head, base)}
 
     def _drop_backup(self, branch) -> None:
-        """Delete the draft's branch on the host."""
-        remote = self._remote() if branch and self.backup.get("branch") == branch else None
+        """Delete the draft's branch on the host, unless somebody added to it meanwhile: that is taken in
+        when the draft ends here (_finish)."""
+        had = self._know(branch).get("had") if branch else None
+        remote = self._remote() if had else None
         if remote:
             url, auth = remote
-            if self.g(["push", "-q", "--no-verify", url, "--delete", f"refs/heads/{branch}"], check=False, **auth).returncode == 0:
+            ref = f"refs/heads/{branch}"
+            if self.g(["push", "-q", "--no-verify", f"--force-with-lease={ref}:{had}", url, "--delete", ref], check=False, **auth).returncode == 0:
                 self.g(["update-ref", "-d", f"refs/remotes/origin/{branch}"], check=False)
 
     def _publish_direct(self, draft, last) -> str | None:
@@ -1248,15 +1461,19 @@ class UserRepo:
         remote = self._remote()
         if not remote:
             raise GitCoreError("log in again to publish: the host needs your token", 409)
-        url, auth = remote
-        p = self.g(["push", "-q", "--no-verify", "--force", url, f"{draft.head}:refs/heads/{draft.branch}"], check=False, **auth)
-        if p.returncode != 0:
-            err = p.stderr.decode("utf-8", "replace")
+        try:
+            err = self._push_branch(draft.branch, draft.head, *remote)
+        except Raced:
+            if self._know(draft.branch).get("had"):
+                raise
+            draft.branch = self._rename_draft(draft.branch)
+            err = self._push_branch(draft.branch, draft.head, *remote)
+        if err:
             if self._auth_failed(err):
                 self._token_rejected()
-            raise GitCoreError("pushing the draft failed: " + ((err.strip().splitlines() or ["push failed"])[-1][:300]), 502)
+            raise GitCoreError("pushing the draft failed: " + err.splitlines()[-1][:300], 502)
         with self.lock:
-            self.backup = {"at": util.now(), "branch": draft.branch, "pushed": draft.head, "ok": True, "error": ""}
+            self._note(draft.branch, backup={"at": util.now(), "branch": draft.branch, "pushed": draft.head, "ok": True, "error": ""})
             self._save()
 
     def _open_pr(self, draft) -> PullRequest:
@@ -1276,11 +1493,16 @@ class UserRepo:
         """Squash-merge the pull request. True, None when the host could not (main moved), or the
         answer when it has to wait for a review. `again`: look the pull request up anew."""
         pushed = False
-        if again:
-            pr = self._open_pr(draft)
-        elif self.backup.get("pushed") != draft.head:  # main was merged in, or more was typed
-            self._push_draft(draft)
-            pushed = True
+        try:
+            if again:
+                pr = self._open_pr(draft)
+            elif self.backup.get("pushed") != draft.head:  # main was merged in, or more was typed
+                self._push_draft(draft)
+                pushed = True
+        except Raced:
+            if last:
+                raise
+            return None
         with self._host() as (adapter, token):
             try:
                 try:
@@ -1306,7 +1528,7 @@ class UserRepo:
     def _remember_pr(self, pr: PullRequest, branch: str, draft: Draft | None = None) -> None:
         with self.lock:
             words = {"title": draft.title, "description": draft.words} if draft else {k: (self.pr or {}).get(k, "") for k in ("title", "description")}
-            self.pr = {**pr.to_json(), "branch": branch, **words}
+            self._note(branch, pr={**pr.to_json(), "branch": branch, **words})
             self._save()
 
     def _check_pr(self) -> None:
@@ -1337,20 +1559,35 @@ class UserRepo:
 
     def _finish(self, branch: str, published: str, new_base: str | None) -> bool:
         """The draft is on main now: back to main and the bundle branch is gone. Returns True when
-        the draft was kept instead, because edits came in after `published` (they publish next)."""
+        the draft was kept instead, because edits came in after `published`, from here or from others
+        who added to it (they publish next)."""
         with self.lock:
             self.commit()
-            kept = not (self.current_branch() == branch and self.head() == published and new_base)
+            here, waits = self.current_branch() == branch, None
+            if here:
+                try:
+                    self._take_in(branch)
+                except GitCoreError:
+                    log.info("what others added to the draft of %s waits until it can be merged", self.account)
+                waits = self._news(branch)
+            # (merged on the host, it can be ahead of this copy: with what others added last)
+            kept = not (here and new_base and not waits and self.ok(["merge-base", "--is-ancestor", "HEAD", published]))
+            had = self._know(branch).get("had") if waits else published
             if not kept:
                 p = self.g(["switch", "-q", "-C", self.base_branch(), new_base], check=False)
                 if p.returncode == 0:
                     self.g(["branch", "-q", "-D", branch], check=False)
+                    self.done.append(branch)
+                    self.current_branch()
                 else:
                     kept = True
             if kept and new_base:
                 self._go_on(branch, published, new_base)
-            self.pr = None
-            self.backup = {}
+            self.drafts.pop(branch, None)
+            if kept:
+                self._note(branch, had=had)
+            else:
+                self.clash = None
             if new_base:
                 self.upstream_seen = new_base
             self._save()
@@ -1381,6 +1618,7 @@ class UserRepo:
             if p.returncode == 0:
                 branch, head, paths = self._parse_status(p.stdout)
                 self._unsaved = (self.lock.git_version, paths)
+                self.on = branch
                 return branch, head, len(paths)
         return self.current_branch(), self.head(), self._pending_count()
 
@@ -1464,6 +1702,7 @@ class UserRepo:
             "remote": self.has_origin(),
             "last_commit": self.last_commit,
             "backup": self.backup or None,
+            "clash": {"authors": self.clash[2]} if self.clash and self.clash[0] == branch else None,
             "fetched_at": self.fetched_at or None,
             "fetch_error": self.fetch_error,
             "token": self.token_state,
@@ -1677,7 +1916,7 @@ class GitService:
         return r.maintain_due() and not r.busy.locked() and (not self.is_active(r.account) or self.crowded(r.account))
 
     def _fetch_due(self, r: UserRepo) -> bool:
-        return util.now() - r.fetched_at >= self.fetch_every and self.is_active(r.account)
+        return r.fetch_due() and self.is_active(r.account)
 
     def _backup_due(self, r: UserRepo) -> bool:
         return self.is_active(r.account) and r.backup_due()

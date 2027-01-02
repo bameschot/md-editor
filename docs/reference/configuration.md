@@ -100,7 +100,7 @@ format = "text"
 | `max_connections` | `2000` | requests in progress at once (16 to 10000); more connections are dropped. Open pages' event streams have as many slots again, apart from these, and a connection left idle between requests is closed after 5 seconds. It is far above what one server handles on standard Python: see [How many people it handles](../security/operating-safely.md#how-many-people-it-handles). |
 | `workers` | `1` | processes that share the work (1 to 32), for more people typing at once than one can handle. `max_connections` is divided between them. See [Several workers](../security/operating-safely.md#several-workers). |
 | `max_body` | 1 MiB | request size for everything but saving pages (5 MiB) and pictures (20 MiB); 64 KiB to 64 MiB |
-| `commit_interval` | `600` | an editor's changes are committed this many seconds after the first of them (10 to 600). Saving doesn't wait for it; the backup on the host does. Shorter gives more steps in a page's history and more work for the server. |
+| `commit_interval` | `600` | an editor's changes are committed this many seconds after the first of them (10 to 600). Saving doesn't wait for it; the backup on the host does. While a draft is in review, they are after 30 seconds, if that is sooner. Shorter gives more steps in a page's history and more work for the server. |
 | `presence_interval` | `10` | seconds between updates about who else has which page open (1 to 60) |
 | `open_registration` | `false` | server-hosted repositories only: register without an invite code. Anyone who can reach the server becomes an editor, so use it on trusted networks only. |
 
@@ -112,7 +112,7 @@ format = "text"
 | `url` | | the repository's https address (token hosts), without a name or password in it. One that can't work with this `kind` is refused, with what to write instead. |
 | `api` | from `url` | the host's API address, where every login's token is sent. Left out, it is on the repository's own host: `api.github.com` for github.com, `https://<host>/api/v3` for GitHub Enterprise Server, `/api/v4` for GitLab, `/api/v1` for Gitea, `dev.azure.com` for Azure DevOps. Set it when your host's API lives elsewhere, or when a GitLab or Gitea is under a path, like `https://example.com/git/api/v1`. It comes from this file only, never from a request. |
 | `branch` | `main` | the published branch |
-| `fetch_interval` | `300` | seconds between fetches while someone has the editor open (30 to 86400). Host access is checked again at each; a viewer's at most once per interval, when they read. |
+| `fetch_interval` | `300` | seconds between fetches while someone has the editor open (30 to 86400). Host access is checked again at each; a viewer's at most once per interval, when they read. While a draft is in review, its editor fetches once a minute, without that check. |
 | `token_max_days` | `0` | take only tokens that expire within this many days (GitHub and GitLab, which say so; 0 to 3650). `0`: any, also one without an expiry date, with a warning. It counts at login: to apply it to everybody now, end the sessions there are (`admin end-sessions`). |
 | `classic_tokens` | `true` | `false`: refuse GitHub's classic tokens, which reach every repository of their owner; fine-grained ones only |
 

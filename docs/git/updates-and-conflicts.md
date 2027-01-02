@@ -37,6 +37,8 @@ The conflict view merges each page by Markdown block (a paragraph, a list, a tab
 - A picture that changed on both sides, or a page that one side deleted and the other changed, is a choice between the two.
 - [Comments](../using/comments.md) are never a choice: those of both sides are kept.
 
+The same view opens when [somebody else changed your draft](publishing.md#when-others-change-your-draft) in the same places as you did. It has their name then, where it says `main` here.
+
 **Finish update** makes one merge commit with your choices. Until then your working copy is untouched, so you can keep typing, and autocommits go on. **Not now** closes the view and leaves a banner to come back to it.
 
 ```mermaid

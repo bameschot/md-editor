@@ -9,6 +9,7 @@ tags: [git]
 What you type is written to your working copy as you go. Then it is committed:
 
 - **ten minutes** after the first change that isn't committed yet, together with everything you changed since (`commit_interval` in [the configuration](../reference/configuration.md#server)),
+- **half a minute** after it while a pull request with your draft is [in review](publishing.md#reviews), so that the others see it,
 - or at once when you press **Publish**, which also takes along what you typed last.
 
 Only what you change is changed in the file: a page with Windows line endings keeps them.
@@ -32,6 +33,8 @@ On a token host (GitHub, GitLab, Gitea/Forgejo, Azure DevOps), your draft branch
 
 > [!WARNING]
 > Backed-up draft branches are visible to everyone with access to the repository on the host. The Publish window says so under **Details**. Don't put anything in a draft that the repository's readers may not see.
+
+A backup never overwrites what somebody else added to your draft branch on the host: that is [taken in first](publishing.md#when-others-change-your-draft).
 
 When the host stops accepting your token (it expired or was revoked), your session ends at the next check, and a window over the page says why. Everything you typed is kept: log in with a new token and carry on where you were. If a push is refused before that check, backups pause and a banner asks you to log in again.
 

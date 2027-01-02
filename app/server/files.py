@@ -44,9 +44,10 @@ _O_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC",
 
 
 class FileError(Exception):
-    def __init__(self, msg: str, status: int = 400):
+    def __init__(self, msg: str, status: int = 400, data: dict | None = None):
         super().__init__(msg)
         self.status = status
+        self.data = data or {}  # more about it, for the page
 
 
 # What macOS leaves out when it compares names. git refuses a ".git" with any of them in it.
@@ -106,7 +107,8 @@ def ext_of(name: str) -> str:
 class Tree:
     """One working copy. All operations of one user run under its lock (Workspaces.lock), which git
     commands on it take too: no interleaved writes.
-    `on_change(paths)` hears about every change (still under the lock), for autocommits."""
+    `on_change(paths)` hears about every change (still under the lock), for autocommits.
+    `check()` is asked before every change (under it too), and raises when it may not be made."""
 
     def __init__(self, root: str, lock, git_dir: str | None = None, on_change=None):
         self.root = os.path.realpath(root)
@@ -117,11 +119,13 @@ class Tree:
         self.config = os.path.join(gd, "config")
         self.lock = lock
         self.on_change = on_change or (lambda paths: None)
+        self.check = lambda: None
 
     @contextlib.contextmanager
     def _changing(self):
         """Under the lock, for whatever changes files: also one that fails halfway counts as a change."""
         with self.lock:
+            self.check()
             try:
                 yield
             finally:

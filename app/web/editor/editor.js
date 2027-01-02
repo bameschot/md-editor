@@ -2,7 +2,7 @@
 import { esc } from './util.js';
 import { MD } from './md.js';
 import { MM } from './mm.js';
-import { session, store, root, logout, config, standalone, filesKnown, filesMark, forgetListing } from './backend.js';
+import { session, store, root, logout, config, standalone, filesKnown, filesMark, forgetListing, enterWork, workChanges, keep } from './backend.js';
 import { accountMenu } from './account.js';
 import { allChanges, discardPage, isChanged, publish, startGit } from './git.js';
 import { createChanges } from './changes.js';
@@ -10,10 +10,11 @@ import { createComments } from './commentpane.js';
 import { locate as locatePlace, nameOf, placeOf, readPage, rowOf, sourceOf, startsOf, trimmed } from './anchors.js';
 import { commentsHtml, readComments, withCommentsOf, withoutComments } from './comments.js';
 import { bridge } from './bridge.js';
-import { diff3, diffLines } from './diff.js';
+import { diff3, diffLines, follower } from './diff.js';
 import { api, sessions } from './api.js';
 import { avatarsHtml, othersOn, setActive as presenceActive, startPresence, whoText } from './presence.js';
-import { settle, startOffline } from './offline.js';
+import { settle, startOffline, waiting } from './offline.js';
+import { mergePage } from './together.js';
 import { exportPage as exportPageOf, navList } from './htmlexport.js';
 import { makeZip } from './zip.js';
 import { createVisual } from './visual.js';
@@ -9473,7 +9474,16 @@ async function fsSync() {
       if (d._path) await fsMove(d._path, to, false);
       d._path = to; d.file = pBase(to);
     }
-    if (d.content !== d._disk) { const text = d.content; d._mtime = await fsWrite(d._path, d._crlf ? text.replace(/\n/g, '\r\n') : text); d._disk = text; }
+    if (d.content === d._disk) continue;
+    const text = d.content;
+    try { d._mtime = await fsWrite(d._path, d._crlf ? text.replace(/\n/g, '\r\n') : text); d._disk = text; }
+    catch (e) {
+      if (typeof e.theirs !== 'string') throw e;
+      await fsTyped(d);
+      if (typeof e.base === 'string') d._disk = lf(e.base);
+      fsTogether(d, lf(e.theirs));                                       // it changed there meanwhile: both, in the next round
+      fsSchedule();
+    }
   }
   // Items deleted for good: remove what they left on disk (unless something else lives there now).
   const live = new Map([...folders, ...docs].filter(x => x._path).map(x => [x.id, x._path]));
@@ -9537,12 +9547,28 @@ async function fsWalk(root) {
 }
 // A page's text as the editor has it, with \n only; `crlf`: every line of the file ends as Windows
 // does, and it is written that way again, so that a small edit stays a small change.
+const lf = t => t.replace(/\r\n?/g, '\n');
 const fsText = async file => { const t = await file.text(); return { text: t.replace(/\r\n?/g, '\n'), crlf: t.includes('\r\n') && !/(?:^|[^\r])\n|\r(?!\n)/.test(t) }; };
 async function fsScan(initial) {
   const ws = FS;
   if (!ws || !ws.ready) return;
   const disk = await fsWalk(ws.root);
   if (ws !== FS) return;
+  // Another branch is open now: what was typed and not saved yet is kept for the one it was typed in.
+  if (workChanges()) {
+    if (active) await fsTyped(active);
+    for (const d of docs) {
+      if (!d._path || d.content === d._disk) continue;
+      const text = d.content;
+      d.content = d._disk;
+      if (d === active) fsReloadEditor();
+      await keep(d._path, d._crlf ? text.replace(/\n/g, '\r\n') : text);
+    }
+    if (ws !== FS) return;
+    // Those with something kept, for the one or for the other, are read again whatever their time is.
+    const held = () => { for (const d of docs) if (d._path && waiting(d._path)) d._mtime = undefined; };
+    held(); enterWork(); held();
+  } else enterWork();
   const meta = (readJSON(wsMetaKey(ws.id), {}) || {}).items || {};
   const byPath = new Map([...folders, ...docs].filter(x => x._path).map(x => [x._path, x]));
   let changed = false, activeGone = false;
@@ -9618,25 +9644,43 @@ async function fsTakeChanges(ws, list) {
   let changed = false;
   for (const [k, { x, mtime }] of list.entries()) {
     const { text, crlf } = texts[k];
+    if (text !== x._disk) await fsTyped(x);
+    if (ws !== FS) return changed;
     x._mtime = mtime; x._crlf = crlf;
     if (text === x._disk || !docs.includes(x)) continue;
     if (x.content === x._disk) {
       x._disk = x.content = text; x.updated = mtime; changed = true;
       if (x === active) fsReloadEditor();
-    } else {
-      x._disk = text;                                                    // this copy is written over it next
-      snapshot(x.id, text, 'disk');
-      toast(`“${titleOf(x)}” was also changed on disk. Your version is kept; the other is in Version history.`,
-        { label: 'Use disk version', fn: () => fsUseText(x, text) });
-      fsSchedule();
-    }
+    } else { fsTogether(x, text); changed = true; fsSchedule(); }
   }
   return changed;
 }
+// A page that changed elsewhere (another window, somebody in the same draft, another program) while it was written here:
+// with both, and with what was written here where that is the same part. Version history has the other one then.
+// (fsTyped: first, with what is just being typed in it, and not in the middle of a word that is being composed)
+let edComposing = null, edComposed = () => {};
+editor.addEventListener('compositionstart', () => { edComposing ||= new Promise(r => { edComposed = r; }); });
+editor.addEventListener('compositionend', () => { const done = edComposed; edComposing = null; setTimeout(done); });
+async function fsTyped(x) {
+  if (x !== active) return;
+  if (edComposing) await Promise.race([edComposing, new Promise(r => setTimeout(r, 5000))]);
+  if (x === active && effView() === 'visual') { visPart.flush(); vis.flush(); }
+}
+function fsTogether(x, theirs) {
+  const { text, clash } = mergePage(x._disk ?? '', x.content, theirs);
+  x._disk = theirs;
+  if (clash) {
+    snapshot(x.id, theirs, 'disk');
+    toast(`“${titleOf(x)}” was changed elsewhere too, in the same place. Yours is kept; the other is in Version history.`, { label: 'Use the other', fn: () => fsUseText(x, theirs) });
+  }
+  if (text === x.content) return;
+  x.content = text; x.updated = Date.now();
+  if (x === active) fsReloadEditor();
+}
 function fsReloadEditor() {
-  const s = editor.selectionStart, e = editor.selectionEnd, n = active.content.length;
+  const at = follower(editor.value, active.content), s = at(editor.selectionStart), e = at(editor.selectionEnd);      // (the caret stays at the text it is in)
   editor.value = active.content;
-  editor.setSelectionRange(Math.min(s, n), Math.min(e, n));
+  editor.setSelectionRange(s, e);
   titleBase = titleFull(active);
   renderEditorHL(); renderPreview();
 }
@@ -9717,7 +9761,7 @@ async function fsCheckFiles(ws, paths) {
   if (paths.some(p => !byPath.has(p))) return fsScanTimed(false);        // not one of ours (yet): look at everything
   const got = await fsLimit(paths, FS_PAR, async p => { try { const file = await (await fsFile(p)).getFile(); return { x: byPath.get(p), file, mtime: file.lastModified }; } catch { return null; } });
   if (ws !== FS) return;
-  if (got.includes(null)) return fsScanTimed(false);                     // gone again: a full scan sorts it out
+  if (got.includes(null) || workChanges()) return fsScanTimed(false);    // gone again, or another branch: a full scan sorts it out
   if (await fsTakeChanges(ws, got.filter(c => c.mtime !== c.x._mtime))) { renderList(); renderHeader(); }
 }
 
@@ -10120,6 +10164,7 @@ $('#doneBtn').addEventListener('click', async () => {
 // files again after a merge or a change made by another page.
 // Who else has which page open (presence.js), and saving without a connection (offline.js).
 startPresence({ onChange: () => { renderList(); renderHeader(); } });
+addEventListener('docs-editor:work', () => { forgetListing(); if (FS && FS.ready && !fsScanning) fsRun(() => fsScanTimed(false)); });
 startOffline({ toast, rescan: () => { forgetListing(); if (FS && FS.ready && !fsScanning) fsRun(() => fsScanTimed(false)); } });
 startGit({
   flush: saveAll,

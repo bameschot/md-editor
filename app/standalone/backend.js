@@ -11,6 +11,9 @@
 
 import { openBrowserFolder } from './idbfs.js';
 
+export const enterWork = () => false;   // no branches
+export const workChanges = () => false;
+export async function keep() {}
 export function forgetListing() {}   // the server's file listing cache; browser storage has its own
 export const filesMark = () => 0;
 export const filesKnown = () => false;   // nothing announces changes made elsewhere: keep looking

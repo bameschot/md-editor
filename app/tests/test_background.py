@@ -82,7 +82,7 @@ class BackgroundTest(unittest.TestCase):
     def test_fetches_all_due_at_once_are_spread(self):
         def one(i):
             return types.SimpleNamespace(account=f"server-{i}", queued=set(), busy=threading.Lock(), looked=True, fetched_at=i % 7,
-                                         commit_due=lambda: False, maintain_due=lambda: False, backup_due=lambda: False)
+                                         commit_due=lambda: False, maintain_due=lambda: False, backup_due=lambda: False, fetch_due=lambda: True)
 
         self.svc.repos = {f"server-{i}": one(i) for i in range(900)}
         started = []

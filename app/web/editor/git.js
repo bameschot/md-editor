@@ -42,8 +42,14 @@ function setStatus(s) {
     // A window with the changes in it that did not do this itself: it has asked again by then if it did.
     clearTimeout(staleTimer); staleTimer = setTimeout(() => { if (!running && !allStale(status.head)) publishStale(status.head); }, 500);
   }
+  // Somebody who works on this draft changed the same lines: nothing of theirs comes in, and nothing of yours goes there, until that is settled.
+  const who = s.clash && (s.clash.authors.join(' and ') || 'Somebody');
+  if (who && clashed !== who && !conflicts) showBar(`${who} changed your draft in the same places as you did. Nothing was changed here yet.`, [['Resolve', update, true]], true);
+  else if (!who && clashed && !conflicts) hideBar();
+  clashed = who || '';
   render();
 }
+let clashed = '';
 
 /* ---------- The button ---------- */
 // It says what it does: "Publish · 2 pages", "In review" or "Published".
@@ -225,7 +231,8 @@ let conflicts = null, resumeWith = null;
 async function resolve() {
   const data = conflicts;
   const n = data.conflicts.length;
-  showBar(`${n === 1 ? '1 file' : n + ' files'} changed both in your draft and on ${data.upstream}. Nothing was changed yet.`, [['Resolve', resolve, true]], true);
+  showBar(data.shared ? `${data.upstream} changed ${n === 1 ? 'a file' : n + ' files'} of your draft in the same places as you did. Nothing was changed yet.`
+    : `${n === 1 ? '1 file' : n + ' files'} changed both in your draft and on ${data.upstream}. Nothing was changed yet.`, [['Resolve', resolve, true]], true);
   try {
     const dlg = await openMerge(data, {
       toast: deps.toast,
@@ -236,7 +243,7 @@ async function resolve() {
         deps.rescan();
         const again = resumeWith;
         resumeWith = null;
-        if (!again) { deps.toast(`Updated from ${data.upstream}`); return; }
+        if (!again) { deps.toast(data.shared ? `Your draft has what ${data.upstream} changed` : `Updated from ${data.upstream}`); return; }
         run('Publishing…', async () => { const done = await sendPublish(...again); if (done) openDone(done, again[1], handlers); });
       },
     });
@@ -286,6 +293,11 @@ function connect() {
     }, 2000);
   });
   es.addEventListener('files', () => { forgetListing(); deps.rescan(); });
+  // Somebody else changed this draft, on the host or with git, and it is in here now.
+  es.addEventListener('draft', e => {
+    const d = JSON.parse(e.data), n = d.files.length + d.more_files, who = d.authors.join(' and ');
+    if (n) deps.toast(who ? `${who} changed ${n === 1 ? d.files[0] : `${n} files`} in your draft` : `Your draft was updated on the host: ${n === 1 ? d.files[0] : `${n} files`} changed`);
+  });
   // A pull request left for review was merged or closed on the host.
   es.addEventListener('published', e => {
     const d = JSON.parse(e.data);

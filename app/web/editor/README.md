@@ -29,6 +29,7 @@ ES modules that the server serves as they are, with no build step:
 | `account.js`, `account.css` | new: the account menu, for the site too, and the word before a session ends |
 | `people.js` | new: initials and colours for people |
 | `presence.js` | new: who else has a page open (avatars on tabs, rows and the header) |
+| `together.js` | new: two versions of a page put together, its comments one by one (the server's half is `merge` in `app/server/comments.py`) |
 | `offline.js` | new: the offline queue and its badge; conflicts go to `merge.js`. Only a lost connection (or 502–504) counts as offline; a full quota or another refusal is said once and the change kept |
 | `render.js` | new: Markdown, diagrams and repository pictures outside the editor's preview |
 | `htmlexport.js` | md-editor's HTML export stylesheet and overview, shared with the site export, plus the search every HTML export carries (one source: the page's script is written out from its functions) |

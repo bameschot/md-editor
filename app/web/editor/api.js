@@ -93,11 +93,16 @@ export function comeBack(why = endedEarly()) {
   return asking;
 }
 
-// `now`: don't wait for a login when the session is over, but say so at once (an error with status 401).
+// Whose work this page has open: '' for your own draft (and main), else a branch; null as long as that isn't known. Every
+// change says so, and the server refuses one that was made for something else than what is open there now.
+export const work = { now: null };
+// `work` (in opts): for a change that was made earlier. `now`: don't wait for a login when the session is over, but say so at once (an error with status 401).
 export async function call(method, path, opts = {}, again = false) {
   let { json, body, type, keepalive, now } = opts;
   const there = attended(), headers = { ...baseHeaders() };
   if (method !== 'GET' && session) headers['X-CSRF-Token'] = session.csrf;
+  const at = opts.work ?? work.now;
+  if (method !== 'GET' && at !== null) headers['X-Work'] = encodeURIComponent(at);
   if (json !== undefined) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(json); }
   else if (body !== undefined) headers['Content-Type'] = type || 'application/octet-stream';
   const r = await fetch(path, { method, headers, body, credentials: 'same-origin', cache: 'no-store', keepalive });
@@ -153,6 +158,7 @@ async function callJSON(method, path, opts) {
   if (!r.ok) {
     const e = httpError(r.status, data.error);
     e.status = r.status; e.data = data;
+    if (r.status === 409 && typeof data.work === 'string') dispatchEvent(new Event('docs-editor:work'));   // something else is open now: look
     throw e;
   }
   return data;

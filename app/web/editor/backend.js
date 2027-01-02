@@ -13,7 +13,7 @@
 
    Nothing here builds HTML: names from the server only reach the page through the editor's esc(). */
 
-import { api, call, config, domError, httpError, loggedOut, logoutNow, sameAgain, session } from './api.js';
+import { api, call, config, domError, httpError, loggedOut, logoutNow, sameAgain, session, work } from './api.js';
 import * as offline from './offline.js';
 
 export { api, config, sameAgain, session };
@@ -111,10 +111,11 @@ async function tree() {
     listing = me;
     me.p = callJSON('GET', '/api/fs/tree' + (old ? '' : '?texts=1'), { now: !!old }).then(d => {
       if (me.stale && old) return tree();   // the files changed elsewhere meanwhile: look again (the first, big one is used, and followed by another)
+      if (typeof d.work === 'string') workThere = d.work;
       for (const e of d.entries) if (e.t !== undefined) { texts.set(e.p, { m: e.m, blob: e.b, text: e.t }); delete e.t; }
       list = new Map(d.entries.map(e => [e.p, { d: e.d, s: e.s, m: e.m }]));
       // Files with changes still waiting keep the entry this page gave them.
-      if (old) for (const [p, e] of old) if (offline.waiting(p)) list.set(p, e);
+      if (old && !workChanges()) for (const [p, e] of old) if (offline.waiting(p)) list.set(p, e);
       listAt = me.stale || ours !== was ? 0 : began;   // our own change may not be in it yet
       listMark = seen;
       kids = null;
@@ -126,6 +127,18 @@ async function tree() {
   }
   return listing.p;
 }
+// Another branch was opened (in another window, or with git): the editor goes over to it as it takes in the files, and
+// from then on what it writes is for that one. What was typed for the former is kept for it (`keep`). True when it did.
+let workThere = null;
+export function enterWork() {
+  if (workThere === null || workThere === work.now) return false;
+  const first = work.now === null;
+  work.now = workThere;
+  offline.workChanged();
+  return !first;
+}
+export const workChanges = () => workThere !== null && work.now !== null && workThere !== work.now;
+export const keep = (path, text) => offline.enqueue(path, new Blob([text], { type: 'text/markdown' }), true);
 export function forgetListing() {
   listAt = 0; changedMark = ++mark;
   if (listing) listing.stale = true;
@@ -215,17 +228,26 @@ class Writable {
     const h = this.h, body = new Blob(this.parts);
     // Behind a change that is still waiting, or with no connection: into the queue (it keeps order).
     if (offline.waiting(h.path) || offline.isOffline() || loggedOut()) return this.queue(body);
+    // A page is written onto the version it was made from, as far as this page knows it. Is there another one by now, the
+    // editor gets it, to put the two together; when it is closing, the server does that.
+    const base = offline.baseOf(h.path), last = leaving();
     let d;
     noteMine(h.path);   // before sending: the server's event about it can arrive before its answer
     try {
       // The browser finishes a keepalive request even when the page is gone (64 KB at most, all of them together).
-      d = await callJSON('PUT', enc(h.path), { body, type: 'application/octet-stream', now: true, keepalive: leaving() && body.size < 60000 });
+      d = await callJSON('PUT', enc(h.path) + (base ? `&base=${base}${last ? '&merge=1' : ''}` : ''), { body, type: 'application/octet-stream', now: true, keepalive: last && body.size < 60000 });
     } catch (e) {
       if (offline.isNetError(e) || e.status === 401) return this.queue(body);   // kept in this browser, whatever becomes of the page
+      if (e.status === 409 && typeof e.data.work === 'string') return this.queue(body);   // for a branch that isn't open any more
+      if (e.status !== 409 || !('blob' in e.data)) throw e;
+      if (typeof e.data.text !== 'string') { offline.noteKnown(h.path, null); return this.close(); }   // deleted there: it is written again
+      offline.noteKnown(h.path, e.data.blob, e.data.text);
+      e.theirs = e.data.text;
       throw e;
     }
-    offline.noteKnown(h.path, d.blob, /\.md$/i.test(h.path) ? await body.text() : null);
+    offline.noteKnown(h.path, d.blob, /\.md$/i.test(h.path) ? d.text ?? await body.text() : null);
     noteEntry(h.path, { d: false, s: body.size, m: d.mtime });
+    if (d.merged) throw Object.assign(new Error('The page changed meanwhile'), { theirs: d.text, base: await body.text() });   // it didn't close after all
   }
   async queue(body) {
     await offline.enqueue(this.h.path, body);

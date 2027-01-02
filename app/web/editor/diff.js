@@ -8,7 +8,8 @@
    - diff3(base, ours, theirs): a three-way merge of arrays: [{ok: [...]}, {conflict: {base, ours, theirs}}].
      Changed on one side only: that side wins; the same change on both: taken once.
    - mergeBlocks(base, ours, theirs): diff3 on blocks, so every conflict is whole blocks that can be
-     rendered on their own (a diagram is never cut in half). */
+     rendered on their own (a diagram is never cut in half).
+   - follower(was, now): where the caret goes when the text under it is another one. */
 
 const MAX_D = 6000;   // past this many edits a diff is "replace all": slow and unreadable anyway
 const MAX_KEPT = 1 << 24;   // and past this many saved frontier entries (64 MB): memory, not time, runs out
@@ -123,5 +124,38 @@ export function blocks(text) {
 }
 
 export function mergeBlocks(base, ours, theirs) {
-  return diff3(blocks(base), blocks(ours), blocks(theirs));
+  // Blocks next to each other are one change. Where both sides kept their number, each goes by itself: one
+  // paragraph changed on both sides doesn't make a conflict of the next one, which changed on one.
+  const out = [], put = (k, v) => { const last = out[out.length - 1]; if (last && last[k]) { if (k === 'ok') last.ok.push(...v); else for (const s in v) last.conflict[s].push(...v[s]); } else out.push({ [k]: v }); };
+  for (const c of diff3(blocks(base), blocks(ours), blocks(theirs))) {
+    const x = c.conflict;
+    if (c.ok) put('ok', [...c.ok]);
+    else if (x.base.length !== x.ours.length || x.base.length !== x.theirs.length) out.push(c);
+    else x.base.forEach((b, i) => {
+      const o = x.ours[i], t = x.theirs[i];
+      if (o === t || t === b) put('ok', [o]); else if (o === b) put('ok', [t]); else put('conflict', { base: [b], ours: [o], theirs: [t] });
+    });
+  }
+  return out;
+}
+/* Where a place in `was` is in `now`: at the same place of the same line, or as near as there is one. */
+export function follower(was, now) {
+  const a = was.split('\n'), b = now.split('\n'), hs = hunks(a, b), start = [0];
+  for (const l of b) start.push(start[start.length - 1] + l.length + 1);
+  return pos => {
+    const head = was.slice(0, pos), i = head.split('\n').length - 1, col = pos - (head.lastIndexOf('\n') + 1);
+    let shift = 0;
+    for (const h of hs) {
+      if (i < h.s) break;
+      if (i >= h.e) { shift += h.items.length - (h.e - h.s); continue; }
+      const l = h.s + shift + Math.min(i - h.s, h.items.length - 1);
+      if (!h.items.length) return Math.min(start[l + 1], now.length);      // it is gone: where it was
+      const x = a[i], y = b[l];
+      let p = 0, z = 0;
+      while (p < x.length && p < y.length && x[p] === y[p]) p++;
+      while (z < x.length - p && z < y.length - p && x[x.length - 1 - z] === y[y.length - 1 - z]) z++;
+      return start[l] + (col <= p ? col : col >= x.length - z ? col + y.length - x.length : Math.min(col, y.length - z));
+    }
+    return start[i + shift] + col;
+  };
 }

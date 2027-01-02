@@ -23,7 +23,7 @@ The editor keeps working when the connection to the server drops:
 
 - Your changes are saved in the browser (IndexedDB), and a badge in the top bar counts how many wait.
 - When the connection is back, each change is sent with the version it was made from, and the server writes it only onto that version.
-- If the page changed in the meantime (in another window, or by an update), the two versions are merged by Markdown block. When both changed the same part, the conflict view asks which to keep.
+- If the page changed in the meantime (in another window, or by an update), the two versions are merged by Markdown block, and the comments of both are kept. When both changed the same part, the conflict view asks which to keep.
 - Moving, renaming and deleting need the connection.
 
 The page itself needs the server to load: you can't start the editor offline, only keep going.
@@ -34,4 +34,5 @@ The page itself needs the server to load: you can't start the editor offline, on
 ## Several windows, several people, one browser
 
 - Two windows of your own share one working copy: what you save in one shows in the other.
+- Every save says which version of the page it was made from. When there is a newer one by then, the two are put together, and your cursor stays where you are typing. Where both changed the same part, what you are typing stays, and a message offers the other version, which is in the page's version history too.
 - If someone else logs in in the same browser while your page is open, that page starts over as them instead of mixing your work with theirs. Your unsent offline changes stay queued under your own account, for when you log in again.

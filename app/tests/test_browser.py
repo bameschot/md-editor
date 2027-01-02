@@ -2837,7 +2837,8 @@ class DashboardUITest(BrowserTest):
         expect(row).to_have_count(1, timeout=15000)
         # It goes on by itself, and says what needs attention.
         r = app.gitsvc.repo(c.get("/api/session")[2]["user"]["account"])
-        r.backup = {"ok": False, "at": 1}
+        r.commit()
+        r.backup = {"ok": False, "at": 1}                                     # (of the draft that is open)
         expect(p.locator("#attention")).to_contain_text("The last backup of 1 editor failed.", timeout=15000)
         self.assertEqual(self.problems, [])
         # Turned off while it is open: it says so, and keeps showing what it had.
