@@ -13,7 +13,7 @@ Type a few words of what you know: a person, a title, the branch's name or a pag
 | Filter | Shows |
 |---|---|
 | **All** | everything you may open |
-| **Waiting for me** | the drafts that you were [asked to review](publishing.md#reviews), here or on the host |
+| **Waiting for me** | the drafts that you were asked to [review](reviewing.md), here or on the host |
 | **Mine** | your own drafts |
 
 With the keyboard: the arrow keys choose, **Enter** opens, **Esc** empties the search and then closes the list.
@@ -30,13 +30,13 @@ On a server:
 
 A draft that somebody has not sent for review is theirs alone. It isn't in the list, and the server answers as if it didn't exist, even to someone who knows its name. When a request is taken back, or its pull request closed without merging, the draft is out of reach again.
 
-The list of pull requests is asked from the host at most once a minute, for everyone together.
+The list of pull requests is asked from the host about once a minute while somebody is here, for everyone together.
 
 ## Reading it, and coming back
 
 Opening a branch puts your working copy on it, as `git switch` does. What you were writing is committed to your draft first, and the draft waits. It goes on being backed up.
 
-- **A bar above the pages** says what is open, with a link to the pull request where there is one, and the list of pages that were changed. In a repository hosted by this server it also has the note that came with the request. Those pages are also marked in the navigation.
+- **A bar above the pages** says what is open, with a link to the pull request where there is one, **About this review**, and the list of pages that were changed. In a repository hosted by this server it also has the note that came with the request. Those pages are also marked in the navigation, and [what changed is marked in them](reviewing.md#what-changed-in-a-page).
 - **Everything follows**: navigation, search, history, documentation health and the HTML download are of that branch. What's new stays about `main`.
 - **It is to read only.** There is no **Edit** or **Publish** until you are back.
 - **All your windows go along**, since they share one working copy. A window in which you were writing changes to reading. If something typed there was not saved yet, it is kept and saved when you are back.

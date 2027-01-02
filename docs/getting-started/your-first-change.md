@@ -35,7 +35,7 @@ Press **Publish now**. The window says when everyone can see it, and **View page
 - **On a server-hosted repository** the commit goes straight to `main`.
 - **Locally** the commit is pushed to your checkout's remote, with your own git credentials.
 
-On a server you can press **Ask for review** instead, and choose [who should look at it first](../git/publishing.md#reviews).
+On a server you can press **Ask for review** instead, and choose [who should look at it first](../git/publishing.md#reviews). They find it under [Reviews](../git/reviewing.md).
 
 The draft branch is then removed, and your next edit starts a new one. See [Publishing](../git/publishing.md).
 

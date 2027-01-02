@@ -80,14 +80,14 @@ Press **Ask for review** when somebody should look at your changes before everyo
 2. **A note for them**, if you like: what to look at, or by when. It doesn't go to `main` with your changes.
 3. Press **Ask for review**.
 
-Those you asked find your draft in the [branch menu](branches.md), under **Waiting for me**. They can open and read it there.
+Those you asked see it under **Reviews**, with the number that waits for them, and can [read it there](reviewing.md). **Copy link** gives you an address to send them.
 
 What else happens depends on where the repository lives:
 
 | Repository | What the request is |
 |---|---|
 | **GitHub, GitLab, Gitea/Forgejo, Azure DevOps** | a pull request that stays open, with your note at the top. The people are its reviewers there too, and get the host's usual notifications |
-| **Hosted by this server** | a commit without changes on your draft's branch, which says who was asked and has your note. The server sends no message: tell them |
+| **Hosted by this server** | a commit without changes on your draft's branch, which says who was asked and has your note. The server sends no message: send them the link |
 | **Your own checkout** | there is nobody else here, so there is no **Ask for review** |
 
 Your note, and who was asked, can be read by everyone with access to the repository.
@@ -98,12 +98,13 @@ Your note, and who was asked, can be read by everyone with access to the reposit
 - **Azure DevOps**: those who took part in the last 100 pull requests, and those who logged in here. The list of the whole project needs a right that this app doesn't ask for.
 - **Hosted by this server**: everyone with an account.
 
-A host can refuse somebody. GitLab takes one reviewer for each merge request without a paid plan, for instance. Your changes are still sent for review, and the window says who wasn't asked there, and why. Those people do find it in the branch menu here.
+A host can refuse somebody. GitLab takes one reviewer for each merge request without a paid plan, for instance. Your changes are still sent for review, and the window says who wasn't asked there, and why. Those people do find it under **Reviews** here.
 
 ### While it is in review
 
 The Publish button says **In review**. Its window has the people you asked, your note, the pages, and:
 
+- **Copy link**: the address of this review, to send to somebody.
 - **Change request**: ask others, or no longer ask somebody, or change the note. Reviewers that somebody added on the host stay.
 - **Take it back from review**: your draft is only yours again. A pull request is closed, not merged. You keep what you wrote, and the next request begins with the same people and words, in a new pull request.
 - **Publish now**: everyone sees it at once. With a pull request that merges it, if the host allows that without a review. On a repository hosted by this server, this is how a reviewed draft gets published: you do it when the others are happy with it.

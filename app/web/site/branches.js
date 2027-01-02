@@ -5,6 +5,7 @@
    review is not in it. Everything from there reaches the page as text. */
 
 import { api } from '../editor/api.js';
+import { reviewPath } from '../editor/askreview.js';
 import { el, icon, plural } from '../editor/compare.js';
 
 const whose = name => `${name}’s`;
@@ -124,6 +125,7 @@ export function branchBar(on, { pages, back }) {
   });
   return el('div', { class: 'br-bar', role: 'region', 'aria-label': 'Open branch' }, icon('branch'),
     el('p', { class: 'br-bar-text' }, el('strong', { text: nameOf(on) }), el('span', { text: on.kind === 'main' ? 'Without your changes.' : 'To read only.' }),
+      on.kind === 'review' ? el('a', { href: reviewPath(on.branch), text: 'About this review' }) : null,
       on.pr && /^https:\/\//.test(on.pr.url) ? el('a', { href: on.pr.url, target: '_blank', rel: 'noopener noreferrer', text: `Pull request #${on.pr.number}` }) : null, err),
     pages.length ? el('details', { class: 'br-changed' }, el('summary', { text: `${plural(pages.length, 'page')} changed` }), el('ul', { onclick: e => { if (e.target.closest('a')) e.currentTarget.parentElement.open = false; } }, pages.map(p => el('li', {}, el('a', { href: p.url, text: p.title }))))) : null,
     btn, on.note ? el('blockquote', { class: 'br-note', 'aria-label': 'Note with the request', text: on.note }) : null);

@@ -62,6 +62,10 @@ Choose a name at **Looked after by** to see one person's pages. As an editor you
 
 The link to it is shown to editors, who can repair things. Viewers can open it at `/health`.
 
+## Reviews
+
+For editors on a server: the drafts that wait for your review, with their number beside the link. See [Reviewing a draft](../git/reviewing.md).
+
 ## Drafts
 
 As an editor, you see your own copy of the repository: the pages you changed but haven't published yet are marked **Draft** in amber, in the navigation, in search and on the page. Nobody else sees them. Viewers see `main`, as the server last fetched it.

@@ -606,7 +606,7 @@ class SiteUITest(BrowserTest):
     def test_whats_new_and_following(self):
         self.visit("ann")
         p = self.page
-        count = p.locator(".site-news-count")
+        count = p.locator('a[href="/changes"] .site-news-count')
         p.goto(self.base + "/docs/guide/setup")
         follow = p.locator(".site-follow")
         expect(follow).to_have_text("Follow")

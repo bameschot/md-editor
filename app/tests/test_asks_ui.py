@@ -64,7 +64,7 @@ class AskOnAHostTest(test_browser.BrowserTest):
         expect(dlg.locator(".ask-chip")).to_have_count(2)
         expect(dlg.locator("#askNote")).to_have_value("Is the <b>order</b> right?\n\nThe rest can wait.")
         dlg.locator("#pubSend").click()
-        expect(dlg.locator(".pub-asked")).to_have_text("Bo and p1 are asked, and find it in the branch menu, under Waiting for me.")
+        expect(dlg.locator(".pub-asked")).to_have_text("Bo and p1 are asked, and find it under Reviews.")
         expect(dlg).to_contain_text("pull request #2")
         pr = self.host.prs[2]
         self.assertEqual(sorted(pr["asked"]), [2, 101])
@@ -81,7 +81,7 @@ class AskOnAHostTest(test_browser.BrowserTest):
             dlg.locator("#askFind").fill(who)
             dlg.locator("#askFind").press("Enter")
         dlg.locator("#pubSend").click()
-        expect(dlg.locator(".pub-why").last).to_have_text("GitHub didn’t ask p3 (Reviews may only be requested from collaborators): only the branch menu here says so.")
+        expect(dlg.locator(".pub-why").last).to_have_text("GitHub didn’t ask p3 (Reviews may only be requested from collaborators): only Reviews here says so.")
         p.keyboard.press("Escape")
         self.page.keyboard.press("e")
         expect(p.locator("#gitLabel")).to_have_text("In review")

@@ -131,7 +131,7 @@ class BranchMenuTest(test_browser.BrowserTest):
         bar.locator("summary").click()
         bar.locator("li a", has_text="FAQ").click()
         self.heading("FAQ")
-        expect(p.locator(".site-meta")).to_contain_text("Changed")
+        expect(p.locator(".site-meta")).to_contain_text("New pageNot on main yet.")
         expect(p.locator(".site-meta")).to_contain_text("Last changed by Bo")
         p.keyboard.press("e")
         expect(bar.get_by_role("button", name="Back to your draft")).to_be_focused()

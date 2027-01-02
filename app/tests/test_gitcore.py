@@ -519,7 +519,7 @@ class StatusTest(unittest.TestCase):
     def test_two_git_calls(self):
         with mock.patch.object(self.r.git, "run", wraps=self.r.git.run) as run:
             self.r.status()
-            self.assertEqual([c.args[0][0] for c in run.call_args_list], ["status", "rev-list", "merge-base", "diff"], "what the draft changed: once per commit")
+            self.assertEqual([c.args[0][0] for c in run.call_args_list], ["status", "rev-list", "merge-base", "diff", "for-each-ref"], "what the draft changed: once per commit; what is in review: once per state of upstream")
             run.reset_mock()
             self.r.status()
             self.assertEqual([c.args[0][0] for c in run.call_args_list], ["status", "rev-list"])

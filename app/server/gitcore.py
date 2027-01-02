@@ -43,6 +43,7 @@ import logging
 import math
 import os
 import posixpath
+import random
 import re
 import stat
 import threading
@@ -50,7 +51,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
-from . import comments, util
+from . import comments, gitdiff, util
 from .asks import ASKED, PUBLISHED, WITHDRAWN, Ask, People, message
 from .branches import Branches
 from .files import TMP_NAME, FileError
@@ -171,6 +172,7 @@ class UserRepo:
         self.upstream_untold = False  # main moved while no editor was open to hear of it
         self.publishing = False
         self._away = None  # see away()
+        self.told = 0  # how many drafts wait for this person, as their pages were last told
         self._landing = False  # publishing: a fetch leaves the pull request alone, publish() follows it
         self.state_path = os.path.join(svc.cfg.data_dir, "local-git.json") if local else os.path.join(svc.cfg.data_dir, "users", account, "git.json")
         st = util.read_json(self.state_path) or {}
@@ -477,17 +479,7 @@ class UserRepo:
         args = ["diff", "--cached", "--name-status", "-z", "-M"]
         if paths is not None:
             args += ["--", *paths]
-        return self._name_status(args)
-
-    def _name_status(self, args) -> list[tuple[str, list[str]]]:
-        items = _split_z(self.g(args).stdout)
-        out, i = [], 0
-        while i < len(items):
-            code = items[i]
-            n = 2 if code[0] in "RC" else 1
-            out.append((code[0], items[i + 1:i + 1 + n]))
-            i += 1 + n
-        return out
+        return gitdiff.name_status(self.g, args)
 
     @staticmethod
     def message(changes) -> str:
@@ -1257,47 +1249,12 @@ class UserRepo:
     def _changes_since(self, base: str | None, head: str) -> list[tuple[str, list[str]]]:
         if not base:
             base = self.out(["hash-object", "-t", "tree", "--stdin"], stdin=b"")  # the empty tree
-        return self._name_status(["diff", "--name-status", "-z", "-M", "--no-rename-empty", base, head])
-
-    def _title_of(self, ref: str, path: str) -> str:
-        return self._titles([(ref, path)])[0]
-
-    def _titles(self, pages: list) -> list[str]:
-        """The title of each (commit, path)."""
-        from . import mdindex
-
-        out = []
-        for i in range(0, len(pages), 200):  # so many in memory at a time
-            some = pages[i:i + 200]
-            read = [(c, p) for c, p in some if p.lower().endswith(".md") and "\n" not in p]
-            texts = dict(zip(read, self._blobs([f"{c}:{p}" for c, p in read]), strict=True))
-            for c, p in some:
-                text = texts.get((c, p), b"")[:200_000].decode("utf-8", "replace")
-                out.append(mdindex.parse(p, text).title if text else mdindex.title_from_name(p) if p.lower().endswith(".md") else posixpath.basename(p))
-        return out
-
-    def _blobs(self, names: list) -> list[bytes]:
-        """The contents of these blobs, in one git call; b"" for what is none."""
-        if not names:
-            return []
-        out = self.g(["cat-file", "--batch"], stdin="".join(n + "\n" for n in names).encode("utf-8", "surrogateescape")).stdout
-        blobs, i = [], 0
-        for n in names:
-            nl = out.index(b"\n", i)
-            head = out[i:nl].rsplit(b" ", 2)
-            if len(head) == 3 and head[1] == b"blob" and head[2].isdigit():
-                size = int(head[2])
-                blobs.append(out[nl + 1:nl + 1 + size])
-                i = nl + 2 + size
-            else:  # "<name> missing"
-                blobs.append(b"")
-                i = nl + 1
-        return blobs
+        return gitdiff.between(self.g, base, head)
 
     def _suggest(self, changes, head: str, base: str | None) -> str:
         verbs = {"A": "Add", "D": "Delete", "R": "Move"}
         code, paths = changes[0]
-        name = self._title_of(base if code == "D" and base else head, paths[-1] if code != "D" else paths[0])
+        name = gitdiff.titles(self.g, [(base if code == "D" and base else head, paths[-1])])[0]
         kinds = {c for c, _ in changes}
         verb = verbs.get(kinds.pop(), "Update") if len(kinds) == 1 else "Update"
         if len(changes) == 1:
@@ -1335,11 +1292,7 @@ class UserRepo:
             target = self._target()
             theirs = self.out(["rev-parse", target]) if target else None
             base, changes = self._mine(head, theirs) if head and self.on_bundle(branch) else (None, [])
-            words = {"A": "added", "D": "deleted", "R": "moved", "C": "copied"}
-            listed = changes[:MAX_PREVIEW]
-            titles = self._titles([(base if c == "D" and base else head, p[-1]) for c, p in listed])
-            files = [{"status": words.get(c, "edited"), "path": p[-1], "from": p[0] if len(p) > 1 else None, "title": t}
-                     for (c, p), t in zip(listed, titles, strict=True)]
+            files = gitdiff.files(self.g, changes[:MAX_PREVIEW], base, head)
             behind = int(self.out(["rev-list", "--count", f"{head}..{theirs}" if head else theirs]) or 0) if theirs else 0
             self._ask_again_known(branch, head)
             return {"branch": branch, "since": base, "head": head, "base": self.base_branch(), "strategy": self.strategy(), "files": files,
@@ -2038,6 +1991,10 @@ class UserRepo:
 
         return {p for p in changed if now(p) == p or now(p) not in changed or os.path.lexists(os.path.join(self.work, p))} if self.moves else changed
 
+    def _waiting(self) -> int:
+        self.told = n = self.svc.branches.waiting(self)
+        return n
+
     def status(self) -> dict:
         with self.lock:
             branch, head, pending = self._work_state()
@@ -2066,6 +2023,7 @@ class UserRepo:
             "token": self.token_state,
             "publish": self.strategy(),
             "pr": self.pr,
+            "reviews": None if self.local else self._waiting(),  # drafts of others that wait for this person
             "asked": self.asked and {"at": self.asked.get("at"), "people": [p["name"] for p in self.asked["people"]]},
         }
 
@@ -2083,6 +2041,7 @@ class GitService:
         self.spaces = spaces
         self.branches = Branches(cfg, git, local_git, mirror, auth)
         self.people = People(cfg, mirror, auth)
+        self._looking, self._seen_reviews = threading.Lock(), None  # see _look_at_reviews()
         self.repos: dict[str, UserRepo] = {}
         self.active: dict[str, float] = {}
         self._lock = threading.Lock()
@@ -2228,6 +2187,7 @@ class GitService:
             self.on_tick()
         with self._lock:
             repos = list(self.repos.values())
+        self._look_at_reviews(repos, wait)
         self._start([(r, "local", self._local_work) for r in repos if self._local_due(r)], wait)
         fetch, push = [], []
         for r in repos:
@@ -2241,6 +2201,34 @@ class GitService:
         fetch.sort(key=lambda r: r.fetched_at)
         most = max(10, math.ceil(len(repos) * TICK / min(FETCH_SPREAD, self.fetch_every / 2)))
         self._start([(r, "host", self._host_work) for r in push + fetch[:most]], wait)
+
+    def _look_at_reviews(self, repos: list, wait: bool) -> None:
+        """The host's list of what is in review is asked for now and then while anybody is here, and
+        pages hear it when another number of drafts waits for them."""
+        here = [r for r in repos if self.is_active(r.account)] if self.cfg.mode == "server" else []
+        if not here or not (self.branches.due() or self.branches.state() != self._seen_reviews) or not self._looking.acquire(blocking=False):
+            return
+
+        def look():
+            try:
+                if self.branches.due():
+                    self.branches.look(random.choice(here))  # (not always the same one's login)
+                self._seen_reviews = self.branches.state()
+                for r in here:
+                    if self.branches.waiting(r) != r.told:
+                        self.publish_status(r)
+            except (GitError, GitCoreError, OSError) as e:
+                log.warning("what is in review could not be looked at: %s", e)
+            finally:
+                self._looking.release()
+
+        try:
+            job = self._pools["host"].submit(look)
+        except RuntimeError:  # stopped meanwhile
+            self._looking.release()
+            return
+        if wait:
+            job.result()
 
     def _start(self, jobs, wait: bool) -> None:
         futures = []

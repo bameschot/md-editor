@@ -27,7 +27,7 @@
 import { config } from './api.js';
 import { hostName } from '../hosts.js';
 import { changesIn, countOf, discarded, discardTitle, isPage, openAll, STATUS, whereOf } from './allchanges.js';
-import { askedList, askedNames, askForm, refused } from './askreview.js';
+import { askedList, askedNames, askForm, copyLink, refused } from './askreview.js';
 import { el, icon, plural } from './compare.js';
 
 export function ago(t) {
@@ -174,6 +174,7 @@ function build(h) {
         note(p.pr ? 'You can go on writing: what you change until then goes into the same pull request.' : 'You can go on writing: what you change until then can be read there too.'),
         p.files.length ? list() : sub(`Nothing in it differs from ${b} any more.`),
         el('p', { class: 'pub-hint' }, el('button', { type: 'button', class: 'pub-large', id: 'pubBack', onclick: takeBack, text: 'Take it back from review' }))], [
+        copyLink(p.branch, { id: 'pubLink' }),
         btn('Close', close),
         btn(p.asked && p.asked.people.length ? 'Change request' : 'Ask somebody', () => choose(), { id: 'pubChange' }),
         btn('Publish now', e => go(e.currentTarget, false), { id: 'pubGo', primary: !p.pr, title: p.pr ? 'Without waiting for the review, when the host allows it' : undefined }),
@@ -265,10 +266,10 @@ function build(h) {
         el('div', { class: 'pub-done' }, el('span', { class: 'pub-tick is-wait' }, icon('check')), el('h3', { text: r.reason ? 'It needs a review first' : changed ? 'The request is changed' : 'Your changes are sent for review' }),
           el('p', { text: r.pr ? `They are in pull request #${r.pr.number}. Everyone sees them once it is approved and merged on ${host}; you can go on writing meanwhile.`
             : 'The others who write can open your draft and read it. Publish it when they are happy with it; you can go on writing meanwhile.' }),
-          r.reason || !who.length ? null : el('p', { class: 'pub-why pub-asked', text: `${askedNames(who)} ${who.length === 1 ? 'is' : 'are'} asked, and ${who.length === 1 ? 'finds' : 'find'} it in the branch menu, under Waiting for me.` }),
+          r.reason || !who.length ? null : el('p', { class: 'pub-why pub-asked', text: `${askedNames(who)} ${who.length === 1 ? 'is' : 'are'} asked, and ${who.length === 1 ? 'finds' : 'find'} it under Reviews.` }),
           not.length ? el('p', { class: 'pub-why', text: refused(not, host) }) : null,
           r.reason ? el('p', { class: 'pub-why', text: `${host} said: ${r.reason}` }) : null)],
-      [btn('Close', close, { primary: !link }), link && Object.assign(link, { className: 'btn primary' })]);
+      [h.status() && h.status().branch ? copyLink(h.status().branch, { id: 'pubLink' }) : null, btn('Close', close, { primary: !link }), link && Object.assign(link, { className: 'btn primary' })]);
     } else { finished = false; put('Nothing to publish', [sub(r.reason || `Nothing you wrote differs from ${b}.`)], [btn('Close', close, { primary: true })]); }
     setTimeout(() => foot.querySelector('.primary')?.focus());
   }

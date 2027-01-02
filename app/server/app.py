@@ -254,6 +254,7 @@ class App:
             ("GET", "/api/git/status"): self.api_git_status,
             ("GET", "/api/git/published"): self.api_git_published,
             ("GET", "/api/git/branches"): self.api_git_branches,
+            ("GET", "/api/git/reviews"): self.api_git_reviews,
             ("POST", "/api/git/open"): self.api_git_open,
             ("POST", "/api/git/commit"): self.api_git_commit,
             ("POST", "/api/git/fetch"): self.api_git_fetch,
@@ -450,8 +451,8 @@ class App:
             return fn(req)
         if req.path.startswith("/api/"):
             raise HTTPError(404, "no such API")
-        if req.method == "GET" and (req.path.startswith(("/docs/", "/tags/")) or req.path in ("/search", "/changes", "/health")):
-            return self.page(req)  # site URLs (G10: /docs/, /tags/, /search, /changes, /health): the shell, which routes on the client
+        if req.method == "GET" and (req.path.startswith(("/docs/", "/tags/", "/reviews/")) or req.path in ("/search", "/changes", "/health", "/reviews")):
+            return self.page(req)  # site URLs (G10: /docs/, /tags/, /search, /changes, /health, /reviews): the shell, which routes on the client
         raise HTTPError(404, "not found")
 
     def logo(self, req):
@@ -781,6 +782,14 @@ class App:
             raise HTTPError(400, "search text too long")
         return self._git(lambda: Response.json(self.gitsvc.branches.listing(r, q, req.arg("fresh") == "1")))
 
+    def api_git_reviews(self, req):
+        """The drafts in review (Branches.in_review). `branch=`: that one alone, whether there is one or not
+        said the same way for a draft that wasn't sent; `fresh=1`: upstream is asked first; `count=1`: only how many wait for this person."""
+        r, name = self._repo(req), req.arg("branch") or ""
+        if req.arg("count") == "1":
+            return self._git(lambda: Response.json({"waiting": 0 if r.local else (self.gitsvc.branches.reviews(r.account), self.gitsvc.branches.waiting(r))[1]}))
+        return self._git(lambda: Response.json(self.gitsvc.branches.in_review(r, name, req.arg("fresh") == "1")))
+
     def api_git_open(self, req):
         """{branch}: open that one, "" for your own work."""
         r, name = self._repo(req, anywhere=True), req.json().get("branch")
@@ -905,6 +914,8 @@ class App:
         page = self._fs(self.site.page, v, req.arg("path"))
         if req.session.role != "editor":  # the comments on a page are for who writes it
             page["text"] = comments.without(page["text"])
+        elif page["draft"] and v.source[0] == "mirror":  # another branch: what it is compared with
+            page["was"] = self._git(lambda: self.gitsvc.branches.was(v.base, page["path"]))
         return Response.json(page)
 
     @staticmethod

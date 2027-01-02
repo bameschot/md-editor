@@ -33,6 +33,7 @@ let compared = '';   // what the draft is compared with: another one after an up
 let away = false;
 function setStatus(s) {
   status = s;
+  if (bridge.reviews && s.reviews != null) bridge.reviews(s.reviews);
   if (bridge.opened && s.on) bridge.opened(s.on, s.head);
   // Another branch is open, to read: what is here stays as it is until you are back.
   const was = away;

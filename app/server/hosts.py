@@ -61,7 +61,7 @@ class Review:
     title: str
     author_id: str  # as in Identity
     author: str
-    asked: list  # the ids of those who were asked to review it
+    asked: dict  # {id: name} of those who were asked to review it
 
 
 @dataclass
@@ -153,6 +153,15 @@ def _dict(v) -> dict:
 
 def _ids(people) -> list[str]:
     return [str(x.get("id")).lower() for x in people if isinstance(x, dict) and x.get("id")] if isinstance(people, list) else []
+
+
+def _names(people) -> dict[str, str]:
+    """{id: name} of the people in an answer, whatever this host calls a name."""
+    found = {}
+    for x in people if isinstance(people, list) else []:
+        if isinstance(x, dict) and x.get("id"):
+            found[str(x["id"]).lower()] = next((n for n in (_text(x.get(k)) for k in ("displayName", "name", "full_name", "login", "username")) if n), "")
+    return found
 
 
 def _json(body: bytes):
@@ -490,7 +499,7 @@ class GitHub(Adapter):
         if not here or here != _dict(to.get("repo")).get("id") or to.get("ref") != base:
             return None
         who = _dict(d.get("user"))
-        return Review(self._pr(d), _text(head.get("ref")), _text(d.get("title")), str(who.get("id", "")), _text(who.get("login")), _ids(d.get("requested_reviewers")))
+        return Review(self._pr(d), _text(head.get("ref")), _text(d.get("title")), str(who.get("id", "")), _text(who.get("login")), _names(d.get("requested_reviewers")))
 
     def people(self, token):
         url = f"{self._repo()[1]}/collaborators?permission=push&per_page={self.PER_PAGE}&page="
@@ -600,7 +609,7 @@ class GitLab(Adapter):
         if not here or here != d.get("target_project_id") or d.get("target_branch") != base:
             return None
         who = _dict(d.get("author"))
-        return Review(self._pr(d), _text(d.get("source_branch")), _text(d.get("title")), str(who.get("id", "")), _text(who.get("name")) or _text(who.get("username")), _ids(d.get("reviewers")))
+        return Review(self._pr(d), _text(d.get("source_branch")), _text(d.get("title")), str(who.get("id", "")), _text(who.get("name")) or _text(who.get("username")), _names(d.get("reviewers")))
 
     def people(self, token):
         url = f"{self._project()}/members/all?per_page={self.PER_PAGE}&page="
@@ -718,7 +727,7 @@ class Gitea(Adapter):
         if not head.get("repo_id") or head.get("repo_id") != to.get("repo_id") or to.get("ref") != base:
             return None
         who = _dict(d.get("user"))
-        return Review(self._pr(d), _text(head.get("ref")), _text(d.get("title")), str(who.get("id", "")), _text(who.get("full_name")) or _text(who.get("login")), _ids(d.get("requested_reviewers")))
+        return Review(self._pr(d), _text(head.get("ref")), _text(d.get("title")), str(who.get("id", "")), _text(who.get("full_name")) or _text(who.get("login")), _names(d.get("requested_reviewers")))
 
     def people(self, token):
         status, _, body = self._call(f"{self._repo()}/reviewers", token)
@@ -858,7 +867,7 @@ class Azure(Adapter):
         if d.get("forkSource") or not ref.startswith("refs/heads/") or d.get("targetRefName") != f"refs/heads/{base}":
             return None
         who = _dict(d.get("createdBy"))
-        return Review(self._pr(d), ref.removeprefix("refs/heads/"), _text(d.get("title")), _text(who.get("id")).lower(), _text(who.get("displayName")), _ids(d.get("reviewers")))
+        return Review(self._pr(d), ref.removeprefix("refs/heads/"), _text(d.get("title")), _text(who.get("id")).lower(), _text(who.get("displayName")), _names(d.get("reviewers")))
 
     ALL_PEOPLE = False
 

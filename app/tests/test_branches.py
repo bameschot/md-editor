@@ -510,7 +510,7 @@ class OpenRequestsTest(unittest.TestCase):
             return 404, {}, b""
 
         found = hosts.ADAPTERS[kind](api, upstream, get, None).open_prs("tok", "main")
-        return [(r.branch, r.title, r.author_id, r.author, r.asked, r.pr.number, r.pr.state, r.pr.url) for r in found], asked
+        return [(r.branch, r.title, r.author_id, r.author, list(r.asked), r.pr.number, r.pr.state, r.pr.url) for r in found], asked
 
     def test_github(self):
         def pr(n, **more):

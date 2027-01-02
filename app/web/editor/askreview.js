@@ -2,6 +2,7 @@
    the same as they stand once it is asked. Who can be asked is the server's to say (server/asks.py). */
 
 import { el, icon, plural } from './compare.js';
+import { copyText } from '../hosts.js';
 import { hue, initials } from './people.js';
 
 const SHOWN = 50, MOST = 15;   // names listed at once; people asked at once
@@ -78,6 +79,19 @@ export function askedList(asked, host) {
 /* Whom the host didn't ask, and why. */
 export function refused(people, host) {
   const why = [...new Set(people.map(p => p.refused))].join('; ').replace(/\.$/, '');
-  return `${host} didn’t ask ${and(people.map(p => p.name))} (${why}): only the branch menu here says so.`;
+  return `${host} didn’t ask ${and(people.map(p => p.name))} (${why}): only Reviews here says so.`;
+}
+/* The address of a draft in review (site/reviews.js), and a button that copies it. */
+export const reviewPath = branch => '/reviews/' + branch.split('/').map(encodeURIComponent).join('/');
+export function copyLink(branch, attrs = {}) {
+  const url = location.origin + reviewPath(branch), text = 'Copy link';
+  const label = el('span', { 'aria-live': 'polite', text }), btn = el('button', { type: 'button', class: 'btn', title: 'For those who should look at it: it has the note and the pages', ...attrs }, icon('link'), label);
+  btn.addEventListener('click', async () => {
+    if (await copyText(url)) { label.textContent = 'Copied'; setTimeout(() => { label.textContent = text; }, 1500); } else {   // (a page without https: to copy by hand)
+      const field = el('input', { class: 'pub-field', readonly: true, value: url, 'aria-label': 'Link to this review' });
+      btn.replaceWith(field); field.focus(); field.select();
+    }
+  });
+  return btn;
 }
 export const askedNames = people => and(people.map(p => p.name));
