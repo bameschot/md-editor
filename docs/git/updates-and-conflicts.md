@@ -6,7 +6,9 @@ tags: [git]
 
 ## Hearing about changes on `main`
 
-While you have the editor open, it fetches the upstream repository in the background, every five minutes by default (`fetch_interval`). On a server, the fetch also checks again what your token may do on the host. When `main` moved, a banner below the top bar names the changed files and who changed them, with **Update now**.
+While you have the editor open, it fetches the upstream repository in the background, every five minutes by default (`fetch_interval`). On a server, the fetch also checks again what your token may do on the host. When others published, a banner below the top bar says who, and how many pages, with **Update now**.
+
+On a server the editor calls `main` *the published version*, or *what everyone sees*. In [your own checkout](local-checkouts.md) branches go by their own names.
 
 When a page you have open changed on `main`, the editor says so. **Check for updates**, under **Details** in the Publish window, fetches right away.
 
@@ -29,15 +31,15 @@ The conflict view merges each page by Markdown block (a paragraph, a list, a tab
 | Choice | Keeps |
 |---|---|
 | **Use yours** | your version of the block |
-| **Use main's** | the version on `main` |
-| **Use both** | yours, then main's |
+| **Use the published version** | the version on `main` |
+| **Use both** | yours, then the published one |
 | **Edit…** | what you write, starting from yours |
 
 - **Show the version before both** adds the common original, to see what each side changed.
 - A picture that changed on both sides, or a page that one side deleted and the other changed, is a choice between the two.
 - [Comments](../using/comments.md) are never a choice: those of both sides are kept.
 
-The same view opens when [somebody else changed your draft](publishing.md#when-others-change-your-draft) in the same places as you did. It has their name then, where it says `main` here.
+The same view opens when [somebody else changed your draft](publishing.md#when-others-change-your-draft) in the same places as you did. It has their name then, where it says *published* here.
 
 **Finish update** makes one merge commit with your choices. Until then your working copy is untouched, so you can keep typing, and autocommits go on. **Not now** closes the view and leaves a banner to come back to it.
 

@@ -4,11 +4,11 @@ tags: [git, review]
 ---
 # Opening another branch
 
-The branch button at the top, in the site and in the editor, says what you have open: **Your draft**, **main** or the name of a branch. Click it to open something else. It is for editors; who only reads the site sees `main`.
+A draft is a branch of the repository. The button with the branch sign at the top, in the site and in the editor, says what you have open: **Your draft**, **Published**, **Bo's draft** or the name of a branch. Click it to open something else. It is for editors; who only reads the site sees `main`.
 
 ## Finding a branch
 
-Type a few words of what you know: a person, a title, the branch's name or a page that was changed in it. The list shows who it is from, the pages that differ from `main`, and how old it is.
+Type a few words of what you know: a person, a title, the branch's name or a page that was changed in it. The list shows who it is from (not the name of a draft's branch, which you can still search for), the pages that differ from `main`, and how old it is.
 
 | Filter | Shows |
 |---|---|
@@ -23,7 +23,7 @@ With the keyboard: the arrow keys choose, **Enter** opens, **Esc** empties the s
 On a server:
 
 - **Your draft**, when you have one. It is yours to edit, as always.
-- **main**, as everybody reads it: without your own changes.
+- **Published pages**, which is `main` as everybody reads it: without your own changes.
 - **Drafts in review**: those that were [sent for review](publishing.md#reviews), with their title and author. On a host those are the open pull requests into `main`.
 - **Other branches** of the repository.
 - **Earlier drafts of yours** that are still on the host.
@@ -36,7 +36,7 @@ The list of pull requests is asked from the host about once a minute while someb
 
 Opening a branch puts your working copy on it, as `git switch` does. What you were writing is committed to your draft first, and the draft waits. It goes on being backed up.
 
-- **A bar above the pages** says what is open, with a link to the pull request where there is one, **About this review**, and the list of pages that were changed. It also has the note that came with the request. Those pages are also marked in the navigation, and [what changed is marked in them](reviewing.md#what-changed-in-a-page).
+- **A bar above the pages** says what is open, with **Open on GitHub** (or whatever your host is) where there is a pull request, **About this review**, and the list of pages that were changed. It also has the note that came with the request. Those pages are also marked in the navigation, and [what changed is marked in them](reviewing.md#what-changed-in-a-page).
 - **Everything follows**: navigation, search, history, documentation health and the HTML download are of that branch. What's new stays about `main`.
 - **A draft in review is there to help with.** **Edit** is there, and what you write goes to its author: see [Commenting and fixing](reviewing.md#commenting-and-fixing). Publishing it is up to them.
 - **Everything else is to read only**: `main`, other branches and your earlier drafts. There is no **Edit** or **Publish** until you are back.

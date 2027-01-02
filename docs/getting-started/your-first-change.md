@@ -41,4 +41,4 @@ The draft branch is then removed, and your next edit starts a new one. See [Publ
 
 ## If someone else changed the same page
 
-While you work, the editor checks `main` every five minutes. When it moved, a banner names the changed files and who changed them, with **Update now**. If you and someone else changed the same part of a page, a conflict view shows both versions side by side, rendered, and asks which to keep. Publishing does the same check first. See [Updates and conflicts](../git/updates-and-conflicts.md).
+While you work, the editor checks `main` every five minutes. When others published, a banner says who, and how many pages, with **Update now**. If you and someone else changed the same part of a page, a conflict view shows both versions side by side, rendered, and asks which to keep. Publishing does the same check first. See [Updates and conflicts](../git/updates-and-conflicts.md).

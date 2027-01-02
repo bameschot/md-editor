@@ -31,10 +31,10 @@ Then say what you think: with [comments in the page](../using/comments.md), by [
 
 ## Commenting and fixing
 
-With a draft in review open, press **Edit** on a page. You write in it as in your own: comments, a typing error, a new paragraph, another page.
+With a draft in review open, press **Edit** on a page. A bar above the text says whose draft it is, with the way back. Unless you chose another view before, you see the page as it looks (**Visual**). You write in it as in your own: comments, a typing error, a new paragraph, another page.
 
 - **It goes to the author by itself**, within about two minutes, as commits under your own name. They see who changed which page, next to what they write themselves.
-- **The button at the top** says where it stands: **Ann's draft** before you write anything, **Goes to Ann** while something of yours is on its way, **All sent** after that. Press it to read more, or for **Send it now**.
+- **The button at the top** says where it stands: **Nothing written yet** before you begin, **Goes to Ann** while something of yours is on its way, **All sent** after that. Press it to read more, or for **Send it now**.
 - **The same lines changed by two people** open the [conflict view](updates-and-conflicts.md#the-conflict-view), for whoever comes second.
 - **Only the author publishes**, discards pages and takes the draft back from review. When you changed something in a page, and not only commented, you are named as an author too when it is published.
 
@@ -61,7 +61,7 @@ Beside the text of a changed page:
 | an amber line | this was changed |
 | a red dash | something was here, and is gone |
 
-**Next change**, or **N**, goes from one to the next. Above the page it says how many there are. **What changed** shows the same by the words: what went and what came. At the bottom of the page is the next changed page.
+**Next change**, or **N**, goes from one to the next. Above the page it says how many there are. **What changed** shows the same by the words, without the signs of Markdown: what went and what came. Where only those signs or the address of a link changed, you see the lines as they are written. At the bottom of the page is the next changed page.
 
 A new page has no marks, since all of it is new. A list or a table is marked as a whole.
 
@@ -71,4 +71,4 @@ What is compared is the page as it was on `main` when the draft last took that i
 
 **Copy link** is on the page of a review, and in the author's **In review** window. Who opens the link logs in if needed and sees what the review is about. Their own work stays as it is, and waits when they press **Open this draft**.
 
-The link works for editors, as long as the draft is in review. After that, and for a draft that was never sent, it says that it isn't in review.
+The link is for editors. Once the review is over it says what became of it: that it was published, or taken back, and when. For a draft that was never sent it only says that it isn't in review.

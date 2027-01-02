@@ -16,14 +16,14 @@ The button at the top of the editor says how things are:
 | **In review** | you asked others to look at your changes, and they aren't published yet |
 | **Published** | nothing of yours is waiting |
 
-It is there from your first change; you don't have to commit anything. While you read, the same button is at the top of the page when you have changes: **Publish**, or **In review**.
+It is there from your first change; you don't have to commit anything. While you read, the same button is at the top of the page when you have changes: **Publish**, or **In review**. Beside it, where there is room, is **Ask for a review**; while you write, that is also in the ⋯ menu and the command palette.
 
 ## The window
 
 Press it, and a window shows:
 
-- **the pages you changed**: new, edited, moved or deleted. Click one to see what changed in it, line by line, with the changed words marked. Changed pages also have an amber dot in the editor's page list;
-- **Discard** beside each page. It makes the page as it is on `main` again: an edited page gets its old text, a new one is removed, a deleted one comes back, a moved one returns to its place with the links to it. **Undo** takes that back, until you close the window. The menu of a page in the list has **Discard changes** too;
+- **the pages you changed**: new, edited, moved or deleted. Click one to see what changed in it, line by line, with the changed words marked. A page's lines are shown as they read, without the signs of Markdown; where only those signs or the address of a link changed, as they are written. Changed pages also have an amber dot in the editor's page list;
+- **Discard** beside each page. It makes the page as everyone sees it again: an edited page gets its old text, a new one is removed, a deleted one comes back, a moved one returns to its place with the links to it. **Undo** takes that back, until you close the window. The menu of a page in the list has **Discard changes** too;
 - **Open in a large view**, for [all changes at once](#looking-at-your-changes);
 - **What did you change?**, suggested from the pages: it becomes the commit message on `main`. Under it there is room for why you made the change.
 
@@ -68,7 +68,7 @@ flowchart LR
    - **Your own checkout:** one squash commit is pushed to your checkout's remote with your git credentials, and your local `main` follows. Without a remote, your local `main` moves to it. See [Local checkouts](local-checkouts.md).
 3. **The draft branch is deleted**, in your working copy and on the host, and you are back on `main`. Your next edit starts a new draft.
 
-The commit on `main` has your summary as its message, your description and the list of pages below it, and you as its author. Others who [wrote in your draft](#when-others-change-your-draft), more than comments, are named too: the window says who, the commit has a `Co-authored-by` line for each, and **What's new** and **History** show their names.
+The commit on `main` has your summary as its message, your description and the list of pages below it, and you as its author. Others who [wrote in your draft](#when-others-change-your-draft), more than comments, are named too: the window says who, the commit has a `Co-authored-by` line for each, and **What's new** and **History** show their names. On a repository hosted by this server, a draft that was in review has a last line `Reviewed-Draft:` with the name of its branch, so that [the link to the review](reviewing.md#a-link-to-a-review) can say what became of it.
 
 When several people publish at the same moment, the server takes them one after the other, so each draft is merged with the newest `main` once and goes through; nobody is asked to try again. If `main` or your draft branch moved on the host meanwhile (someone pushed from outside the editor), that is merged in again and publishing tries again. Anything you typed while publishing stays in a draft, for next time.
 
@@ -106,14 +106,16 @@ A host can refuse somebody. GitLab takes one reviewer for each merge request wit
 
 ### While it is in review
 
-The Publish button says **In review**. Its window has the people you asked, your note, the pages, and:
+The Publish button says **In review**. Its window has the people you asked, your note and the pages. Press **Publish now** when they are happy with it: everyone sees it at once. With a pull request that merges it, if the host allows that. When comments are still open on the pages, the window says how many, and asks before it publishes.
 
+Under the note are:
+
+- **Change who looks**: ask others, or no longer ask somebody, or change the note. Reviewers that somebody added on the host stay.
 - **Copy link**: the address of this review, to send to somebody.
-- **Change request**: ask others, or no longer ask somebody, or change the note. Reviewers that somebody added on the host stay.
+- **Open on** the host: the pull request there.
 - **Take it back from review**: your draft is only yours again. A pull request is closed, not merged. You keep what you wrote, and the next request begins with the same people and words, in a new pull request.
-- **Publish now**: everyone sees it at once. With a pull request that merges it, if the host allows that without a review. On a repository hosted by this server, this is how a reviewed draft gets published: you do it when the others are happy with it. When comments are still open on the pages, the window says how many, and asks before it publishes.
 
-A pull request also stays open when you press **Publish now** and the host requires approvals or checks before merging. You can ask people for it from the same window.
+A pull request also stays open when you press **Publish now** and the host requires approvals or checks before merging. The window says what the host asks for, and you can ask people for it there.
 
 Meanwhile:
 
